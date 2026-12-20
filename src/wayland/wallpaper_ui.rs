@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! Wallpaper service polling and workspace updates.
+
+use super::*;
+
+impl App {
+
+    pub(super) fn poll_wallpaper(&mut self) {
+        self.poll_wallpaper_jobs();
+        let now = Instant::now();
+        if now.duration_since(self.wallpaper_checked) >= WATCH_INTERVAL {
+            self.wallpaper_checked = now;
+            self.refresh_wallpaper_snapshot();
+        }
+    }
+
+    /// Non-blocking reap of spawned wallpaper scripts. The UI thread only
+    /// calls `try_wait`, so a slow awww transition never stalls the event loop.
+    pub(super) fn poll_wallpaper_jobs(&mut self) {
+        let mut failure: Option<String> = None;
+        let mut completed_ok = false;
+        self.wallpaper_jobs.retain_mut(|job| match job.try_wait() {
+            Ok(None) => true,
+            Ok(Some(status)) => {
+                let pid = job.pid();
+                if status.success() {
+                    eprintln!("Bwliss: wallpaper script finished (pid {pid})");
+                    completed_ok = true;
+                } else {
+                    // Non-zero exits and signals are surfaced inline, not
+                    // silently swallowed by a detached reaper thread.
+                    failure = Some(format!("Wallpaper script failed: {status}"));
+                }
+                false
+            }
+            Err(err) => {
+                eprintln!(
+                    "Bwliss: could not check wallpaper script status (pid {}): {err}",
+                    job.pid()
+                );
+                failure = Some(format!("Wallpaper script status unavailable: {err}"));
+                false
+            }
+        });
+        if let Some(message) = failure {
+            self.set_wallpaper_error(message);
+        } else if completed_ok && self.wallpaper_error.take().is_some() {
+            self.dirty_settings = true;
+        }
+    }
+
+    /// Re-reads the Lucid wallpaper cache without touching it and updates the
+    /// Configure System label/log only when the snapshot actually changes.
+    pub(super) fn refresh_wallpaper_snapshot(&mut self) -> bool {
+        if let Err(err) = self.wallpaper.refresh() {
+            eprintln!("Bwliss: wallpaper cache refresh failed: {err}");
+            return false;
+        }
+        let latest = self.wallpaper.snapshot().clone();
+        if latest == self.wallpaper_snapshot {
+            return false;
+        }
+        let previous = std::mem::replace(&mut self.wallpaper_snapshot, latest);
+        let current_changed = previous.current != self.wallpaper_snapshot.current;
+        if current_changed {
+            let describe = |snapshot: &WallpaperSnapshot| {
+                snapshot
+                    .current
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "none".to_owned())
+            };
+            eprintln!(
+                "Bwliss: wallpaper changed: {} -> {}",
+                describe(&previous),
+                describe(&self.wallpaper_snapshot)
+            );
+            // An external change (keybind, script or awww) makes an older
+            // inline set-wallpaper failure stale.
+            if self.wallpaper_error.take().is_some() {
+                self.dirty_settings = true;
+            }
+        }
+        self.dirty_bar = true;
+        if self.settings_is_visible() {
+            self.dirty_settings = true;
+        }
+        self.launcher_state.set_environment(
+            self.wallpaper_snapshot.current.clone(),
+            self.wallpaper_snapshot.theme.clone(),
+        );
+        if self.launcher.is_some() {
+            self.dirty_launcher = true;
+        }
+        true
+    }
+
+    pub(super) fn set_wallpaper_error(&mut self, message: String) {
+        eprintln!("Bwliss: wallpaper: {message}");
+        self.wallpaper_error = Some(message);
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn cycle_wallpaper(&mut self, direction: i32) {
+        let folder = self
+            .prefs
+            .extra
+            .get("wallpaperFolder")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&self.look.wallpaper_folder)
+            .trim();
+        let folder = Path::new(folder);
+        let candidates = if folder.as_os_str().is_empty() {
+            wallpaper::default_candidates()
+        } else if folder.is_absolute() {
+            wallpaper::list_wallpapers_in(folder)
+        } else {
+            self.set_wallpaper_error("Wallpaper folder must be an absolute path".to_owned());
+            return;
+        };
+        let current = self.wallpaper_snapshot.current.as_deref();
+        let Some(path) = wallpaper_candidate(current, &candidates, direction) else {
+            let label = if folder.as_os_str().is_empty() {
+                "~/Pictures/Wallpapers".into()
+            } else {
+                folder.to_string_lossy()
+            };
+            self.set_wallpaper_error(format!("No wallpapers in {label}"));
+            return;
+        };
+        if !self.wallpaper.script_is_available() {
+            self.set_wallpaper_error(wallpaper_script_unavailable_message(
+                self.wallpaper.script(),
+            ));
+            return;
+        }
+        match self.wallpaper.set_wallpaper(&path, SetMode::Auto) {
+            Ok(job) => {
+                let pid = job.pid();
+                self.wallpaper_jobs.push(job);
+                self.wallpaper_error = None;
+                self.dirty_settings = true;
+                eprintln!(
+                    "Bwliss: wallpaper request started (pid {pid}): {} (Lucid applies transition and matugen colours)",
+                    path.display()
+                );
+                self.refresh_wallpaper_snapshot();
+            }
+            Err(err) => self.set_wallpaper_error(format!("Could not set wallpaper: {err}")),
+        }
+    }
+
+    pub(super) fn poll_workspaces(&mut self) {
+        while let Some(update) = self.workspaces.try_next_update() {
+            self.apply_workspace_update(update);
+        }
+        for outcome in self.workspaces.poll_view_results() {
+            if let Err(err) = outcome.result {
+                eprintln!("Bwliss: workspace {} view failed: {err}", outcome.id);
+            }
+        }
+    }
+
+    pub(super) fn apply_workspace_update(&mut self, update: WorkspaceUpdate) {
+        match update {
+            WorkspaceUpdate::Snapshot(monitors) => {
+                let selection = select_workspaces(&monitors);
+                let log_key = format!(
+                    "snapshot:{:?}:{}:{}:{}",
+                    selection.monitor,
+                    selection.total,
+                    selection.bar.hidden,
+                    selection.multi_output
+                );
+                if self.workspace_log.as_deref() != Some(log_key.as_str()) {
+                    match selection.monitor.as_deref() {
+                        None => eprintln!("Bwliss: Kit all-tags returned no workspace monitors"),
+                        Some(monitor) if selection.total == 0 => {
+                            eprintln!("Bwliss: workspaces on {monitor}: empty snapshot");
+                        }
+                        Some(monitor) => {
+                            let shown = selection.bar.workspaces.len();
+                            let hidden = selection.bar.hidden;
+                            if selection.multi_output {
+                                eprintln!(
+                                    "Bwliss: workspaces on {monitor}: {shown} shown ({hidden} hidden); multi-monitor snapshot, single bar renders this monitor only (per-output bars not implemented)"
+                                );
+                            } else {
+                                eprintln!(
+                                    "Bwliss: workspaces on {monitor}: {shown} shown ({hidden} hidden)"
+                                );
+                            }
+                        }
+                    }
+                    self.workspace_log = Some(log_key);
+                }
+                let visual_changed = !self.workspace_bar.visually_same(&selection.bar);
+                self.workspace_bar = selection.bar;
+                if visual_changed {
+                    self.prune_workspace_pointer();
+                    self.dirty_bar = true;
+                }
+            }
+            WorkspaceUpdate::Unavailable(reason) => {
+                let log_key = format!("unavailable:{reason}");
+                if self.workspace_log.as_deref() != Some(log_key.as_str()) {
+                    eprintln!("Bwliss: workspaces unavailable: {reason}");
+                    self.workspace_log = Some(log_key);
+                }
+                let empty = WorkspaceBar::default();
+                let visual_changed = !self.workspace_bar.visually_same(&empty);
+                self.workspace_bar = empty;
+                if visual_changed {
+                    self.prune_workspace_pointer();
+                    self.dirty_bar = true;
+                }
+            }
+        }
+    }
+
+    pub(super) fn prune_workspace_pointer(&mut self) {
+        let hover_stale = matches!(
+            self.bar.hover,
+            Some(BarHit::Workspace(id))
+                if !self.workspace_bar.workspaces.iter().any(|workspace| workspace.id == id)
+        );
+        if hover_stale {
+            self.bar.hover = None;
+        }
+        let pressed_stale = matches!(
+            self.bar.pressed,
+            Some(BarHit::Workspace(id))
+                if !self.workspace_bar.workspaces.iter().any(|workspace| workspace.id == id)
+        );
+        if pressed_stale {
+            self.bar.pressed = None;
+        }
+    }
+}

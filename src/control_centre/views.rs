@@ -1,0 +1,2434 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! Geometry, hit routing, keyboard focus and custom main layouts for Control
+//! Centre subviews and PanelStudio.
+
+use bwliss_shell::look::LookConfig;
+use bwliss_shell::theme::ThemePalette;
+
+use crate::render::paint::Rect;
+use crate::render::{line_height, text_vcenter, Scene};
+
+use super::{
+    build_big_tile, build_small_tile, build_slider, color_alpha, rgba, ControlCentreAnim,
+    ControlCentreBlockKind, ControlCentreHit, ControlCentreLayout, ControlCentreModel,
+    ControlCentreSlider, ControlCentreTarget, ControlCentreView, ControlTile, NightLightSchedule,
+    PanelPreset, PowerActionKind, SliderKind, SliderRole, StudioAction,
+};
+
+fn zero_rect() -> Rect {
+    Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+    }
+}
+
+pub(super) fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect {
+        x,
+        y,
+        w: w.max(0.0),
+        h: h.max(0.0),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Layout structs
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SubviewRowLayout {
+    pub index: usize,
+    pub rect: Rect,
+    pub primary: Rect,
+    pub secondary: Option<Rect>,
+    pub tertiary: Option<Rect>,
+    pub trailing: Option<Rect>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PasswordLayout {
+    pub card: Rect,
+    pub label_x: f32,
+    pub label_y: f32,
+    pub input: Rect,
+    pub reveal: Rect,
+    pub submit: Rect,
+    pub cancel: Rect,
+    pub error_y: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StudioBlockRowLayout {
+    pub index: usize,
+    pub rect: Rect,
+    pub select: Rect,
+    pub up: Rect,
+    pub down: Rect,
+    pub remove: Rect,
+    pub lie: Rect,
+    pub left: Rect,
+    pub right: Rect,
+    pub grid_up: Rect,
+    pub grid_down: Rect,
+    pub grow: Rect,
+    pub shrink: Rect,
+    pub taller: Rect,
+    pub shorter: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StudioTileRowLayout {
+    pub index: usize,
+    pub rect: Rect,
+    pub select: Rect,
+    pub up: Rect,
+    pub down: Rect,
+    pub big: Rect,
+    pub remove: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelStudioLayout {
+    pub body: Rect,
+    pub preset_buttons: Vec<(PanelPreset, Rect)>,
+    pub reset: Rect,
+    pub add_buttons: Vec<(ControlCentreBlockKind, Rect)>,
+    pub block_rows: Vec<StudioBlockRowLayout>,
+    pub tile_rows: Vec<StudioTileRowLayout>,
+    pub add_tile: Rect,
+    pub grid_rect: Rect,
+    pub grid_cells: Vec<(usize, Rect)>,
+    pub grid_cols: u16,
+    pub grid_rows: u16,
+    pub grid_cell_w: f32,
+    pub grid_cell_h: f32,
+    pub notice_y: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubviewLayout {
+    pub height: f32,
+    pub header: Rect,
+    pub back: Rect,
+    pub title_x: f32,
+    pub title_y: f32,
+    pub toggle: Option<Rect>,
+    pub body: Rect,
+    pub scan: Option<Rect>,
+    pub rows: Vec<SubviewRowLayout>,
+    pub sliders: Vec<super::SliderLayout>,
+    pub password: Option<PasswordLayout>,
+    pub studio: Option<PanelStudioLayout>,
+    pub footer: Option<Rect>,
+    pub error_y: f32,
+    pub label_y: f32,
+}
+
+impl Default for SubviewLayout {
+    fn default() -> Self {
+        Self {
+            height: 0.0,
+            header: zero_rect(),
+            back: zero_rect(),
+            title_x: 0.0,
+            title_y: 0.0,
+            toggle: None,
+            body: zero_rect(),
+            scan: None,
+            rows: Vec::new(),
+            sliders: Vec::new(),
+            password: None,
+            studio: None,
+            footer: None,
+            error_y: 0.0,
+            label_y: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CustomSliderLayout {
+    pub slider: ControlCentreSlider,
+    pub layout: super::SliderLayout,
+    pub vertical: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CustomTileLayout {
+    pub tile_index: usize,
+    pub big: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomBlockLayout {
+    pub kind: ControlCentreBlockKind,
+    pub rect: Rect,
+    pub sliders: Vec<CustomSliderLayout>,
+    pub big_tiles: Vec<(CustomTileLayout, super::BigTileLayout)>,
+    pub small_tiles: Vec<(CustomTileLayout, super::SmallTileLayout)>,
+    pub media: Option<super::MediaLayout>,
+    pub gauges: Vec<super::GaugeLayout>,
+    pub sub_rect: Rect,
+    pub power_buttons: Vec<(super::PowerProfile, Rect)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomMainLayout {
+    pub height: f32,
+    pub blocks: Vec<CustomBlockLayout>,
+}
+
+// ---------------------------------------------------------------------------
+// Subview layout
+// ---------------------------------------------------------------------------
+
+pub fn build_subview(
+    model: &ControlCentreModel,
+    look: &LookConfig,
+    content_x: f32,
+    start_y: f32,
+    content_w: f32,
+) -> SubviewLayout {
+    let view = model.view;
+    let header_h = look.dp(44.0).max(34.0);
+    let gap = look.dp(8.0).max(4.0);
+    let header = rect(content_x, start_y, content_w, header_h);
+    let back_size = look.dp(34.0).min(header_h);
+    let back = rect(content_x, header.cy() - back_size * 0.5, back_size, back_size);
+    let title_size = look.fs(15.0).max(12.0);
+    let title_x = back.right() + look.dp(6.0).max(4.0);
+    let title_y = text_vcenter(header.cy(), title_size);
+    let toggle = if view.has_toggle() {
+        let w = look.dp(46.0).max(38.0);
+        let h = look.dp(26.0).max(20.0);
+        Some(rect(content_x + content_w - w, header.cy() - h * 0.5, w, h))
+    } else {
+        None
+    };
+
+    let mut layout = SubviewLayout {
+        height: 0.0,
+        header,
+        back,
+        title_x,
+        title_y,
+        toggle,
+        body: zero_rect(),
+        scan: None,
+        rows: Vec::new(),
+        sliders: Vec::new(),
+        password: None,
+        studio: None,
+        footer: None,
+        error_y: 0.0,
+        label_y: 0.0,
+    };
+    let mut y = header.bottom() + gap;
+    let row_gap = look.dp(4.0).max(2.0);
+    let section_h = look.dp(22.0).max(16.0);
+
+    match view {
+        ControlCentreView::Main => {}
+        ControlCentreView::Wifi => {
+            if model.wifi_checked() {
+                let scan_h = look.dp(40.0).max(32.0);
+                layout.scan = Some(rect(content_x, y, content_w, scan_h));
+                y += scan_h + gap;
+            }
+            if let Some(prompt) = model.wifi_password.as_ref() {
+                let pad = look.dp(10.0).max(6.0);
+                let input_h = look.dp(40.0).max(32.0);
+                let btn_h = look.dp(32.0).max(26.0);
+                let label_size = look.fs(11.0).max(9.0);
+                let error_h = line_height(look.fs(9.5).max(8.0));
+                let card_h = pad * 2.0
+                    + line_height(label_size)
+                    + gap
+                    + input_h
+                    + gap
+                    + btn_h
+                    + error_h;
+                let card = rect(content_x, y, content_w, card_h);
+                let label_y = card.y + pad;
+                let input = rect(
+                    card.x + pad,
+                    label_y + line_height(label_size) + gap,
+                    (card.w - pad * 2.0).max(40.0),
+                    input_h,
+                );
+                let reveal_w = look.dp(40.0).max(32.0);
+                let reveal = rect(input.right() - reveal_w, input.y, reveal_w, input_h);
+                let btn_y = input.bottom() + gap + error_h;
+                let btn_w = ((card.w - pad * 2.0 - gap) * 0.5).max(40.0);
+                let cancel = rect(card.x + pad, btn_y, btn_w, btn_h);
+                let submit = rect(cancel.right() + gap, btn_y, btn_w, btn_h);
+                layout.password = Some(PasswordLayout {
+                    card,
+                    label_x: card.x + pad,
+                    label_y,
+                    input,
+                    reveal,
+                    submit,
+                    cancel,
+                    error_y: input.bottom() + 2.0,
+                });
+                y = card.bottom() + gap;
+                let _ = prompt;
+            }
+            if model.wifi_error.is_some() {
+                y += line_height(look.fs(10.0).max(8.0)) + row_gap;
+            }
+            if model.wifi_networks.is_empty() {
+                y += look.dp(44.0).max(32.0);
+            } else {
+                let row_h = look.dp(52.0).max(42.0);
+                for (index, network) in model.wifi_networks.iter().enumerate() {
+                    let row = rect(content_x, y, content_w, row_h);
+                    let forget_w = if network.known || network.connected {
+                        look.dp(62.0).max(48.0)
+                    } else {
+                        0.0
+                    };
+                    let secondary = (forget_w > 0.0).then(|| {
+                        rect(
+                            row.right() - forget_w - look.dp(8.0),
+                            row.cy() - look.dp(15.0),
+                            forget_w,
+                            look.dp(30.0),
+                        )
+                    });
+                    layout.rows.push(SubviewRowLayout {
+                        index,
+                        rect: row,
+                        primary: row,
+                        secondary,
+                        tertiary: None,
+                        trailing: None,
+                    });
+                    y += row_h + row_gap;
+                }
+            }
+        }
+        ControlCentreView::Bluetooth => {
+            if model.bluetooth_checked() {
+                let scan_h = look.dp(40.0).max(32.0);
+                layout.scan = Some(rect(content_x, y, content_w, scan_h));
+                y += scan_h + gap;
+            }
+            if model.bluetooth_devices.is_empty() {
+                y += look.dp(44.0).max(32.0);
+            } else {
+                let row_h = look.dp(58.0).max(44.0);
+                for (index, device) in model.bluetooth_devices.iter().enumerate() {
+                    let row = rect(content_x, y, content_w, row_h);
+                    let action_w = look.dp(76.0).max(56.0);
+                    let btn_h = look.dp(30.0).max(24.0);
+                    let secondary = Some(rect(
+                        row.right() - action_w - look.dp(6.0),
+                        row.cy() - btn_h * 0.5,
+                        action_w,
+                        btn_h,
+                    ));
+                    let tertiary = (device.paired || device.connected).then(|| {
+                        let size = look.dp(28.0).max(22.0);
+                        rect(
+                            secondary.unwrap().x - size - look.dp(4.0),
+                            row.cy() - size * 0.5,
+                            size,
+                            size,
+                        )
+                    });
+                    layout.rows.push(SubviewRowLayout {
+                        index,
+                        rect: row,
+                        primary: row,
+                        secondary,
+                        tertiary,
+                        trailing: None,
+                    });
+                    y += row_h + row_gap;
+                }
+            }
+        }
+        ControlCentreView::Audio => {
+            layout.label_y = y;
+            y += section_h;
+            let sink_h = look.dp(48.0).max(38.0);
+            if model.audio_outputs.is_empty() {
+                y += look.dp(28.0).max(20.0) + row_gap;
+            } else {
+                for (index, _sink) in model.audio_outputs.iter().enumerate() {
+                    let row = rect(content_x, y, content_w, sink_h);
+                    layout.rows.push(SubviewRowLayout {
+                        index,
+                        rect: row,
+                        primary: row,
+                        secondary: None,
+                        tertiary: None,
+                        trailing: None,
+                    });
+                    y += sink_h + row_gap;
+                }
+            }
+            if !model.audio_streams.is_empty() {
+                y += gap + section_h;
+                let slider_h = look.dp(42.0).max(34.0);
+                let label_h = line_height(look.fs(11.0).max(9.0)) + look.dp(2.0);
+                for _stream in &model.audio_streams {
+                    y += label_h;
+                    let slider = build_slider(rect(content_x, y, content_w, slider_h), look, false);
+                    layout.sliders.push(slider);
+                    y += slider_h + row_gap;
+                }
+            }
+            if model.audio_error.is_some() {
+                y += line_height(look.fs(10.0).max(8.0)) + row_gap;
+            }
+        }
+        ControlCentreView::Power => {
+            let row_h = look.dp(48.0).max(38.0);
+            for (index, _action) in PowerActionKind::ALL.iter().enumerate() {
+                let row = rect(content_x, y, content_w, row_h);
+                layout.rows.push(SubviewRowLayout {
+                    index,
+                    rect: row,
+                    primary: row,
+                    secondary: None,
+                    tertiary: None,
+                    trailing: None,
+                });
+                y += row_h + row_gap;
+            }
+        }
+        ControlCentreView::PowerProfile => {
+            let profiles = model.active_power_profiles();
+            let row_h = look.dp(50.0).max(40.0);
+            for (index, _profile) in profiles.iter().enumerate() {
+                let row = rect(content_x, y, content_w, row_h);
+                let radio = look.dp(20.0).max(16.0);
+                let trailing = Some(rect(
+                    row.right() - look.dp(12.0) - radio,
+                    row.cy() - radio * 0.5,
+                    radio,
+                    radio,
+                ));
+                layout.rows.push(SubviewRowLayout {
+                    index,
+                    rect: row,
+                    primary: row,
+                    secondary: None,
+                    tertiary: None,
+                    trailing,
+                });
+                y += row_h + row_gap;
+            }
+            if model.power_degradation.is_some()
+                || model.power_error.is_some()
+                || model.power_game_mode
+            {
+                y += line_height(look.fs(10.0).max(8.0)) * 2.0;
+            }
+        }
+        ControlCentreView::NightLight => {
+            layout.label_y = y;
+            y += line_height(look.fs(11.0).max(9.0)) + gap;
+            let slider_h = look.dp(42.0).max(34.0);
+            let slider = build_slider(rect(content_x, y, content_w, slider_h), look, false);
+            layout.sliders.push(slider);
+            y += slider_h + look.dp(2.0);
+            y += line_height(look.fs(9.5).max(8.0)) + gap;
+            let row_h = look.dp(46.0).max(36.0);
+            for (index, _schedule) in NightLightSchedule::ALL.iter().enumerate() {
+                let row = rect(content_x, y, content_w, row_h);
+                let radio = look.dp(18.0).max(14.0);
+                let trailing = Some(rect(
+                    row.right() - look.dp(12.0) - radio,
+                    row.cy() - radio * 0.5,
+                    radio,
+                    radio,
+                ));
+                layout.rows.push(SubviewRowLayout {
+                    index,
+                    rect: row,
+                    primary: row,
+                    secondary: None,
+                    tertiary: None,
+                    trailing,
+                });
+                y += row_h + row_gap;
+            }
+            y += gap;
+            let footer_h = look.dp(22.0).max(18.0);
+            layout.footer = Some(rect(content_x, y, content_w, footer_h));
+            y += footer_h;
+        }
+        ControlCentreView::Weather => {
+            let card_h = look.dp(78.0).max(64.0);
+            let mut body_h = card_h;
+            if let Some(report) = model.weather.as_ref() {
+                if !report.hours.is_empty() {
+                    body_h += look.dp(72.0).max(56.0);
+                }
+                if !report.days.is_empty() {
+                    body_h += look.dp(28.0) * report.days.len().min(4) as f32;
+                }
+            } else {
+                body_h = look.dp(60.0).max(48.0);
+            }
+            layout.body = rect(content_x, y, content_w, body_h);
+            y += body_h;
+        }
+        ControlCentreView::Network => {
+            let stats_h = look.dp(128.0).max(104.0);
+            let button_h = look.dp(42.0).max(34.0);
+            layout.body = rect(content_x, y, content_w, stats_h);
+            y += stats_h + gap;
+            let row = rect(content_x, y, content_w, button_h);
+            layout.rows.push(SubviewRowLayout {
+                index: 0,
+                rect: row,
+                primary: row,
+                secondary: None,
+                tertiary: None,
+                trailing: None,
+            });
+            y += button_h;
+        }
+        ControlCentreView::Agenda => {
+            let row_h = look.dp(44.0).max(36.0);
+            let count = model.agenda.len().min(5).max(1);
+            let body_h = look.dp(22.0)
+                + count as f32 * row_h
+                + count.saturating_sub(1) as f32 * row_gap;
+            layout.body = rect(content_x, y, content_w, body_h);
+            y += body_h;
+        }
+        ControlCentreView::Studio => {
+            let studio = build_studio(model, look, content_x, y, content_w);
+            let h = studio.body.h.max(studio.grid_rect.bottom() - y);
+            layout.body = rect(content_x, y, content_w, h);
+            layout.studio = Some(studio);
+            y += h;
+        }
+    }
+
+    layout.height = (y - start_y).max(header_h);
+    layout
+}
+
+fn build_studio(
+    model: &ControlCentreModel,
+    look: &LookConfig,
+    content_x: f32,
+    start_y: f32,
+    content_w: f32,
+) -> PanelStudioLayout {
+    let gap = look.dp(6.0).max(3.0);
+    let button_h = look.dp(28.0).max(22.0);
+    let compact_h = look.dp(32.0).max(26.0);
+    let mut y = start_y;
+
+    let mut preset_buttons = Vec::new();
+    let preset_w = ((content_w - gap * 3.0) / 4.0).max(36.0);
+    for (i, preset) in PanelPreset::ALL.iter().enumerate() {
+        preset_buttons.push((
+            *preset,
+            rect(
+                content_x + i as f32 * (preset_w + gap),
+                y,
+                preset_w,
+                button_h,
+            ),
+        ));
+    }
+    let reset = rect(content_x + 3.0 * (preset_w + gap), y, preset_w, button_h);
+    y += button_h + gap;
+
+    y += look.dp(18.0).max(14.0);
+    let mut block_rows = Vec::new();
+    let tiny = look.dp(22.0).max(18.0);
+    for index in 0..model.panel.blocks.len() {
+        let kind = model.panel.blocks[index];
+        let row = rect(content_x, y, content_w, compact_h);
+        let mut cursor = row.right() - 2.0;
+        let mut place = |w: f32| -> Rect {
+            cursor -= w;
+            let r = rect(cursor, row.cy() - tiny * 0.5, w, tiny);
+            cursor -= 2.0;
+            r
+        };
+        let shorter = place(tiny);
+        let taller = place(tiny);
+        let shrink = place(tiny);
+        let grow = place(tiny);
+        let grid_down = place(tiny);
+        let grid_up = place(tiny);
+        let right = place(tiny);
+        let left = place(tiny);
+        let lie = if kind == ControlCentreBlockKind::Sliders {
+            place(look.dp(30.0).max(24.0))
+        } else {
+            zero_rect()
+        };
+        let remove = place(tiny);
+        let down = place(tiny);
+        let up = place(tiny);
+        let select = rect(row.x, row.y, (cursor - row.x).max(40.0), row.h);
+        block_rows.push(StudioBlockRowLayout {
+            index,
+            rect: row,
+            select,
+            up,
+            down,
+            remove,
+            lie,
+            left,
+            right,
+            grid_up,
+            grid_down,
+            grow,
+            shrink,
+            taller,
+            shorter,
+        });
+        y += compact_h + 2.0;
+    }
+    let hidden: Vec<ControlCentreBlockKind> = ControlCentreBlockKind::ALL
+        .iter()
+        .copied()
+        .filter(|kind| !model.panel.block_visible(*kind))
+        .collect();
+    let add_w = ((content_w - gap) * 0.5).max(60.0);
+    let mut add_buttons = Vec::new();
+    for (i, kind) in hidden.iter().enumerate() {
+        let col = i % 2;
+        let row_i = i / 2;
+        add_buttons.push((
+            *kind,
+            rect(
+                content_x + col as f32 * (add_w + gap),
+                y + row_i as f32 * (button_h + 2.0),
+                add_w,
+                button_h,
+            ),
+        ));
+    }
+    if !hidden.is_empty() {
+        y += ((hidden.len() + 1) / 2) as f32 * (button_h + 2.0);
+    }
+    y += gap;
+
+    y += look.dp(18.0).max(14.0);
+    let mut tile_rows = Vec::new();
+    for index in 0..model.panel.tiles.len() {
+        let row = rect(content_x, y, content_w, compact_h);
+        let mut cursor = row.right() - 2.0;
+        let mut place = |w: f32| -> Rect {
+            cursor -= w;
+            let r = rect(cursor, row.cy() - tiny * 0.5, w, tiny);
+            cursor -= 2.0;
+            r
+        };
+        let remove = place(tiny);
+        let big = place(look.dp(28.0).max(22.0));
+        let down = place(tiny);
+        let up = place(tiny);
+        let select = rect(row.x, row.y, (cursor - row.x).max(40.0), row.h);
+        tile_rows.push(StudioTileRowLayout {
+            index,
+            rect: row,
+            select,
+            up,
+            down,
+            big,
+            remove,
+        });
+        y += compact_h + 2.0;
+    }
+    let add_tile = rect(content_x, y, content_w, button_h);
+    y += button_h + gap;
+
+    let placements = model.panel.grid_placements();
+    let max_rows = placements
+        .iter()
+        .map(|(_, spot)| spot.y + spot.h)
+        .max()
+        .unwrap_or(1)
+        .clamp(2, 8);
+    let cell_h = look.dp(16.0).max(12.0);
+    let grid_top = y;
+    let grid_h = max_rows as f32 * cell_h;
+    let grid_rect = rect(content_x, grid_top, content_w, grid_h);
+    let cell_w = content_w / 16.0;
+    let mut grid_cells = Vec::new();
+    for (kind, spot) in placements {
+        if let Some(index) = model.panel.block_index(kind) {
+            grid_cells.push((
+                index,
+                rect(
+                    content_x + spot.x as f32 * cell_w,
+                    grid_top + spot.y as f32 * cell_h,
+                    spot.w as f32 * cell_w,
+                    spot.h as f32 * cell_h,
+                ),
+            ));
+        }
+    }
+    y = grid_rect.bottom() + gap;
+    let notice_y = y;
+    let body_h = (y + line_height(look.fs(9.5).max(8.0))) - start_y;
+
+    PanelStudioLayout {
+        body: rect(content_x, start_y, content_w, body_h),
+        preset_buttons,
+        reset,
+        add_buttons,
+        block_rows,
+        tile_rows,
+        add_tile,
+        grid_rect,
+        grid_cells,
+        grid_cols: 16,
+        grid_rows: max_rows,
+        grid_cell_w: cell_w,
+        grid_cell_h: cell_h,
+        notice_y,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hit routing
+// ---------------------------------------------------------------------------
+
+/// Click area of a slider's inset icon: it sits on the active fill when the
+/// fill fits it, otherwise at the start of the empty segment (Lucid Slider).
+fn dynamic_slider_icon_rect(
+    model: &ControlCentreModel,
+    slider: &super::SliderLayout,
+    target: ControlCentreSlider,
+) -> Rect {
+    let frac = model.slider_value(target).unwrap_or(0) as f32 / 100.0;
+    let track_h = slider.bar.h;
+    let gap = 5.0 * (track_h / 38.0).max(0.5);
+    let center = slider.bar.x + frac * slider.bar.w + 2.0;
+    let inactive_x = center + 2.0 + gap;
+    let active_w = (center - 2.0 - gap) - slider.track.x;
+    let fits = active_w >= track_h + 8.0 * (track_h / 38.0).max(0.5);
+    let base = if fits { slider.track.x } else { inactive_x };
+    Rect {
+        x: base - 4.0,
+        y: slider.row.y,
+        w: track_h + 8.0,
+        h: slider.row.h,
+    }
+}
+
+pub fn hit_target(
+    model: &ControlCentreModel,
+    layout: &ControlCentreLayout,
+    x: f32,
+    y: f32,
+) -> ControlCentreTarget {
+    if !layout.panel.contains(x, y) {
+        return ControlCentreTarget::Outside;
+    }
+    if model.view != ControlCentreView::Main {
+        return hit_subview(model, layout, x, y);
+    }
+    for quick in &layout.quick {
+        if quick.rect.contains(x, y) {
+            return ControlCentreTarget::Main(ControlCentreHit::Quick(quick.action));
+        }
+    }
+    if let Some(custom) = layout.custom.as_ref() {
+        return hit_custom_main(model, custom, x, y);
+    }
+    for (tile, big, view) in [
+        (ControlTile::Wifi, &layout.wifi, ControlCentreView::Wifi),
+        (
+            ControlTile::Bluetooth,
+            &layout.bluetooth,
+            ControlCentreView::Bluetooth,
+        ),
+    ] {
+        if big.rect.contains(x, y) {
+            if big.bubble.contains(x, y) && !(tile == ControlTile::Wifi && model.wifi_wired) {
+                return ControlCentreTarget::Main(ControlCentreHit::Tile(tile));
+            }
+            return ControlCentreTarget::OpenView(view);
+        }
+    }
+    if layout
+        .volume
+        .foot
+        .is_some_and(|foot| foot.contains(x, y))
+    {
+        return ControlCentreTarget::OpenView(ControlCentreView::Audio);
+    }
+    for (kind, slider) in [
+        (SliderKind::Brightness, &layout.brightness),
+        (SliderKind::Volume, &layout.volume),
+    ] {
+        let slider_target = ControlCentreSlider::from_kind(kind);
+        if dynamic_slider_icon_rect(model, slider, slider_target).contains(x, y) {
+            return ControlCentreTarget::SliderIcon(slider_target);
+        }
+        if slider.track.contains(x, y) {
+            return ControlCentreTarget::Slider(slider_target);
+        }
+    }
+    if layout.dnd.cell.contains(x, y) {
+        return ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Dnd));
+    }
+    if layout.mic_tile.cell.contains(x, y) {
+        return ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Mic));
+    }
+    if layout.sound_tile.cell.contains(x, y) {
+        return ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Sound));
+    }
+    if layout.media.enabled {
+        if layout.media.play.contains(x, y) {
+            return ControlCentreTarget::Main(ControlCentreHit::MediaPlayPause);
+        }
+        if layout.media.previous.contains(x, y) {
+            return ControlCentreTarget::Main(ControlCentreHit::MediaPrevious);
+        }
+        if layout.media.next.contains(x, y) {
+            return ControlCentreTarget::Main(ControlCentreHit::MediaNext);
+        }
+        if layout.media.card.contains(x, y) {
+            return ControlCentreTarget::Main(ControlCentreHit::MediaOpen);
+        }
+    }
+    for (profile, rect) in &layout.power_profile_buttons {
+        if rect.contains(x, y) {
+            return ControlCentreTarget::PowerProfile(*profile);
+        }
+    }
+    ControlCentreTarget::Panel
+}
+
+/// Bounds/radius for the Material state-layer ripple Lucid draws for a press.
+/// This follows the StateLayer parent in Lucid rather than returning the
+/// whole hit region where only a bubble/icon/button ripples.
+pub fn ripple_rect_for_target(
+    model: &ControlCentreModel,
+    layout: &ControlCentreLayout,
+    target: &ControlCentreTarget,
+    point: (f32, f32),
+    look: &LookConfig,
+) -> Option<(Rect, f32)> {
+    let (x, y) = point;
+    let valid = |rect: Rect, radius: f32| {
+        (rect.w > 0.0 && rect.h > 0.0 && rect.contains(x, y))
+            .then_some((rect, radius.min(rect.h * 0.5).max(0.0)))
+    };
+    let pill = |rect: Rect| valid(rect, rect.h * 0.5);
+    let row_radius = |rect: Rect| valid(rect, look.rad(12.0));
+    let slider_icon = |slider: &ControlCentreSlider| {
+        let found = match slider {
+            ControlCentreSlider::Brightness => {
+                Some(dynamic_slider_icon_rect(model, &layout.brightness, *slider))
+            }
+            ControlCentreSlider::Volume => {
+                Some(dynamic_slider_icon_rect(model, &layout.volume, *slider))
+            }
+            ControlCentreSlider::Stream(index) => layout.subview.sliders.get(*index).map(|s| s.icon),
+            ControlCentreSlider::Sink(index) => layout.subview.sliders.get(*index).map(|s| s.icon),
+            _ => layout.custom.as_ref().and_then(|custom| custom.blocks.iter().flat_map(|block| &block.sliders).find(|entry| entry.slider == *slider).map(|entry| entry.layout.icon)),
+        };
+        found.and_then(|rect| pill(rect))
+    };
+    let custom_tile = |index: usize| {
+        let custom = layout.custom.as_ref()?;
+        for block in &custom.blocks {
+            for (tile, big) in &block.big_tiles {
+                if tile.tile_index == index {
+                    return if big.bubble.contains(x, y) {
+                        pill(big.bubble)
+                    } else {
+                        pill(big.rect)
+                    };
+                }
+            }
+            for (tile, small) in &block.small_tiles {
+                if tile.tile_index == index {
+                    return pill(small.shape_rect);
+                }
+            }
+        }
+        None
+    };
+    let custom_open_view = |view: ControlCentreView| {
+        let custom = layout.custom.as_ref()?;
+        for block in &custom.blocks {
+            for (tile, big) in &block.big_tiles {
+                let config = model.panel.tiles.get(tile.tile_index)?;
+                let key_view = match config.key.as_str() {
+                    "wifi" => ControlCentreView::Wifi,
+                    "bluetooth" => ControlCentreView::Bluetooth,
+                    "profile" => ControlCentreView::PowerProfile,
+                    "nightlight" => ControlCentreView::NightLight,
+                    _ => continue,
+                };
+                if key_view == view {
+                    return pill(big.rect);
+                }
+            }
+            for (tile, small) in &block.small_tiles {
+                let config = model.panel.tiles.get(tile.tile_index)?;
+                let key_view = match config.key.as_str() {
+                    "wifi" => ControlCentreView::Wifi,
+                    "bluetooth" => ControlCentreView::Bluetooth,
+                    "profile" => ControlCentreView::PowerProfile,
+                    "nightlight" => ControlCentreView::NightLight,
+                    _ => continue,
+                };
+                if key_view == view {
+                    return pill(small.shape_rect);
+                }
+            }
+        }
+        None
+    };
+
+    match target {
+        ControlCentreTarget::Main(hit) => match hit {
+            ControlCentreHit::Tile(tile) => match tile {
+                ControlTile::Wifi => pill(layout.wifi.bubble),
+                ControlTile::Bluetooth => pill(layout.bluetooth.bubble),
+                ControlTile::Dnd => pill(layout.dnd.shape_rect),
+                ControlTile::Mic => pill(layout.mic_tile.shape_rect),
+                ControlTile::Sound => pill(layout.sound_tile.shape_rect),
+            },
+            ControlCentreHit::SliderIcon(kind) => slider_icon(&ControlCentreSlider::from_kind(*kind)),
+            ControlCentreHit::MediaPrevious => pill(layout.media.previous),
+            ControlCentreHit::MediaPlayPause => pill(layout.media.play),
+            ControlCentreHit::MediaNext => pill(layout.media.next),
+            ControlCentreHit::MediaOpen => valid(layout.media.card, look.rad(16.0)),
+            ControlCentreHit::Quick(action) => layout
+                .quick
+                .iter()
+                .find(|quick| quick.action == *action)
+                .and_then(|quick| pill(quick.rect)),
+            ControlCentreHit::Close => pill(layout.close),
+            _ => None,
+        },
+        ControlCentreTarget::OpenView(view) => match view {
+            ControlCentreView::Wifi => {
+                if layout.custom.is_some() { custom_open_view(*view) } else { pill(layout.wifi.rect) }
+            }
+            ControlCentreView::Bluetooth => {
+                if layout.custom.is_some() { custom_open_view(*view) } else { pill(layout.bluetooth.rect) }
+            }
+            ControlCentreView::PowerProfile | ControlCentreView::NightLight => custom_open_view(*view),
+            ControlCentreView::Audio => layout
+                .volume
+                .foot
+                .and_then(|foot| pill(foot))
+                .or_else(|| {
+                    layout.custom.as_ref().and_then(|custom| {
+                        custom
+                            .blocks
+                            .iter()
+                            .flat_map(|block| &block.sliders)
+                            .find_map(|entry| entry.layout.foot.filter(|foot| foot.contains(x, y)))
+                    }).and_then(|foot| pill(foot))
+                }),
+            _ => None,
+        },
+        ControlCentreTarget::Back => pill(layout.subview.back),
+        ControlCentreTarget::SubviewToggle => layout.subview.toggle.and_then(|rect| pill(rect)),
+        ControlCentreTarget::SliderIcon(slider) => slider_icon(slider),
+        ControlCentreTarget::WifiScan | ControlCentreTarget::BluetoothScan => {
+            layout.subview.scan.and_then(|rect| pill(rect))
+        }
+        ControlCentreTarget::WifiNetwork(index) => layout.subview.rows.get(*index).and_then(|row| row_radius(row.primary)),
+        ControlCentreTarget::WifiForget(index) => layout.subview.rows.get(*index).and_then(|row| row.secondary.and_then(|rect| pill(rect))),
+        ControlCentreTarget::WifiPasswordReveal => layout.subview.password.and_then(|p| pill(p.reveal)),
+        ControlCentreTarget::WifiPasswordSubmit => layout.subview.password.and_then(|p| pill(p.submit)),
+        ControlCentreTarget::WifiPasswordCancel => layout.subview.password.and_then(|p| pill(p.cancel)),
+        ControlCentreTarget::BluetoothDevice(index) => layout.subview.rows.get(*index).and_then(|row| row_radius(row.primary)),
+        ControlCentreTarget::BluetoothPair(index)
+        | ControlCentreTarget::BluetoothConnect(index)
+        | ControlCentreTarget::BluetoothDisconnect(index) => layout.subview.rows.get(*index).and_then(|row| row.secondary.and_then(|rect| pill(rect))),
+        ControlCentreTarget::BluetoothForget(index) => layout.subview.rows.get(*index).and_then(|row| row.tertiary.and_then(|rect| pill(rect))),
+        ControlCentreTarget::AudioSink(index) => layout.subview.rows.get(*index).and_then(|row| row_radius(row.primary)),
+        ControlCentreTarget::PowerAction(_) => layout.subview.rows.iter().find(|row| row.primary.contains(x, y)).and_then(|row| row_radius(row.primary)),
+        ControlCentreTarget::PowerProfile(profile) => layout
+            .power_profile_buttons
+            .iter()
+            .chain(
+                layout
+                    .custom
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|custom| custom.blocks.iter().flat_map(|block| &block.power_buttons)),
+            )
+            .find(|(candidate, rect)| candidate == profile && rect.contains(x, y))
+            .and_then(|(_, rect)| pill(*rect))
+            .or_else(|| layout.subview.rows.iter().find_map(|row| {
+                if row.trailing.is_some_and(|rect| rect.contains(x, y)) {
+                    row.trailing.and_then(|rect| pill(rect))
+                } else if row.primary.contains(x, y) {
+                    row_radius(row.primary)
+                } else {
+                    None
+                }
+            })),
+        ControlCentreTarget::NightLightSchedule(_) => layout.subview.rows.iter().find_map(|row| {
+            if row.trailing.is_some_and(|rect| rect.contains(x, y)) {
+                row.trailing.and_then(|rect| pill(rect))
+            } else if row.primary.contains(x, y) {
+                row_radius(row.primary)
+            } else {
+                None
+            }
+        }),
+        ControlCentreTarget::OpenSettings => layout.subview.footer.and_then(|rect| row_radius(rect)),
+        ControlCentreTarget::CustomTile(index) => custom_tile(*index),
+        ControlCentreTarget::MainBlock(kind) => layout
+            .custom
+            .as_ref()
+            .and_then(|custom| custom.blocks.iter().find(|block| block.kind == *kind))
+            .and_then(|block| valid(block.rect, look.rad(16.0))),
+        _ => None,
+    }
+}
+
+fn hit_custom_main(
+    model: &ControlCentreModel,
+    custom: &CustomMainLayout,
+    x: f32,
+    y: f32,
+) -> ControlCentreTarget {
+    for block in &custom.blocks {
+        if !block.rect.contains(x, y) && !block.sub_rect.contains(x, y) {
+            continue;
+        }
+        match block.kind {
+            ControlCentreBlockKind::Sliders => {
+                for slider in &block.sliders {
+                    if slider
+                        .layout
+                        .foot
+                        .is_some_and(|foot| foot.contains(x, y))
+                    {
+                        return ControlCentreTarget::OpenView(ControlCentreView::Audio);
+                    }
+                    if dynamic_slider_icon_rect(model, &slider.layout, slider.slider).contains(x, y) {
+                        return ControlCentreTarget::SliderIcon(slider.slider);
+                    }
+                    if slider.layout.track.contains(x, y) || slider.layout.bar.contains(x, y) {
+                        return ControlCentreTarget::Slider(slider.slider);
+                    }
+                }
+            }
+            ControlCentreBlockKind::BigTiles => {
+                for (tile, big) in &block.big_tiles {
+                    if big.rect.contains(x, y) {
+                        return tile_target(model, tile, big.bubble.contains(x, y));
+                    }
+                }
+            }
+            ControlCentreBlockKind::Tiles => {
+                for (tile, small) in &block.small_tiles {
+                    if small.cell.contains(x, y) {
+                        return tile_target(model, tile, true);
+                    }
+                }
+            }
+            ControlCentreBlockKind::Media => {
+                if let Some(media) = block.media.as_ref() {
+                    if media.enabled {
+                        if media.play.contains(x, y) {
+                            return ControlCentreTarget::Main(ControlCentreHit::MediaPlayPause);
+                        }
+                        if media.previous.contains(x, y) {
+                            return ControlCentreTarget::Main(ControlCentreHit::MediaPrevious);
+                        }
+                        if media.next.contains(x, y) {
+                            return ControlCentreTarget::Main(ControlCentreHit::MediaNext);
+                        }
+                        if media.card.contains(x, y) {
+                            return ControlCentreTarget::Main(ControlCentreHit::MediaOpen);
+                        }
+                    }
+                }
+            }
+            ControlCentreBlockKind::Power => {
+                for (profile, rect) in &block.power_buttons {
+                    if rect.contains(x, y) {
+                        return ControlCentreTarget::PowerProfile(*profile);
+                    }
+                }
+                return ControlCentreTarget::Panel;
+            }
+            ControlCentreBlockKind::Weather
+            | ControlCentreBlockKind::Network
+            | ControlCentreBlockKind::Agenda => {
+                return ControlCentreTarget::MainBlock(block.kind);
+            }
+            ControlCentreBlockKind::Gauges => {}
+        }
+        return ControlCentreTarget::Panel;
+    }
+    ControlCentreTarget::Panel
+}
+
+pub(super) fn tile_target(
+    model: &ControlCentreModel,
+    tile: &CustomTileLayout,
+    bubble_or_small: bool,
+) -> ControlCentreTarget {
+    let Some(config) = model.panel.tiles.get(tile.tile_index) else {
+        return ControlCentreTarget::Panel;
+    };
+    if config.custom {
+        return ControlCentreTarget::CustomTile(tile.tile_index);
+    }
+    match config.key.as_str() {
+        "wifi" => {
+            if tile.big && (!bubble_or_small || model.wifi_wired) {
+                ControlCentreTarget::OpenView(ControlCentreView::Wifi)
+            } else {
+                ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Wifi))
+            }
+        }
+        "bluetooth" => {
+            if tile.big && !bubble_or_small {
+                ControlCentreTarget::OpenView(ControlCentreView::Bluetooth)
+            } else {
+                ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Bluetooth))
+            }
+        }
+        "dnd" => ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Dnd)),
+        "mic" => ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Mic)),
+        "sound" => ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Sound)),
+        "profile" => ControlCentreTarget::OpenView(ControlCentreView::PowerProfile),
+        "nightlight" => ControlCentreTarget::OpenView(ControlCentreView::NightLight),
+        "awake" | "dark" | "airplane" | "location" | "capture" | "record" | "picker"
+        | "keyboard" | "timer" | "session" | "stopwatch" | "screenshot" | "ocr"
+        | "overview" | "settings" | "keybinds" | "widgets" | "gamemode" | "vpn"
+        | "dock" | "clipboard" | "emoji" | "wallpaper" | "theme" | "clear" | "lock"
+        | "phone" | "scratchpad" => ControlCentreTarget::CustomTile(tile.tile_index),
+        _ => ControlCentreTarget::Panel,
+    }
+}
+
+fn hit_subview(
+    model: &ControlCentreModel,
+    layout: &ControlCentreLayout,
+    x: f32,
+    y: f32,
+) -> ControlCentreTarget {
+    let sub = &layout.subview;
+    if sub.back.contains(x, y) {
+        return ControlCentreTarget::Back;
+    }
+    if let Some(toggle) = sub.toggle {
+        if toggle.contains(x, y) {
+            return ControlCentreTarget::SubviewToggle;
+        }
+    }
+    if let Some(scan) = sub.scan {
+        if scan.contains(x, y) {
+            return match model.view {
+                ControlCentreView::Wifi => ControlCentreTarget::WifiScan,
+                ControlCentreView::Bluetooth => ControlCentreTarget::BluetoothScan,
+                _ => ControlCentreTarget::Panel,
+            };
+        }
+    }
+    if let Some(password) = sub.password {
+        if password.reveal.contains(x, y) {
+            return ControlCentreTarget::WifiPasswordReveal;
+        }
+        if password.input.contains(x, y) {
+            return ControlCentreTarget::WifiPasswordField;
+        }
+        if password.submit.contains(x, y) {
+            return ControlCentreTarget::WifiPasswordSubmit;
+        }
+        if password.cancel.contains(x, y) {
+            return ControlCentreTarget::WifiPasswordCancel;
+        }
+    }
+    match model.view {
+        ControlCentreView::Wifi => {
+            for row in &sub.rows {
+                if let Some(secondary) = row.secondary {
+                    if secondary.contains(x, y) {
+                        return ControlCentreTarget::WifiForget(row.index);
+                    }
+                }
+                if row.primary.contains(x, y) {
+                    return ControlCentreTarget::WifiNetwork(row.index);
+                }
+            }
+        }
+        ControlCentreView::Bluetooth => {
+            for row in &sub.rows {
+                if let Some(tertiary) = row.tertiary {
+                    if tertiary.contains(x, y) {
+                        return ControlCentreTarget::BluetoothForget(row.index);
+                    }
+                }
+                if let Some(secondary) = row.secondary {
+                    if secondary.contains(x, y) {
+                        let Some(device) = model.bluetooth_devices.get(row.index) else {
+                            continue;
+                        };
+                        if !device.paired {
+                            return ControlCentreTarget::BluetoothPair(row.index);
+                        }
+                        if device.connected {
+                            return ControlCentreTarget::BluetoothDisconnect(row.index);
+                        }
+                        return ControlCentreTarget::BluetoothConnect(row.index);
+                    }
+                }
+                if row.primary.contains(x, y) {
+                    return ControlCentreTarget::BluetoothDevice(row.index);
+                }
+            }
+        }
+        ControlCentreView::Audio => {
+            for row in &sub.rows {
+                if row.primary.contains(x, y) {
+                    return ControlCentreTarget::AudioSink(row.index);
+                }
+            }
+            for (index, slider) in sub.sliders.iter().enumerate() {
+                if slider.icon.contains(x, y) {
+                    return ControlCentreTarget::SliderIcon(ControlCentreSlider::Stream(index));
+                }
+                if slider.track.contains(x, y) || slider.bar.contains(x, y) {
+                    return ControlCentreTarget::Slider(ControlCentreSlider::Stream(index));
+                }
+            }
+        }
+        ControlCentreView::Power => {
+            for row in &sub.rows {
+                if row.primary.contains(x, y) {
+                    if let Some(action) = PowerActionKind::ALL.get(row.index) {
+                        return ControlCentreTarget::PowerAction(*action);
+                    }
+                }
+            }
+        }
+        ControlCentreView::PowerProfile => {
+            let profiles = model.active_power_profiles();
+            for row in &sub.rows {
+                if row.primary.contains(x, y)
+                    || row.trailing.is_some_and(|r| r.contains(x, y))
+                {
+                    if let Some(profile) = profiles.get(row.index) {
+                        return ControlCentreTarget::PowerProfile(*profile);
+                    }
+                }
+            }
+        }
+        ControlCentreView::NightLight => {
+            if let Some(slider) = sub.sliders.first() {
+                if slider.track.contains(x, y) || slider.bar.contains(x, y) {
+                    return ControlCentreTarget::Slider(ControlCentreSlider::NightLightTemperature);
+                }
+            }
+            for row in &sub.rows {
+                if row.primary.contains(x, y) || row.trailing.is_some_and(|r| r.contains(x, y)) {
+                    if let Some(schedule) = NightLightSchedule::ALL.get(row.index) {
+                        return ControlCentreTarget::NightLightSchedule(*schedule);
+                    }
+                }
+            }
+            if let Some(footer) = sub.footer {
+                if footer.contains(x, y) {
+                    return ControlCentreTarget::OpenSettings;
+                }
+            }
+        }
+        ControlCentreView::Network => {
+            for row in &sub.rows {
+                if row.primary.contains(x, y) {
+                    return ControlCentreTarget::OpenView(ControlCentreView::Wifi);
+                }
+            }
+        }
+        ControlCentreView::Studio => {
+            if let Some(studio) = sub.studio.as_ref() {
+                for (preset, rect) in &studio.preset_buttons {
+                    if rect.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::Preset(*preset));
+                    }
+                }
+                if studio.reset.contains(x, y) {
+                    return ControlCentreTarget::Studio(StudioAction::ResetLayout);
+                }
+                for (kind, rect) in &studio.add_buttons {
+                    if rect.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::AddBlock(*kind));
+                    }
+                }
+                for row in &studio.block_rows {
+                    let index = row.index;
+                    if row.left.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock { index, dx: -1, dy: 0 });
+                    }
+                    if row.right.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock { index, dx: 1, dy: 0 });
+                    }
+                    if row.grid_up.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock { index, dx: 0, dy: -1 });
+                    }
+                    if row.grid_down.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock { index, dx: 0, dy: 1 });
+                    }
+                    if row.grow.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock { index, dw: 1, dh: 0 });
+                    }
+                    if row.shrink.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock { index, dw: -1, dh: 0 });
+                    }
+                    if row.taller.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock { index, dw: 0, dh: 1 });
+                    }
+                    if row.shorter.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock { index, dw: 0, dh: -1 });
+                    }
+                    if row.lie.w > 0.0 && row.lie.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::ToggleLie(index));
+                    }
+                    if row.remove.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::RemoveBlock(index));
+                    }
+                    if row.up.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::MoveBlockUp(index));
+                    }
+                    if row.down.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::MoveBlockDown(index));
+                    }
+                    if row.select.contains(x, y) || row.rect.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::SelectBlock(index));
+                    }
+                }
+                for row in &studio.tile_rows {
+                    let index = row.index;
+                    if row.remove.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::RemoveTile(index));
+                    }
+                    if row.big.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::ToggleTileBig(index));
+                    }
+                    if row.up.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::MoveTileUp(index));
+                    }
+                    if row.down.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::MoveTileDown(index));
+                    }
+                }
+                if studio.add_tile.contains(x, y) {
+                    return ControlCentreTarget::Studio(StudioAction::AddCustomTile);
+                }
+                for (index, rect) in &studio.grid_cells {
+                    if rect.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::SelectBlock(*index));
+                    }
+                }
+            }
+        }
+        ControlCentreView::Weather | ControlCentreView::Agenda | ControlCentreView::Main => {}
+    }
+    ControlCentreTarget::Panel
+}
+
+// ---------------------------------------------------------------------------
+// Slider value mapping
+// ---------------------------------------------------------------------------
+
+fn percent_from_x(layout: &super::SliderLayout, x: f32) -> u8 {
+    let progress = ((x - layout.bar.x) / layout.bar.w.max(1.0)).clamp(0.0, 1.0);
+    (progress * 100.0).round().clamp(0.0, 100.0) as u8
+}
+
+fn percent_from_y_vertical(layout: &super::SliderLayout, y: f32) -> u8 {
+    let progress = ((layout.bar.bottom() - y) / layout.bar.h.max(1.0)).clamp(0.0, 1.0);
+    (progress * 100.0).round().clamp(0.0, 100.0) as u8
+}
+
+/// Maps a pointer position to 0..=100 for any extended slider (horizontal or
+/// vertical standing slider).
+pub fn slider_value_at_point(
+    layout: &ControlCentreLayout,
+    slider: ControlCentreSlider,
+    x: f32,
+    y: f32,
+) -> Option<u8> {
+    if let Some(custom) = layout.custom.as_ref() {
+        for block in &custom.blocks {
+            for entry in &block.sliders {
+                if entry.slider == slider {
+                    return Some(if entry.vertical {
+                        percent_from_y_vertical(&entry.layout, y)
+                    } else {
+                        percent_from_x(&entry.layout, x)
+                    });
+                }
+            }
+        }
+    }
+    match slider {
+        ControlCentreSlider::Volume => {
+            Some(super::slider_value_at(layout, SliderKind::Volume, x))
+        }
+        ControlCentreSlider::Mic => layout
+            .custom
+            .as_ref()
+            .and_then(|custom| custom.blocks.iter().flat_map(|block| &block.sliders).find(|entry| entry.slider == ControlCentreSlider::Mic))
+            .map(|entry| percent_from_x(&entry.layout, x)),
+        ControlCentreSlider::NightLightTemperature => {
+            layout.subview.sliders.first().map(|s| percent_from_x(s, x))
+        }
+        ControlCentreSlider::Stream(index) => {
+            layout.subview.sliders.get(index).map(|s| percent_from_x(s, x))
+        }
+        ControlCentreSlider::Brightness => Some(super::slider_value_at(layout, SliderKind::Brightness, x)),
+        ControlCentreSlider::Sink(_) => None,
+    }
+}
+
+pub fn slider_value_at_ext(
+    layout: &ControlCentreLayout,
+    slider: ControlCentreSlider,
+    x: f32,
+    y: f32,
+) -> u8 {
+    slider_value_at_point(layout, slider, x, y).unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard focus targets
+// ---------------------------------------------------------------------------
+
+pub fn focus_targets(
+    model: &ControlCentreModel,
+    layout: &ControlCentreLayout,
+) -> Vec<ControlCentreTarget> {
+    let mut out = Vec::new();
+    if model.view == ControlCentreView::Main {
+        if let Some(custom) = layout.custom.as_ref() {
+            for block in &custom.blocks {
+                match block.kind {
+                    ControlCentreBlockKind::Sliders => {
+                        for entry in &block.sliders {
+                            out.push(ControlCentreTarget::Slider(entry.slider));
+                        }
+                    }
+                    ControlCentreBlockKind::BigTiles => {
+                        for (tile, _) in &block.big_tiles {
+                            out.push(tile_target(model, tile, true));
+                        }
+                    }
+                    ControlCentreBlockKind::Tiles => {
+                        for (tile, _) in &block.small_tiles {
+                            out.push(tile_target(model, tile, true));
+                        }
+                    }
+                    ControlCentreBlockKind::Media => {
+                        if block.media.as_ref().is_some_and(|m| m.enabled) {
+                            out.push(ControlCentreTarget::Main(ControlCentreHit::MediaPrevious));
+                            out.push(ControlCentreTarget::Main(ControlCentreHit::MediaPlayPause));
+                            out.push(ControlCentreTarget::Main(ControlCentreHit::MediaNext));
+                        }
+                    }
+                    ControlCentreBlockKind::Weather
+                    | ControlCentreBlockKind::Network
+                    | ControlCentreBlockKind::Power
+                    | ControlCentreBlockKind::Agenda => {
+                        out.push(ControlCentreTarget::MainBlock(block.kind));
+                    }
+                    ControlCentreBlockKind::Gauges => {}
+                }
+            }
+            for quick in &layout.quick {
+                out.push(ControlCentreTarget::Main(ControlCentreHit::Quick(quick.action)));
+            }
+            return out;
+        }
+        out.push(ControlCentreTarget::Slider(ControlCentreSlider::Volume));
+        out.push(ControlCentreTarget::Slider(ControlCentreSlider::Mic));
+        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Wifi)));
+        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(
+            ControlTile::Bluetooth,
+        )));
+        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Dnd)));
+        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Mic)));
+        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(
+            ControlTile::Sound,
+        )));
+        if layout.media.enabled {
+            out.push(ControlCentreTarget::Main(ControlCentreHit::MediaPrevious));
+            out.push(ControlCentreTarget::Main(ControlCentreHit::MediaPlayPause));
+            out.push(ControlCentreTarget::Main(ControlCentreHit::MediaNext));
+        }
+        for (profile, _) in &layout.power_profile_buttons {
+            out.push(ControlCentreTarget::PowerProfile(*profile));
+        }
+        for quick in &layout.quick {
+            out.push(ControlCentreTarget::Main(ControlCentreHit::Quick(quick.action)));
+        }
+        return out;
+    }
+
+    out.push(ControlCentreTarget::Back);
+    if layout.subview.toggle.is_some() {
+        out.push(ControlCentreTarget::SubviewToggle);
+    }
+    if layout.subview.scan.is_some() {
+        out.push(match model.view {
+            ControlCentreView::Wifi => ControlCentreTarget::WifiScan,
+            ControlCentreView::Bluetooth => ControlCentreTarget::BluetoothScan,
+            _ => ControlCentreTarget::Panel,
+        });
+    }
+    if layout.subview.password.is_some() {
+        out.push(ControlCentreTarget::WifiPasswordField);
+        out.push(ControlCentreTarget::WifiPasswordReveal);
+        out.push(ControlCentreTarget::WifiPasswordSubmit);
+        out.push(ControlCentreTarget::WifiPasswordCancel);
+    }
+    match model.view {
+        ControlCentreView::Wifi => {
+            for index in 0..model.wifi_networks.len() {
+                out.push(ControlCentreTarget::WifiNetwork(index));
+            }
+        }
+        ControlCentreView::Bluetooth => {
+            for index in 0..model.bluetooth_devices.len() {
+                out.push(ControlCentreTarget::BluetoothDevice(index));
+            }
+        }
+        ControlCentreView::Audio => {
+            for index in 0..model.audio_outputs.len() {
+                out.push(ControlCentreTarget::AudioSink(index));
+            }
+            for index in 0..layout.subview.sliders.len() {
+                out.push(ControlCentreTarget::Slider(ControlCentreSlider::Stream(index)));
+            }
+        }
+        ControlCentreView::Power => {
+            for action in PowerActionKind::ALL {
+                out.push(ControlCentreTarget::PowerAction(action));
+            }
+        }
+        ControlCentreView::PowerProfile => {
+            for profile in model.active_power_profiles() {
+                out.push(ControlCentreTarget::PowerProfile(profile));
+            }
+        }
+        ControlCentreView::NightLight => {
+            out.push(ControlCentreTarget::Slider(
+                ControlCentreSlider::NightLightTemperature,
+            ));
+            for schedule in NightLightSchedule::ALL {
+                out.push(ControlCentreTarget::NightLightSchedule(schedule));
+            }
+            out.push(ControlCentreTarget::OpenSettings);
+        }
+        ControlCentreView::Network => {
+            out.push(ControlCentreTarget::OpenView(ControlCentreView::Wifi));
+        }
+        ControlCentreView::Studio => {
+            if let Some(studio) = layout.subview.studio.as_ref() {
+                for row in &studio.block_rows {
+                    out.push(ControlCentreTarget::Studio(StudioAction::SelectBlock(row.index)));
+                }
+                for row in &studio.tile_rows {
+                    out.push(ControlCentreTarget::Studio(StudioAction::ToggleTileBig(row.index)));
+                }
+                out.push(ControlCentreTarget::Studio(StudioAction::AddCustomTile));
+            }
+        }
+        ControlCentreView::Main | ControlCentreView::Weather | ControlCentreView::Agenda => {}
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Custom main layout builder
+// ---------------------------------------------------------------------------
+
+fn cc_block_look(model: &ControlCentreModel, kind: ControlCentreBlockKind) -> String {
+    model
+        .panel
+        .block_styles
+        .get(kind.key())
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn cc_block_carded(model: &ControlCentreModel, kind: ControlCentreBlockKind) -> bool {
+    model.panel.cards
+        || !matches!(
+            kind,
+            ControlCentreBlockKind::Sliders
+                | ControlCentreBlockKind::BigTiles
+                | ControlCentreBlockKind::Tiles
+        )
+}
+
+/// CcBlock's inset inside its card: 12dp all round, except the media card
+/// (flush) and the classic ring gauges (16dp wide, 14dp tall insets).
+fn cc_block_pad(
+    model: &ControlCentreModel,
+    look: &LookConfig,
+    kind: ControlCentreBlockKind,
+    grid: bool,
+) -> (f32, f32) {
+    if !cc_block_carded(model, kind) || kind == ControlCentreBlockKind::Media {
+        return (0.0, 0.0);
+    }
+    let style = cc_block_look(model, kind);
+    if !grid
+        && kind == ControlCentreBlockKind::Gauges
+        && (style.is_empty() || style == "rings")
+    {
+        return (look.dp(8.0).max(4.0), look.dp(14.0).max(8.0));
+    }
+    (look.dp(12.0).max(6.0), look.dp(12.0).max(6.0))
+}
+
+fn cc_block_has_pieces(model: &ControlCentreModel, kind: ControlCentreBlockKind) -> bool {
+    match kind {
+        ControlCentreBlockKind::Sliders => !model.panel.sliders.is_empty(),
+        ControlCentreBlockKind::BigTiles => model.panel.tiles.iter().any(|t| t.big),
+        ControlCentreBlockKind::Tiles => model.panel.tiles.iter().any(|t| !t.big),
+        ControlCentreBlockKind::Gauges => !model.panel.gauges.is_empty(),
+        _ => true,
+    }
+}
+
+/// Builds one block's content at a content origin. `avail_h` is the height
+/// the grid box gives the content (used by the network graph, standing
+/// sliders and spreading lying sliders); `cols` is the small-tile column
+/// count from the grid spot. Returns the block (rect not yet set to the
+/// outer card) and the content's natural height.
+#[allow(clippy::too_many_arguments)]
+fn build_block_content(
+    model: &ControlCentreModel,
+    look: &LookConfig,
+    kind: ControlCentreBlockKind,
+    content_x: f32,
+    content_y: f32,
+    content_w: f32,
+    grid: bool,
+    avail_h: Option<f32>,
+    cols: usize,
+) -> Option<(CustomBlockLayout, f32)> {
+    let gap = if grid {
+        look.dp(12.0).max(6.0)
+    } else {
+        look.dp(8.0).max(4.0)
+    };
+    let style = cc_block_look(model, kind);
+    let mut block = CustomBlockLayout {
+        kind,
+        rect: rect(content_x, content_y, content_w, 0.0),
+        sliders: Vec::new(),
+        big_tiles: Vec::new(),
+        small_tiles: Vec::new(),
+        media: None,
+        gauges: Vec::new(),
+        sub_rect: rect(content_x, content_y, content_w, 0.0),
+        power_buttons: Vec::new(),
+    };
+    let height: f32 = match kind {
+        ControlCentreBlockKind::Sliders => {
+            let roles = model.panel.sliders.clone();
+            if roles.is_empty() {
+                return None;
+            }
+            let spot = model.panel.spot(kind);
+            if spot.lie {
+                // CcBlock lying: each slider as tall as its handle
+                // (bold 64, thin 36, plain/wavy 50), 8dp between.
+                let each = match style.as_str() {
+                    "bold" => look.dp(64.0).max(48.0),
+                    "thin" => look.dp(36.0).max(28.0),
+                    _ => look.dp(50.0).max(36.0),
+                };
+                let n = roles.len().max(1) as f32;
+                let spacing = match avail_h {
+                    Some(avail) if roles.len() > 1 => {
+                        ((avail - n * each) / (n - 1.0)).max(look.dp(8.0).max(4.0))
+                    }
+                    _ => look.dp(8.0).max(4.0),
+                };
+                let mut cursor = content_y;
+                if avail_h.is_some() && roles.len() == 1 {
+                    cursor += ((avail_h.unwrap_or(each) - each) * 0.5).max(0.0);
+                }
+                for role in &roles {
+                    let layout = build_slider(
+                        rect(content_x, cursor, content_w, each),
+                        look,
+                        *role == SliderRole::Volume,
+                    );
+                    block.sliders.push(CustomSliderLayout {
+                        slider: role.slider(),
+                        layout,
+                        vertical: false,
+                    });
+                    cursor += each + spacing;
+                }
+                (cursor - spacing - content_y).max(each)
+            } else {
+                let n = roles.len().max(1) as f32;
+                let col_w = ((content_w - gap * (n - 1.0)) / n).max(36.0);
+                let standing_h = avail_h.unwrap_or_else(|| look.dp(160.0).max(120.0));
+                for (i, role) in roles.iter().enumerate() {
+                    let col_x = content_x + i as f32 * (col_w + gap);
+                    let row_rect = rect(col_x, content_y, col_w, standing_h);
+                    let icon_size = look.dp(30.0).max(22.0).min(col_w * 0.5);
+                    let icon = rect(
+                        col_x + col_w * 0.5 - icon_size * 0.5,
+                        content_y + standing_h - icon_size,
+                        icon_size,
+                        icon_size,
+                    );
+                    let bar_w = look.dp(32.0).max(22.0).min(col_w * 0.65);
+                    let bar = rect(
+                        col_x + col_w * 0.5 - bar_w * 0.5,
+                        content_y + look.dp(6.0),
+                        bar_w,
+                        (standing_h - icon_size - look.dp(18.0)).max(30.0),
+                    );
+                    let track = rect(bar.x - 4.0, bar.y - 4.0, bar.w + 8.0, bar.h + 8.0);
+                    let value = rect(col_x, content_y, col_w, look.dp(14.0));
+                    block.sliders.push(CustomSliderLayout {
+                        slider: role.slider(),
+                        layout: super::SliderLayout {
+                            row: row_rect,
+                            icon,
+                            track,
+                            bar,
+                            value,
+                            foot: None,
+                        },
+                        vertical: true,
+                    });
+                }
+                standing_h
+            }
+        }
+        ControlCentreBlockKind::BigTiles => {
+            let big_tiles: Vec<(usize, &super::PanelTileConfig)> = model
+                .panel
+                .tiles
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.big)
+                .collect();
+            if big_tiles.is_empty() {
+                return None;
+            }
+            // CcBlock: two to a row in the column, three grid columns each
+            // on the laid-out grid. Compact look is 48dp, the rest 64dp.
+            let per_row = if grid {
+                (cols / 3).max(1)
+            } else {
+                2
+            };
+            let tile_w = ((content_w - gap * (per_row - 1) as f32) / per_row as f32).max(40.0);
+            let big_h = if style == "compact" {
+                look.dp(48.0).max(40.0)
+            } else {
+                look.dp(64.0).max(48.0)
+            };
+            for (i, (tile_index, _)) in big_tiles.iter().enumerate() {
+                let col = i % per_row;
+                let row = i / per_row;
+                let tile_rect = rect(
+                    content_x + col as f32 * (tile_w + gap),
+                    content_y + row as f32 * (big_h + gap),
+                    tile_w,
+                    big_h,
+                );
+                block.big_tiles.push((
+                    CustomTileLayout {
+                        tile_index: *tile_index,
+                        big: true,
+                    },
+                    build_big_tile(tile_rect, look),
+                ));
+            }
+            let rows = (big_tiles.len() + per_row - 1) / per_row;
+            rows as f32 * big_h + rows.saturating_sub(1) as f32 * gap
+        }
+        ControlCentreBlockKind::Tiles => {
+            let small_tiles: Vec<(usize, &super::PanelTileConfig)> = model
+                .panel
+                .tiles
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| !t.big)
+                .collect();
+            if small_tiles.is_empty() {
+                return None;
+            }
+            // CcSmallTile: the tile fills its column's width, its name in
+            // the 20dp under it (icons-only look drops the name).
+            let per_row = cols.max(1);
+            let cell_w =
+                ((content_w - gap * (per_row - 1) as f32) / per_row as f32).floor().max(24.0);
+            let labelled = style != "icons";
+            let tile_h = cell_w + if labelled { look.dp(20.0).max(14.0) } else { 0.0 };
+            for (i, (tile_index, _)) in small_tiles.iter().enumerate() {
+                let col = i % per_row;
+                let row = i / per_row;
+                let cell = rect(
+                    content_x + col as f32 * (cell_w + gap),
+                    content_y + row as f32 * (tile_h + gap),
+                    cell_w,
+                    tile_h,
+                );
+                block.small_tiles.push((
+                    CustomTileLayout {
+                        tile_index: *tile_index,
+                        big: false,
+                    },
+                    build_small_tile(cell, cell_w, look),
+                ));
+            }
+            let rows = (small_tiles.len() + per_row - 1) / per_row;
+            rows as f32 * tile_h + rows.saturating_sub(1) as f32 * gap
+        }
+        ControlCentreBlockKind::Media => {
+            // CcMedia's card look (84dp). Other looks keep the card geometry.
+            let media_h = look.dp(84.0).max(72.0);
+            let card = rect(content_x, content_y, content_w, media_h);
+            block.media = Some(super::build_media_card(
+                card,
+                look,
+                model.media.is_some(),
+            ));
+            media_h
+        }
+        ControlCentreBlockKind::Gauges => {
+            let roles = model.panel.gauges.clone();
+            if roles.is_empty() {
+                return None;
+            }
+            let n = roles.len().max(1);
+            let look_name = if style.is_empty() { "rings" } else { style.as_str() };
+            let stretch = matches!(look_name, "tiles" | "graph");
+            let col_gap = if stretch {
+                look.dp(8.0).max(4.0)
+            } else if look_name == "bars" {
+                look.dp(20.0).max(10.0)
+            } else {
+                0.0
+            };
+            let row_gap = if stretch {
+                look.dp(8.0).max(4.0)
+            } else {
+                look.dp(12.0).max(6.0)
+            };
+            let least = match look_name {
+                "bars" => look.dp(180.0),
+                "tiles" => look.dp(104.0),
+                "compact" => look.dp(112.0),
+                "graph" => look.dp(140.0),
+                _ => look.dp(88.0),
+            }
+            .max(64.0);
+            let classic_rings = !grid && (look_name == "rings");
+            let per_row = if classic_rings {
+                n.min(4)
+            } else {
+                let most = (((content_w + col_gap) / (least + col_gap)).floor() as usize)
+                    .clamp(1, n.max(1));
+                let rows = (n + most - 1) / most;
+                (n + rows - 1) / rows.max(1)
+            }
+            .max(1);
+            let cell_w = ((content_w - col_gap * (per_row - 1) as f32) / per_row as f32).max(24.0);
+            let ring = look.dp(42.0).max(30.0).min((cell_w - 4.0).max(24.0));
+            let label_size = look.fs(10.5).max(8.5);
+            let detail_size = look.fs(8.5).max(7.5);
+            let gauge_h = ring + look.dp(3.0).max(2.0) + line_height(label_size) + line_height(detail_size);
+            let rows = (n + per_row - 1) / per_row;
+            for i in 0..n {
+                let col = i % per_row;
+                let row = i / per_row;
+                let cell_x = content_x + col as f32 * (cell_w + col_gap);
+                let cell_y = content_y + row as f32 * (gauge_h + row_gap);
+                block.gauges.push(super::GaugeLayout {
+                    cell: rect(cell_x, cell_y, cell_w, gauge_h),
+                    ring: rect(cell_x + cell_w * 0.5 - ring * 0.5, cell_y, ring, ring),
+                });
+            }
+            rows as f32 * gauge_h + rows.saturating_sub(1) as f32 * row_gap
+        }
+        ControlCentreBlockKind::Weather => {
+            let h = if style == "line" {
+                look.dp(40.0).max(32.0)
+            } else if model.weather.is_some() {
+                look.dp(76.0).max(60.0)
+            } else {
+                look.dp(56.0).max(44.0)
+            };
+            block.sub_rect = rect(content_x, content_y, content_w, h);
+            h
+        }
+        ControlCentreBlockKind::Network => {
+            // CcNetwork's graph look is 96dp (line look 40dp) and fills the
+            // height its grid box gives it.
+            let natural = if style == "line" {
+                look.dp(40.0).max(32.0)
+            } else {
+                look.dp(96.0).max(76.0)
+            };
+            let h = avail_h.unwrap_or(natural).max(natural);
+            block.sub_rect = rect(content_x, content_y, content_w, h);
+            h
+        }
+        ControlCentreBlockKind::Power => {
+            // CcPower's buttons look: a 26dp head (icons/list looks have
+            // none) over 48dp buttons, 4dp apart.
+            let head_h = if matches!(style.as_str(), "icons" | "list") {
+                0.0
+            } else {
+                look.dp(26.0).max(18.0)
+            };
+            let button_h = look.dp(48.0).max(36.0);
+            let h = head_h + button_h;
+            block.sub_rect = rect(content_x, content_y, content_w, h);
+            let profiles = model.active_power_profiles();
+            let gap = look.dp(4.0).max(2.0);
+            let n = profiles.len().max(1) as f32;
+            let widget_w = ((content_w - gap * (n - 1.0)) / n).max(30.0);
+            block.power_buttons = profiles
+                .iter()
+                .enumerate()
+                .map(|(index, profile)| {
+                    (
+                        *profile,
+                        rect(
+                            content_x + index as f32 * (widget_w + gap),
+                            content_y + head_h,
+                            widget_w,
+                            button_h,
+                        ),
+                    )
+                })
+                .collect();
+            h
+        }
+        ControlCentreBlockKind::Agenda => {
+            let rows = model.agenda.len().min(3).max(1);
+            let h = look.dp(24.0)
+                + rows as f32 * look.dp(38.0).max(30.0)
+                + rows.saturating_sub(1) as f32 * look.dp(4.0);
+            block.sub_rect = rect(content_x, content_y, content_w, h);
+            h
+        }
+    };
+    if height <= 0.0 {
+        return None;
+    }
+    Some((block, height))
+}
+
+/// One block laid out at an outer (card) origin. `drop` centres the content
+/// inside a taller grid box; the card itself fills `avail_h` when given.
+#[allow(clippy::too_many_arguments)]
+fn build_block_outer(
+    model: &ControlCentreModel,
+    look: &LookConfig,
+    kind: ControlCentreBlockKind,
+    outer_x: f32,
+    outer_y: f32,
+    outer_w: f32,
+    grid: bool,
+    avail_h: Option<f32>,
+    cols: usize,
+    drop: f32,
+) -> Option<CustomBlockLayout> {
+    let (pad_x, pad_y) = cc_block_pad(model, look, kind, grid);
+    let content_x = outer_x + pad_x;
+    let content_w = (outer_w - pad_x * 2.0).max(40.0);
+    let avail_content = avail_h.map(|h| (h - pad_y * 2.0).max(0.0));
+    // Only the network graph and the sliders use the height they are given.
+    let content_avail = match kind {
+        ControlCentreBlockKind::Sliders | ControlCentreBlockKind::Network => avail_content,
+        _ => None,
+    };
+    let (mut block, natural) = build_block_content(
+        model,
+        look,
+        kind,
+        content_x,
+        outer_y + pad_y + drop,
+        content_w,
+        grid,
+        content_avail,
+        cols,
+    )?;
+    let total = avail_h.unwrap_or(natural + pad_y * 2.0);
+    block.rect = rect(outer_x, outer_y, outer_w, total);
+    if kind == ControlCentreBlockKind::Media {
+        if let Some(media) = block.media.as_mut() {
+            media.bg = block.rect;
+        }
+    }
+    if block.sub_rect.h <= 0.0 {
+        block.sub_rect = rect(
+            content_x,
+            outer_y + pad_y + drop,
+            content_w,
+            natural,
+        );
+    }
+    Some(block)
+}
+
+/// The block's natural outer height (card plus padding), measured at a
+/// dummy origin.
+fn measure_block_outer(
+    model: &ControlCentreModel,
+    look: &LookConfig,
+    kind: ControlCentreBlockKind,
+    outer_w: f32,
+    grid: bool,
+    cols: usize,
+) -> Option<f32> {
+    build_block_outer(model, look, kind, 0.0, 0.0, outer_w, grid, None, cols, 0.0)
+        .map(|block| block.rect.h)
+}
+
+pub fn build_custom_main(
+    model: &ControlCentreModel,
+    look: &LookConfig,
+    content_x: f32,
+    start_y: f32,
+    content_w: f32,
+) -> CustomMainLayout {
+    let block_gap = look.dp(12.0).max(6.0);
+    let shown: Vec<ControlCentreBlockKind> = model
+        .panel
+        .blocks
+        .iter()
+        .copied()
+        .filter(|kind| cc_block_has_pieces(model, *kind))
+        .collect();
+
+    // Lucid draws the laid-out grid only on the main view while it fits the
+    // screen; otherwise the single column it always was.
+    let grid_used = model.panel.grid_used_cols();
+    let grid_unit = look.dp(52.0).max(36.0);
+    let grid_gap = look.dp(12.0).max(6.0);
+    let grid_span = |n: u16| -> f32 {
+        n as f32 * grid_unit + (n.saturating_sub(1)) as f32 * grid_gap
+    };
+    let screen_w = if model.screen_w > 0.0 { model.screen_w } else { 1280.0 };
+    let grid_panel_w = grid_span(grid_used.len() as u16) + look.dp(16.0).max(8.0) * 2.0;
+    let grid_mode = model.panel.grid_laid_out()
+        && !shown.is_empty()
+        && screen_w >= grid_panel_w + look.dp(34.0).max(16.0);
+
+    if !grid_mode {
+        let mut y = start_y;
+        let mut blocks = Vec::new();
+        for kind in model.panel.column_order() {
+            if !shown.contains(&kind) {
+                continue;
+            }
+            let cols = 6usize;
+            let Some(block) = build_block_outer(
+                model, look, kind, content_x, y, content_w, false, None, cols, 0.0,
+            ) else {
+                continue;
+            };
+            y += block.rect.h + block_gap;
+            blocks.push(block);
+        }
+        let total = if blocks.is_empty() {
+            0.0
+        } else {
+            (y - block_gap - start_y).max(0.0)
+        };
+        return CustomMainLayout {
+            height: total,
+            blocks,
+        };
+    }
+
+    // --- the laid-out grid (Prefs.systemGridPlace / Fill, System.qml) ---
+    let unit = if grid_span(grid_used.len() as u16) > content_w && !grid_used.is_empty() {
+        ((content_w - grid_gap * (grid_used.len() - 1) as f32) / grid_used.len() as f32)
+            .max(24.0)
+    } else {
+        grid_unit
+    };
+    let span = |n: u16| -> f32 { n as f32 * unit + (n.saturating_sub(1)) as f32 * grid_gap };
+    let col_index = |x: u16| -> usize {
+        grid_used.iter().position(|c| *c == x).unwrap_or(0)
+    };
+
+    // Fit each saved spot, then place: rising as far as the blocks above in
+    // its columns allow, with no empty rows left between.
+    #[derive(Clone, Copy)]
+    struct Placed {
+        kind: ControlCentreBlockKind,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        lie: bool,
+        need: u16,
+        own_h: u16,
+        natural: f32,
+        index: usize,
+    }
+    let mut fitted: Vec<Placed> = Vec::new();
+    for (index, kind) in shown.iter().enumerate() {
+        let saved = model.panel.saved_spot(*kind);
+        let (mut fx, fy, mut fw, fh, lie) = match saved {
+            Some(spot) => (spot.x, spot.y, spot.w, spot.h, spot.lie),
+            None => (0, 0, 6, 1, true),
+        };
+        if *kind == ControlCentreBlockKind::BigTiles {
+            fw = ((fw as f32 / 3.0).round() * 3.0) as u16;
+            fw = fw.clamp(3, 15);
+        } else {
+            fw = fw.clamp(1, 16);
+        }
+        fx = fx.min(16u16.saturating_sub(fw));
+        let outer_w = span(fw);
+        let cols = fw as usize;
+        let natural = measure_block_outer(model, look, *kind, outer_w, true, cols)
+            .unwrap_or(0.0);
+        let need = (((natural + grid_gap) / (look.dp(20.0).max(12.0) + grid_gap))
+            .ceil() as u16)
+            .max(1);
+        let h = fh.max(1).max(need);
+        fitted.push(Placed {
+            kind: *kind,
+            x: fx,
+            y: fy,
+            w: fw,
+            h,
+            lie,
+            need,
+            own_h: fh.max(1),
+            natural,
+            index,
+        });
+    }
+    let stretches = |p: &Placed| -> bool {
+        let style = cc_block_look(model, p.kind);
+        match p.kind {
+            ControlCentreBlockKind::Sliders => !p.lie,
+            ControlCentreBlockKind::Gauges => matches!(style.as_str(), "tiles" | "graph"),
+            ControlCentreBlockKind::Network => style != "line",
+            _ => false,
+        }
+    };
+    let has_saved = |p: &Placed| model.panel.saved_spot(p.kind).is_some();
+    let mut order: Vec<usize> = (0..fitted.len()).collect();
+    order.sort_by(|a, b| {
+        let (p, q) = (&fitted[*a], &fitted[*b]);
+        (p.y, p.x, p.index).cmp(&(q.y, q.x, q.index))
+    });
+    let mut placed: Vec<Placed> = Vec::new();
+    for oi in order {
+        let mut p = fitted[oi];
+        if has_saved(&p) {
+            p.y = placed
+                .iter()
+                .filter(|t| t.x < p.x + p.w && p.x < t.x + t.w)
+                .map(|t| t.y + t.h)
+                .max()
+                .unwrap_or(0);
+        } else {
+            p.y = placed.iter().map(|t| t.y + t.h).max().unwrap_or(0);
+        }
+        placed.push(p);
+    }
+    // Fill: the last block in each column runs down to the foot, unless it
+    // puts its height to use or only a strip or two is left.
+    let bottom = placed.iter().map(|p| p.y + p.h).max().unwrap_or(0);
+    for i in 0..placed.len() {
+        let p = placed[i];
+        let under = placed.iter().enumerate().any(|(j, q)| {
+            j != i && q.y >= p.y + p.h && q.x < p.x + p.w && p.x < q.x + q.w
+        });
+        let room = bottom.saturating_sub(p.y + p.h);
+        if !(under || room == 0 || (room > 2 && !stretches(&p))) {
+            placed[i].h = bottom - p.y;
+        }
+    }
+    // Row edges in pixels: just under the tallest block ending on the row.
+    let mut boundaries: Vec<u16> = Vec::new();
+    for p in &placed {
+        for v in [p.y, p.y + p.h] {
+            if !boundaries.contains(&v) {
+                boundaries.push(v);
+            }
+        }
+    }
+    boundaries.sort_unstable();
+    let mut at: std::collections::BTreeMap<u16, f32> = std::collections::BTreeMap::new();
+    let mut last = 0.0f32;
+    for row in &boundaries {
+        let mut val = last;
+        for p in &placed {
+            if p.y + p.h == *row {
+                let extra = (p.own_h.saturating_sub(p.need)) as f32
+                    * (look.dp(20.0).max(12.0) + grid_gap);
+                let top = at.get(&p.y).copied().unwrap_or(0.0);
+                val = val.max(top + p.natural + extra + grid_gap);
+            }
+        }
+        at.insert(*row, val);
+        last = val;
+    }
+    let total_h = (at.values().copied().fold(0.0f32, f32::max) - grid_gap).max(0.0);
+
+    let mut blocks = Vec::new();
+    for p in &placed {
+        let ci = col_index(p.x);
+        let box_x = content_x + ci as f32 * (unit + grid_gap);
+        let box_w = span(p.w);
+        let box_y = start_y + at.get(&p.y).copied().unwrap_or(0.0);
+        let box_h = (at.get(&(p.y + p.h)).copied().unwrap_or(0.0) - grid_gap
+            - at.get(&p.y).copied().unwrap_or(0.0))
+            .max(0.0);
+        let cols = p.w as usize;
+        let natural = measure_block_outer(model, look, p.kind, box_w, true, cols)
+            .unwrap_or(box_h);
+        let centered = matches!(
+            p.kind,
+            ControlCentreBlockKind::BigTiles
+                | ControlCentreBlockKind::Gauges
+                | ControlCentreBlockKind::Media
+                | ControlCentreBlockKind::Power
+        );
+        let drop = if centered {
+            ((box_h - natural) * 0.5).max(0.0)
+        } else if p.kind == ControlCentreBlockKind::Sliders && p.lie {
+            0.0
+        } else {
+            0.0
+        };
+        if let Some(block) = build_block_outer(
+            model,
+            look,
+            p.kind,
+            box_x,
+            box_y,
+            box_w,
+            true,
+            Some(box_h),
+            cols,
+            drop,
+        ) {
+            blocks.push(block);
+        }
+    }
+    CustomMainLayout {
+        height: total_h,
+        blocks,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Morph geometry
+// ---------------------------------------------------------------------------
+
+/// Geometry/anchor morph for the System pill opening into the panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlCentreMorph {
+    pub progress: f32,
+    pub panel: Rect,
+    pub radius: f32,
+    pub origin: (f32, f32),
+    pub scale: f32,
+    pub translate_x: f32,
+    pub translate_y: f32,
+    pub alpha: f32,
+    pub content_alpha: f32,
+    pub blur: f32,
+    pub backdrop_alpha: f32,
+}
+
+/// Computes the Lucid-style panel morph for both the full bar (panel unfolds
+/// down from the strip) and floating island/notch bars (panel rises out of the
+/// System pill). `elapsed` is seconds since opening/closing began.
+pub fn control_centre_morph(
+    model: &ControlCentreModel,
+    layout: &ControlCentreLayout,
+    look: &LookConfig,
+    elapsed: f32,
+    closing: bool,
+    reduced: bool,
+) -> ControlCentreMorph {
+    let panel = layout.panel;
+    let full = look.bar_full();
+    let duration_ms = if closing {
+        look.bar_ms(190.0)
+    } else {
+        look.bar_ms(320.0)
+    };
+    let duration = (duration_ms / 1000.0).max(0.01);
+    let linear = (elapsed / duration).clamp(0.0, 1.0);
+    let progress = if reduced {
+        if closing { 0.0 } else { 1.0 }
+    } else if closing {
+        let eased = crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15);
+        1.0 - eased
+    } else {
+        crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.0)
+    };
+    let anchor = model.anchor;
+    if full {
+        let strip_bottom = anchor.map(|a| a.bottom()).unwrap_or(panel.y);
+        let strip_h = anchor.map(|a| a.h).unwrap_or(look.dp(23.0)).max(look.dp(20.0));
+        let bottom = look.bar.position == "bottom";
+        let start = Rect {
+            x: panel.x,
+            y: if bottom { anchor.map_or(panel.bottom(), |a| a.y) - strip_h } else { strip_bottom },
+            w: panel.w,
+            h: strip_h,
+        };
+        let p = progress.clamp(0.0, 1.0);
+        let current = Rect {
+            x: start.x + (panel.x - start.x) * p,
+            y: start.y + (panel.y - start.y) * p,
+            w: start.w + (panel.w - start.w) * p,
+            h: start.h + (panel.h - start.h) * p,
+        };
+        let start_radius = look
+            .full_corner_px()
+            .min(start.h * 0.5)
+            .max(layout.radius.min(start.h * 0.5));
+        let radius = start_radius + (layout.radius - start_radius) * p;
+        let content_alpha = ((p - 0.2) / 0.8).clamp(0.0, 1.0);
+        let scale = 0.985 + 0.015 * p;
+        ControlCentreMorph {
+            progress: p,
+            panel: current,
+            radius,
+            origin: (panel.cx(), if bottom { panel.bottom() } else { panel.y }),
+            scale,
+            translate_x: 0.0,
+            translate_y: 0.0,
+            alpha: p.clamp(0.0, 1.0),
+            content_alpha,
+            blur: look.dp(28.0) * (1.0 - p),
+            backdrop_alpha: p,
+        }
+    } else {
+        let start = anchor.unwrap_or(Rect {
+            x: panel.cx() - panel.w * 0.5,
+            y: panel.y - look.dp(8.0),
+            w: panel.w,
+            h: look.dp(30.0),
+        });
+        let p = progress.clamp(0.0, 1.0);
+        let current = Rect {
+            x: start.x + (panel.x - start.x) * p,
+            y: start.y + (panel.y - start.y) * p,
+            w: start.w + (panel.w - start.w) * p,
+            h: start.h + (panel.h - start.h) * p,
+        };
+        let start_radius = (start.h * 0.5).min(layout.radius);
+        let radius = start_radius + (layout.radius - start_radius) * p;
+        let collapse = 0.94_f32;
+        let scale = collapse + (1.0 - collapse) * p;
+        let content_alpha = ((p - 0.15) / 0.85).clamp(0.0, 1.0);
+        ControlCentreMorph {
+            progress: p,
+            panel: current,
+            radius,
+            origin: (panel.cx(), panel.bottom()),
+            scale,
+            translate_x: 0.0,
+            translate_y: 0.0,
+            alpha: p.clamp(0.0, 1.0),
+            content_alpha,
+            blur: look.dp(24.0) * (1.0 - p),
+            backdrop_alpha: p,
+        }
+    }
+}
+
+/// Applies the morph to a fully-painted content scene: draws the interpolated
+/// panel shell and scales/fades/blur the content around the anchor pivot.
+pub fn apply_morph_scene(
+    content: Scene,
+    layout: &ControlCentreLayout,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    morph: &ControlCentreMorph,
+) -> Scene {
+    let mut frame = Scene::new([0.0; 4]);
+    let fill = color_alpha(
+        rgba(theme.surface_container, 1.0),
+        super::glass_alpha(look) * morph.alpha,
+    );
+    let border = color_alpha(rgba(theme.outline_variant, 1.0), 0.45 * morph.alpha);
+    frame.outlined_round_rect(
+        morph.panel.x,
+        morph.panel.y,
+        morph.panel.w,
+        morph.panel.h,
+        morph.radius,
+        1.0,
+        fill,
+        border,
+    );
+    if morph.content_alpha > 0.001 {
+        let sx = (morph.panel.w / layout.panel.w.max(1.0)).clamp(0.05, 4.0);
+        let sy = (morph.panel.h / layout.panel.h.max(1.0)).clamp(0.05, 4.0);
+        let scale = sx.min(sy).min(morph.scale.max(0.5));
+        frame.append_scaled_transformed(
+            &content,
+            morph.origin,
+            scale,
+            (morph.translate_x, morph.translate_y),
+            morph.content_alpha,
+        );
+    }
+    if morph.blur > 0.25 {
+        frame.blurred(morph.blur)
+    } else {
+        frame
+    }
+}
+
+/// Paint is kept in a sibling module; re-exported here for discoverability.
+pub fn paint_subview_scene(
+    scene: &mut Scene,
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    layout: &ControlCentreLayout,
+    anim: &ControlCentreAnim,
+) {
+    super::views_paint::paint_subview(scene, model, theme, look, layout, anim);
+}
+
+pub fn paint_custom_main_scene(
+    scene: &mut Scene,
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    layout: &ControlCentreLayout,
+    anim: &ControlCentreAnim,
+) {
+    super::views_paint::paint_custom_main(scene, model, theme, look, layout, anim);
+}

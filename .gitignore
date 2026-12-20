@@ -1,0 +1,4 @@
+/target/
+# Live-derived parity fixtures (scripts/make-parity-fixture.sh) contain
+# sanitized personal config, fonts and wallpaper; keep them out of git.
+/tests/fixtures/parity-live/

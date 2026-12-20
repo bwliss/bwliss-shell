@@ -1,0 +1,5 @@
+target desktop
+  function arrange(): void
+target settings
+  function toggle(): void
+  function show(page: string): void

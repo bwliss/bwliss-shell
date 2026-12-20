@@ -1,0 +1,1532 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! Wayland protocol handler trait implementations for `App`.
+
+use super::*;
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        new_factor: i32,
+    ) {
+        let scale = new_factor.max(1) as f64;
+        match surface_kind(self, surface) {
+            SurfaceKind::Bar => self.set_bar_scale(scale),
+            SurfaceKind::Settings => self.set_settings_scale(scale),
+            SurfaceKind::Launcher => self.set_launcher_scale(scale),
+            SurfaceKind::Dock => self.set_dock_scale(scale),
+            SurfaceKind::DockVisualiser => self.set_dock_visualiser_scale(scale),
+            SurfaceKind::DockMenu => {
+                if let Some(menu) = self.dock_menu.as_mut() {
+                    if Self::set_full_overlay_scale(&mut menu.surface, &self.renderer, scale) {
+                        self.dirty_dock_menu = true;
+                    }
+                }
+            }
+            SurfaceKind::Notifications => self.set_notifications_scale(scale),
+            SurfaceKind::Tray => self.set_tray_scale(scale),
+            SurfaceKind::MediaDialog => self.set_media_dialog_scale(scale),
+            SurfaceKind::ClockDialog => self.set_clock_dialog_scale(scale),
+            SurfaceKind::ControlCentre => self.set_control_centre_scale(scale),
+            SurfaceKind::Session => {
+                if let Some(menu) = self.session_menu.as_mut() {
+                    if Self::set_full_overlay_scale(&mut menu.surface, &self.renderer, scale) {
+                        self.dirty_session = true;
+                    }
+                }
+            }
+            SurfaceKind::Overview => {
+                if let Some(overlay) = self.overview_overlay.as_mut() {
+                    if Self::set_full_overlay_scale(&mut overlay.surface, &self.renderer, scale) {
+                        self.dirty_overview = true;
+                    }
+                }
+            }
+            SurfaceKind::Switcher => {
+                if let Some(overlay) = self.switcher_overlay.as_mut() {
+                    if Self::set_full_overlay_scale(&mut overlay.surface, &self.renderer, scale) {
+                        self.dirty_switcher = true;
+                    }
+                }
+            }
+            SurfaceKind::Lockscreen => {
+                if let Some(screen) = self.lockscreen.as_mut() {
+                    if screen.surface.set_scale(&self.renderer, scale) {
+                        self.dirty_lockscreen = true;
+                    }
+                }
+            }
+            SurfaceKind::Osd => self.set_osd_scale(scale),
+            SurfaceKind::Polkit => self.set_polkit_scale(scale),
+            SurfaceKind::ShotCard => {
+                if let Some(card) = self.shot_card.as_mut() {
+                    if (card.scale - scale).abs() >= f64::EPSILON {
+                        card.scale = scale;
+                        card.layer
+                            .wl_surface()
+                            .set_buffer_scale(scale.round().max(1.0) as i32);
+                        let (w, h) = (card.logical_w, card.logical_h);
+                        let device = self.renderer.device();
+                        if let Some(target) = card.target.as_mut() {
+                            target.resize(device, w, h, scale);
+                        }
+                        self.dirty_shot_card = true;
+                    }
+                }
+            }
+            SurfaceKind::Screenshot => self.set_screenshot_scale(scale),
+            SurfaceKind::Pins => self.set_pins_scale(scale),
+            SurfaceKind::Widgets => self.set_widgets_scale(scale),
+            SurfaceKind::Other => {}
+        }
+    }
+
+    fn transform_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _new_transform: wl_output::Transform,
+    ) {
+    }
+
+    fn frame(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _time: u32,
+    ) {
+    }
+
+    fn surface_enter(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+    }
+
+    fn surface_leave(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl OutputHandler for App {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+
+    fn new_output(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+
+    fn update_output(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+
+    fn output_destroyed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl SessionLockHandler for App {
+    fn locked(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        session_lock: SessionLock,
+    ) {
+        if self.lockscreen.is_none() || self.protocol_lock.is_none() {
+            return;
+        }
+        if let Some(screen) = self.lockscreen.as_ref() {
+            if let LockscreenSurface::Protocol(protocol) = &screen.surface {
+                if protocol.lock_surface.is_some() {
+                    return;
+                }
+            }
+        }
+        let Some(output) = self.output_state.outputs().next() else {
+            eprintln!("Bwliss: lockscreen has no output to cover");
+            return;
+        };
+        let wl_surface = self.compositor_state.create_surface(qh);
+        let lock_surface = session_lock.create_lock_surface(wl_surface, &output, qh);
+        let (display_handle, window_handle) = raw_handles(&self.conn, lock_surface.wl_surface());
+        let wgpu_surface = match self.renderer.create_surface(display_handle, window_handle) {
+            Ok(surface) => surface,
+            Err(err) => {
+                eprintln!("Bwliss: could not create lockscreen surface: {err}");
+                return;
+            }
+        };
+        match self.renderer.ensure_adapter_for_surface(&wgpu_surface) {
+            Ok(true) => self.rebind_bar_device(),
+            Ok(false) => {}
+            Err(err) => {
+                eprintln!("Bwliss: lockscreen adapter failed: {err}");
+                return;
+            }
+        }
+        let (logical_w, logical_h) = self.screen_logical_size().unwrap_or((960, 600));
+        let target = match self
+            .renderer
+            .create_target(wgpu_surface, true, logical_w, logical_h, 1.0)
+        {
+            Ok(target) => target,
+            Err(err) => {
+                eprintln!("Bwliss: could not create lockscreen target: {err}");
+                return;
+            }
+        };
+        if let Some(screen) = self.lockscreen.as_mut() {
+            if let LockscreenSurface::Protocol(protocol) = &mut screen.surface {
+                protocol.lock_surface = Some(lock_surface);
+                protocol.target = Some(target);
+                protocol.logical_w = logical_w;
+                protocol.logical_h = logical_h;
+                protocol.scale = 1.0;
+                protocol.configured = false;
+            }
+        }
+        self.dirty_lockscreen = true;
+        eprintln!("Bwliss: lockscreen locked (ext-session-lock-v1)");
+    }
+
+    fn finished(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _session_lock: SessionLock,
+    ) {
+        if self.protocol_lock.take().is_some() {
+            self.destroy_lockscreen();
+            eprintln!("Bwliss: lockscreen finished by compositor");
+        }
+    }
+
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        surface: SessionLockSurface,
+        configure: SessionLockSurfaceConfigure,
+        _serial: u32,
+    ) {
+        let matches = self.lockscreen.as_ref().is_some_and(|screen| {
+            matches!(
+                &screen.surface,
+                LockscreenSurface::Protocol(protocol)
+                    if protocol.lock_surface.as_ref().is_some_and(|lock| lock.wl_surface() == surface.wl_surface())
+            )
+        });
+        if !matches {
+            return;
+        }
+        if let Some(screen) = self.lockscreen.as_mut() {
+            screen.surface.resize(&self.renderer, configure.new_size);
+        }
+        self.dirty_lockscreen = true;
+    }
+}
+
+impl LayerShellHandler for App {
+    fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, layer: &LayerSurface) {
+        if self
+            .dock_menu
+            .as_ref()
+            .is_some_and(|menu| menu.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_dock_menu();
+            eprintln!("Bwliss: dock menu closed by compositor");
+            return;
+        }
+        if self
+            .session_menu
+            .as_ref()
+            .is_some_and(|menu| menu.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_session_menu();
+            eprintln!("Bwliss: session menu closed by compositor");
+            return;
+        }
+        if self
+            .overview_overlay
+            .as_ref()
+            .is_some_and(|overlay| overlay.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_overview();
+            eprintln!("Bwliss: overview closed by compositor");
+            return;
+        }
+        if self
+            .switcher_overlay
+            .as_ref()
+            .is_some_and(|overlay| overlay.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_switcher();
+            eprintln!("Bwliss: switcher closed by compositor");
+            return;
+        }
+        if self
+            .lockscreen
+            .as_ref()
+            .is_some_and(|screen| screen.surface.matches_layer(layer))
+        {
+            self.destroy_lockscreen();
+            eprintln!("Bwliss: lockscreen surface closed by compositor");
+            return;
+        }
+        if self
+            .screenshot
+            .as_ref()
+            .is_some_and(|shot| shot.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_screenshot_surface();
+            eprintln!("Bwliss: screenshot overlay closed by compositor");
+            return;
+        }
+        if self
+            .widget_surface
+            .as_ref()
+            .is_some_and(|widgets| widgets.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut widgets) = self.widget_surface.take() {
+                drop(widgets.target.take());
+                drop(widgets.layer);
+            }
+            self.widgets = None;
+            self.dirty_widgets = false;
+            self.widget_render_error = None;
+            eprintln!(
+                "Bwliss: widget layer surface closed by compositor; continuing without widgets"
+            );
+            return;
+        }
+        if self
+            .notify_surface
+            .as_ref()
+            .is_some_and(|notify| notify.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut notify) = self.notify_surface.take() {
+                drop(notify.target.take());
+                drop(notify.layer);
+            }
+            self.notifications_open = false;
+            self.dirty_notifications = false;
+            eprintln!("Bwliss: notification overlay closed by compositor");
+            return;
+        }
+        if self
+            .media_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut dialog) = self.media_dialog.take() {
+                drop(dialog.target.take());
+                drop(dialog.layer);
+            }
+            self.dirty_media_dialog = false;
+            self.media_dialog_error = None;
+            eprintln!("Bwliss: media dialog closed by compositor");
+            return;
+        }
+        if self
+            .clock_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_clock_dialog();
+            return;
+        }
+        if self
+            .control_centre
+            .as_ref()
+            .is_some_and(|centre| centre.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut centre) = self.control_centre.take() {
+                drop(centre.target.take());
+                drop(centre.layer);
+            }
+            self.dirty_control_centre = false;
+            self.control_centre_error = None;
+            eprintln!("Bwliss: control centre closed by compositor");
+            return;
+        }
+        if self
+            .osd
+            .as_ref()
+            .is_some_and(|osd| osd.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut osd) = self.osd.take() {
+                drop(osd.target.take());
+                drop(osd.layer);
+            }
+            self.dirty_osd = false;
+            self.osd_error = None;
+            eprintln!("Bwliss: OSD surface closed by compositor");
+            return;
+        }
+        if self
+            .polkit_surface
+            .as_ref()
+            .is_some_and(|polkit| polkit.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_polkit_surface();
+            eprintln!("Bwliss: polkit surface closed by compositor");
+            return;
+        }
+        if self
+            .pin_surface
+            .as_ref()
+            .is_some_and(|pins| pins.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_pin_surface();
+            self.dirty_pins = false;
+            eprintln!("Bwliss: pin overlay closed by compositor");
+            return;
+        }
+        if self
+            .tray_surface
+            .as_ref()
+            .is_some_and(|tray| tray.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut tray) = self.tray_surface.take() {
+                drop(tray.target.take());
+                drop(tray.layer);
+            }
+            self.tray_panel_open = false;
+            self.tray_menu_item = None;
+            self.tray_anchor = None;
+            self.tray_ui_state = TrayUiState::default();
+            self.dirty_tray = false;
+            eprintln!("Bwliss: tray overlay closed by compositor");
+            return;
+        }
+        if self
+            .launcher
+            .as_ref()
+            .is_some_and(|launcher| launcher.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut launcher) = self.launcher.take() {
+                drop(launcher.target.take());
+                drop(launcher.layer);
+            }
+            self.motion.reset_launcher();
+            self.launcher_focus = false;
+            self.launcher_apps = None;
+            self.dirty_launcher = false;
+            eprintln!("Bwliss: launcher surface closed by compositor");
+            return;
+        }
+        if self
+            .dock_surface
+            .as_ref()
+            .is_some_and(|dock| dock.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut dock) = self.dock_surface.take() {
+                drop(dock.target.take());
+                drop(dock.layer);
+            }
+            self.dirty_dock = false;
+            eprintln!("Bwliss: dock layer surface closed by compositor; continuing without dock");
+            return;
+        }
+        if self
+            .dock_visualiser_surface
+            .as_ref()
+            .is_some_and(|strip| strip.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut strip) = self.dock_visualiser_surface.take() {
+                strip.sampler.stop();
+                drop(strip.target.take());
+                drop(strip.layer);
+            }
+            self.dirty_dock_visualiser = false;
+            eprintln!("Bwliss: dock visualiser surface closed by compositor; continuing without it");
+            return;
+        }
+        eprintln!("Bwliss: bar layer surface was closed by the compositor");
+        self.running = false;
+    }
+
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        layer: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _serial: u32,
+    ) {
+        if self
+            .dock_menu
+            .as_ref()
+            .is_some_and(|menu| menu.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(menu) = self.dock_menu.as_mut() {
+                Self::resize_full_overlay(&mut menu.surface, &self.renderer, configure.new_size);
+            }
+            self.dirty_dock_menu = true;
+            return;
+        }
+        if self
+            .session_menu
+            .as_ref()
+            .is_some_and(|menu| menu.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(menu) = self.session_menu.as_mut() {
+                Self::resize_full_overlay(&mut menu.surface, &self.renderer, configure.new_size);
+            }
+            self.dirty_session = true;
+            return;
+        }
+        if self
+            .overview_overlay
+            .as_ref()
+            .is_some_and(|overlay| overlay.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(overlay) = self.overview_overlay.as_mut() {
+                Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
+            }
+            self.dirty_overview = true;
+            return;
+        }
+        if self
+            .switcher_overlay
+            .as_ref()
+            .is_some_and(|overlay| overlay.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(overlay) = self.switcher_overlay.as_mut() {
+                Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
+            }
+            self.dirty_switcher = true;
+            return;
+        }
+        if self
+            .lockscreen
+            .as_ref()
+            .is_some_and(|screen| screen.surface.matches_layer(layer))
+        {
+            if let Some(screen) = self.lockscreen.as_mut() {
+                screen.surface.resize(&self.renderer, configure.new_size);
+            }
+            self.dirty_lockscreen = true;
+            return;
+        }
+        if self
+            .polkit_surface
+            .as_ref()
+            .is_some_and(|polkit| polkit.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(polkit) = self.polkit_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    polkit.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    polkit.logical_h.max(1)
+                };
+                polkit.logical_w = logical_w;
+                polkit.logical_h = logical_h;
+                polkit.configured = true;
+                let scale = polkit.scale;
+                if let Some(target) = polkit.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+                polkit.ui = None;
+            }
+            self.dirty_polkit = true;
+            return;
+        }
+        let is_launcher = self
+            .launcher
+            .as_ref()
+            .is_some_and(|launcher| launcher.layer.wl_surface() == layer.wl_surface());
+        if is_launcher {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            let mut first = false;
+            if let Some(launcher) = self.launcher.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    launcher.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    launcher.logical_h.max(1)
+                };
+                launcher.logical_w = logical_w;
+                launcher.logical_h = logical_h;
+                first = !launcher.configured;
+                launcher.configured = true;
+                let scale = launcher.scale;
+                if let Some(target) = launcher.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            if first {
+                // Play the entrance once the surface is mapped and sized.
+                self.motion.start_open_launcher(&self.look);
+                self.dirty_dock = true;
+                self.dirty_dock = true;
+            }
+            self.dirty_launcher = true;
+            return;
+        }
+        if self
+            .dock_surface
+            .as_ref()
+            .is_some_and(|dock| dock.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(dock) = self.dock_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    dock.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    dock.logical_h.max(1)
+                };
+                dock.logical_w = logical_w;
+                dock.logical_h = logical_h;
+                dock.configured = true;
+                let scale = dock.scale;
+                if let Some(target) = dock.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_dock = true;
+            return;
+        }
+        if self
+            .dock_visualiser_surface
+            .as_ref()
+            .is_some_and(|strip| strip.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(strip) = self.dock_visualiser_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    strip.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    strip.logical_h.max(1)
+                };
+                strip.logical_w = logical_w;
+                strip.logical_h = logical_h;
+                strip.configured = true;
+                let scale = strip.scale;
+                if let Some(target) = strip.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_dock_visualiser = true;
+            return;
+        }
+        if self
+            .media_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(dialog) = self.media_dialog.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    dialog.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    dialog.logical_h.max(1)
+                };
+                dialog.logical_w = logical_w;
+                dialog.logical_h = logical_h;
+                dialog.configured = true;
+                let scale = dialog.scale;
+                if let Some(target) = dialog.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_media_dialog = true;
+            return;
+        }
+        if self
+            .clock_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(dialog) = self.clock_dialog.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    dialog.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    dialog.logical_h.max(1)
+                };
+                dialog.logical_w = logical_w;
+                dialog.logical_h = logical_h;
+                dialog.configured = true;
+                let scale = dialog.scale;
+                if let Some(target) = dialog.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_clock_dialog = true;
+            return;
+        }
+        if self
+            .control_centre
+            .as_ref()
+            .is_some_and(|centre| centre.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(centre) = self.control_centre.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    centre.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    centre.logical_h.max(1)
+                };
+                centre.logical_w = logical_w;
+                centre.logical_h = logical_h;
+                centre.configured = true;
+                let scale = centre.scale;
+                if let Some(target) = centre.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_control_centre = true;
+            return;
+        }
+        if self
+            .osd
+            .as_ref()
+            .is_some_and(|osd| osd.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(osd) = self.osd.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    osd.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    osd.logical_h.max(1)
+                };
+                osd.logical_w = logical_w;
+                osd.logical_h = logical_h;
+                let first_configure = !osd.configured;
+                osd.configured = true;
+                if first_configure {
+                    // Restart entrance clock once the compositor configures the
+                    // layer surface so creation latency never eats the pop-in.
+                    osd.started = Instant::now();
+                }
+                let scale = osd.scale;
+                if let Some(target) = osd.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_osd = true;
+            return;
+        }
+        if self
+            .screenshot
+            .as_ref()
+            .is_some_and(|shot| shot.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(shot) = self.screenshot.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    shot.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    shot.logical_h.max(1)
+                };
+                shot.logical_w = logical_w;
+                shot.logical_h = logical_h;
+                shot.state.viewport_width = logical_w as f32;
+                shot.state.viewport_height = logical_h as f32;
+                shot.configured = true;
+                let scale = shot.scale;
+                if let Some(target) = shot.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_screenshot = true;
+            return;
+        }
+        if self
+            .shot_card
+            .as_ref()
+            .is_some_and(|card| card.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(card) = self.shot_card.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    card.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    card.logical_h.max(1)
+                };
+                card.logical_w = logical_w;
+                card.logical_h = logical_h;
+                card.configured = true;
+                let scale = card.scale;
+                if let Some(target) = card.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_shot_card = true;
+            return;
+        }
+        if self
+            .launch_bounce
+            .as_ref()
+            .is_some_and(|bounce| bounce.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(bounce) = self.launch_bounce.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    bounce.surface.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    bounce.surface.logical_h.max(1)
+                };
+                bounce.surface.logical_w = logical_w;
+                bounce.surface.logical_h = logical_h;
+                bounce.surface.configured = true;
+                let scale = bounce.surface.scale;
+                if let Some(target) = bounce.surface.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_launch_bounce = true;
+            return;
+        }
+        if self
+            .notify_surface
+            .as_ref()
+            .is_some_and(|notify| notify.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(notify) = self.notify_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    notify.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    notify.logical_h.max(1)
+                };
+                notify.logical_w = logical_w;
+                notify.logical_h = logical_h;
+                notify.configured = true;
+                let scale = notify.scale;
+                if let Some(target) = notify.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+                notify.ui = None;
+            }
+            self.dirty_notifications = true;
+            return;
+        }
+        if self
+            .tray_surface
+            .as_ref()
+            .is_some_and(|tray| tray.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(tray) = self.tray_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    tray.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    tray.logical_h.max(1)
+                };
+                tray.logical_w = logical_w;
+                tray.logical_h = logical_h;
+                tray.configured = true;
+                let scale = tray.scale;
+                if let Some(target) = tray.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+                tray.ui = None;
+            }
+            self.dirty_tray = true;
+            return;
+        }
+        if self
+            .pin_surface
+            .as_ref()
+            .is_some_and(|pins| pins.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(pins) = self.pin_surface.as_mut() {
+                let logical_w = if new_w > 0 { new_w } else { pins.logical_w.max(1) };
+                let logical_h = if new_h > 0 { new_h } else { pins.logical_h.max(1) };
+                pins.logical_w = logical_w;
+                pins.logical_h = logical_h;
+                pins.configured = true;
+                let scale = pins.scale;
+                if let Some(target) = pins.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_pins = true;
+            return;
+        }
+        if self
+            .widget_surface
+            .as_ref()
+            .is_some_and(|widgets| widgets.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(widgets) = self.widget_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    widgets.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    widgets.logical_h.max(1)
+                };
+                widgets.logical_w = logical_w;
+                widgets.logical_h = logical_h;
+                widgets.configured = true;
+                let scale = widgets.scale;
+                if let Some(target) = widgets.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.mark_widgets_dirty();
+            return;
+        }
+        if layer.wl_surface() != self.bar.layer.wl_surface() {
+            return;
+        }
+        let (new_w, new_h) = configure.new_size;
+        let logical_w = if new_w > 0 {
+            new_w
+        } else {
+            self.bar.logical_w.max(1)
+        };
+        let logical_h = if new_h > 0 {
+            new_h
+        } else {
+            self.bar.logical_h.max(1)
+        };
+        self.bar.logical_w = logical_w;
+        self.bar.logical_h = logical_h;
+        self.bar.configured = true;
+        let scale = self.bar.scale;
+        let device = self.renderer.device();
+        if let Some(target) = self.bar.target.as_mut() {
+            target.resize(device, logical_w, logical_h, scale);
+        }
+        self.dirty_bar = true;
+    }
+}
+
+impl WindowHandler for App {
+    fn request_close(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, window: &Window) {
+        let is_settings = self
+            .settings
+            .as_ref()
+            .is_some_and(|settings| window.wl_surface() == settings.window.wl_surface());
+        if is_settings {
+            self.close_settings();
+        }
+    }
+
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        window: &Window,
+        configure: WindowConfigure,
+        _serial: u32,
+    ) {
+        let (default_w, default_h) = self.initial_settings_size();
+        let Some(settings) = self.settings.as_mut() else {
+            return;
+        };
+        if window.wl_surface() != settings.window.wl_surface() {
+            return;
+        }
+        let first = !settings.configured;
+        let (w_opt, h_opt) = configure.new_size;
+        let width = w_opt
+            .map(|v| v.get())
+            .unwrap_or(if first { default_w } else { settings.logical_w })
+            .max(1);
+        let height = h_opt
+            .map(|v| v.get())
+            .unwrap_or(if first { default_h } else { settings.logical_h })
+            .max(1);
+        settings.logical_w = width;
+        settings.logical_h = height;
+        settings.configured = true;
+        let scale = settings.scale;
+        let device = self.renderer.device();
+        if let Some(target) = settings.target.as_mut() {
+            target.resize(device, width, height, scale);
+        }
+        self.dirty_settings = true;
+        if first {
+            self.motion.start_settings_enter(1.0);
+            eprintln!("Bwliss: Configure System configured {width}x{height} (scale {scale})");
+        }
+    }
+}
+
+impl SeatHandler for App {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+
+    fn new_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.seat = Some(seat);
+    }
+
+    fn new_capability(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            if let Ok(keyboard) = self.seat_state.get_keyboard(qh, &seat, None) {
+                self.keyboard = Some(keyboard);
+            }
+        }
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            if let Ok(pointer) = self.seat_state.get_pointer(qh, &seat) {
+                self.pointer = Some(pointer);
+            }
+        }
+    }
+
+    fn remove_capability(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard {
+            if let Some(keyboard) = self.keyboard.take() {
+                keyboard.release();
+            }
+        }
+        if capability == Capability::Pointer {
+            if let Some(pointer) = self.pointer.take() {
+                pointer.release();
+            }
+        }
+    }
+
+    fn remove_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        if self.seat.as_ref() == Some(&seat) {
+            self.seat = None;
+        }
+    }
+}
+
+impl ActivationHandler for App {
+    type RequestUdata = ();
+
+    fn new_token(&mut self, token: String, data: &RequestData<()>) {
+        let Some(activation) = self.activation.as_ref() else {
+            return;
+        };
+        let Some(requested) = data.surface.as_ref() else {
+            return;
+        };
+        if let Some(settings) = self.settings.as_ref() {
+            if settings.visible && settings.window.wl_surface() == requested {
+                activation.activate::<App>(settings.window.wl_surface(), token);
+                return;
+            }
+        }
+        if let Some(launcher) = self.launcher.as_ref() {
+            if launcher.configured && launcher.layer.wl_surface() == requested {
+                activation.activate::<App>(launcher.layer.wl_surface(), token);
+            }
+        }
+    }
+}
+
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        surface: &wl_surface::WlSurface,
+        _serial: u32,
+        _raw: &[u32],
+        _keysyms: &[Keysym],
+    ) {
+        let focused = self
+            .settings
+            .as_ref()
+            .is_some_and(|settings| settings.visible && surface == settings.window.wl_surface());
+        if focused && !self.settings_focus {
+            self.settings_focus = true;
+            self.dirty_settings = true;
+            eprintln!("Bwliss: Configure System has keyboard focus");
+        }
+        let launcher_focused = self.launcher_is_visible()
+            && self
+                .launcher
+                .as_ref()
+                .is_some_and(|launcher| surface == launcher.layer.wl_surface());
+        if launcher_focused && !self.launcher_focus {
+            self.launcher_focus = true;
+            self.dirty_launcher = true;
+            eprintln!("Bwliss: launcher has keyboard focus");
+        }
+    }
+
+    fn leave(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        _surface: &wl_surface::WlSurface,
+        _serial: u32,
+    ) {
+        // Pointer leave may report a different surface; only clear the modal
+        // that actually owned the focus and never clear unrelated state.
+        let leaving_settings = self
+            .settings
+            .as_ref()
+            .is_some_and(|settings| _surface == settings.window.wl_surface());
+        if self.settings_focus && leaving_settings {
+            self.settings_focus = false;
+            if self.settings_is_visible() {
+                self.dirty_settings = true;
+            }
+        }
+        let leaving_launcher = self
+            .launcher
+            .as_ref()
+            .is_some_and(|launcher| _surface == launcher.layer.wl_surface());
+        if self.launcher_focus && leaving_launcher {
+            self.launcher_focus = false;
+            if self.launcher.is_some() {
+                self.dirty_launcher = true;
+            }
+        }
+        // Lucid's shade focus grab clears on focus loss (`onCleared` ->
+        // `expanded = false`, animated); a popup reply grab clears the
+        // reply only. Mirror both, but never while already closing.
+        let (leaving_notifications, closing, reply_open) = match self.notify_surface.as_ref() {
+            Some(surface) => (
+                _surface == surface.layer.wl_surface(),
+                surface.closing_at.is_some(),
+                surface.state.reply_open.is_some(),
+            ),
+            None => (false, false, false),
+        };
+        if leaving_notifications && !closing {
+            if self.notifications_open {
+                self.close_notifications_center();
+            } else if reply_open {
+                if let Some(surface) = self.notify_surface.as_mut() {
+                    surface.state.reply_open = None;
+                    surface.state.reply_text.clear();
+                }
+                self.sync_notify_keyboard_interactivity();
+                self.invalidate_notify_ui();
+            }
+        }
+    }
+
+    fn press_key(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        _serial: u32,
+        event: KeyEvent,
+    ) {
+        self.note_idle_activity();
+        if self.lockscreen.is_some() {
+            self.lockscreen_key(&event);
+            return;
+        }
+        if self.session_menu.as_ref().is_some_and(|menu| menu.state.open) {
+            self.session_key(&event);
+            return;
+        }
+        if self.overview_overlay.as_ref().is_some_and(|overlay| overlay.state.open) {
+            self.overview_key(&event);
+            return;
+        }
+        if self.switcher_overlay.as_ref().is_some_and(|overlay| overlay.state.open) {
+            self.switcher_key(&event);
+            return;
+        }
+        if self.polkit_snapshot.open && !self.polkit_snapshot.granted {
+            self.polkit_key(&event);
+            return;
+        }
+        if self.shot_card.is_some() {
+            if event.keysym == Keysym::Escape {
+                self.dismiss_shot_card();
+            }
+            return;
+        }
+        if self.screenshot.is_some() {
+            self.screenshot_key(&event);
+            return;
+        }
+        if self
+            .notify_surface
+            .as_ref()
+            .is_some_and(|surface| surface.closing_at.is_none() && (self.notifications_open || surface.state.reply_open.is_some()))
+        {
+            self.notifications_key(&event);
+            return;
+        }
+        if self.media_dialog.is_some() {
+            self.media_dialog_key(&event);
+            return;
+        }
+        if self
+            .clock_dialog
+            .as_ref()
+            .is_some_and(|d| d.closing_at.is_none())
+        {
+            self.clock_dialog_key(&event);
+            return;
+        }
+        if self.control_centre.is_some() {
+            self.control_centre_key(&event);
+            return;
+        }
+        if self.launcher_is_visible() {
+            self.launcher_key(&event);
+            return;
+        }
+        if self.widgets.as_ref().is_some_and(|widgets| {
+            let input = &widgets.adapter.input;
+            input.text_editing()
+                || input.menu.is_some()
+                || input.desktop_menu.open
+                || input.panel_up()
+                || input.edit_active()
+                || !input.edit_state().selection.is_empty()
+        }) && self.widget_key(&event)
+        {
+            return;
+        }
+        if event.keysym == Keysym::Escape
+            && self.widgets.as_ref().is_some_and(|widgets| widgets.adapter.edit_active())
+        {
+            self.finish_widget_edit();
+            return;
+        }
+        if !self.settings_is_visible() {
+            return;
+        }
+        if self.font_dropdown_open_key().is_some() {
+            self.font_dropdown_key(&event);
+            return;
+        }
+        let editing_search = self.page == SettingsPage::Search
+            || self
+                .settings
+                .as_ref()
+                .is_some_and(|settings| settings.search_focus);
+        if editing_search {
+            match event.keysym {
+                Keysym::Escape => {
+                    let had_query = self
+                        .settings
+                        .as_ref()
+                        .is_some_and(|settings| !settings.search_query.is_empty());
+                    if had_query {
+                        if let Some(settings) = self.settings.as_mut() {
+                            settings.search_query.clear();
+                            settings.scroll = 0.0;
+                            settings.scroll_target = 0.0;
+                        }
+                        self.dirty_settings = true;
+                    } else {
+                        self.close_settings();
+                    }
+                    return;
+                }
+                Keysym::BackSpace => {
+                    if let Some(settings) = self.settings.as_mut() {
+                        if settings.search_query.pop().is_some() {
+                            settings.scroll = 0.0;
+                            settings.scroll_target = 0.0;
+                            self.dirty_settings = true;
+                        }
+                    }
+                    return;
+                }
+                Keysym::Return | Keysym::KP_Enter => return,
+                _ => {
+                    if let Some(text) = event.utf8.as_deref() {
+                        if !text.chars().any(char::is_control) {
+                            if let Some(settings) = self.settings.as_mut() {
+                                if settings.search_query.len() + text.len() <= 128 {
+                                    settings.search_query.push_str(text);
+                                    settings.scroll = 0.0;
+                                    settings.scroll_target = 0.0;
+                                    self.dirty_settings = true;
+                                }
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        match event.keysym {
+            Keysym::Escape
+                if self
+                    .settings
+                    .as_ref()
+                    .is_some_and(|settings| settings.font_focus_key.is_some()) =>
+            {
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.font_focus_key = None;
+                }
+                self.dirty_settings = true;
+            }
+            Keysym::Escape => self.close_settings(),
+            Keysym::Left if self.page == SettingsPage::General => self.cycle_logo_color(-1),
+            Keysym::Right if self.page == SettingsPage::General => self.cycle_logo_color(1),
+            Keysym::Return | Keysym::KP_Enter | Keysym::space | Keysym::Down | Keysym::Up
+                if self.page == SettingsPage::Environment
+                    && self
+                        .settings
+                        .as_ref()
+                        .is_some_and(|settings| settings.font_focus_key.is_some()) =>
+            {
+                let key = self
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.font_focus_key)
+                    .unwrap_or("fontFamily");
+                self.open_font_dropdown(key);
+            }
+            Keysym::Up => self.step_page(-1),
+            Keysym::Down => self.step_page(1),
+            Keysym::Tab => {
+                self.settings_tab(if self.shift_pressed { -1 } else { 1 });
+            }
+            Keysym::ISO_Left_Tab => self.settings_tab(-1),
+            Keysym::Return | Keysym::space if self.page == SettingsPage::General => {
+                self.cycle_wallpaper(1);
+            }
+            Keysym::Return | Keysym::space if self.page == SettingsPage::Bar => {
+                self.toggle_compact_bar();
+            }
+            _ => {}
+        }
+    }
+
+    fn repeat_key(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        _serial: u32,
+        event: KeyEvent,
+    ) {
+        if self.screenshot.is_some() {
+            return;
+        }
+        if self.media_dialog.is_some() || self.control_centre.is_some() {
+            return;
+        }
+        if self.launcher_is_visible() && !matches!(event.keysym, Keysym::Return | Keysym::Escape) {
+            self.launcher_key(&event);
+            return;
+        }
+        if self.widgets.as_ref().is_some_and(|widgets| {
+            let input = &widgets.adapter.input;
+            input.text_editing()
+                || (input.panel_up() && input.panel.search_focus)
+        }) {
+            self.widget_key(&event);
+            return;
+        }
+        if self.font_dropdown_open_key().is_some() {
+            self.font_dropdown_key(&event);
+        }
+    }
+
+    fn release_key(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        _serial: u32,
+        event: KeyEvent,
+    ) {
+        if event.keysym == Keysym::space {
+            self.space_pressed = false;
+        }
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        _serial: u32,
+        modifiers: Modifiers,
+        _raw_modifiers: RawModifiers,
+        _layout: u32,
+    ) {
+        self.shift_pressed = modifiers.shift;
+        self.ctrl_pressed = modifiers.ctrl;
+        self.alt_pressed = modifiers.alt;
+    }
+}
+
+impl PointerHandler for App {
+    fn pointer_frame(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _pointer: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            self.note_idle_activity();
+            let surface_kind = surface_kind(self, &event.surface);
+            self.note_pointer_position(surface_kind, &event.kind, event.position);
+            match surface_kind {
+                SurfaceKind::Bar => self.bar_pointer(&event.kind, event.position),
+                SurfaceKind::Settings => self.settings_pointer(&event.kind, event.position),
+                SurfaceKind::Launcher => self.launcher_pointer(&event.kind, event.position),
+                SurfaceKind::Dock => self.dock_pointer(&event.kind, event.position),
+                // Empty input region: pointer never targets the strip; the
+                // arm only keeps the dispatch exhaustive.
+                SurfaceKind::DockVisualiser => {}
+                SurfaceKind::DockMenu => self.dock_menu_pointer(&event.kind, event.position),
+                SurfaceKind::Notifications => {
+                    self.notifications_pointer(&event.kind, event.position)
+                }
+                SurfaceKind::Tray => self.tray_pointer(&event.kind, event.position),
+                SurfaceKind::MediaDialog => self.media_dialog_pointer(&event.kind, event.position),
+                SurfaceKind::ClockDialog => self.clock_dialog_pointer(&event.kind, event.position),
+                SurfaceKind::ControlCentre => {
+                    self.control_centre_pointer(&event.kind, event.position)
+                }
+                SurfaceKind::Session => self.session_pointer(&event.kind, event.position),
+                SurfaceKind::Overview => self.overview_pointer(&event.kind, event.position),
+                SurfaceKind::Switcher => self.switcher_pointer(&event.kind, event.position),
+                SurfaceKind::Lockscreen => {
+                    self.lockscreen_pointer(&event.kind, event.position)
+                }
+                SurfaceKind::Osd => self.osd_pointer(&event.kind, event.position),
+                SurfaceKind::Polkit => self.polkit_pointer(&event.kind, event.position),
+                SurfaceKind::Screenshot => self.screenshot_pointer(&event.kind, event.position),
+                SurfaceKind::ShotCard => self.shot_card_pointer(&event.kind, event.position),
+                SurfaceKind::Pins => self.pin_pointer(&event.kind, event.position),
+                SurfaceKind::Widgets => self.widget_pointer(&event.kind, event.position),
+                SurfaceKind::Other => {}
+            }
+        }
+    }
+}
+
+delegate_registry!(App);
+
+impl ProvidesRegistryState for App {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry_state
+    }
+    registry_handlers![OutputState, SeatState];
+}
+
+smithay_client_toolkit::delegate_dispatch2!(App);

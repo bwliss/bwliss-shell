@@ -1,0 +1,568 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! On-screen display surface, audio feedback and drag-to-seek.
+
+use super::*;
+
+impl App {
+
+    pub(super) fn precreate_osd_surface(&mut self) -> Result<(), String> {
+        if self.osd.is_some() {
+            return Ok(());
+        }
+        self.ensure_osd_surface(
+            OsdModel::new(OsdKind::Volume, 0.0, false),
+            Instant::now(),
+            false,
+        )
+    }
+
+    pub(super) fn poll_osd_locks(&mut self, now: Instant) {
+        if now.duration_since(self.osd_locks_checked) < Duration::from_millis(400) {
+            return;
+        }
+        self.osd_locks_checked = now;
+        let (caps, num) = read_lock_leds();
+        if let Some(model) = self.osd_tracker.observe_locks(caps, num) {
+            self.show_osd(model);
+        }
+        let next = crate::osd::read_kbd_backlight();
+        if let (Some(next), Some(previous)) = (next.as_ref(), self.kbd_backlight.as_ref()) {
+            if next.level != previous.level && next.max == previous.max {
+                let percent = if next.max > 0 {
+                    (f32::from(next.level) / f32::from(next.max) * 100.0).round()
+                } else {
+                    0.0
+                };
+                self.show_osd(
+                    OsdModel::new(OsdKind::KbdBacklight, percent, next.level == 0)
+                        .with_kbd_max(next.max),
+                );
+            }
+        }
+        self.kbd_backlight = next;
+    }
+
+    pub(super) fn show_osd(&mut self, model: OsdModel) {
+        let now = Instant::now();
+        if self.osd.is_none() {
+            if let Err(err) = self.ensure_osd_surface(model, now, true) {
+                eprintln!("Bwliss: could not create OSD surface: {err}");
+                return;
+            }
+        } else {
+            let (was_active, same_kind) = self.osd.as_ref().map_or((false, false), |surface| {
+                (surface.active, surface.model.kind == model.kind)
+            });
+            let started = if was_active && same_kind {
+                osd_hold_start(now, &self.look)
+            } else {
+                now
+            };
+            if let Some(surface) = self.osd.as_mut() {
+                let target_value = model.value;
+                surface.model = model;
+                surface.active = true;
+                surface.cleared_idle = false;
+                if was_active && same_kind && !self.motion.reduced && surface.drag.is_none() {
+                    surface.value_from = surface.display_value;
+                    surface.value_to = target_value;
+                    surface.value_elapsed = 0.0;
+                    surface.pulse_elapsed = 0.0;
+                } else {
+                    surface.display_value = target_value;
+                    surface.value_from = target_value;
+                    surface.value_to = target_value;
+                    surface.value_elapsed = 0.14;
+                    surface.pulse_elapsed = if was_active { 0.0 } else { 0.30 };
+                    surface.visual.badge_active_t = if model.toggle_active() { 1.0 } else { 0.0 };
+                }
+                surface.started = started;
+                surface.drag = None;
+            }
+        }
+        self.dirty_osd = true;
+    }
+
+    pub(super) fn ensure_osd_surface(
+        &mut self,
+        model: OsdModel,
+        started: Instant,
+        active: bool,
+    ) -> Result<(), String> {
+        if self.osd.is_some() {
+            return Ok(());
+        }
+        let input_region = Region::new(&self.compositor_state)
+            .map_err(|err| format!("empty OSD input region: {err}"))?;
+        let wl_surface = self.compositor_state.create_surface(&self.qh);
+        let layer = self._layer_shell.create_layer_surface(
+            &self.qh,
+            wl_surface,
+            Layer::Overlay,
+            Some("bwliss-osd"),
+            None,
+        );
+        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_size(0, 0);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer
+            .wl_surface()
+            .set_input_region(Some(input_region.wl_region()));
+        drop(input_region);
+        layer.commit();
+
+        let (display_handle, window_handle) = raw_handles(&self.conn, layer.wl_surface());
+        let wgpu_surface = self
+            .renderer
+            .create_surface(display_handle, window_handle)
+            .map_err(|err| err.to_string())?;
+        let switched = self
+            .renderer
+            .ensure_adapter_for_surface(&wgpu_surface)
+            .map_err(|err| err.to_string())?;
+        if switched {
+            self.rebind_bar_device();
+        }
+        let (logical_w, logical_h) = self.screen_logical_size().unwrap_or((960, 600));
+        let target = self
+            .renderer
+            .create_target(wgpu_surface, true, logical_w, logical_h, 1.0)
+            .map_err(|err| err.to_string())?;
+        self.osd = Some(OsdSurface {
+            layer,
+            target: Some(target),
+            logical_w,
+            logical_h,
+            scale: 1.0,
+            configured: false,
+            active,
+            cleared_idle: !active,
+            hover: false,
+            display_value: model.value,
+            value_from: model.value,
+            value_to: model.value,
+            value_elapsed: 0.14,
+            visual: OsdVisualState {
+                badge_active_t: if model.toggle_active() { 1.0 } else { 0.0 },
+                ..OsdVisualState::default()
+            },
+            pulse_elapsed: 0.30,
+            model,
+            started,
+            drag: None,
+            input_rect: None,
+        });
+        self.dirty_osd = active;
+        Ok(())
+    }
+
+    pub(super) fn hide_osd(&mut self) {
+        if let Some(surface) = self.osd.as_mut() {
+            surface.active = false;
+            surface.drag = None;
+            surface.hover = false;
+            surface.visual.hover_t = 0.0;
+            surface.visual.drag_t = 0.0;
+            if surface.input_rect.take().is_some() {
+                if let Ok(region) = Region::new(&self.compositor_state) {
+                    surface
+                        .layer
+                        .wl_surface()
+                        .set_input_region(Some(region.wl_region()));
+                }
+            }
+            if !surface.cleared_idle {
+                surface.cleared_idle = true;
+                if let Some(target) = surface.target.as_mut() {
+                    let _ = self.renderer.render(target, &Scene::new([0.0; 4]));
+                }
+            }
+        }
+        self.dirty_osd = false;
+        self.osd_error = None;
+    }
+
+    pub(super) fn close_osd(&mut self) {
+        if let Some(mut surface) = self.osd.take() {
+            drop(surface.target.take());
+            drop(surface.layer);
+        }
+        self.dirty_osd = false;
+        self.osd_error = None;
+    }
+
+    pub(super) fn tick_osd(&mut self, now: Instant, dt: f32) {
+        let Some(surface) = self.osd.as_mut() else {
+            self.dirty_osd = false;
+            return;
+        };
+        if !surface.configured || !surface.active {
+            return;
+        }
+        if surface.hover || surface.drag.is_some() {
+            surface.started = osd_hold_start(now, &self.look);
+        }
+        let elapsed = now.saturating_duration_since(surface.started).as_secs_f32();
+        if elapsed >= OsdTiming::for_look(&self.look).total() {
+            self.hide_osd();
+            return;
+        }
+        let glide_secs = (self.look.ms(140.0) / 1000.0).max(0.0);
+        if surface.drag.is_some() || glide_secs <= 0.0 || self.motion.reduced {
+            surface.display_value = surface.model.value;
+            surface.value_from = surface.model.value;
+            surface.value_to = surface.model.value;
+            surface.value_elapsed = glide_secs;
+        } else if (surface.display_value - surface.value_to).abs() > 0.01
+            || surface.value_elapsed < glide_secs
+        {
+            surface.value_elapsed = (surface.value_elapsed + dt.max(0.0)).min(glide_secs);
+            let t = (surface.value_elapsed / glide_secs).clamp(0.0, 1.0);
+            let eased = 1.0 - (1.0 - t).powi(3);
+            surface.display_value =
+                surface.value_from + (surface.value_to - surface.value_from) * eased;
+        } else {
+            surface.display_value = surface.value_to;
+        }
+        let hover_target = if surface.hover || surface.drag.is_some() {
+            1.0
+        } else {
+            0.0
+        };
+        let drag_target = if surface.drag.is_some() { 1.0 } else { 0.0 };
+        let badge_target = if surface.model.toggle_active() {
+            1.0
+        } else {
+            0.0
+        };
+        let step = if self.motion.reduced {
+            1.0
+        } else {
+            (dt.max(0.0) * 14.0).clamp(0.0, 1.0)
+        };
+        surface.visual.hover_t += (hover_target - surface.visual.hover_t) * step;
+        surface.visual.drag_t += (drag_target - surface.visual.drag_t) * step;
+        surface.visual.badge_active_t += (badge_target - surface.visual.badge_active_t) * step;
+        let pulse_dur = (self.look.ms(280.0) / 1000.0).max(0.05);
+        if !self.motion.reduced && surface.pulse_elapsed < pulse_dur {
+            surface.pulse_elapsed = (surface.pulse_elapsed + dt.max(0.0)).min(pulse_dur);
+            let p = surface.pulse_elapsed / pulse_dur;
+            let wave = if p < 0.35 {
+                p / 0.35
+            } else {
+                1.0 - ((p - 0.35) / 0.65)
+            };
+            surface.visual.pulse_scale = 1.0 + 0.12 * wave.clamp(0.0, 1.0);
+        } else {
+            surface.visual.pulse_scale = 1.0;
+        }
+        self.dirty_osd = true;
+    }
+
+    pub(super) fn render_osd(&mut self) {
+        let Some(surface) = self.osd.as_ref() else {
+            self.dirty_osd = false;
+            return;
+        };
+        if !surface.configured {
+            return;
+        }
+        if !surface.active {
+            if !surface.cleared_idle {
+                self.hide_osd();
+            } else {
+                self.dirty_osd = false;
+            }
+            return;
+        }
+        let elapsed = Instant::now()
+            .saturating_duration_since(surface.started)
+            .as_secs_f32();
+        if elapsed >= OsdTiming::for_look(&self.look).total() {
+            self.hide_osd();
+            return;
+        }
+        let width = surface.logical_w as f32;
+        let height = surface.logical_h as f32;
+        let model = OsdModel {
+            value: surface.display_value,
+            ..surface.model
+        };
+        let visual = surface.visual;
+        let Some(scene) = osd_scene_with_state(
+            &model,
+            self.motion.theme(),
+            &self.look,
+            elapsed,
+            width,
+            height,
+            &visual,
+        ) else {
+            self.hide_osd();
+            return;
+        };
+        let desired_input = if model.kind.is_settable() {
+            let card = osd_card_rect_for(model.kind, width, height, &self.look);
+            let x = card.x.floor() as i32;
+            let y = card.y.floor() as i32;
+            let right = card.right().ceil() as i32;
+            let bottom = card.bottom().ceil() as i32;
+            let w = right.saturating_sub(x);
+            let h = bottom.saturating_sub(y);
+            (w > 0 && h > 0).then_some([x, y, w, h])
+        } else {
+            None
+        };
+        let needs_input_update = self
+            .osd
+            .as_ref()
+            .is_some_and(|surface| surface.input_rect != desired_input);
+        if needs_input_update {
+            if let Ok(region) = Region::new(&self.compositor_state) {
+                if let Some([x, y, w, h]) = desired_input {
+                    region.add(x, y, w, h);
+                }
+                if let Some(surface) = self.osd.as_mut() {
+                    surface
+                        .layer
+                        .wl_surface()
+                        .set_input_region(Some(region.wl_region()));
+                    surface.input_rect = desired_input;
+                }
+            }
+        }
+        let outcome = {
+            let Some(surface) = self.osd.as_mut() else {
+                self.dirty_osd = false;
+                return;
+            };
+            let Some(target) = surface.target.as_mut() else {
+                self.dirty_osd = false;
+                return;
+            };
+            self.renderer.render(target, &scene)
+        };
+        match outcome {
+            Ok(RenderOutcome::Presented) => {
+                self.dirty_osd = false;
+                self.osd_error = None;
+            }
+            Ok(RenderOutcome::Deferred) => {}
+            Err(err) => {
+                let message = err.to_string();
+                if self.osd_error.as_deref() != Some(message.as_str()) {
+                    eprintln!("Bwliss: OSD render failed: {message}");
+                    self.osd_error = Some(message);
+                }
+                self.dirty_osd = false;
+            }
+        }
+    }
+
+    pub(super) fn set_osd_scale(&mut self, scale: f64) {
+        if let Some(surface) = self.osd.as_mut() {
+            if (surface.scale - scale).abs() < f64::EPSILON {
+                return;
+            }
+            surface.scale = scale;
+            let buffer_scale = scale.round().max(1.0) as i32;
+            surface.layer.wl_surface().set_buffer_scale(buffer_scale);
+            let (w, h) = (surface.logical_w, surface.logical_h);
+            let device = self.renderer.device();
+            if let Some(target) = surface.target.as_mut() {
+                target.resize(device, w, h, scale);
+            }
+            self.dirty_osd = true;
+        }
+    }
+
+    pub(super) fn send_osd_audio(&mut self, kind: OsdKind, value: u8, unmute: bool) {
+        let target = match kind {
+            OsdKind::Volume => status::AudioTarget::Sink,
+            OsdKind::Microphone => status::AudioTarget::Source,
+            OsdKind::Brightness => {
+                if !send_brightness_percent(value) {
+                    eprintln!("Bwliss: OSD: could not start brightnessctl");
+                }
+                return;
+            }
+            OsdKind::KbdBacklight => {
+                if let Some(state) = self.kbd_backlight.as_mut() {
+                    let level = crate::osd::kbd_level_for_percent(value.min(100), state.max);
+                    if crate::osd::write_kbd_backlight(&state.path, level) {
+                        state.level = level;
+                    } else {
+                        eprintln!("Bwliss: OSD: could not write keyboard backlight");
+                    }
+                }
+                return;
+            }
+            OsdKind::CapsLock | OsdKind::NumLock => return,
+        };
+        let percent = value.min(100);
+        if !status::send_audio_command(status::AudioCommand::SetVolume { target, percent }) {
+            eprintln!(
+                "Bwliss: OSD: could not start wpctl for {}",
+                kind.label().to_lowercase()
+            );
+            return;
+        }
+        if unmute {
+            let _ = status::send_audio_command(status::AudioCommand::SetMute {
+                target,
+                muted: false,
+            });
+        }
+    }
+
+    pub(super) fn show_audio_osd(&mut self, kind: OsdKind, percent: u8, muted: bool) {
+        let percent = percent.min(100);
+        self.osd_tracker.record_audio(kind, percent, muted);
+        self.show_osd(OsdModel::new(kind, f32::from(percent), muted));
+    }
+
+    pub(super) fn osd_drag_to(&mut self, kind: OsdKind, x: f32, logical_w: f32, logical_h: f32, now: Instant) {
+        let raw_value = osd_track_value_at(x, logical_w, logical_h, &self.look);
+        let value = if kind == OsdKind::KbdBacklight {
+            let max = self
+                .kbd_backlight
+                .as_ref()
+                .map_or(1, |state| state.max.max(1));
+            let level = crate::osd::kbd_level_for_percent(raw_value, max);
+            ((f32::from(level) / f32::from(max)) * 100.0).round().min(100.0) as u8
+        } else {
+            raw_value
+        };
+        let started = osd_hold_start(now, &self.look);
+        let mut send = false;
+        if let Some(surface) = self.osd.as_mut() {
+            let current = surface.model.value.round().clamp(0.0, 100.0) as u8;
+            if current == value && !surface.model.muted {
+                return;
+            }
+            surface.model.value = f32::from(value);
+            surface.model.muted = false;
+            surface.started = started;
+            if let Some(drag) = surface.drag.as_mut() {
+                if drag.sent_value != value
+                    && now.saturating_duration_since(drag.sent_at) >= OSD_DRAG_SEND_INTERVAL
+                {
+                    drag.sent_value = value;
+                    drag.sent_at = now;
+                    send = true;
+                }
+            }
+        }
+        self.osd_tracker.record_audio(kind, value, false);
+        if send {
+            self.send_osd_audio(kind, value, false);
+        }
+        self.dirty_osd = true;
+    }
+
+    pub(super) fn osd_pointer(&mut self, event: &PointerEventKind, position: (f64, f64)) {
+        let Some(surface) = self.osd.as_ref() else {
+            return;
+        };
+        if !surface.configured {
+            return;
+        }
+        let model_kind = surface.model.kind;
+        let logical_w = surface.logical_w as f32;
+        let logical_h = surface.logical_h as f32;
+        let (x, y) = (position.0 as f32, position.1 as f32);
+        let card = osd_card_rect_for(model_kind, logical_w, logical_h, &self.look);
+        let now = Instant::now();
+        match event {
+            PointerEventKind::Enter { .. } => {
+                if let Some(surface) = self.osd.as_mut() {
+                    surface.hover = card.contains(x, y);
+                }
+                self.dirty_osd = true;
+            }
+            PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                if !model_kind.is_settable() || !card.contains(x, y) {
+                    return;
+                }
+                let raw_value = osd_track_value_at(x, logical_w, logical_h, &self.look);
+                let value = if model_kind == OsdKind::KbdBacklight {
+                    let max = self
+                        .kbd_backlight
+                        .as_ref()
+                        .map_or(1, |state| state.max.max(1));
+                    let level = crate::osd::kbd_level_for_percent(raw_value, max);
+                    ((f32::from(level) / f32::from(max)) * 100.0).round().min(100.0) as u8
+                } else {
+                    raw_value
+                };
+                let was_muted = self.osd.as_ref().is_some_and(|surface| surface.model.muted);
+                let started = osd_hold_start(now, &self.look);
+                if let Some(surface) = self.osd.as_mut() {
+                    surface.model.value = f32::from(value);
+                    surface.display_value = f32::from(value);
+                    surface.model.muted = false;
+                    surface.started = started;
+                    surface.hover = true;
+                    surface.drag = Some(OsdDragState {
+                        kind: model_kind,
+                        sent_value: value,
+                        sent_at: now,
+                    });
+                }
+                self.osd_tracker.record_audio(model_kind, value, false);
+                self.send_osd_audio(model_kind, value, was_muted);
+                self.dirty_osd = true;
+            }
+            PointerEventKind::Motion { .. } => {
+                if let Some(surface) = self.osd.as_mut() {
+                    surface.hover = card.contains(x, y);
+                }
+                let drag_kind = self
+                    .osd
+                    .as_ref()
+                    .and_then(|surface| surface.drag.as_ref().map(|drag| drag.kind));
+                if let Some(kind) = drag_kind {
+                    self.osd_drag_to(kind, x, logical_w, logical_h, now);
+                }
+                self.dirty_osd = true;
+            }
+            PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                let Some(drag) = self.osd.as_mut().and_then(|surface| surface.drag.take()) else {
+                    return;
+                };
+                let raw_value = osd_track_value_at(x, logical_w, logical_h, &self.look);
+                let value = if drag.kind == OsdKind::KbdBacklight {
+                    let max = self
+                        .kbd_backlight
+                        .as_ref()
+                        .map_or(1, |state| state.max.max(1));
+                    let level = crate::osd::kbd_level_for_percent(raw_value, max);
+                    ((f32::from(level) / f32::from(max)) * 100.0).round().min(100.0) as u8
+                } else {
+                    raw_value
+                };
+                let started = osd_hold_start(now, &self.look);
+                if let Some(surface) = self.osd.as_mut() {
+                    surface.model.value = f32::from(value);
+                    surface.display_value = f32::from(value);
+                    surface.model.muted = false;
+                    surface.started = started;
+                }
+                self.osd_tracker.record_audio(drag.kind, value, false);
+                if drag.sent_value != value {
+                    self.send_osd_audio(drag.kind, value, false);
+                }
+                self.dirty_osd = true;
+            }
+            PointerEventKind::Leave { .. } => {
+                if let Some(surface) = self.osd.as_mut() {
+                    surface.drag = None;
+                    surface.hover = false;
+                }
+                self.dirty_osd = true;
+            }
+            _ => {}
+        }
+    }
+}

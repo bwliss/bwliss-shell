@@ -1,0 +1,1197 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! Native Lucid-style Control Centre painted into a transparent overlay.
+
+use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
+
+use bwliss_shell::design::{STATE_HOVER, STATE_PRESSED};
+use bwliss_shell::icons::IconAsset;
+use bwliss_shell::look::LookConfig;
+use bwliss_shell::shapes::{Cubic, MaterialShape, ShapeGeometry};
+use bwliss_shell::status::{BatteryStatus, MediaStatus, PlaybackState};
+use bwliss_shell::theme::ThemePalette;
+use bwliss_shell::widgets::SystemInfo;
+
+use crate::render::paint::Rect;
+use crate::render::{
+    line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
+};
+
+mod commands;
+mod panels;
+mod studio;
+mod views;
+mod views_paint;
+#[allow(unused_imports)]
+pub use commands::*;
+pub use panels::*;
+pub use studio::*;
+pub use views::*;
+
+
+mod model;
+mod helpers;
+mod anim;
+mod paint;
+
+#[allow(unused_imports)]
+pub use model::*;
+#[allow(unused_imports)]
+pub use helpers::*;
+#[allow(unused_imports)]
+pub use anim::*;
+#[allow(unused_imports)]
+pub use paint::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_model() -> ControlCentreModel {
+        let mut model = ControlCentreModel::new(1280.0, 800.0);
+        model.anchor = Some(Rect {
+            x: 1040.0,
+            y: 12.0,
+            w: 180.0,
+            h: 35.0,
+        });
+        model.volume_percent = 35;
+        model.volume_muted = false;
+        model.volume_available = true;
+        model.mic_percent = 80;
+        model.mic_muted = true;
+        model.mic_available = true;
+        model.wifi_enabled = Some(true);
+        model.wifi_label = "Home Network".to_owned();
+        model.wifi_signal = 72;
+        model.bluetooth_enabled = Some(true);
+        model.bluetooth_connected = 1;
+        model.dnd = true;
+        model.media = Some(MediaStatus {
+            player: "Spotify".to_owned(),
+            status: PlaybackState::Playing,
+            title: "Song".to_owned(),
+            artist: "Artist".to_owned(),
+            art_url: None,
+            position_ms: Some(65_000),
+            length_ms: Some(180_000),
+        });
+        model.system = SystemInfo {
+            cpu: 0.42,
+            ram: 0.61,
+            disk: 0.33,
+            temp_c: Some(52.0),
+            ram_used_gb: 9.8,
+            ram_total_gb: 16.0,
+            disk_free_gb: 210.0,
+            disk_total_gb: 512.0,
+            ..SystemInfo::default()
+        };
+        model.battery = Some(BatteryStatus {
+            percent: 73,
+            charging: false,
+            present: true,
+        });
+        model
+    }
+
+    #[test]
+    fn layout_hangs_below_anchor_and_stays_inside_output() {
+        let look = LookConfig::default();
+        let model = sample_model();
+        let layout = control_centre_layout(&model, &look);
+        assert!((layout.panel.w - look.dp(PANEL_MAX_WIDTH).min(1280.0 - look.dp(17.0) * 2.0)).abs() < 0.01);
+        assert!(layout.panel.x >= look.dp(17.0).max(8.0));
+        assert!(layout.panel.right() <= 1280.0 - look.dp(17.0).max(8.0) + 0.01);
+        assert!(layout.panel.y >= 12.0 + 35.0);
+        assert!(layout.panel.bottom() <= 800.0);
+        assert!(layout.close.x >= layout.header.x);
+        assert!(layout.close.right() <= layout.header.right() + 0.01);
+        assert!(layout.volume.track.w > 20.0);
+        // The icon is inset in the track (Lucid Slider), not a separate column.
+        assert!(layout.volume.icon.x >= layout.volume.track.x);
+        assert!(layout.volume.icon.right() > layout.volume.track.x);
+        assert!(layout.volume.track.right() <= layout.volume.value.x + 0.01);
+        assert!(layout.volume.foot.is_some_and(|foot| foot.x >= layout.volume.track.right()));
+        assert!(layout.volume.row.y > layout.brightness.row.bottom());
+        assert!(layout.sliders_card.bottom() >= layout.volume.row.bottom());
+        assert!(layout.bigtiles.y >= layout.sliders_card.bottom());
+        assert!(layout.tiles.y >= layout.bigtiles.bottom());
+        assert!(layout.media.card.y >= layout.tiles.bottom());
+        assert!(layout.gauges.y >= layout.media.card.bottom());
+        assert!(layout.gauges.bottom() <= layout.panel.bottom() + 0.01);
+        assert!(layout.actions.y >= layout.header.y && layout.actions.bottom() <= layout.header.bottom());
+        assert!(layout.wifi.rect.right() <= layout.bluetooth.rect.x);
+        for pair in layout.gauges_layout.windows(2) {
+            assert!(pair[0].ring.right() <= pair[1].ring.x);
+        }
+        for pair in layout.quick.windows(2) {
+            assert!(pair[0].rect.right() <= pair[1].rect.x);
+        }
+    }
+
+    #[test]
+    fn layout_shrinks_on_narrow_outputs() {
+        let look = LookConfig::default();
+        let mut model = ControlCentreModel::new(320.0, 600.0);
+        model.anchor = Some(Rect {
+            x: 200.0,
+            y: 10.0,
+            w: 100.0,
+            h: 30.0,
+        });
+        let layout = control_centre_layout(&model, &look);
+        assert!(layout.panel.x >= look.dp(17.0).max(8.0) - 0.01);
+        assert!(layout.panel.right() <= 320.0 - look.dp(17.0).max(8.0) + 0.01);
+        assert!(layout.panel.w <= 320.0 - look.dp(17.0).max(8.0) * 2.0 + 0.01);
+        assert!(layout.media.card.right() <= layout.panel.right());
+    }
+
+    #[test]
+    fn hit_testing_routes_every_control_and_barrier() {
+        let look = LookConfig::default();
+        let model = sample_model();
+        let layout = control_centre_layout(&model, &look);
+        let center = |rect: Rect| (rect.cx(), rect.cy());
+
+        assert_eq!(
+            hit_control_centre(&layout, 0.0, 0.0),
+            ControlCentreHit::Outside
+        );
+        assert_eq!(
+            hit_control_centre(&layout, layout.panel.x + 2.0, layout.panel.y + 2.0),
+            ControlCentreHit::Panel
+        );
+        let (x, y) = center(layout.volume.icon);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::SliderIcon(SliderKind::Volume)
+        );
+        let (x, y) = center(layout.volume.bar);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::Slider(SliderKind::Volume)
+        );
+        let (x, y) = center(layout.brightness.icon);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::SliderIcon(SliderKind::Brightness)
+        );
+        let (x, y) = center(layout.brightness.bar);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::Slider(SliderKind::Brightness)
+        );
+        let (x, y) = center(layout.wifi.rect);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::Tile(ControlTile::Wifi)
+        );
+        let (x, y) = center(layout.bluetooth.rect);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::Tile(ControlTile::Bluetooth)
+        );
+        let (x, y) = center(layout.dnd.cell);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::Tile(ControlTile::Dnd)
+        );
+        let (x, y) = center(layout.mic_tile.cell);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::Tile(ControlTile::Mic)
+        );
+        let (x, y) = center(layout.sound_tile.cell);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::Tile(ControlTile::Sound)
+        );
+        let (x, y) = center(layout.media.play);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::MediaPlayPause
+        );
+        let (x, y) = center(layout.media.previous);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::MediaPrevious
+        );
+        let (x, y) = center(layout.media.next);
+        assert_eq!(
+            hit_control_centre(&layout, x, y),
+            ControlCentreHit::MediaNext
+        );
+        for quick in &layout.quick {
+            let (x, y) = center(quick.rect);
+            assert_eq!(
+                hit_control_centre(&layout, x, y),
+                ControlCentreHit::Quick(quick.action)
+            );
+        }
+    }
+
+    #[test]
+    fn slider_value_maps_bar_edges_and_center() {
+        let look = LookConfig::default();
+        let model = sample_model();
+        let layout = control_centre_layout(&model, &look);
+        for kind in [SliderKind::Brightness, SliderKind::Volume] {
+            let bar = match kind {
+                SliderKind::Volume => layout.volume.bar,
+                SliderKind::Brightness => layout.brightness.bar,
+            };
+            assert_eq!(slider_value_at(&layout, kind, bar.x), 0);
+            assert_eq!(slider_value_at(&layout, kind, bar.cx()), 50);
+            assert_eq!(slider_value_at(&layout, kind, bar.right()), 100);
+            assert_eq!(slider_value_at(&layout, kind, bar.x - 30.0), 0);
+            assert_eq!(slider_value_at(&layout, kind, bar.right() + 30.0), 100);
+        }
+    }
+
+    #[test]
+    fn scene_paints_default_blocks_and_expressive_shapes() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let model = sample_model();
+        let scene = control_centre_scene(&model, &theme, &look);
+        let texts: Vec<&str> = scene.texts.iter().map(|text| text.text.as_str()).collect();
+        for expected in [
+            "Control Centre",
+            "Wi-Fi",
+            "Home Network",
+            "Bluetooth",
+            "1 device",
+            "Silence",
+            "Awake",
+            "Dark",
+            "Mic",
+            "Session",
+            "Song",
+            "Artist",
+            "CPU",
+            "Memory",
+            "Disk",
+            "Battery",
+            "73",
+            "settings",
+            "lock",
+            "edit",
+            "power_settings_new",
+            "0%",
+        ] {
+            assert!(texts.contains(&expected), "missing scene text {expected:?}");
+        }
+        assert!(!scene.shapes.is_empty(), "tile morphs use Material shapes");
+        assert!(scene
+            .texts
+            .iter()
+            .any(|text| text.family == FontFamily::Icons && text.text == "skip_previous"));
+        assert!(scene.clear == [0.0; 4]);
+    }
+
+    #[test]
+    fn scene_handles_idle_and_armed_state() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let mut model = ControlCentreModel::new(1280.0, 800.0);
+        model.armed_power_off = true;
+        let layout = control_centre_layout(&model, &look);
+        assert!(!layout.media.enabled);
+        assert_eq!(
+            hit_control_centre(&layout, layout.media.play.cx(), layout.media.play.cy()),
+            ControlCentreHit::Panel
+        );
+        let scene = control_centre_scene(&model, &theme, &look);
+        let texts: Vec<&str> = scene.texts.iter().map(|text| text.text.as_str()).collect();
+        assert!(texts.contains(&"Nothing playing"));
+        assert!(texts.contains(&"Again?"));
+        assert!(texts.contains(&"No battery"));
+        assert!(texts.contains(&"Off"));
+    }
+
+    #[test]
+    fn shape_morph_uses_checked_progress_and_rotation() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let mut model = sample_model();
+        model.panel.block_styles.insert("tiles".to_owned(), "shapes".to_owned());
+        model.panel.block_styles.insert("bigtiles".to_owned(), "shapes".to_owned());
+        let scene = control_centre_scene(&model, &theme, &look);
+        let has_morph = scene.shapes.iter().any(|shape| match &shape.source {
+            crate::render::ShapeSource::Morph { from, to, progress } => {
+                *from == MaterialShape::Circle && *to != MaterialShape::Circle && *progress == 1.0
+            }
+            _ => false,
+        });
+        assert!(has_morph, "checked tiles morph from circle to their lit shape");
+        assert!(scene.shapes.iter().any(|shape| shape.rotation == 0.0 || shape.rotation == -60.0));
+    }
+
+    #[test]
+    fn wifi_and_bluetooth_subtitles_cover_radio_states() {
+        let mut model = ControlCentreModel::new(1280.0, 800.0);
+        assert_eq!(model.wifi_subtitle(), "Off");
+        assert_eq!(model.bluetooth_subtitle(), "Off");
+        model.wifi_enabled = Some(true);
+        assert_eq!(model.wifi_subtitle(), "Disconnected");
+        model.wifi_label = "Cafe".to_owned();
+        model.wifi_signal = 140;
+        assert_eq!(model.wifi_subtitle(), "Cafe");
+        model.wifi_wired = true;
+        model.wifi_enabled = Some(false);
+        assert_eq!(model.wifi_subtitle(), "Ethernet");
+        model.bluetooth_enabled = Some(true);
+        assert_eq!(model.bluetooth_subtitle(), "On");
+        model.bluetooth_connected = 2;
+        assert_eq!(model.bluetooth_subtitle(), "2 devices");
+        model.bluetooth_enabled = None;
+        assert_eq!(model.bluetooth_subtitle(), "Unavailable");
+    }
+
+    #[test]
+    fn wifi_subview_scans_connects_password_and_disconnects() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.wifi_enabled = Some(true);
+        model.wifi_networks = vec![
+            WifiNetwork {
+                ssid: "Home Net".to_owned(),
+                signal: 82,
+                secured: false,
+                connected: true,
+                known: true,
+                connecting: false,
+                auto_connect: true,
+                security: String::new(),
+            },
+            WifiNetwork::new("Secret", 55, true),
+        ];
+        model.open_view(ControlCentreView::Wifi);
+        let layout = control_centre_layout(&model, &look);
+        assert_eq!(layout.view, ControlCentreView::Wifi);
+        assert!(layout.subview.toggle.is_some());
+        assert!(layout.subview.scan.is_some());
+        assert_eq!(layout.subview.rows.len(), 2);
+
+        let toggle = layout.subview.toggle.unwrap();
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, toggle.cx(), toggle.cy()),
+            ControlCentreTarget::SubviewToggle
+        );
+        let cmd = model.activate_target(ControlCentreTarget::SubviewToggle);
+        assert_eq!(cmd, Some(ControlCentreCommand::WifiRadio(false)));
+        assert_eq!(model.wifi_enabled, Some(false));
+        model.wifi_enabled = Some(true);
+
+        let scan = layout.subview.scan.unwrap();
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, scan.cx(), scan.cy()),
+            ControlCentreTarget::WifiScan
+        );
+        assert_eq!(
+            model.activate_target(ControlCentreTarget::WifiScan),
+            Some(ControlCentreCommand::WifiScan)
+        );
+        assert!(model.wifi_scanning);
+
+        // Secured unknown network opens the password prompt instead of connecting.
+        let row_secret = layout.subview.rows[1];
+        assert_eq!(
+            hit_control_centre_target(
+                &model,
+                &layout,
+                row_secret.rect.x + 20.0,
+                row_secret.rect.cy()
+            ),
+            ControlCentreTarget::WifiNetwork(1)
+        );
+        assert_eq!(
+            model.activate_target(ControlCentreTarget::WifiNetwork(1)),
+            None
+        );
+        assert_eq!(model.wifi_password.as_ref().map(|p| p.ssid.as_str()), Some("Secret"));
+        let layout = control_centre_layout(&model, &look);
+        let password = layout.subview.password.expect("password card laid out");
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, password.input.cx(), password.input.cy()),
+            ControlCentreTarget::WifiPasswordField
+        );
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, password.reveal.cx(), password.reveal.cy()),
+            ControlCentreTarget::WifiPasswordReveal
+        );
+        assert!(model.push_password_char('s'));
+        assert!(model.push_password_char('e'));
+        assert!(model.push_password_char('c'));
+        assert_eq!(model.wifi_password.as_ref().unwrap().masked(), "•••");
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, password.submit.cx(), password.submit.cy()),
+            ControlCentreTarget::WifiPasswordSubmit
+        );
+        let cmd = model.activate_target(ControlCentreTarget::WifiPasswordSubmit);
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::WifiConnect {
+                ssid: "Secret".to_owned(),
+                password: Some("sec".to_owned()),
+                hidden: false,
+            })
+        );
+        assert!(model.wifi_password.is_none());
+
+        // Connected network: tap disconnects, secondary forgets.
+        let layout = control_centre_layout(&model, &look);
+        let row_home = layout.subview.rows[0];
+        assert_eq!(
+            hit_control_centre_target(
+                &model,
+                &layout,
+                row_home.rect.x + 20.0,
+                row_home.rect.cy()
+            ),
+            ControlCentreTarget::WifiNetwork(0)
+        );
+        let cmd = model.activate_target(ControlCentreTarget::WifiNetwork(0));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::WifiDisconnect {
+                ssid: "Home Net".to_owned()
+            })
+        );
+        let forget = row_home.secondary.unwrap();
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, forget.cx(), forget.cy()),
+            ControlCentreTarget::WifiForget(0)
+        );
+        let cmd = model.activate_target(ControlCentreTarget::WifiForget(0));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::WifiForget {
+                ssid: "Home Net".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn bluetooth_subview_pairs_connects_disconnects_and_forgets() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.bluetooth_enabled = Some(true);
+        model.bluetooth_devices = vec![BluetoothDevice::new("AA:BB:CC:DD:EE:FF", "Headphones", false)];
+        model.open_view(ControlCentreView::Bluetooth);
+        let layout = control_centre_layout(&model, &look);
+        let row = layout.subview.rows[0];
+        let secondary = row.secondary.unwrap();
+
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, secondary.cx(), secondary.cy()),
+            ControlCentreTarget::BluetoothPair(0)
+        );
+        let cmd = model.activate_target(ControlCentreTarget::BluetoothPair(0));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::BluetoothPair {
+                address: "AA:BB:CC:DD:EE:FF".to_owned()
+            })
+        );
+        assert!(model.bluetooth_devices[0].pairing);
+
+        model.bluetooth_devices[0].pairing = false;
+        model.bluetooth_devices[0].paired = true;
+        let layout = control_centre_layout(&model, &look);
+        let secondary = layout.subview.rows[0].secondary.unwrap();
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, secondary.cx(), secondary.cy()),
+            ControlCentreTarget::BluetoothConnect(0)
+        );
+        let cmd = model.activate_target(ControlCentreTarget::BluetoothConnect(0));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::BluetoothConnect {
+                address: "AA:BB:CC:DD:EE:FF".to_owned()
+            })
+        );
+        assert!(model.bluetooth_devices[0].connecting);
+
+        model.bluetooth_devices[0].connecting = false;
+        model.bluetooth_devices[0].connected = true;
+        let layout = control_centre_layout(&model, &look);
+        let secondary = layout.subview.rows[0].secondary.unwrap();
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, secondary.cx(), secondary.cy()),
+            ControlCentreTarget::BluetoothDisconnect(0)
+        );
+        let cmd = model.activate_target(ControlCentreTarget::BluetoothDisconnect(0));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::BluetoothDisconnect {
+                address: "AA:BB:CC:DD:EE:FF".to_owned()
+            })
+        );
+        let tertiary = layout.subview.rows[0].tertiary.unwrap();
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, tertiary.cx(), tertiary.cy()),
+            ControlCentreTarget::BluetoothForget(0)
+        );
+        let cmd = model.activate_target(ControlCentreTarget::BluetoothForget(0));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::BluetoothForget {
+                address: "AA:BB:CC:DD:EE:FF".to_owned()
+            })
+        );
+        assert!(!model.bluetooth_devices[0].paired);
+    }
+
+    #[test]
+    fn audio_panel_selects_sinks_and_controls_app_streams() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.audio_outputs = vec![
+            AudioSink {
+                id: "41".to_owned(),
+                name: "speaker".to_owned(),
+                label: "Speakers".to_owned(),
+                is_default: true,
+                volume: 60,
+                muted: false,
+                available: true,
+            },
+            AudioSink {
+                id: "42".to_owned(),
+                name: "headphones".to_owned(),
+                label: "Headphones".to_owned(),
+                is_default: false,
+                volume: 40,
+                muted: false,
+                available: true,
+            },
+        ];
+        model.audio_streams = vec![AudioStream {
+            id: "77".to_owned(),
+            app: "Firefox".to_owned(),
+            media: "Video".to_owned(),
+            is_output: true,
+            volume: 80,
+            muted: false,
+            target: None,
+        }];
+        model.open_view(ControlCentreView::Audio);
+        let layout = control_centre_layout(&model, &look);
+        assert_eq!(layout.subview.rows.len(), 2);
+        assert_eq!(layout.subview.sliders.len(), 1);
+        let row = layout.subview.rows[1];
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, row.rect.x + 10.0, row.rect.cy()),
+            ControlCentreTarget::AudioSink(1)
+        );
+        let cmd = model.activate_target(ControlCentreTarget::AudioSink(1));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::AudioSetDefaultSink {
+                id: "42".to_owned(),
+                name: "headphones".to_owned()
+            })
+        );
+        assert!(model.audio_outputs[1].is_default);
+        assert!(!model.audio_outputs[0].is_default);
+
+        let slider = layout.subview.sliders[0];
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, slider.icon.cx(), slider.icon.cy()),
+            ControlCentreTarget::SliderIcon(ControlCentreSlider::Stream(0))
+        );
+        let cmd = model.activate_target(ControlCentreTarget::SliderIcon(
+            ControlCentreSlider::Stream(0),
+        ));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::VolumeMute {
+                target: AudioVolumeTarget::Stream("77".to_owned()),
+                muted: true
+            })
+        );
+        assert!(model.audio_streams[0].muted);
+
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, slider.bar.cx(), slider.bar.cy()),
+            ControlCentreTarget::Slider(ControlCentreSlider::Stream(0))
+        );
+        let cmd = model.drag_slider_to(
+            &layout,
+            ControlCentreSlider::Stream(0),
+            slider.bar.right(),
+            slider.bar.cy(),
+        );
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::VolumeSet {
+                target: AudioVolumeTarget::Stream("77".to_owned()),
+                percent: 100
+            })
+        );
+        assert_eq!(model.audio_streams[0].volume, 100);
+    }
+
+    #[test]
+    fn power_actions_confirm_and_profiles_pick() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.open_view(ControlCentreView::Power);
+        let layout = control_centre_layout(&model, &look);
+        let row = layout.subview.rows[4];
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, row.rect.cx(), row.rect.cy()),
+            ControlCentreTarget::PowerAction(PowerActionKind::Shutdown)
+        );
+        assert_eq!(
+            model.activate_target(ControlCentreTarget::PowerAction(PowerActionKind::Shutdown)),
+            None
+        );
+        assert_eq!(model.power_armed, Some(PowerActionKind::Shutdown));
+        assert_eq!(
+            model.activate_target(ControlCentreTarget::PowerAction(PowerActionKind::Shutdown)),
+            Some(ControlCentreCommand::PowerAction(PowerActionKind::Shutdown))
+        );
+        assert!(model.power_armed.is_none());
+        assert_eq!(
+            model.activate_target(ControlCentreTarget::PowerAction(PowerActionKind::Lock)),
+            Some(ControlCentreCommand::PowerAction(PowerActionKind::Lock))
+        );
+
+        model.open_view(ControlCentreView::PowerProfile);
+        model.power_profiles = vec![
+            PowerProfile::PowerSaver,
+            PowerProfile::Balanced,
+            PowerProfile::Performance,
+        ];
+        let layout = control_centre_layout(&model, &look);
+        assert_eq!(layout.subview.rows.len(), 3);
+        let row = layout.subview.rows[2];
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, row.rect.x + 12.0, row.rect.cy()),
+            ControlCentreTarget::PowerProfile(PowerProfile::Performance)
+        );
+        let cmd = model.activate_target(ControlCentreTarget::PowerProfile(
+            PowerProfile::Performance,
+        ));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::SetPowerProfile(
+                PowerProfile::Performance
+            ))
+        );
+        assert_eq!(model.power_profile, PowerProfile::Performance);
+    }
+
+    #[test]
+    fn night_light_toggle_warmth_and_schedule() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let mut model = sample_model();
+        model.night_light_available = true;
+        model.open_view(ControlCentreView::NightLight);
+        let layout = control_centre_layout(&model, &look);
+        let toggle = layout.subview.toggle.unwrap();
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, toggle.cx(), toggle.cy()),
+            ControlCentreTarget::SubviewToggle
+        );
+        let cmd = model.activate_target(ControlCentreTarget::SubviewToggle);
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::SetNightLight {
+                active: true,
+                temperature_k: 4000
+            })
+        );
+        assert!(model.night_light_active);
+        let slider = layout.subview.sliders[0];
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, slider.bar.x, slider.bar.cy()),
+            ControlCentreTarget::Slider(ControlCentreSlider::NightLightTemperature)
+        );
+        let cmd = model.drag_slider_to(
+            &layout,
+            ControlCentreSlider::NightLightTemperature,
+            slider.bar.right(),
+            slider.bar.cy(),
+        );
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::SetNightLight {
+                active: true,
+                temperature_k: 2000
+            })
+        );
+        assert_eq!(model.night_light_temperature, 2000);
+        let row = layout.subview.rows[1];
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, row.rect.x + 8.0, row.rect.cy()),
+            ControlCentreTarget::NightLightSchedule(NightLightSchedule::Sun)
+        );
+        assert_eq!(
+            model.activate_target(ControlCentreTarget::NightLightSchedule(
+                NightLightSchedule::Sun
+            )),
+            Some(ControlCentreCommand::SetNightLightSchedule(
+                NightLightSchedule::Sun
+            ))
+        );
+        let footer = layout.subview.footer.unwrap();
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, footer.cx(), footer.cy()),
+            ControlCentreTarget::OpenSettings
+        );
+        let scene = control_centre_scene(&model, &theme, &look);
+        let texts: Vec<&str> = scene.texts.iter().map(|t| t.text.as_str()).collect();
+        assert!(texts.contains(&"Night light"));
+        assert!(texts.contains(&"Cooler"));
+        assert!(texts.contains(&"Warmer"));
+        assert!(texts.contains(&"By hand"));
+        assert!(texts.contains(&"Sunset to sunrise"));
+        assert!(texts.iter().any(|t| t.contains("2000 K")));
+    }
+
+    #[test]
+    fn weather_network_and_agenda_subviews_paint_and_back_navigates() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let mut model = sample_model();
+        model.weather = Some(WeatherReport {
+            temp_c: 18,
+            temp_f: 64,
+            code: 2,
+            is_day: true,
+            place: "Lisbon".to_owned(),
+            high_c: Some(22),
+            high_f: Some(72),
+            low_c: Some(13),
+            low_f: Some(55),
+            hours: vec![WeatherHour {
+                label: "Now".to_owned(),
+                temp_c: 18,
+                temp_f: 64,
+                code: 2,
+                is_day: true,
+            }],
+            days: vec![WeatherDay {
+                label: "Tue".to_owned(),
+                high_c: 23,
+                high_f: 73,
+                low_c: 14,
+                low_f: 57,
+                code: 61,
+            }],
+        });
+        model.network_stats = Some(NetworkStats {
+            interface: "wlan0".to_owned(),
+            down_bps: 2_097_152,
+            up_bps: 65_536,
+            down_history: vec![1000, 2_000_000],
+            up_history: vec![100, 60_000],
+            ..NetworkStats::default()
+        });
+        model.agenda = vec![AgendaEntry::new(
+            "alarm",
+            "Standup",
+            "09:30",
+            "in 12 min",
+            false,
+        )];
+
+        model.open_view(ControlCentreView::Weather);
+        let layout = control_centre_layout(&model, &look);
+        let scene = control_centre_scene(&model, &theme, &look);
+        let texts: Vec<&str> = scene.texts.iter().map(|t| t.text.as_str()).collect();
+        assert!(texts.contains(&"Weather"));
+        assert!(texts.contains(&"18°"));
+        assert!(texts.iter().any(|t| t.contains("Lisbon")));
+        assert!(texts.contains(&"Now"));
+        assert!(texts.contains(&"Tue"));
+        let back = layout.subview.back;
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, back.cx(), back.cy()),
+            ControlCentreTarget::Back
+        );
+        assert_eq!(model.activate_target(ControlCentreTarget::Back), None);
+        assert_eq!(model.view, ControlCentreView::Main);
+
+        model.open_view(ControlCentreView::Network);
+        let layout = control_centre_layout(&model, &look);
+        let scene = control_centre_scene(&model, &theme, &look);
+        let texts: Vec<&str> = scene.texts.iter().map(|t| t.text.as_str()).collect();
+        assert!(texts.contains(&"Network"));
+        assert!(texts.contains(&"Down"));
+        assert!(texts.contains(&"2.0 MB/s"));
+        assert!(texts.contains(&"wlan0"));
+        let row = layout.subview.rows[0];
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, row.rect.cx(), row.rect.cy()),
+            ControlCentreTarget::OpenView(ControlCentreView::Wifi)
+        );
+
+        model.open_view(ControlCentreView::Agenda);
+        let _layout = control_centre_layout(&model, &look);
+        let scene = control_centre_scene(&model, &theme, &look);
+        let texts: Vec<&str> = scene.texts.iter().map(|t| t.text.as_str()).collect();
+        assert!(texts.contains(&"Up next"));
+        assert!(texts.contains(&"Standup"));
+        assert!(texts.contains(&"09:30"));
+    }
+
+    #[test]
+    fn keyboard_navigation_adjusts_sliders_backs_and_closes() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        let layout = control_centre_layout(&model, &look);
+
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, 0.0, 0.0),
+            ControlCentreTarget::Outside
+        );
+        let out = model.handle_key(ControlCentreKey::Tab, &layout);
+        assert!(out.handled && out.changed);
+        // The configurable column focuses in block order: brightness first.
+        assert_eq!(
+            model.focus,
+            Some(ControlCentreTarget::Slider(ControlCentreSlider::Brightness))
+        );
+        model.handle_key(ControlCentreKey::Tab, &layout);
+        assert_eq!(
+            model.focus,
+            Some(ControlCentreTarget::Slider(ControlCentreSlider::Volume))
+        );
+        let out = model.handle_key(ControlCentreKey::Right, &layout);
+        assert_eq!(
+            out.command,
+            Some(ControlCentreCommand::VolumeSet {
+                target: AudioVolumeTarget::MasterSink,
+                percent: 40
+            })
+        );
+        assert_eq!(model.volume_percent, 40);
+        let out = model.handle_key(ControlCentreKey::Left, &layout);
+        assert_eq!(model.volume_percent, 35);
+        assert_eq!(
+            out.command,
+            Some(ControlCentreCommand::VolumeSet {
+                target: AudioVolumeTarget::MasterSink,
+                percent: 35
+            })
+        );
+        model.handle_key(ControlCentreKey::Tab, &layout);
+        assert_eq!(
+            model.focus,
+            Some(ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Wifi)))
+        );
+        let out = model.handle_key(ControlCentreKey::Escape, &layout);
+        assert!(out.close && out.handled);
+        assert_eq!(model.view, ControlCentreView::Main);
+
+        model.open_view(ControlCentreView::Wifi);
+        let layout = control_centre_layout(&model, &look);
+        let out = model.handle_key(ControlCentreKey::Escape, &layout);
+        assert!(out.handled && out.changed && !out.close);
+        assert_eq!(model.view, ControlCentreView::Main);
+    }
+
+    #[test]
+    fn panel_studio_custom_layout_renders_standing_sliders_and_custom_tiles() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let mut model = sample_model();
+        model.brightness_available = true;
+        model.brightness_percent = 40;
+        let mut panel = PanelConfig::default();
+        let mut selected = None;
+        assert!(apply_studio_action(
+            &mut panel,
+            &mut selected,
+            &StudioAction::ToggleLie(0)
+        ));
+        assert!(apply_studio_action(
+            &mut panel,
+            &mut selected,
+            &StudioAction::ToggleSlider(SliderRole::Mic)
+        ));
+        let key = panel.add_custom_tile();
+        assert_eq!(key, "own1");
+        let custom_index = panel.tiles.len() - 1;
+        panel.set_custom_tile(
+            custom_index,
+            "Lamp",
+            "lightbulb",
+            "lamp on",
+            "lamp off",
+            "",
+        );
+        assert!(apply_studio_action(
+            &mut panel,
+            &mut selected,
+            &StudioAction::MoveBlockDown(0)
+        ));
+        model.panel = panel;
+        model.custom_tile_states = vec![false; model.panel.tiles.len()];
+
+        let layout = control_centre_layout(&model, &look);
+        let custom = layout.custom.as_ref().expect("custom main layout built");
+        assert!(custom.blocks.iter().any(|b| b.kind == ControlCentreBlockKind::Sliders));
+        let sliders_block = custom
+            .blocks
+            .iter()
+            .find(|b| b.kind == ControlCentreBlockKind::Sliders)
+            .unwrap();
+        assert!(sliders_block.sliders.iter().all(|s| s.vertical));
+        let entry = sliders_block.sliders[0];
+        assert_eq!(
+            hit_control_centre_target(
+                &model,
+                &layout,
+                entry.layout.bar.cx(),
+                entry.layout.bar.cy()
+            ),
+            ControlCentreTarget::Slider(entry.slider)
+        );
+        let percent_top = control_centre_slider_value_at(
+            &layout,
+            entry.slider,
+            entry.layout.bar.cx(),
+            entry.layout.bar.y,
+        )
+        .unwrap();
+        let percent_bottom = control_centre_slider_value_at(
+            &layout,
+            entry.slider,
+            entry.layout.bar.cx(),
+            entry.layout.bar.bottom(),
+        )
+        .unwrap();
+        assert!(percent_top >= 95);
+        assert!(percent_bottom <= 5);
+
+        let scene = control_centre_scene(&model, &theme, &look);
+        let texts: Vec<&str> = scene.texts.iter().map(|t| t.text.as_str()).collect();
+        assert!(texts.iter().any(|t| t.contains("Lamp")), "custom tile painted");
+        assert!(texts.contains(&"40%"));
+        assert!(texts.contains(&"Silence")); // block order moved tiles upward
+
+        // Toggle the custom tile and confirm a command is produced.
+        let cmd = model.activate_target(ControlCentreTarget::CustomTile(custom_index));
+        assert_eq!(
+            cmd,
+            Some(ControlCentreCommand::RunCustomTile {
+                command: "lamp on".to_owned()
+            })
+        );
+        assert!(model.custom_tile_states[custom_index]);
+    }
+
+    #[test]
+    fn lucid_live_grid_places_network_and_power_side_by_side() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        // The live Lucid prefs shape: network and power three columns
+        // wide at the foot, everything else six across.
+        model.panel = PanelConfig::from_lucid_value(&serde_json::json!({
+            "systemBlocks": "sliders,bigtiles,tiles,media,network,power",
+            "systemSliders": "brightness,volume",
+            "systemInfo": "ram",
+            "systemTiles": "dnd,awake,dark,airplane,location,mic,capture,record,picker,keyboard,timer,session",
+            "systemBigTiles": "wifi,bluetooth",
+            "systemBlockCards": true,
+            "systemGrid": {
+                "sliders": {"x":0,"y":0,"w":6,"h":1,"lie":true},
+                "bigtiles": {"x":0,"y":5,"w":6,"h":1,"lie":true},
+                "tiles": {"x":0,"y":9,"w":6,"h":1,"lie":true},
+                "media": {"x":0,"y":15,"w":6,"h":1,"lie":true},
+                "power": {"x":0,"y":23,"w":3,"h":1,"lie":true},
+                "network": {"x":3,"y":18,"w":3,"h":1,"lie":true}
+            }
+        }));
+        assert!(model.panel.grid_laid_out());
+        model.power_profiles = vec![
+            PowerProfile::PowerSaver,
+            PowerProfile::Balanced,
+            PowerProfile::Performance,
+        ];
+        let layout = control_centre_layout(&model, &look);
+        let custom = layout.custom.as_ref().expect("grid main layout built");
+        let block = |kind: ControlCentreBlockKind| {
+            custom
+                .blocks
+                .iter()
+                .find(|b| b.kind == kind)
+                .unwrap_or_else(|| panic!("{kind:?} block laid out"))
+        };
+        let power = block(ControlCentreBlockKind::Power);
+        let network = block(ControlCentreBlockKind::Network);
+        // Side by side at the foot: same top, same height, power left.
+        assert!((power.rect.y - network.rect.y).abs() < 0.01);
+        assert!((power.rect.h - network.rect.h).abs() < 0.01);
+        assert!(power.rect.right() <= network.rect.x);
+        assert!((power.rect.w - network.rect.w).abs() < 0.01);
+        let media = block(ControlCentreBlockKind::Media);
+        assert!(media.rect.bottom() <= power.rect.y);
+        // Six small tiles to a row on the six-wide tiles block.
+        let tiles = block(ControlCentreBlockKind::Tiles);
+        assert_eq!(tiles.small_tiles.len(), 12);
+        let first_row_y = tiles.small_tiles[0].1.shape_rect.y;
+        let first_row = tiles
+            .small_tiles
+            .iter()
+            .filter(|(_, s)| (s.shape_rect.y - first_row_y).abs() < 0.01)
+            .count();
+        assert_eq!(first_row, 6);
+        // Power buttons: three across inside the left foot card.
+        assert_eq!(power.power_buttons.len(), 3);
+        for (_, btn) in &power.power_buttons {
+            assert!(btn.x >= power.rect.x && btn.right() <= power.rect.right());
+        }
+    }
+
+    #[test]
+    fn default_tiles_lay_out_six_to_a_row() {
+        let look = LookConfig::default();
+        let model = sample_model();
+        let layout = control_centre_layout(&model, &look);
+        let custom = layout.custom.as_ref().expect("custom layout for defaults");
+        let tiles = custom
+            .blocks
+            .iter()
+            .find(|b| b.kind == ControlCentreBlockKind::Tiles)
+            .expect("tiles block");
+        assert_eq!(tiles.small_tiles.len(), 12);
+        let first_row_y = tiles.small_tiles[0].1.shape_rect.y;
+        let first_row = tiles
+            .small_tiles
+            .iter()
+            .filter(|(_, s)| (s.shape_rect.y - first_row_y).abs() < 0.01)
+            .count();
+        assert_eq!(first_row, 6);
+    }
+
+    #[test]
+    fn subview_studio_hits_map_to_editor_actions() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.open_view(ControlCentreView::Studio);
+        let layout = control_centre_layout(&model, &look);
+        let studio = layout.subview.studio.as_ref().expect("studio layout");
+        let preset = studio.preset_buttons[1];
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, preset.1.cx(), preset.1.cy()),
+            ControlCentreTarget::Studio(StudioAction::Preset(PanelPreset::Pair))
+        );
+        let row = studio.block_rows[0];
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, row.up.cx(), row.up.cy()),
+            ControlCentreTarget::Studio(StudioAction::MoveBlockUp(0))
+        );
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, row.down.cx(), row.down.cy()),
+            ControlCentreTarget::Studio(StudioAction::MoveBlockDown(0))
+        );
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, row.lie.cx(), row.lie.cy()),
+            ControlCentreTarget::Studio(StudioAction::ToggleLie(0))
+        );
+        assert_eq!(
+            hit_control_centre_target(
+                &model,
+                &layout,
+                studio.add_tile.cx(),
+                studio.add_tile.cy()
+            ),
+            ControlCentreTarget::Studio(StudioAction::AddCustomTile)
+        );
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, studio.reset.cx(), studio.reset.cy()),
+            ControlCentreTarget::Studio(StudioAction::ResetLayout)
+        );
+        // Back button returns to main.
+        assert_eq!(
+            hit_control_centre_target(
+                &model,
+                &layout,
+                layout.subview.back.cx(),
+                layout.subview.back.cy()
+            ),
+            ControlCentreTarget::Back
+        );
+    }
+
+    #[test]
+    fn morph_differs_between_full_bar_and_floating_pill() {
+        let look = LookConfig::default();
+        let model = sample_model();
+        let layout = control_centre_layout(&model, &look);
+        let start = control_centre_morph(&model, &layout, &look, 0.0, false, false);
+        let end = control_centre_morph(&model, &layout, &look, 5.0, false, false);
+        assert!(start.panel.w < end.panel.w + 0.01);
+        assert!(start.radius <= end.radius);
+        assert!(start.alpha < 0.01);
+        assert!((end.progress - 1.0).abs() < 0.001);
+        assert!((end.panel.x - layout.panel.x).abs() < 0.01);
+        assert!((end.panel.y - layout.panel.y).abs() < 0.01);
+        assert!((end.radius - layout.radius).abs() < 0.01);
+        assert!(start.blur > end.blur);
+        let anchor = model.anchor.unwrap();
+        assert!((start.panel.y - anchor.y).abs() < 0.01);
+        assert!((start.panel.h - anchor.h).abs() < 0.01);
+
+        let mut full_look = LookConfig::default();
+        full_look.bar.style = "full".to_owned();
+        let full_layout = control_centre_layout(&model, &full_look);
+        let full_start = control_centre_morph(&model, &full_layout, &full_look, 0.0, false, false);
+        let full_end = control_centre_morph(&model, &full_layout, &full_look, 5.0, false, false);
+        assert!((full_start.panel.w - full_layout.panel.w).abs() < 0.01);
+        assert!(full_start.panel.h < full_end.panel.h);
+        assert!((full_end.panel.h - full_layout.panel.h).abs() < 0.01);
+        assert!((full_end.radius - full_layout.radius).abs() < 0.01);
+
+        let theme = ThemePalette::default();
+        let anim = ControlCentreAnim::snap(&model);
+        let mid_morph = control_centre_morph(&model, &layout, &look, 0.08, false, false);
+        assert!(mid_morph.progress > 0.0 && mid_morph.progress < 1.0);
+        let mid = control_centre_scene_morph(&model, &theme, &look, &anim, 0.08, false, false);
+        assert_eq!(mid.clear, [0.0; 4]);
+        let done = control_centre_scene_morph(&model, &theme, &look, &anim, 5.0, false, false);
+        assert!(done.texts.iter().any(|t| t.text == "Control Centre"));
+
+        let closed = control_centre_morph(&model, &layout, &look, 5.0, true, false);
+        assert!((closed.progress - 0.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn anim_advances_view_progress_and_subview_switch() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.open_view(ControlCentreView::Wifi);
+        model.wifi_enabled = Some(true);
+        let mut anim = ControlCentreAnim::snap(&model);
+        assert_eq!(anim.view_progress(), 1.0);
+        assert_eq!(anim.subview_switch(), 1.0);
+        model.wifi_enabled = Some(false);
+        model.bluetooth_enabled = Some(false);
+        model.open_view(ControlCentreView::Bluetooth);
+        let active = anim.advance(&model, 0.016, &look, false);
+        assert!(active);
+        assert!(anim.view_progress() < 1.0);
+        assert!(anim.subview_switch() < 1.0);
+        for _ in 0..240 {
+            anim.advance(&model, 0.016, &look, false);
+        }
+        assert!((anim.view_progress() - 1.0).abs() < 0.01);
+        assert!(anim.is_settled());
+        let snapped = ControlCentreAnim::snap(&model);
+        assert_eq!(snapped.view_progress(), 1.0);
+        // Reduced motion settles immediately.
+        model.open_view(ControlCentreView::NightLight);
+        let mut reduced = ControlCentreAnim::snap(&model);
+        let active = reduced.advance(&model, 0.016, &look, true);
+        assert!(active || reduced.view_progress() == 1.0);
+        assert_eq!(reduced.view_progress(), 1.0);
+    }
+}

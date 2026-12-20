@@ -1,0 +1,35 @@
+[package]
+name = "bwliss-shell"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Bwliss — a native Wayland shell for KitWM"
+license = "LicenseRef-Unknown"
+
+[[bin]]
+name = "bwliss-shell"
+path = "src/main.rs"
+
+[dependencies]
+bwliss-core = { path = "../bwliss-core" }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+bwliss-screenshot = { path = "../bwliss-screenshot" }
+calloop = "0.14.5"
+calloop-wayland-source = "0.4.1"
+configure-system = { path = "../configure-system" }
+cosmic-text = "0.18.2"
+glint = { path = "../libglint", default-features = false, features = ["client"] }
+fontdb = "0.23.0"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+lyon = "=1.0.19"
+png = "0.17.16"
+pollster = "0.4.0"
+raw-window-handle = "0.6.2"
+resvg = { version = "0.45.1", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+smithay-client-toolkit = { version = "0.21.1", features = ["system"] }
+wayland-client = { version = "0.31.15", features = ["system"] }
+wgpu = { version = "27.0.1", default-features = false, features = ["vulkan", "wgsl", "std"] }
+systematics = { path = "../libsystematics" }
+zbus = "=5.19.0"

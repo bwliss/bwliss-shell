@@ -1,0 +1,1099 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! Surface and state structs used by the Wayland shell process.
+
+use super::*;
+
+pub struct BarState {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub hover: Option<BarHit>,
+    pub pressed: Option<BarHit>,
+    pub media_play_hover: bool,
+    pub media_play_pressed: bool,
+    pub revealed: bool,
+    pub hide_progress: f32,
+    pub hide_from: f32,
+    pub hide_to: f32,
+    pub hide_elapsed: f32,
+    pub hide_duration: f32,
+    pub leave_at: Option<Instant>,
+}
+
+pub struct SettingsState {
+    pub window: Window,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub visible: bool,
+    pub configured: bool,
+    pub hover: Option<SettingsHit>,
+    pub pressed: Option<SettingsHit>,
+    /// Last pointer position in window coordinates, so hover can be
+    /// re-hit-tested while the rail folds under a stationary pointer.
+    pub pointer_pos: Option<(f32, f32)>,
+    pub scroll: f32,
+    pub scroll_target: f32,
+    pub scroll_limit: f32,
+    pub content_height: f32,
+    pub hyprland_tab: bool,
+    pub search_query: String,
+    pub search_focus: bool,
+    pub sidebar_collapsed: bool,
+    pub rail_scroll: Option<f32>,
+    pub presented_page: Option<SettingsPage>,
+    pub font_dropdown: Option<FontDropdownState>,
+    pub font_focus_key: Option<&'static str>,
+    /// Momentary action button armed for confirmation: first click arms
+    /// (key + time), second click runs. Cleared by any other activation,
+    /// page change, or the arm timeout in `tick`.
+    pub armed_action: Option<(&'static str, Instant)>,
+}
+
+/// Input state for an open font dropdown. `families` is the snapshot taken
+/// when it opened (installed families plus the saved value); `highlighted`
+/// and `first_visible` index the filtered list.
+pub struct FontDropdownState {
+    pub key: &'static str,
+    pub families: std::sync::Arc<Vec<String>>,
+    pub filter: String,
+    pub highlighted: usize,
+    pub first_visible: usize,
+    pub scroll_accum: f32,
+}
+
+impl FontDropdownState {
+    pub fn matches(&self) -> Vec<String> {
+        bwliss_shell::prefs_schema::filter_font_families(&self.families, &self.filter)
+    }
+
+    pub fn ensure_highlight_visible(&mut self, total: usize) {
+        const ROWS: usize = crate::render::paint::FONT_VISIBLE_ROWS;
+        if total == 0 {
+            self.highlighted = 0;
+            self.first_visible = 0;
+            return;
+        }
+        self.highlighted = self.highlighted.min(total - 1);
+        if self.highlighted < self.first_visible {
+            self.first_visible = self.highlighted;
+        } else if self.highlighted >= self.first_visible + ROWS {
+            self.first_visible = self.highlighted + 1 - ROWS;
+        }
+        self.first_visible = self
+            .first_visible
+            .min(total.saturating_sub(ROWS));
+    }
+
+    /// After the filter changed, highlight the saved value when it still
+    /// matches (centred, like Lucid's picker opening), else the first match.
+    pub fn refilter(&mut self, current: &str) {
+        let matches = self.matches();
+        self.highlighted =
+            bwliss_shell::prefs_schema::font_family_index(&matches, current).unwrap_or(0);
+        self.first_visible = self
+            .highlighted
+            .saturating_sub(crate::render::paint::FONT_VISIBLE_ROWS / 2);
+        let total = matches.len();
+        self.ensure_highlight_visible(total);
+    }
+
+    /// Move the highlight to `family` in the filtered list (mouse hover over
+    /// an item). Returns false when the family is not in the current matches,
+    /// leaving the highlight untouched. The painted window always contains
+    /// the highlight, so scrolling the list must move the highlight too.
+    pub fn highlight_family(&mut self, family: &str) -> bool {
+        let query = self.filter.trim().to_lowercase();
+        let mut index = 0usize;
+        for candidate in self.families.iter() {
+            if !query.is_empty() && !candidate.to_lowercase().contains(&query) {
+                continue;
+            }
+            if candidate == family {
+                self.highlighted = index;
+                let total = self.matches().len();
+                self.ensure_highlight_visible(total);
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// Wheel step over the list: move the highlight by `step` rows (the
+    /// painted window follows it), clamped to the matches. Returns the
+    /// number of rows actually moved, so the caller can consume exactly
+    /// that much wheel accumulation and not wind up at either end.
+    pub fn scroll_highlight_by(&mut self, step: i32) -> i32 {
+        let total = self.matches().len();
+        if total == 0 || step == 0 {
+            return 0;
+        }
+        let before = self.highlighted.min(total - 1) as i32;
+        let after = (before + step).clamp(0, total as i32 - 1);
+        self.highlighted = after as usize;
+        self.ensure_highlight_visible(total);
+        after - before
+    }
+
+    /// Scrollbar position: show the window starting at `first` (clamped to
+    /// the last window) and pull the highlight inside that window, so the
+    /// painted list — which keeps the highlight visible — shows the window
+    /// the scrollbar asked for instead of snapping back to the highlight.
+    pub fn scroll_to_first(&mut self, first: usize, visible_rows: usize, total: usize) {
+        if total == 0 {
+            self.highlighted = 0;
+            self.first_visible = 0;
+            return;
+        }
+        let rows = visible_rows.max(1);
+        let max_first = total.saturating_sub(rows);
+        self.first_visible = first.min(max_first);
+        self.highlighted = self
+            .highlighted
+            .clamp(
+                self.first_visible,
+                (self.first_visible + rows - 1).min(total - 1),
+            );
+    }
+}
+
+pub struct LauncherSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub hover: Option<LauncherHit>,
+    pub pressed: Option<LauncherHit>,
+    pub dock_origin: Option<(Rect, f32)>,
+    pub closing: bool,
+}
+
+impl LauncherSurface {
+    pub fn dock_rect(&self) -> Option<Rect> {
+        self.dock_origin.map(|(mut panel, surface_height)| {
+            panel.y += self.logical_h as f32 - surface_height;
+            panel
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CachedDockIcon {
+    pub name: Option<String>,
+    pub asset: Option<Arc<IconAsset>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockPointerEvent {
+    Pointer(Option<usize>),
+    Leave,
+    PressLeft(Option<usize>),
+    ReleaseLeft(Option<usize>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DockPointerState {
+    pub hover: Option<usize>,
+    pub pressed: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DockPointerOutcome {
+    pub changed: bool,
+    pub activate: Option<usize>,
+}
+
+pub fn apply_dock_pointer(state: &mut DockPointerState, event: DockPointerEvent) -> DockPointerOutcome {
+    let previous = *state;
+    let mut activate = None;
+    match event {
+        DockPointerEvent::Pointer(hit) => {
+            state.hover = hit;
+        }
+        DockPointerEvent::Leave => {
+            state.hover = None;
+            state.pressed = None;
+        }
+        DockPointerEvent::PressLeft(hit) => {
+            state.hover = hit;
+            state.pressed = hit;
+        }
+        DockPointerEvent::ReleaseLeft(hit) => {
+            let pressed = state.pressed.take();
+            state.hover = hit;
+            if pressed.is_some() && pressed == hit {
+                activate = hit;
+            }
+        }
+    }
+    DockPointerOutcome {
+        changed: previous != *state,
+        activate,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DockPinDrag {
+    pub key: String,
+    pub start_x: f32,
+    pub current_x: f32,
+    pub active: bool,
+}
+
+pub struct DockMenuSurface {
+    pub surface: FullOverlaySurface,
+    pub options: Vec<DockMenuChoice>,
+    pub hover: Option<usize>,
+    pub pressed: Option<usize>,
+    pub anchor: (f32, f32),
+}
+
+#[derive(Clone, Debug)]
+pub struct DockMenuChoice {
+    pub label: String,
+    pub action: DockMenuAction,
+    pub danger: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum DockMenuAction {
+    OpenLauncher,
+    Pin { item_index: usize },
+    Unpin(String),
+    CloseWindow(u64),
+    OpenSettings,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DockExtraPin {
+    pub key: String,
+    pub name: String,
+    pub app_id: String,
+    pub icon: String,
+    pub command: Vec<String>,
+}
+
+pub struct DockSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub pointer: DockPointerState,
+    /// Latest pointer x in surface coordinates; retained on leave so the
+    /// magnification energy fades out anchored to the last pointer spot.
+    pub pointer_x: Option<f32>,
+    pub input_rects: Option<Vec<[i32; 4]>>,
+    pub revealed: bool,
+    pub hide_progress: f32,
+    pub hide_from: f32,
+    pub hide_to: f32,
+    pub hide_elapsed: f32,
+    pub hide_duration: f32,
+    pub dynamic_wanted: bool,
+    pub dynamic_wanted_at: Option<Instant>,
+    pub dynamic_hidden: bool,
+    pub leave_at: Option<Instant>,
+    pub drag_pin: Option<DockPinDrag>,
+}
+
+/// Persistent widget model/data state. A scene is rebuilt only while invalid;
+/// deferred GPU presents retry the cached scene.
+pub struct WidgetRuntime {
+    pub board: WidgetBoard,
+    pub data: WidgetData,
+    pub adapter: WidgetAdapter,
+    pub animator: MediaAnimator,
+    pub poll: WidgetPollState,
+    pub sampler: SystemSampler,
+    pub scene: Scene,
+    pub scene_valid: bool,
+    /// Board is hidden this frame (widgets disabled or fullscreen-hidden).
+    pub hidden: bool,
+}
+
+/// Full-width bottom strip carrying the dock audio visualiser. Lives in the
+/// Top layer band mapped *before* the dock surface, so the dock stacks
+/// directly above it and KitWM's layer glass frosts the bars behind the
+/// dock panel. Owns a desktop-visualiser sampler (cava) at the strip's
+/// demand band count; levels are retained across silence so the idle fade
+/// can dissolve the last frame instead of popping.
+pub struct DockVisualiserSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub sampler: crate::widget_layer::VisualiserSampler,
+    pub levels: Vec<f32>,
+    pub active: bool,
+    pub fade: f32,
+    pub render_error: Option<String>,
+}
+
+impl DockVisualiserSurface {
+    pub fn new(
+        layer: LayerSurface,
+        target: SurfaceTarget,
+        logical_w: u32,
+        logical_h: u32,
+    ) -> Self {
+        Self {
+            layer,
+            target: Some(target),
+            logical_w,
+            logical_h,
+            scale: 1.0,
+            configured: false,
+            sampler: crate::widget_layer::VisualiserSampler::default(),
+            levels: Vec::new(),
+            active: false,
+            fade: 0.0,
+            render_error: None,
+        }
+    }
+
+    /// True while the strip needs frequent ticks (sound moving or the idle
+    /// fade still settling).
+    pub fn animating(&self) -> bool {
+        self.active || self.fade > 0.001
+    }
+}
+
+pub struct WidgetSurface {
+    pub lifted: bool,
+    pub above: bool,
+    pub input_rects: Vec<[i32; 4]>,
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+}
+
+/// Full-output transparent overlay hosting notification popups and the shade.
+/// The surface exists only while popups are visible or the centre is open.
+pub struct NotificationSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub ui: Option<NotificationsUi>,
+    pub entry: Option<(bool, Instant)>,
+    pub closing_at: Option<Instant>,
+    pub closing_shade: bool,
+    pub keyboard_exclusive: bool,
+    pub input_settled: bool,
+    pub state: NotifyUiState,
+    pub scroll_target: f32,
+    pub popup_arrivals: HashMap<u32, Instant>,
+    pub popup_leaving: Vec<PopupLeaving>,
+    pub drag: Option<NotifyDrag>,
+    pub presented_logged: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct PopupLeaving {
+    pub notification: Notification,
+    pub started: Instant,
+    pub y: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct NotifyDrag {
+    pub card_id: Option<u32>,
+    pub start: (f32, f32),
+    pub moved: bool,
+}
+
+/// Full-output transparent overlay hosting the tray panel or one slot menu.
+/// Created only while that overlay is open and dismissed on outside clicks.
+pub struct TraySurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub ui: Option<TrayUi>,
+    pub presented_logged: bool,
+    pub shown_at: Instant,
+    pub closing_at: Option<Instant>,
+}
+
+/// Full-output transparent modal overlay hosting the native media dialog.
+/// Exists only while the dialog is open. Input covers the whole output so a
+/// click outside the panel dismisses it, while Escape and transport keys stay
+/// with the exclusive layer surface.
+pub struct MediaDialogSurface {
+    pub scrub: Option<f32>,
+    pub wave_start: Instant,
+    pub closing_at: Option<Instant>,
+    pub anim: MediaDialogAnim,
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub hover: Option<MediaDialogAction>,
+    pub pressed: Option<MediaDialogAction>,
+    pub position_base_ms: u64,
+    pub position_base_at: Instant,
+    pub page: MediaDialogPage,
+    pub page_pos: f32,
+    pub page_from: f32,
+    pub page_slide_elapsed: f32,
+    pub players: Vec<status::PlayerSummary>,
+    pub active_player: Option<String>,
+    pub queue: Option<status::QueueModel>,
+    pub wheel: status::MediaWheelAccumulator,
+    pub volume_percent: Option<(u8, Instant)>,
+    pub seek_preview_ms: Option<(u64, Instant)>,
+    pub lyrics: Option<status::LyricsState>,
+    pub lyrics_track_key: String,
+    pub lyrics_scroll_lines: usize,
+    pub presented_logged: bool,
+    pub ripple: Option<MaterialRipple>,
+}
+
+/// Full-output transparent modal overlay hosting the native control centre.
+/// Exists only while open: input covers the whole output so an outside click
+/// dismisses it, and Escape stays with the exclusive keyboard layer surface.
+pub struct ClockDialogSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub shown_at: Instant,
+    pub closing_at: Option<Instant>,
+    pub ui: Option<ClockUi>,
+    pub ripple: Option<MaterialRipple>,
+}
+
+/// Full-output modal overlay hosting the PolicyKit authentication card.
+pub struct PolkitSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub ui: Option<PolkitUi>,
+    pub presented_logged: bool,
+}
+
+pub struct ControlCentreSurface {
+    pub shown_at: Instant,
+    pub closing_at: Option<Instant>,
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub state: ControlCentreModel,
+    pub drag_slider: Option<ControlCentreSlider>,
+    pub drag_sent_value: Option<u8>,
+    pub drag_sent_at: Instant,
+    pub volume_override: Option<TimedAudioOverride>,
+    pub mic_override: Option<TimedAudioOverride>,
+    pub wifi_override: Option<(bool, Instant)>,
+    pub bluetooth_override: Option<(bool, Instant)>,
+    pub brightness_override: Option<(u8, Instant)>,
+    pub dnd_override: Option<(bool, Instant)>,
+    pub power_armed_until: Option<Instant>,
+    pub query_rx: Option<Receiver<(ControlCentreQuery, Option<String>)>>,
+    pub query_inflight: Option<ControlCentreQuery>,
+    pub last_query: Option<ControlCentreQuery>,
+    pub next_query_at: Instant,
+    pub net_sample: Option<(String, u64, u64, Instant)>,
+    pub weather_checked: Instant,
+    pub anim: Option<ControlCentreAnim>,
+    pub presented_logged: bool,
+    pub ripple: Option<MaterialRipple>,
+}
+
+/// Shared bookkeeping for full-output modal layer surfaces used by the
+/// session menu, workspace overview, window switcher and lock screen fallback.
+pub struct FullOverlaySurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+}
+
+pub struct SessionOverlay {
+    pub surface: FullOverlaySurface,
+    pub state: SessionState,
+    pub pressed: Option<SessionHit>,
+}
+
+pub struct OverviewOverlay {
+    pub surface: FullOverlaySurface,
+    pub state: OverviewState,
+}
+
+pub struct SwitcherOverlay {
+    pub surface: FullOverlaySurface,
+    pub state: SwitcherState,
+}
+
+pub struct ProtocolLockSurface {
+    pub lock_surface: Option<SessionLockSurface>,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+}
+
+pub enum LockscreenSurface {
+    Layer(FullOverlaySurface),
+    Protocol(ProtocolLockSurface),
+}
+
+impl LockscreenSurface {
+    pub fn matches_wl(&self, surface: &wl_surface::WlSurface) -> bool {
+        match self {
+            Self::Layer(layer) => layer.layer.wl_surface() == surface,
+            Self::Protocol(protocol) => protocol
+                .lock_surface
+                .as_ref()
+                .is_some_and(|lock_surface| lock_surface.wl_surface() == surface),
+        }
+    }
+
+    pub fn matches_layer(&self, layer: &LayerSurface) -> bool {
+        matches!(self, Self::Layer(surface) if surface.layer.wl_surface() == layer.wl_surface())
+    }
+
+    pub fn is_configured(&self) -> bool {
+        match self {
+            Self::Layer(surface) => surface.configured,
+            Self::Protocol(surface) => surface.configured,
+        }
+    }
+
+    pub fn logical_size(&self) -> (u32, u32) {
+        match self {
+            Self::Layer(surface) => (surface.logical_w, surface.logical_h),
+            Self::Protocol(surface) => (surface.logical_w, surface.logical_h),
+        }
+    }
+
+    pub fn target_mut(&mut self) -> Option<&mut SurfaceTarget> {
+        match self {
+            Self::Layer(surface) => surface.target.as_mut(),
+            Self::Protocol(surface) => surface.target.as_mut(),
+        }
+    }
+
+    pub fn set_scale(&mut self, renderer: &Renderer, scale: f64) -> bool {
+        match self {
+            Self::Layer(surface) => {
+                if (surface.scale - scale).abs() < f64::EPSILON {
+                    return false;
+                }
+                surface.scale = scale;
+                let buffer_scale = scale.round().max(1.0) as i32;
+                surface.layer.wl_surface().set_buffer_scale(buffer_scale);
+                let (w, h) = (surface.logical_w, surface.logical_h);
+                let device = renderer.device();
+                if let Some(target) = surface.target.as_mut() {
+                    target.resize(device, w, h, scale);
+                }
+                true
+            }
+            Self::Protocol(surface) => {
+                if (surface.scale - scale).abs() < f64::EPSILON {
+                    return false;
+                }
+                surface.scale = scale;
+                let (w, h) = (surface.logical_w, surface.logical_h);
+                let device = renderer.device();
+                if let Some(target) = surface.target.as_mut() {
+                    target.resize(device, w, h, scale);
+                }
+                true
+            }
+        }
+    }
+
+    pub fn resize(&mut self, renderer: &Renderer, new_size: (u32, u32)) {
+        match self {
+            Self::Layer(surface) => {
+                let (new_w, new_h) = new_size;
+                surface.logical_w = if new_w > 0 { new_w } else { surface.logical_w.max(1) };
+                surface.logical_h = if new_h > 0 { new_h } else { surface.logical_h.max(1) };
+                surface.configured = true;
+                let scale = surface.scale;
+                let device = renderer.device();
+                if let Some(target) = surface.target.as_mut() {
+                    target.resize(device, surface.logical_w, surface.logical_h, scale);
+                }
+            }
+            Self::Protocol(surface) => {
+                let (new_w, new_h) = new_size;
+                surface.logical_w = if new_w > 0 { new_w } else { surface.logical_w.max(1) };
+                surface.logical_h = if new_h > 0 { new_h } else { surface.logical_h.max(1) };
+                surface.configured = true;
+                let scale = surface.scale;
+                let device = renderer.device();
+                if let Some(target) = surface.target.as_mut() {
+                    target.resize(device, surface.logical_w, surface.logical_h, scale);
+                }
+            }
+        }
+    }
+}
+
+pub struct LockscreenOverlay {
+    pub surface: LockscreenSurface,
+    pub state: LockscreenState,
+    pub pam: PamAuth,
+    pub pressed: Option<LockscreenTarget>,
+}
+
+#[derive(Clone, Copy)]
+pub struct TimedAudioOverride {
+    pub percent: u8,
+    pub muted: bool,
+    pub at: Instant,
+}
+
+/// Full-output transparent overlay hosting the volume/mic/brightness OSD.
+/// Created on trigger and destroyed once the enter/hold/exit timeline ends.
+pub struct OsdSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub active: bool,
+    pub cleared_idle: bool,
+    pub hover: bool,
+    pub model: OsdModel,
+    pub display_value: f32,
+    pub value_from: f32,
+    pub value_to: f32,
+    pub value_elapsed: f32,
+    pub visual: OsdVisualState,
+    pub pulse_elapsed: f32,
+    pub started: Instant,
+    pub drag: Option<OsdDragState>,
+    pub input_rect: Option<[i32; 4]>,
+}
+
+pub struct OsdDragState {
+    pub kind: OsdKind,
+    pub sent_value: u8,
+    pub sent_at: Instant,
+}
+
+pub struct PendingScreenshot {
+    pub rx: Receiver<Result<screenshot::FrozenImage, String>>,
+    pub path: PathBuf,
+    pub mode: Option<screenshot::OverlayMode>,
+}
+
+/// Full-output transparent modal overlay for the native screenshot capture.
+pub struct LaunchBounceSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+}
+
+pub struct LaunchBounceState {
+    pub surface: LaunchBounceSurface,
+    pub tokens: Vec<String>,
+    pub name: String,
+    pub asset: Option<Arc<IconAsset>>,
+    pub started_at: Instant,
+    pub bouncing: bool,
+    pub fade_started_at: Option<Instant>,
+    pub cursor: (f32, f32),
+    pub cursor_known: bool,
+    pub baseline_ids: Vec<u64>,
+    pub baseline_focused: Option<u64>,
+    pub watch_stop: Arc<AtomicBool>,
+    pub watch_rx: Receiver<(f32, f32)>,
+    pub watch_handle: Option<thread::JoinHandle<()>>,
+}
+
+pub struct ScreenshotSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub state: screenshot::OverlayState,
+    pub image: screenshot::FrozenImage,
+    pub hover: Option<screenshot::OverlayHit>,
+    pub pressed: Option<screenshot::OverlayHit>,
+    pub hud_hover: Option<screenshot::RecordingAction>,
+    pub hud_pressed: Option<screenshot::RecordingAction>,
+    pub layout: Option<screenshot::OverlayLayout>,
+    pub recording_hud: bool,
+    pub last_tick_secs: u64,
+    pub presented_logged: bool,
+    pub temp_path: PathBuf,
+    pub copy_temp_path: PathBuf,
+}
+
+pub struct ShotCardSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub entry: screenshot::ShotCardEntry,
+    pub shown_at: Instant,
+    pub deadline: Instant,
+    pub hover_since: Option<Instant>,
+    pub remaining_on_hover: Option<Duration>,
+    pub hover: Option<screenshot::ShotCardHit>,
+    pub pressed: Option<screenshot::ShotCardHit>,
+    pub armed_delete: bool,
+    pub armed_at: Instant,
+    pub hits: Vec<(screenshot::Rect, screenshot::ShotCardHit)>,
+    pub thumb_rect: screenshot::Rect,
+    pub presented_logged: bool,
+}
+
+/// Full-output transparent overlay hosting persistent screenshot pins.
+pub struct PinSurface {
+    pub layer: LayerSurface,
+    pub target: Option<SurfaceTarget>,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub scale: f64,
+    pub configured: bool,
+    pub input_rects: Vec<[i32; 4]>,
+    pub presented_logged: bool,
+}
+
+/// Treats `now` as the end of the enter phase so interaction refreshes the
+/// 1.6 s hold without replaying the entrance animation.
+pub fn osd_hold_start(now: Instant, look: &LookConfig) -> Instant {
+    let enter = OsdTiming::for_look(look).enter.clamp(0.0, 10.0);
+    now.checked_sub(Duration::from_secs_f32(enter))
+        .unwrap_or(now)
+}
+
+pub struct ClockState {
+    pub time: String,
+    pub date: String,
+    pub clock: BarClock,
+    pub last_fetch: Instant,
+}
+
+/// Owns every persistent spring in the shell and keeps the visible palette
+/// interpolation for matugen theme changes.
+pub struct MotionState {
+    pub bar: BarMotion,
+    pub settings: SettingsMotion,
+    pub launcher: LauncherMotion,
+    pub dock: DockMotion,
+    pub theme_mix: Spring,
+    pub theme_from: ThemePalette,
+    pub theme_to: ThemePalette,
+    pub display_theme: ThemePalette,
+    pub reduced: bool,
+}
+
+impl MotionState {
+    pub fn new(compact: bool, theme: &ThemePalette, reduced: bool) -> Self {
+        let mut theme_mix = effects(1.0, MotionRole::DefaultEffects);
+        theme_mix.snap();
+        Self {
+            bar: BarMotion::new(),
+            settings: SettingsMotion::new(compact),
+            launcher: LauncherMotion::new(),
+            dock: DockMotion::new(),
+            theme_mix,
+            theme_from: *theme,
+            theme_to: *theme,
+            display_theme: *theme,
+            reduced,
+        }
+    }
+
+    pub fn theme(&self) -> &ThemePalette {
+        &self.display_theme
+    }
+
+    #[allow(dead_code)]
+    pub fn sync_bar(
+        &mut self,
+        workspaces: &WorkspaceBar,
+        hover: Option<BarHit>,
+        pressed: Option<BarHit>,
+    ) {
+        self.sync_bar_with_look(workspaces, hover, pressed, &LookConfig::default());
+    }
+
+    pub fn sync_bar_with_look(
+        &mut self,
+        workspaces: &WorkspaceBar,
+        hover: Option<BarHit>,
+        pressed: Option<BarHit>,
+        look: &LookConfig,
+    ) {
+        self.bar.sync_with_look(workspaces, hover, pressed, look);
+        if self.reduced {
+            self.bar.snap();
+        }
+    }
+
+    pub fn sync_bar_media_play(&mut self, hovered: bool, pressed: bool, look: &LookConfig) {
+        self.bar.sync_media_play(hovered, pressed, look);
+        if self.reduced {
+            self.bar.snap();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_settings(
+        &mut self,
+        width: f32,
+        height: f32,
+        page: SettingsPage,
+        hover: Option<&SettingsHit>,
+        pressed: Option<&SettingsHit>,
+        compact: bool,
+        logo_color: LogoColor,
+        rail_target: f32,
+        rail_duration: f32,
+    ) {
+        self.settings.sync_rail(rail_target, rail_duration);
+        self.settings
+            .sync(width, height, page, hover, pressed, compact, logo_color);
+        if self.reduced {
+            self.settings.snap();
+        }
+    }
+
+    pub fn sync_launcher(&mut self, model: &LauncherModel, look: &LookConfig) {
+        self.launcher.sync(model, look);
+        if self.reduced {
+            self.launcher.snap();
+        }
+    }
+
+    pub fn start_open_launcher(&mut self, look: &LookConfig) {
+        self.launcher.set_morph_timings(
+            look.ms(480.0) / 1000.0,
+            look.ms(190.0) / 1000.0,
+            look.ms(200.0) / 1000.0,
+        );
+        self.launcher.start_open();
+        if self.reduced {
+            self.launcher.snap();
+        }
+    }
+
+    pub fn start_close_launcher(&mut self) {
+        self.launcher.start_close();
+        if self.reduced {
+            self.launcher.reset();
+        }
+    }
+
+    pub fn launcher_close_finished(&self) -> bool {
+        self.launcher.close_finished()
+    }
+
+    pub fn reset_launcher(&mut self) {
+        self.launcher.reset();
+    }
+
+    pub fn sync_dock(&mut self, model: &DockModel, look: &LookConfig) {
+        self.dock.sync_with_look(model, look);
+        if self.reduced {
+            self.dock.snap();
+        }
+    }
+
+    pub fn advance_dock(&mut self, dt: f32) -> bool {
+        if self.reduced {
+            return false;
+        }
+        self.dock.advance(dt)
+    }
+
+    #[allow(dead_code)]
+    pub fn dock_energy(&self) -> f32 {
+        self.dock.energy()
+    }
+
+    pub fn dock_row_energies(&self) -> [f32; 2] {
+        self.dock.row_energies()
+    }
+
+    pub fn bounce_dock(&mut self, key: &str) -> bool {
+        if self.reduced {
+            return false;
+        }
+        self.dock.bounce(key)
+    }
+
+    pub fn change_settings_page(&mut self, from: SettingsPage, to: SettingsPage) {
+        self.settings.change_page(from, to);
+        if self.reduced {
+            self.settings.snap();
+        }
+    }
+
+    pub fn start_settings_enter(&mut self, direction: f32) {
+        self.settings.start_page_enter(direction);
+        if self.reduced {
+            self.settings.snap();
+        }
+    }
+
+    pub fn start_theme(&mut self, next: ThemePalette) {
+        self.theme_from = self.display_theme;
+        self.theme_to = next;
+        self.theme_mix.value = 0.0;
+        self.theme_mix.velocity = 0.0;
+        self.theme_mix.retarget(1.0);
+        if self.reduced {
+            self.theme_mix.snap();
+            self.display_theme = next;
+        }
+    }
+
+    pub fn advance_bar(&mut self, dt: f32) -> bool {
+        if self.reduced {
+            return false;
+        }
+        self.bar.advance(dt)
+    }
+
+    pub fn advance_settings(&mut self, dt: f32) -> bool {
+        if self.reduced {
+            return false;
+        }
+        self.settings.advance(dt)
+    }
+
+    pub fn advance_launcher(&mut self, dt: f32) -> bool {
+        if self.reduced {
+            return false;
+        }
+        self.launcher.advance(dt)
+    }
+
+    pub fn advance_theme(&mut self, dt: f32) -> bool {
+        if self.theme_mix.is_settled() {
+            return false;
+        }
+        let t = self.theme_mix.step(dt);
+        if self.theme_mix.is_settled() {
+            self.display_theme = self.theme_to;
+        } else {
+            self.display_theme = lerp_theme(&self.theme_from, &self.theme_to, t);
+        }
+        true
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.bar.is_animating()
+            || self.settings.is_animating()
+            || self.launcher.is_animating()
+            || self.dock.is_animating()
+            || !self.theme_mix.is_settled()
+    }
+}
+
+#[cfg(test)]
+mod font_dropdown_tests {
+    use super::FontDropdownState;
+
+    fn dropdown(highlighted: usize, first_visible: usize) -> FontDropdownState {
+        FontDropdownState {
+            key: "fontFamily",
+            families: std::sync::Arc::new(
+                (0..20).map(|index| format!("Font {index:02}")).collect(),
+            ),
+            filter: String::new(),
+            highlighted,
+            first_visible,
+            scroll_accum: 0.0,
+        }
+    }
+
+    #[test]
+    fn wheel_step_moves_highlight_and_reports_rows_moved() {
+        let mut state = dropdown(0, 0);
+        assert_eq!(state.scroll_highlight_by(1), 1);
+        assert_eq!(state.highlighted, 1);
+
+        let mut at_end = dropdown(19, 14);
+        assert_eq!(at_end.scroll_highlight_by(3), 0);
+        assert_eq!(at_end.highlighted, 19);
+
+        let mut backwards = dropdown(2, 0);
+        assert_eq!(backwards.scroll_highlight_by(-5), -2);
+        assert_eq!(backwards.highlighted, 0);
+        assert_eq!(backwards.first_visible, 0);
+    }
+
+    #[test]
+    fn scrollbar_window_pulls_highlight_inside_it() {
+        let mut state = dropdown(0, 0);
+        state.scroll_to_first(14, 6, 20);
+        assert_eq!(state.first_visible, 14);
+        assert_eq!(state.highlighted, 14);
+
+        let mut state = dropdown(10, 8);
+        state.scroll_to_first(0, 6, 20);
+        assert_eq!(state.first_visible, 0);
+        assert_eq!(state.highlighted, 5);
+
+        // A first past the last window clamps to that window.
+        let mut state = dropdown(0, 0);
+        state.scroll_to_first(99, 6, 20);
+        assert_eq!(state.first_visible, 14);
+        assert_eq!(state.highlighted, 14);
+
+        let mut empty = dropdown(0, 0);
+        empty.families = std::sync::Arc::new(Vec::new());
+        empty.scroll_to_first(3, 6, 0);
+        assert_eq!((empty.highlighted, empty.first_visible), (0, 0));
+    }
+
+    #[test]
+    fn hover_highlights_family_in_filtered_list() {
+        let mut state = dropdown(0, 0);
+        state.filter = "font 1".to_owned();
+        assert!(state.highlight_family("Font 12"));
+        // Filtered matches are Font 10..=19; Font 12 is third.
+        assert_eq!(state.highlighted, 2);
+        assert!(!state.highlight_family("Geist"));
+        assert_eq!(state.highlighted, 2);
+    }
+}

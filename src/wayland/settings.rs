@@ -1,0 +1,1652 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! Configure System window: model, font dropdown, preference apply/save, settings input and rendering.
+
+use super::*;
+
+impl App {
+
+    pub(super) fn settings_is_visible(&self) -> bool {
+        self.settings.as_ref().is_some_and(|s| s.visible)
+    }
+
+    pub(super) fn open_settings(&mut self, page: Option<&str>) {
+        self.close_control_centre();
+        self.close_launcher();
+        self.close_media_dialog();
+        self.destroy_screenshot_surface();
+        if let Some(slug) = page {
+            let next = SettingsPage::from_slug(slug);
+            self.change_page(next);
+        }
+
+        if self.settings.is_none() {
+            if let Err(err) = self.create_settings_window() {
+                eprintln!("Bwliss: could not create Configure System: {err}");
+                return;
+            }
+        }
+
+        let mut start_enter = false;
+        if let Some(settings) = self.settings.as_mut() {
+            if !settings.visible {
+                settings.visible = true;
+                settings.hover = None;
+                settings.pressed = None;
+                start_enter = settings.configured;
+                eprintln!("Bwliss: Configure System opened on {}", self.page.title());
+            }
+            if settings.configured {
+                self.dirty_settings = true;
+            }
+        }
+        if start_enter {
+            self.motion.start_settings_enter(1.0);
+            // Reopening starts at the saved fold state, not mid-fold.
+            if let Some(settings) = self.settings.as_ref() {
+                let target = settings_rail_target_t(
+                    settings.logical_w as f32,
+                    settings.sidebar_collapsed,
+                    !settings.search_query.trim().is_empty(),
+                );
+                self.motion.settings.snap_rail_to(target);
+            }
+        }
+        if let (Some(activation), Some(settings)) =
+            (self.activation.as_ref(), self.settings.as_ref())
+        {
+            activation.request_token(
+                &self.qh,
+                RequestData {
+                    app_id: Some("net.buwryy.Bwliss".to_owned()),
+                    seat_and_serial: None,
+                    surface: Some(settings.window.wl_surface().clone()),
+                    udata: (),
+                },
+            );
+        }
+    }
+
+    pub(super) fn create_settings_window(&mut self) -> Result<(), String> {
+        let wl_surface = self.compositor_state.create_surface(&self.qh);
+        let window =
+            self.xdg_shell
+                .create_window(wl_surface, WindowDecorations::ServerDefault, &self.qh);
+        window.set_title("Configure System");
+        window.set_app_id("net.buwryy.Bwliss");
+        window.set_min_size(Some((SETTINGS_MIN_W, SETTINGS_MIN_H)));
+        window.commit();
+
+        let (display_handle, window_handle) = raw_handles(&self.conn, window.wl_surface());
+        let wgpu_surface = self
+            .renderer
+            .create_surface(display_handle, window_handle)
+            .map_err(|err| err.to_string())?;
+        let switched = self
+            .renderer
+            .ensure_adapter_for_surface(&wgpu_surface)
+            .map_err(|err| err.to_string())?;
+        if switched {
+            self.rebind_bar_device();
+        }
+        let target = self
+            .renderer
+            .create_target(
+                wgpu_surface,
+                true,
+                SETTINGS_DEFAULT_W,
+                SETTINGS_DEFAULT_H,
+                1.0,
+            )
+            .map_err(|err| err.to_string())?;
+
+        self.settings = Some(SettingsState {
+            window,
+            target: Some(target),
+            logical_w: SETTINGS_DEFAULT_W,
+            logical_h: SETTINGS_DEFAULT_H,
+            scale: 1.0,
+            visible: true,
+            configured: false,
+            hover: None,
+            pressed: None,
+            pointer_pos: None,
+            scroll: 0.0,
+            scroll_target: 0.0,
+            scroll_limit: 0.0,
+            content_height: SETTINGS_DEFAULT_H as f32,
+            hyprland_tab: false,
+            search_query: String::new(),
+            search_focus: false,
+            rail_scroll: None,
+            sidebar_collapsed: self
+                .prefs
+                .extra
+                .get("settingsSidebarCollapsed")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            presented_page: None,
+            font_dropdown: None,
+            font_focus_key: None,
+            armed_action: None,
+        });
+        // First open starts at the saved fold state, with no fold animation.
+        let collapsed = self
+            .settings
+            .as_ref()
+            .map_or(false, |settings| settings.sidebar_collapsed);
+        self.motion.settings.snap_rail_to(settings_rail_target_t(
+            SETTINGS_DEFAULT_W as f32,
+            collapsed,
+            false,
+        ));
+        self.dirty_settings = false;
+        Ok(())
+    }
+
+    pub(super) fn rebind_bar_device(&mut self) {
+        let device = self.renderer.device();
+        if let Some(target) = self.bar.target.as_mut() {
+            target.reapply(device);
+        }
+        if let Some(dock) = self.dock_surface.as_mut() {
+            if let Some(target) = dock.target.as_mut() {
+                target.reapply(device);
+            }
+            self.dirty_dock = true;
+        }
+        if let Some(widgets) = self.widget_surface.as_mut() {
+            if let Some(target) = widgets.target.as_mut() {
+                target.reapply(device);
+            }
+            if self.widgets.is_some() {
+                self.dirty_widgets = true;
+            }
+        }
+        if let Some(settings) = self.settings.as_mut() {
+            if let Some(target) = settings.target.as_mut() {
+                target.reapply(device);
+            }
+        }
+        if let Some(dialog) = self.media_dialog.as_mut() {
+            if let Some(target) = dialog.target.as_mut() {
+                target.reapply(device);
+            }
+        }
+        if self.media_dialog.is_some() {
+            self.dirty_media_dialog = true;
+        }
+        if let Some(centre) = self.control_centre.as_mut() {
+            if let Some(target) = centre.target.as_mut() {
+                target.reapply(device);
+            }
+            self.dirty_control_centre = true;
+        }
+        if let Some(osd) = self.osd.as_mut() {
+            if let Some(target) = osd.target.as_mut() {
+                target.reapply(device);
+            }
+            self.dirty_osd = true;
+        }
+        if let Some(screenshot) = self.screenshot.as_mut() {
+            if let Some(target) = screenshot.target.as_mut() {
+                target.reapply(device);
+            }
+            self.dirty_screenshot = true;
+        }
+        self.dirty_bar = true;
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn close_settings(&mut self) {
+        if let Some(mut settings) = self.settings.take() {
+            if settings.visible {
+                // Destroy the Vulkan surface before the xdg_toplevel, the
+                // toplevel before its xdg_surface, and the wl_surface last.
+                // Null-buffer unmapping would leave a mapped-able shell window
+                // registered with the compositor.
+                drop(settings.target.take());
+                drop(settings.window);
+                eprintln!("Bwliss: Configure System closed");
+            }
+        }
+        self.settings_focus = false;
+        self.dirty_settings = false;
+    }
+
+    pub(super) fn settings_model_for(
+        &self,
+        hover: Option<SettingsHit>,
+        pressed: Option<SettingsHit>,
+        adapter: String,
+    ) -> Option<SettingsModel> {
+        let settings = self.settings.as_ref()?;
+        Some(SettingsModel {
+            width: settings.logical_w as f32,
+            height: settings.logical_h as f32,
+            page: self.page,
+            compact_bar: self.prefs.compact_bar,
+            switch_t: self.motion.settings.switch_position(),
+            hover,
+            pressed,
+            adapter,
+            mark_tint: self.motion.theme().logo_tint(self.prefs.logo_color),
+            logo_color: self.prefs.logo_color,
+            wallpaper_label: wallpaper_label(&self.wallpaper_snapshot),
+            wallpaper_error: self.wallpaper_error.clone(),
+            keyboard_focus: self.settings_focus,
+            hyprland_tab: settings.hyprland_tab,
+            workspaces_shown: self.workspace_bar.workspaces.len(),
+            notification_settings: self.notification_prefs.clone(),
+            pref_look: self.look.clone(),
+            pref_extra: self.prefs.extra.clone(),
+            search_query: settings.search_query.clone(),
+            sidebar_collapsed: settings.sidebar_collapsed,
+            rail_t: Some(self.motion.settings.rail_t()),
+            rail_scroll: settings.rail_scroll,
+            content_scroll: settings.scroll,
+            font_dropdown: settings.font_dropdown.as_ref().map(|dropdown| {
+                crate::render::paint::FontDropdownModel {
+                    key: dropdown.key,
+                    filter: dropdown.filter.clone(),
+                    highlighted: dropdown.highlighted,
+                    first_visible: dropdown.first_visible,
+                    families: std::sync::Arc::clone(&dropdown.families),
+                }
+            }),
+            font_focus_key: settings.font_focus_key,
+            armed_action: settings.armed_action.map(|(key, _)| key),
+            user_display: self.user_display.clone(),
+            user_subtitle: self.user_subtitle.clone(),
+            user_initials: self.user_initials.clone(),
+            user_avatar: self.user_avatar.clone(),
+        })
+    }
+
+    pub(super) fn settings_hit_at(&self, x: f32, y: f32) -> Option<SettingsHit> {
+        let settings = self.settings.as_ref()?;
+        if !settings.visible {
+            return None;
+        }
+        let model = self.settings_model_for(None, settings.pressed.clone(), String::new())?;
+        settings_hit_scrolled(&model, x, y, settings.content_height, settings.scroll)
+    }
+
+    /// Font preference keys in page order, for Tab cycling on Environment.
+    pub(super) fn font_dropdown_keys() -> [&'static str; 4] {
+        ["fontFamily", "envAppFont", "envDocumentFont", "envMonoFont"]
+    }
+
+    pub(super) fn font_dropdown_open_key(&self) -> Option<&'static str> {
+        self.settings
+            .as_ref()
+            .and_then(|settings| settings.font_dropdown.as_ref())
+            .map(|dropdown| dropdown.key)
+    }
+
+    pub(super) fn open_font_dropdown(&mut self, key: &'static str) {
+        // A gated-off trigger (Application font while synced) has no
+        // painted panel; opening it would strand invisible input state.
+        if !bwliss_shell::prefs_schema::gate_open_with(
+            &self.look,
+            &self.prefs.extra,
+            bwliss_shell::prefs_schema::pref_gate_for_key(key),
+        ) {
+            return;
+        }
+        let current = bwliss_shell::prefs_schema::current_choice_with(
+            &self.look,
+            &self.prefs.extra,
+            key,
+        )
+        .unwrap_or_default();
+        let families = std::sync::Arc::new(
+            bwliss_shell::prefs_schema::font_families_with_current(
+                &bwliss_shell::prefs_schema::installed_font_families(),
+                &current,
+            ),
+        );
+        let highlighted =
+            bwliss_shell::prefs_schema::font_family_index(&families, &current).unwrap_or(0);
+        let mut dropdown = FontDropdownState {
+            key,
+            families,
+            filter: String::new(),
+            highlighted,
+            first_visible: highlighted
+                .saturating_sub(crate::render::paint::FONT_VISIBLE_ROWS / 2),
+            scroll_accum: 0.0,
+        };
+        let total = dropdown.families.len();
+        dropdown.ensure_highlight_visible(total);
+        if let Some(settings) = self.settings.as_mut() {
+            settings.font_dropdown = Some(dropdown);
+            settings.font_focus_key = Some(key);
+            settings.search_focus = false;
+        }
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn close_font_dropdown(&mut self, keep_focus: bool) {
+        if let Some(settings) = self.settings.as_mut() {
+            let was_open = settings.font_dropdown.take().is_some();
+            if !keep_focus {
+                settings.font_focus_key = None;
+            }
+            if was_open {
+                self.dirty_settings = true;
+            }
+        }
+    }
+
+    /// Jump the open font list to the scrollbar window for screen `y`
+    /// (a press on the track, then drags). The highlight is pulled into
+    /// that window so painting keeps the requested window.
+    pub(super) fn font_scrollbar_to(&mut self, y: f32, key: &'static str) {
+        let window =
+            self.settings_model_for(None, None, String::new())
+                .and_then(|model| {
+                    let content_height = self
+                        .settings
+                        .as_ref()
+                        .map(|settings| settings.content_height)
+                        .unwrap_or(model.height);
+                    let scroll = self
+                        .settings
+                        .as_ref()
+                        .map(|settings| settings.scroll)
+                        .unwrap_or(0.0);
+                    crate::render::paint::font_dropdown_window_at_point(
+                        &model,
+                        y,
+                        content_height,
+                        scroll,
+                        key,
+                    )
+                });
+        let Some((first, visible_rows, total)) = window else {
+            return;
+        };
+        if let Some(settings) = self.settings.as_mut() {
+            if let Some(dropdown) = settings.font_dropdown.as_mut() {
+                let before = (dropdown.first_visible, dropdown.highlighted);
+                dropdown.scroll_accum = 0.0;
+                dropdown.scroll_to_first(first, visible_rows, total);
+                if (dropdown.first_visible, dropdown.highlighted) != before {
+                    self.dirty_settings = true;
+                }
+            }
+        }
+    }
+
+    pub(super) fn choose_font_family(&mut self, key: &'static str, family: String) {
+        self.close_font_dropdown(true);
+        let current = bwliss_shell::prefs_schema::current_choice_with(
+            &self.look,
+            &self.prefs.extra,
+            key,
+        );
+        if current.as_deref() != Some(family.as_str()) {
+            self.save_look_preference(key, serde_json::Value::String(family));
+        }
+    }
+
+    /// Keyboard handling while a font dropdown is open: arrows move the
+    /// highlight, typing filters, Enter chooses, Escape cancels. Consumes
+    /// every key so page navigation and rail search stay out of the list.
+    pub(super) fn font_dropdown_key(&mut self, event: &KeyEvent) {
+        let Some(key) = self.font_dropdown_open_key() else {
+            return;
+        };
+        let page_rows = crate::render::paint::FONT_VISIBLE_ROWS as i32;
+        match event.keysym {
+            Keysym::Escape => {
+                self.close_font_dropdown(true);
+                return;
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                let chosen = self.settings.as_ref().and_then(|settings| {
+                    settings
+                        .font_dropdown
+                        .as_ref()
+                        .and_then(|dropdown| dropdown.matches().into_iter().nth(dropdown.highlighted))
+                });
+                if let Some(family) = chosen {
+                    self.choose_font_family(key, family);
+                }
+                return;
+            }
+            Keysym::Tab => {
+                // Tab out of the open list: close it and move keyboard
+                // focus to the next font trigger (not merely close).
+                self.close_font_dropdown(true);
+                self.settings_tab(if self.shift_pressed { -1 } else { 1 });
+                return;
+            }
+            Keysym::ISO_Left_Tab => {
+                self.close_font_dropdown(true);
+                self.settings_tab(-1);
+                return;
+            }
+            _ => {}
+        }
+        let current = bwliss_shell::prefs_schema::current_choice_with(
+            &self.look,
+            &self.prefs.extra,
+            key,
+        )
+        .unwrap_or_default();
+        let Some(settings) = self.settings.as_mut() else {
+            return;
+        };
+        let Some(dropdown) = settings.font_dropdown.as_mut() else {
+            return;
+        };
+        let total = dropdown.matches().len();
+        let mut dirty = false;
+        match event.keysym {
+            Keysym::Up => {
+                dropdown.highlighted = dropdown.highlighted.saturating_sub(1);
+                dirty = true;
+            }
+            Keysym::Down => {
+                dropdown.highlighted = (dropdown.highlighted + 1).min(total.saturating_sub(1));
+                dirty = true;
+            }
+            Keysym::Page_Up => {
+                dropdown.highlighted = dropdown
+                    .highlighted
+                    .saturating_sub(page_rows.max(1) as usize);
+                dirty = true;
+            }
+            Keysym::Page_Down => {
+                dropdown.highlighted = (dropdown.highlighted + page_rows.max(1) as usize)
+                    .min(total.saturating_sub(1));
+                dirty = true;
+            }
+            Keysym::Home => {
+                dropdown.highlighted = 0;
+                dirty = true;
+            }
+            Keysym::End => {
+                dropdown.highlighted = total.saturating_sub(1);
+                dirty = true;
+            }
+            Keysym::BackSpace => {
+                if dropdown.filter.pop().is_some() {
+                    dropdown.refilter(&current);
+                    dirty = true;
+                }
+            }
+            _ => {
+                if !self.ctrl_pressed && !self.alt_pressed {
+                    if let Some(text) = event.utf8.as_deref() {
+                        if !text.chars().any(char::is_control)
+                            && dropdown.filter.len() + text.len() <= 64
+                        {
+                            dropdown.filter.push_str(text);
+                            dropdown.refilter(&current);
+                            dirty = true;
+                        }
+                    }
+                }
+            }
+        }
+        if dirty {
+            let total = dropdown.matches().len();
+            dropdown.ensure_highlight_visible(total);
+            self.dirty_settings = true;
+        }
+    }
+
+    /// Tab on the Environment page cycles keyboard focus through the font
+    /// triggers (Enter then opens the dropdown); past the last trigger it
+    /// falls back to the usual page cycling.
+    pub(super) fn settings_tab(&mut self, direction: i32) {
+        if self.page != SettingsPage::Environment {
+            self.step_page(direction);
+            return;
+        }
+        // Cycle only through triggers whose row is currently enabled
+        // (Application font is gated off while fonts are synced).
+        let keys: Vec<&'static str> = Self::font_dropdown_keys()
+            .into_iter()
+            .filter(|key| {
+                bwliss_shell::prefs_schema::gate_open_with(
+                    &self.look,
+                    &self.prefs.extra,
+                    bwliss_shell::prefs_schema::pref_gate_for_key(key),
+                )
+            })
+            .collect();
+        if keys.is_empty() {
+            self.step_page(if direction < 0 { -1 } else { 1 });
+            return;
+        }
+        let current = self
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.font_focus_key);
+        let step = if direction < 0 { -1 } else { 1 };
+        let index = current.and_then(|key| keys.iter().position(|candidate| candidate == &key));
+        let next = match index {
+            None => {
+                if step > 0 {
+                    Some(keys[0])
+                } else {
+                    Some(*keys.last().unwrap())
+                }
+            }
+            Some(index) => {
+                let next = index as i32 + step;
+                if next < 0 || next as usize >= keys.len() {
+                    None
+                } else {
+                    Some(keys[next as usize])
+                }
+            }
+        };
+        match next {
+            Some(key) => {
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.font_focus_key = Some(key);
+                    settings.search_focus = false;
+                }
+                self.dirty_settings = true;
+            }
+            None => {
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.font_focus_key = None;
+                }
+                self.step_page(step);
+            }
+        }
+    }
+
+    /// Adopt the machine's current font settings into preferences
+    /// without writing anything back out (Lucid's `Env.adopt`, reached
+    /// when a reset clears `envAdopted`). No-op once adopted.
+    pub(super) fn adopt_env_fonts_now(&mut self) {
+        if env_fonts::is_adopted(&self.prefs.extra) {
+            return;
+        }
+        let interface_font = self.look.font_family.clone();
+        if !env_fonts::adopt_fonts_in_prefs(&mut self.prefs, &interface_font) {
+            return;
+        }
+        if let Err(err) = self.prefs.save() {
+            eprintln!("Bwliss: could not save adopted environment fonts: {err}");
+            return;
+        }
+        self.refresh_prefs_after_save();
+        let next_look = LookConfig::load_with_extra(&self.prefs.extra);
+        self.apply_look_config(next_look);
+        self.dirty_settings = true;
+    }
+
+    /// Reset every Environment preference (Lucid's `resetKeys(envKeys)`)
+    /// and adopt the machine's settings afresh, writing nothing back
+    /// out. Shared by the page reset and the Re-read action's confirm.
+    pub(super) fn reset_environment_and_adopt(&mut self) {
+        self.close_font_dropdown(false);
+        let mut prefs = self.prefs.clone();
+        if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, "environment") {
+            self.save_preferences_direct(prefs);
+        }
+        // Even when nothing was cleared (already at defaults with no
+        // envAdopted), an explicit re-read still adopts.
+        self.adopt_env_fonts_now();
+    }
+
+    pub(super) fn save_preferences_direct(&mut self, prefs: Preferences) {
+        if let Err(err) = prefs.save() {
+            eprintln!("Bwliss: could not save preferences: {err}");
+            return;
+        }
+        self.prefs = prefs;
+        self.refresh_prefs_after_save();
+        let next_look = LookConfig::load_with_extra(&self.prefs.extra);
+        self.apply_look_config(next_look);
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn activate_bar_hit(&mut self, hit: BarHit, x: f32, y: f32) {
+        match hit {
+            BarHit::Launcher => self.open_launcher(),
+            BarHit::Configure => self.open_settings(None),
+            BarHit::System => self.toggle_control_centre(),
+            BarHit::Notifications => self.toggle_notifications_center(),
+            BarHit::Media => {
+                if self.media_bar_play_rect_hit(x, y) {
+                    if !self.play_pause_active_media() {
+                        eprintln!("Bwliss: media play/pause ignored: could not start playerctl");
+                    }
+                } else {
+                    self.toggle_media_dialog();
+                }
+            }
+            BarHit::Workspace(id) => self.dispatch_workspace_view(id),
+            BarHit::Workspaces => self.toggle_overview(),
+            BarHit::Clock => self.toggle_clock_dialog(),
+            BarHit::Tray(_) => self.open_tray_panel(),
+            BarHit::Window => self.open_launcher(),
+            BarHit::Apps => self.open_launcher(),
+            BarHit::Privacy => self.open_control_centre(),
+            BarHit::Power => self.open_control_centre(),
+            BarHit::KeyboardLayout => {
+                let _ = thread::Builder::new()
+                    .name("bwliss-kb-switch".to_owned())
+                    .spawn(|| {
+                        let _ = switch_keyboard_layout();
+                    });
+                self.keyboard_layout_checked = Instant::now()
+                    .checked_sub(KEYBOARD_LAYOUT_INTERVAL)
+                    .unwrap_or_else(Instant::now);
+            }
+        }
+    }
+
+    pub(super) fn activate_settings_hit(&mut self, hit: SettingsHit) {
+        // Momentary actions arm on first click and run on the second
+        // (Lucid's confirm step, kept inline here). Any other activation
+        // disarms; the arm also expires in `tick`.
+        let previously_armed = self
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.armed_action.take())
+            .filter(|(_, at)| at.elapsed() < Duration::from_secs(10));
+        let action_confirmed = matches!(&hit, SettingsHit::PrefAction(key)
+            if previously_armed.is_some_and(|(armed, _)| armed == *key));
+        match hit {
+            SettingsHit::Close => self.close_settings(),
+            SettingsHit::Nav(page) => self.change_page(page),
+            SettingsHit::CompactBar => self.toggle_compact_bar(),
+            SettingsHit::Logo(choice) => self.set_logo_color(choice),
+            SettingsHit::WallpaperPrev => self.cycle_wallpaper(-1),
+            SettingsHit::WallpaperNext => self.cycle_wallpaper(1),
+            SettingsHit::NotificationToggle(setting) => {
+                let enabled = setting.value(&self.notification_prefs) == 0;
+                self.save_notification_setting(setting, enabled.into());
+            }
+            SettingsHit::NotificationValue(setting, value) => {
+                if setting.value(&self.notification_prefs) != value {
+                    self.save_notification_setting(setting, value.into());
+                }
+            }
+            SettingsHit::PrefToggle(key) => {
+                let current = bwliss_shell::prefs_schema::current_bool_with(
+                    &self.look,
+                    &self.prefs.extra,
+                    key,
+                )
+                .unwrap_or(false);
+                self.save_look_preference(key, serde_json::Value::Bool(!current));
+            }
+            SettingsHit::PrefValue(key, value) => {
+                let current = bwliss_shell::prefs_schema::current_number_with(
+                    &self.look,
+                    &self.prefs.extra,
+                    key,
+                );
+                if current.is_none_or(|current| (current - value).abs() > 0.0001) {
+                    // Lucid persists the capture-card lifetime as an
+                    // integer number of seconds.
+                    let encoded = if key == "shotPreviewSeconds" {
+                        serde_json::Value::from(value.round() as i64)
+                    } else {
+                        bwliss_shell::prefs_schema::number_value(value)
+                    };
+                    self.save_look_preference(key, encoded);
+                }
+            }
+            SettingsHit::PrefChoice(key, choice) => {
+                if key == "dockHideMode" {
+                    let (auto_hide, dynamic_hide) = match choice {
+                        "always" => (true, false),
+                        "dynamic" => (true, true),
+                        _ => (false, false),
+                    };
+                    let mut prefs = self.prefs.clone();
+                    prefs.extra.insert(
+                        "dockAutoHide".to_owned(),
+                        serde_json::Value::Bool(auto_hide),
+                    );
+                    prefs.extra.insert(
+                        "dockDynamicHide".to_owned(),
+                        serde_json::Value::Bool(dynamic_hide),
+                    );
+                    if let Err(err) = prefs.save() {
+                        eprintln!("Bwliss: could not save dock hide mode: {err}");
+                        return;
+                    }
+                    self.prefs = prefs;
+                    self.refresh_prefs_after_save();
+                    let next_look = LookConfig::load_with_extra(&self.prefs.extra);
+                    self.apply_look_config(next_look);
+                    self.dirty_settings = true;
+                    return;
+                }
+                let current = bwliss_shell::prefs_schema::current_choice_with(
+                    &self.look,
+                    &self.prefs.extra,
+                    key,
+                );
+                if key == "glassAmount" {
+                    if let Ok(value) = choice.parse() {
+                        self.save_look_preference(
+                            key,
+                            bwliss_shell::prefs_schema::number_value(value),
+                        );
+                    }
+                } else if matches!(key, "recordCountdown" | "recordFps") {
+                    // Lucid persists these segmented choices as integers,
+                    // not strings.
+                    if let Ok(value) = choice.parse::<i64>() {
+                        if current.as_deref() != Some(choice) {
+                            self.save_look_preference(key, serde_json::Value::from(value));
+                        }
+                    }
+                } else if current.as_deref() != Some(choice) {
+                    self.save_look_preference(key, serde_json::Value::String(choice.to_owned()));
+                }
+            }
+            SettingsHit::PrefFontTrigger(key) => {
+                if self.font_dropdown_open_key() == Some(key) {
+                    self.close_font_dropdown(true);
+                } else {
+                    self.open_font_dropdown(key);
+                }
+            }
+            SettingsHit::PrefFontSearch(_) => {
+                // Clicking the search field only focuses it; typing is
+                // routed by font_dropdown_key while the list is open.
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.search_focus = false;
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::PrefFontScrollbar(_) => {}
+            SettingsHit::PrefFontChoice(key, family) => {
+                self.choose_font_family(key, family);
+            }
+            SettingsHit::PrefAction(key) => {
+                if action_confirmed {
+                    // Lucid's confirm dialog resolving to its action:
+                    // Re-read resets the env keys and adopts afresh.
+                    if key == "envReRead" {
+                        self.reset_environment_and_adopt();
+                    } else if key == "unpinAllCaptures" {
+                        self.pin_board.clear();
+                        self.persist_pin_board();
+                        self.dirty_pins = true;
+                    }
+                } else if let Some(settings) = self.settings.as_mut() {
+                    settings.armed_action = Some((key, Instant::now()));
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::CompositorKind(hyprland) => {
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.hyprland_tab = hyprland;
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::ToggleRail => {
+                let collapsed = if let Some(settings) = self.settings.as_mut() {
+                    settings.sidebar_collapsed = !settings.sidebar_collapsed;
+                    settings.sidebar_collapsed
+                } else {
+                    false
+                };
+                self.save_look_preference(
+                    "settingsSidebarCollapsed",
+                    serde_json::Value::Bool(collapsed),
+                );
+                self.dirty_settings = true;
+            }
+            SettingsHit::SearchFocus => {
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.search_focus = true;
+                }
+                if self.page != SettingsPage::Search {
+                    self.change_page(SettingsPage::Search);
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.search_focus = true;
+                    }
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::SearchResult(page, key) => {
+                self.change_page(page);
+                if let Some(model) =
+                    self.settings_model_for(None, None, String::new())
+                {
+                    if let Some(scroll) =
+                        crate::render::paint::settings_reveal_scroll(&model, page, key)
+                    {
+                        if let Some(settings) = self.settings.as_mut() {
+                            settings.scroll = scroll;
+                            settings.scroll_target = scroll;
+                        }
+                    }
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::ResetPage(page) => {
+                if page.slug() == "environment" {
+                    // The Environment reset clears envAdopted (Lucid's
+                    // re-read): adopt the machine's fonts afresh, writing
+                    // nothing back out.
+                    self.reset_environment_and_adopt();
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.scroll = 0.0;
+                        settings.scroll_target = 0.0;
+                    }
+                    self.dirty_settings = true;
+                } else {
+                    self.close_font_dropdown(false);
+                    let mut prefs = self.prefs.clone();
+                    if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, page.slug())
+                    {
+                        self.save_preferences_direct(prefs);
+                        if let Some(settings) = self.settings.as_mut() {
+                            settings.scroll = 0.0;
+                            settings.scroll_target = 0.0;
+                        }
+                        self.dirty_settings = true;
+                    }
+                }
+            }
+            SettingsHit::ResetPref(key) => {
+                let mut prefs = self.prefs.clone();
+                if bwliss_shell::prefs_schema::reset_preference(&mut prefs, key) {
+                    self.save_preferences_direct(prefs);
+                    self.dirty_settings = true;
+                }
+            }
+            SettingsHit::GlassWindow(class) => {
+                let mut prefs = self.prefs.clone();
+                prefs
+                    .extra
+                    .insert(format!("glassApp.@{class}"), serde_json::Value::Bool(true));
+                self.save_preferences_direct(prefs);
+            }
+        }
+    }
+
+    pub(super) fn toggle_compact_bar(&mut self) {
+        let previous = self.prefs.compact_bar;
+        self.prefs.compact_bar = !previous;
+        if let Err(err) = self.prefs.save() {
+            self.prefs.compact_bar = previous;
+            eprintln!("Bwliss: could not save preferences: {err}");
+            return;
+        }
+        self.refresh_prefs_after_save();
+        if self.prefs.compact_bar != previous {
+            self.apply_compact_bar_state();
+        }
+        eprintln!(
+            "Bwliss: compact bar {} (saved)",
+            if self.prefs.compact_bar { "on" } else { "off" }
+        );
+    }
+
+    pub(super) fn save_look_preference(&mut self, key: &'static str, value: serde_json::Value) {
+        let mut prefs = self.prefs.clone();
+        prefs.extra.insert(key.to_owned(), value.clone());
+        if let Err(err) = prefs.save() {
+            eprintln!("Bwliss: could not save preference {key}: {err}");
+            return;
+        }
+        self.prefs = prefs;
+        self.refresh_prefs_after_save();
+        let next_look = LookConfig::load_with_extra(&self.prefs.extra);
+        self.apply_look_config(next_look);
+        self.apply_saved_preference_effect(key, &value);
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn apply_saved_preference_effect(&mut self, key: &str, value: &serde_json::Value) {
+        match key {
+            "widgetsEnabled" | "widgetsSnap" | "widgetsPinAll" | "widgetsAbove"
+            | "widgetsHideFullscreen" => {
+                self.sync_widget_behaviors();
+                self.sync_widget_surface_mode();
+                self.mark_widgets_dirty();
+            }
+            "bluetoothEnabled" => {
+                if let Some(enabled) = value.as_bool() {
+                    let _ = status::send_radio_command(status::RadioCommand::Bluetooth(enabled));
+                }
+            }
+            "networkWifi" => {
+                if let Some(enabled) = value.as_bool() {
+                    let _ = status::send_radio_command(status::RadioCommand::Wifi(enabled));
+                }
+            }
+            "powerProfile" => {
+                if let Some(profile) = value.as_str().map(str::to_owned) {
+                    if matches!(profile.as_str(), "power-saver" | "balanced" | "performance") {
+                        let _ = thread::Builder::new()
+                            .name("bwliss-power-profile".to_owned())
+                            .spawn(move || {
+                                let _ = ProcessCommand::new("powerprofilesctl")
+                                    .args(["set", profile.as_str()])
+                                    .stdin(Stdio::null())
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::null())
+                                    .status();
+                            });
+                    }
+                }
+            }
+            // Lucid's environment apply for fonts (envtool.py): the
+            // resolved settings go to gsettings always, to the GTK
+            // settings files under the GTK scope and to existing
+            // qt5ct/qt6ct configs under the Qt scope. Fire-and-forget on
+            // a thread, as envtool's apply is.
+            "fontFamily" | "envAppFont" | "envAppFontSize" | "envFontSync"
+            | "envDocumentFont" | "envDocumentFontSize" | "envMonoFont"
+            | "envMonoFontSize" | "envApplyGtk" | "envApplyQt" => {
+                spawn_env_font_apply(&self.look, &self.prefs.extra);
+                // Syncing turns the Application font row off; drop its
+                // keyboard focus so the invisible ring cannot strand it.
+                if key == "envFontSync" && value.as_bool() == Some(true) {
+                    if let Some(settings) = self.settings.as_mut() {
+                        if settings.font_focus_key == Some("envAppFont") {
+                            settings.font_focus_key = None;
+                        }
+                    }
+                }
+            }
+            "kittyOpacity" | "glassAmount" => {
+                let opacity = if key == "kittyOpacity" {
+                    value.as_f64().unwrap_or_else(|| {
+                        f64::from(bwliss_shell::prefs_schema::glass::kitty_opacity(self.look.blur))
+                    })
+                } else {
+                    f64::from(bwliss_shell::prefs_schema::glass::kitty_opacity(self.look.blur))
+                };
+                self.apply_kitty_glass(opacity.clamp(0.0, 1.0) as f32);
+            }
+            _ if key.starts_with("shot")
+                || key.starts_with("record")
+                || key.starts_with("capture") =>
+            {
+                self.screenshot_settings = screenshot::CaptureSettings::from_prefs_json(
+                    &serde_json::to_vec(&serde_json::Value::Object(
+                        self.prefs.extra.clone(),
+                    ))
+                    .unwrap_or_default(),
+                );
+            }
+            _ => {}
+        }
+        if key.starts_with("idle") {
+            self.idle.config = IdleConfig::load(&self.prefs.extra);
+        }
+    }
+
+    pub(super) fn apply_kitty_glass(&self, opacity: f32) {
+        let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) else {
+            return;
+        };
+        let dir = PathBuf::from(home).join(".config/kitty");
+        let kitty_conf = dir.join("kitty.conf");
+        if !kitty_conf.is_file() {
+            return;
+        }
+        let generated = dir.join("lucid-glass.conf");
+        let content = format!(
+            "# generated by lucid settings\ndynamic_background_opacity yes\nbackground_opacity {:.2}\n",
+            opacity.clamp(0.0, 1.0)
+        );
+        let already = fs::read_to_string(&generated).unwrap_or_default() == content;
+        if !already {
+            if let Err(err) = fs::write(&generated, content) {
+                eprintln!("Bwliss: could not write kitty glass config: {err}");
+                return;
+            }
+        }
+        // Link the generated file once, mirroring Lucid: back up kitty.conf
+        // first, and respect a manual removal afterwards (the backup stands
+        // in as the already-done mark).
+        let current = fs::read_to_string(&kitty_conf).unwrap_or_default();
+        if !current.contains("lucid-glass.conf") {
+            let backup = dir.join("kitty.conf.pre-lucid-glass");
+            if !backup.exists() {
+                let _ = fs::copy(&kitty_conf, &backup);
+                let mut next = current;
+                if !next.ends_with('\n') {
+                    next.push('\n');
+                }
+                next.push_str("\n# added by Lucid \u{2014} opacity follows the Glass slider\ninclude ./lucid-glass.conf\n");
+                let _ = fs::write(&kitty_conf, next);
+            }
+        }
+        if !already {
+            let _ = thread::Builder::new()
+                .name("bwliss-kitty-reload".to_owned())
+                .spawn(|| {
+                    let _ = ProcessCommand::new("pkill")
+                        .args(["-USR1", "-x", "kitty"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                });
+        }
+    }
+
+    pub(super) fn save_notification_setting(
+        &mut self,
+        setting: crate::render::paint::NotificationSetting,
+        value: serde_json::Value,
+    ) {
+        let mut prefs = self.prefs.clone();
+        prefs.extra.insert(setting.key().to_owned(), value);
+        if let Err(err) = prefs.save() {
+            eprintln!("Bwliss: could not save notification settings: {err}");
+            return;
+        }
+        self.prefs = prefs;
+        self.refresh_prefs_after_save();
+        self.apply_notification_preferences();
+        self.dirty_settings = true;
+    }
+
+    /// `Preferences::save` merges against the snapshot its baselines describe, so
+    /// refresh them from disk after every write; otherwise a later write back to
+    /// the original value would be treated as "unchanged" and lose to stale disk
+    /// state.
+    pub(super) fn refresh_prefs_after_save(&mut self) {
+        match Preferences::load() {
+            Ok(loaded) => self.prefs = loaded,
+            Err(err) => {
+                eprintln!("Bwliss: could not reload preferences after save: {err}");
+                self.prefs.compact_bar_baseline = self.prefs.compact_bar;
+                self.prefs.logo_color_baseline = self.prefs.logo_color;
+            }
+        }
+        self.prefs_stamp = preferences_file_stamp();
+        self.apply_notification_preferences();
+        self.idle.config = IdleConfig::load(&self.prefs.extra);
+        // Every save path (including page resets, which never reach
+        // `apply_saved_preference_effect`) refreshes the capture
+        // settings the overlay and recorder read.
+        self.screenshot_settings = screenshot::CaptureSettings::from_prefs_json(
+            &serde_json::to_vec(&serde_json::Value::Object(self.prefs.extra.clone()))
+                .unwrap_or_default(),
+        );
+        if let Some(pending) = Instant::now().checked_sub(WATCH_INTERVAL) {
+            self.prefs_checked = pending;
+        }
+    }
+
+    pub(super) fn apply_look_config(&mut self, next_look: LookConfig) {
+        let look_changed = next_look != self.look;
+        if !look_changed {
+            self.launcher_state.apply_preferences(&self.look, &self.prefs);
+            return;
+        }
+        let old_metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let old_look_bar_position = self.look.bar.position.clone();
+        let old_look_bar_style = self.look.bar.style.clone();
+        let old_look_bar_enabled = self.look.bar.enabled;
+        let old_look_bar_auto_hide = self.look.bar.auto_hide;
+        self.renderer.set_font_family(&next_look.font_family);
+        self.renderer.set_mono_family(&next_look.mono_font);
+        self.renderer.set_type_scale(next_look.type_scale);
+        self.look = next_look;
+        let punched = self.theme.with_accent_punch(self.look.accent_punch);
+        if punched != self.motion.theme_to {
+            self.motion.start_theme(punched);
+        }
+        self.launcher_state.apply_preferences(&self.look, &self.prefs);
+        self.invalidate_notify_ui();
+        self.sync_dock_visibility();
+        self.sync_dock_visualiser();
+        let new_metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        // Re-anchor whenever the surface geometry or the edge it hangs from
+        // changes: a top/bottom (`barPosition`) flip keeps the same metrics
+        // but must still move the layer anchor and margins.
+        let bar_reanchored = old_metrics != new_metrics
+            || old_look_bar_position != self.look.bar.position
+            || old_look_bar_style != self.look.bar.style
+            || old_look_bar_enabled != self.look.bar.enabled
+            || old_look_bar_auto_hide != self.look.bar.auto_hide;
+        if bar_reanchored {
+            self.apply_bar_look_state();
+        }
+        self.refresh_clock();
+        self.dirty_bar = true;
+        if self.settings_is_visible() {
+            self.dirty_settings = true;
+        }
+        if self.launcher.is_some() {
+            self.dirty_launcher = true;
+        }
+        if self.dock_surface.is_some() {
+            self.sync_dock_icons();
+            if let Some(dock) = self.dock_surface.as_ref() {
+                dock.layer.set_exclusive_zone(if self.look.dock.auto_hide {
+                    0
+                } else {
+                    DOCK_EXCLUSIVE_ZONE as i32
+                });
+                dock.layer.commit();
+                self.dirty_dock = true;
+            }
+        }
+        self.close_dock_menu();
+        if self.media_dialog.is_some() {
+            self.dirty_media_dialog = true;
+        }
+        if self.control_centre.is_some() {
+            self.dirty_control_centre = true;
+        }
+        if self.osd.is_some() {
+            self.dirty_osd = true;
+        }
+        if self.screenshot.is_some() {
+            self.dirty_screenshot = true;
+        }
+        self.mark_widgets_dirty();
+    }
+
+    /// Recomputes effective notification preferences from `self.prefs`
+    /// (Bwliss `extra` overrides over read-only Lucid defaults/config) and
+    /// applies them live to the daemon model, bar state and overlay.
+    pub(super) fn apply_notification_preferences(&mut self) {
+        let next = NotificationPrefs::from_preferences(&self.prefs);
+        if next == self.notification_prefs {
+            return;
+        }
+        self.notification_prefs = next;
+        self.notifications.apply_prefs(&self.notification_prefs);
+        self.notify_snapshot = Arc::new(self.notifications.snapshot());
+        self.dirty_bar = true;
+        self.invalidate_notify_ui();
+        self.sync_notify_surface_lifecycle();
+        if self.settings_is_visible() {
+            self.dirty_settings = true;
+        }
+    }
+
+    /// Applies the current `compact_bar` preference to the layer surface and
+    /// retargets the Configure System switch springs.
+    pub(super) fn apply_compact_bar_state(&mut self) {
+        self.apply_bar_look_state();
+    }
+
+    /// Re-applies layer-surface geometry after compact bar or Lucid look
+    /// changes (full-bar height, top margin, exclusive zone).
+    pub(super) fn apply_bar_look_state(&mut self) {
+        let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let height = metrics.layer_height;
+        self.bar.logical_h = height as u32;
+        self.bar.configured = false;
+        self.bar.hover = None;
+        self.bar.pressed = None;
+        if self.media_dialog.is_some() {
+            self.dirty_media_dialog = true;
+        }
+        if self.control_centre.is_some() {
+            self.dirty_control_centre = true;
+        }
+        let bar_bottom = self.look.bar.position == "bottom";
+        self.bar.layer.set_anchor(if bar_bottom {
+            Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT
+        } else {
+            Anchor::TOP | Anchor::LEFT | Anchor::RIGHT
+        });
+        self.bar.layer.set_size(0, height as u32);
+        if bar_bottom {
+            self.bar
+                .layer
+                .set_margin(0, 0, metrics.top_margin as i32, 0);
+        } else {
+            self.bar
+                .layer
+                .set_margin(metrics.top_margin as i32, 0, 0, 0);
+        }
+        self.bar
+            .layer
+            .set_exclusive_zone(metrics.exclusive_zone as i32);
+        self.bar.layer.commit();
+        self.invalidate_notify_ui();
+        self.dirty_bar = true;
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn set_logo_color(&mut self, choice: LogoColor) {
+        if self.prefs.logo_color == choice {
+            return;
+        }
+        let previous = self.prefs.logo_color;
+        self.prefs.logo_color = choice;
+        if let Err(err) = self.prefs.save() {
+            self.prefs.logo_color = previous;
+            eprintln!("Bwliss: could not save preferences: {err}");
+            return;
+        }
+        self.refresh_prefs_after_save();
+        self.dirty_bar = true;
+        self.dirty_settings = true;
+        eprintln!(
+            "Bwliss: logo colour {} (saved)",
+            self.prefs.logo_color.label()
+        );
+    }
+
+    pub(super) fn cycle_logo_color(&mut self, direction: i32) {
+        let all = LogoColor::ALL;
+        let index = all
+            .iter()
+            .position(|choice| *choice == self.prefs.logo_color)
+            .unwrap_or(0) as i32;
+        let next = all[(index + direction).rem_euclid(all.len() as i32) as usize];
+        self.set_logo_color(next);
+    }
+
+    pub(super) fn poll_keyboard_layout(&mut self) {
+        if let Some(rx) = self.keyboard_layout_rx.take() {
+            match rx.try_recv() {
+                Ok(layout) => {
+                    if layout != self.keyboard_layout {
+                        self.keyboard_layout = layout;
+                        self.dirty_bar = true;
+                    }
+                    self.keyboard_layout_rx = None;
+                }
+                Err(TryRecvError::Empty) => self.keyboard_layout_rx = Some(rx),
+                Err(TryRecvError::Disconnected) => {
+                    self.keyboard_layout_rx = None;
+                }
+            }
+        }
+        let now = Instant::now();
+        if self.keyboard_layout_rx.is_none()
+            && now.duration_since(self.keyboard_layout_checked) >= KEYBOARD_LAYOUT_INTERVAL
+        {
+            self.keyboard_layout_checked = now;
+            let (tx, rx) = mpsc::channel();
+            if thread::Builder::new()
+                .name("bwliss-kb-layout".to_owned())
+                .spawn(move || {
+                    let _ = tx.send(query_keyboard_layout());
+                })
+                .is_ok()
+            {
+                self.keyboard_layout_rx = Some(rx);
+            }
+        }
+    }
+
+    pub(super) fn refresh_weather(&mut self) {
+        let next = WeatherInfo::load_default();
+        if next != self.weather {
+            self.weather = next;
+            self.dirty_bar = true;
+        }
+    }
+
+    pub(super) fn poll_theme_and_preferences(&mut self) {
+        let now = Instant::now();
+        if now.duration_since(self.weather_checked) >= WEATHER_INTERVAL {
+            self.weather_checked = now;
+            self.refresh_weather();
+        }
+        if now.duration_since(self.theme_checked) >= WATCH_INTERVAL {
+            self.theme_checked = now;
+            let palette = self.theme.refresh();
+            if palette != self.theme {
+                self.theme = palette;
+                self.motion.start_theme(palette.with_accent_punch(self.look.accent_punch));
+                self.invalidate_notify_ui();
+                self.dirty_bar = true;
+                if self.settings_is_visible() {
+                    self.dirty_settings = true;
+                }
+                if self.launcher.is_some() {
+                    self.dirty_launcher = true;
+                }
+                if self.dock_surface.is_some() {
+                    self.dirty_dock = true;
+                }
+                if self.media_dialog.is_some() {
+                    self.dirty_media_dialog = true;
+                }
+                if self.control_centre.is_some() {
+                    self.dirty_control_centre = true;
+                }
+                if self.screenshot.is_some() {
+                    self.dirty_screenshot = true;
+                }
+                self.mark_widgets_dirty();
+            }
+        }
+
+        if now.duration_since(self.prefs_checked) >= WATCH_INTERVAL {
+            self.prefs_checked = now;
+            let next_look = LookConfig::load_with_extra(&self.prefs.extra);
+            self.apply_look_config(next_look);
+            let stamp = preferences_file_stamp();
+            if stamp != self.prefs_stamp {
+                match Preferences::load() {
+                    Ok(loaded) => {
+                        let bar_changed = loaded.compact_bar != self.prefs.compact_bar;
+                        let logo_changed = loaded.logo_color != self.prefs.logo_color;
+                        let extra_changed = loaded.extra != self.prefs.extra;
+                        let previous_extra = self.prefs.extra.clone();
+                        self.prefs = loaded;
+                        self.prefs_stamp = stamp;
+                        if extra_changed {
+                            if let Some(pending) = Instant::now().checked_sub(WATCH_INTERVAL) {
+                                self.prefs_checked = pending;
+                            }
+                            // Lucid applies on any payload change and
+                            // re-adopts when envAdopted clears; mirror
+                            // both for the font slice.
+                            if !env_fonts::is_adopted(&self.prefs.extra) {
+                                self.adopt_env_fonts_now();
+                            } else if FONT_PREFERENCE_KEYS
+                                .iter()
+                                .any(|key| previous_extra.get(*key) != self.prefs.extra.get(*key))
+                            {
+                                let look = LookConfig::load_with_extra(&self.prefs.extra);
+                                spawn_env_font_apply(&look, &self.prefs.extra);
+                            }
+                        }
+                        if bar_changed {
+                            self.apply_compact_bar_state();
+                        }
+                        if logo_changed {
+                            self.dirty_bar = true;
+                            if self.settings.is_some() {
+                                self.dirty_settings = true;
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        self.prefs_stamp = stamp;
+                        eprintln!("Bwliss: preferences reload failed: {err}");
+                    }
+                }
+            }
+            self.apply_notification_preferences();
+        }
+    }
+
+    pub(super) fn log_settings_render_error(&mut self, message: String) {
+        if self.settings_render_error.as_deref() != Some(message.as_str()) {
+            eprintln!("Bwliss: Configure System render failed: {message}");
+            self.settings_render_error = Some(message);
+        }
+    }
+
+    pub(super) fn render_settings(&mut self) {
+        let adapter = self.adapter_label();
+        let model = match self.settings.as_ref() {
+            Some(settings) if settings.visible && settings.configured => {
+                let hover = settings.hover.clone();
+                let pressed = settings.pressed.clone();
+                match self.settings_model_for(hover, pressed, adapter) {
+                    Some(model) => model,
+                    None => return,
+                }
+            }
+            _ => return,
+        };
+        let anim = self.motion.settings.snapshot();
+        let scroll = self
+            .settings
+            .as_ref()
+            .map_or(0.0, |settings| settings.scroll);
+        let (scene, content_height, scroll_limit) =
+            settings_scene_scrolled(&model, self.motion.theme(), &anim, &self.look, true, scroll);
+        let outcome = self.settings.as_mut().and_then(|settings| {
+            settings.content_height = content_height;
+            settings.scroll_limit = scroll_limit;
+            settings.scroll = scroll.min(scroll_limit);
+            settings.scroll_target = settings.scroll_target.clamp(0.0, scroll_limit);
+            settings
+                .target
+                .as_mut()
+                .map(|target| self.renderer.render(target, &scene))
+        });
+        match outcome {
+            Some(Ok(RenderOutcome::Presented)) => {
+                self.dirty_settings = false;
+                self.settings_render_error = None;
+                if anim.page_alpha >= 0.999 && anim.page_offset.abs() < 0.1 {
+                    if let Some(settings) = self.settings.as_mut() {
+                        if settings.presented_page != Some(model.page) {
+                            settings.presented_page = Some(model.page);
+                            eprintln!(
+                                "Bwliss: Configure System page presented: {}",
+                                model.page.slug()
+                            );
+                        }
+                    }
+                }
+            }
+            Some(Ok(RenderOutcome::Deferred)) | None => {}
+            Some(Err(err)) => self.log_settings_render_error(err.to_string()),
+        }
+    }
+
+    pub(super) fn set_settings_scale(&mut self, scale: f64) {
+        if let Some(settings) = self.settings.as_mut() {
+            if (settings.scale - scale).abs() < f64::EPSILON {
+                return;
+            }
+            settings.scale = scale;
+            let buffer_scale = scale.round().max(1.0) as i32;
+            settings.window.wl_surface().set_buffer_scale(buffer_scale);
+            let (w, h) = (settings.logical_w, settings.logical_h);
+            let device = self.renderer.device();
+            if let Some(target) = settings.target.as_mut() {
+                target.resize(device, w, h, scale);
+            }
+        }
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn settings_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
+        let (x, y) = (position.0 as f32, position.1 as f32);
+        match kind {
+            PointerEventKind::Axis { vertical, .. } => {
+                let delta = if vertical.absolute != 0.0 {
+                    vertical.absolute as f32
+                } else if vertical.value120 != 0 {
+                    vertical.value120 as f32 * 0.4
+                } else {
+                    vertical.discrete as f32 * 48.0
+                };
+                if self.font_dropdown_open_key().is_some() {
+                    // Modal over the pane: the wheel scrolls the list (by
+                    // whole rows) over an item or the scrollbar, and is
+                    // eaten everywhere else.
+                    let over_list = matches!(
+                        self.settings_hit_at(x, y),
+                        Some(
+                            SettingsHit::PrefFontChoice(..)
+                                | SettingsHit::PrefFontScrollbar(..)
+                        )
+                    );
+                    if over_list {
+                        if let Some(settings) = self.settings.as_mut() {
+                            if let Some(dropdown) = settings.font_dropdown.as_mut() {
+                                dropdown.scroll_accum += delta;
+                                let step = (dropdown.scroll_accum
+                                    / crate::render::paint::FONT_ITEM_H)
+                                    .trunc() as i32;
+                                if step != 0 {
+                                    // Move the highlight by whole rows; the
+                                    // painted window follows it. Scrolling
+                                    // only `first_visible` would snap back
+                                    // in paint, which keeps the highlight
+                                    // visible. Consume the step even at
+                                    // either end so the accumulator does
+                                    // not wind up against the boundary.
+                                    let moved = dropdown.scroll_highlight_by(step);
+                                    dropdown.scroll_accum -=
+                                        step as f32 * crate::render::paint::FONT_ITEM_H;
+                                    if moved != 0 {
+                                        self.dirty_settings = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+                if let Some(layout) = self.settings_model_for(None, None, String::new())
+                    .map(|model| crate::render::paint::settings_layout_for(&model, model.height, model.page))
+                    .filter(|layout| x < layout.rail_w && y >= layout.search.bottom())
+                {
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.rail_scroll = Some(
+                            (layout.rail_scroll + delta / 42.0).clamp(0.0, layout.rail_scroll_limit)
+                        );
+                        settings.hover = None;
+                        settings.pressed = None;
+                        self.dirty_settings = true;
+                    }
+                    return;
+                }
+                if let Some(settings) = self.settings.as_mut() {
+                    let target =
+                        (settings.scroll_target + delta).clamp(0.0, settings.scroll_limit);
+                    if target != settings.scroll_target {
+                        settings.scroll_target = target;
+                        if self.motion.reduced {
+                            settings.scroll = target;
+                        }
+                        settings.hover = None;
+                        settings.pressed = None;
+                        self.dirty_settings = true;
+                    }
+                }
+            }
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                let scrollbar_key = match &self
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.pressed.clone())
+                {
+                    Some(SettingsHit::PrefFontScrollbar(key)) => Some(*key),
+                    _ => None,
+                };
+                if let Some(key) = scrollbar_key {
+                    self.font_scrollbar_to(y, key);
+                    return;
+                }
+                let hit = self.settings_hit_at(x, y);
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.pointer_pos = Some((x, y));
+                    if settings.hover != hit {
+                        // Hovering a new item moves the keyboard highlight
+                        // to it, so mouse and keyboard state (and Enter)
+                        // agree on which row is active.
+                        if let Some(SettingsHit::PrefFontChoice(_, family)) = &hit {
+                            if let Some(dropdown) = settings.font_dropdown.as_mut() {
+                                if dropdown.highlight_family(family) {
+                                    self.dirty_settings = true;
+                                }
+                            }
+                        }
+                        settings.hover = hit;
+                        self.dirty_settings = true;
+                    }
+                }
+            }
+            PointerEventKind::Leave { .. } => {
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.pointer_pos = None;
+                    let changed =
+                        settings.hover.take().is_some() | settings.pressed.take().is_some();
+                    if changed {
+                        self.dirty_settings = true;
+                    }
+                }
+            }
+            PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                let hit = self.settings_hit_at(x, y);
+                if self.font_dropdown_open_key().is_some()
+                    && !matches!(
+                        hit,
+                        Some(
+                            SettingsHit::PrefFontTrigger(..)
+                                | SettingsHit::PrefFontSearch(..)
+                                | SettingsHit::PrefFontScrollbar(..)
+                                | SettingsHit::PrefFontChoice(..)
+                        )
+                    )
+                {
+                    // Window chrome (close, rail navigation, search, reset)
+                    // still works and dismisses the dropdown on the way;
+                    // a first click elsewhere in the pane only dismisses it
+                    // and does not also activate what is underneath.
+                    let chrome = matches!(
+                        hit,
+                        Some(
+                            SettingsHit::Close
+                                | SettingsHit::Nav(..)
+                                | SettingsHit::SearchFocus
+                                | SettingsHit::ToggleRail
+                                | SettingsHit::ResetPage(..)
+                        )
+                    );
+                    self.close_font_dropdown(!chrome);
+                    if !chrome {
+                        if let Some(settings) = self.settings.as_mut() {
+                            settings.hover = None;
+                            settings.pressed = None;
+                        }
+                        self.dirty_settings = true;
+                        return;
+                    }
+                }
+                // A press on the scrollbar track jumps the list to that
+                // position immediately; subsequent motion drags it.
+                if let Some(SettingsHit::PrefFontScrollbar(key)) = &hit {
+                    self.font_scrollbar_to(y, *key);
+                }
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.pointer_pos = Some((x, y));
+                    settings.hover = hit.clone();
+                    settings.pressed = hit;
+                    self.dirty_settings = true;
+                }
+            }
+            PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                let hit = self.settings_hit_at(x, y);
+                let pressed = self
+                    .settings
+                    .as_mut()
+                    .and_then(|settings| settings.pressed.take());
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.hover = hit.clone();
+                    self.dirty_settings = true;
+                }
+                if let (Some(pressed), Some(hit)) = (pressed, hit) {
+                    let same_slider = matches!(
+                        (&pressed, &hit),
+                        (SettingsHit::NotificationValue(a, _), SettingsHit::NotificationValue(b, _))
+                            if a == b
+                    ) || matches!(
+                        (&pressed, &hit),
+                        (SettingsHit::PrefValue(a, _), SettingsHit::PrefValue(b, _))
+                            if a == b
+                    );
+                    if pressed == hit || same_slider {
+                        self.activate_settings_hit(hit);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

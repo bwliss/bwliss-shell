@@ -1,0 +1,251 @@
+Bwliss parity TODO
+==================
+
+Goal: match Lucid's appearance, typography, motion, settings, interactions
+and features, including `bwliss-files` (Lumen), Lucidshot, Polkit, Lockscreen,
+Overview/Switcher and Session UX.
+Reference QML: `../references/lucid-frozen/quickshell`
+Reference captures: `../references/captures/`
+
+- [ ] Match Lucid desktop icons for files, folders and applications, including
+      appearance, placement, selection, launching and desktop interactions.
+
+Constraints:
+- Hardware-only Vulkan, shared `libcopland.so` ABI, matugen, awww, shell-free DesktopEntry launches.
+- Read Lucid config read-only; never write to `~/.config/quickshell`.
+- Test in nested KitWM (`BWLISS_TEST_MEDIA=1 scripts/test-nested.sh`, launched with `close_fds=True` to avoid inherited fd leaks).
+- Keep `lumen.qml` untouched; skip jelly motion; keep Git staging/commits/pushes with the user.
+- Note: no Claude models.
+
+--------------------------------------------------------------------------------
+## Priority 0: Immediate Diagnosed Bug Fixes (from live review)
+--------------------------------------------------------------------------------
+
+- [x] **Opening launcher / control centre closes Configure System**:
+      `src/wayland.rs` (`open_launcher` `#L2115` and `open_control_centre` `#L6228`) call
+      `self.close_settings()`. Remove both calls so `Configure System` (xdg-toplevel)
+      stays open when opening overlays, matching `open_media_dialog` / `open_clock_dialog`.
+
+- [x] **Dock auto-hide hover reveal flickers / cuts out in bottom margin**:
+      In `src/wayland.rs`:
+      1) `update_dock_input_region` (`#L3094-L3119`) drops the bottom trigger strip
+         once `hide_progress <= 0.5`, switching to `dock_input_rects(layout)` which
+         excludes the bottom margin gap (`panel.bottom()..surface_h`). A stationary
+         pointer at the bottom edge receives immediate `Leave` -> `dock.revealed = false`
+         (`#L3189`) -> retracts after 450ms (`#L1451-L1453`). Keep `[panel.x, panel.bottom(),
+         panel.w, surface_h - panel.bottom()]` in the input region whenever
+         `look.dock.auto_hide && hide_progress < 0.99`.
+      2) `dock_pointer` (`#L3184-L3188`) sets `dock.pointer_x = Some(x)` on trigger
+         enter while `hide_progress` is still sliding in from the bottom; hold off /
+         damp magnification until the dock rises into pointer range so icons don't
+         snap-magnify underneath the cursor.
+
+- [x] **Tray, Notifications & OSD sit too low (`exclusive_zone(0)` double offset)**:
+      `ensure_tray_surface` (`src/wayland.rs#L4337`), `ensure_notify_surface` (`#L5226`),
+      and `ensure_osd_surface` (`#L6467`) use `layer.set_exclusive_zone(0)` instead of `-1`
+      (unlike `control_centre`, `media_dialog`, `clock_dialog`). Layer-shell shifts
+      `exclusive_zone(0)` surfaces below the bar reserved zone, and then
+      `tray_bar_offset()` / `notify_top_offset()` add `metrics.top_margin + metrics.exclusive_zone`
+      a second time.
+      Fix: set `layer.set_exclusive_zone(-1)` on all three, and align `notify_top_offset()`
+      / `tray_bar_offset()` to `metrics.top_margin + metrics.strip_height + look.dp(look.bar.popup_gap)`.
+      Also compute anchor rects (`notify_anchor`, `tray_bar_anchor`) for floating/island/notch
+      bars, not only `look.bar_full()`.
+
+- [x] **Notifications exit animation, hover/click UX & popups**:
+      - `close_notify_surface` (`src/wayland.rs#L5270`) drops the surface immediately with
+        no close animation. Add `closing_at: Option<Instant>` + `motion::exit_frame`
+        (blurred emphasized-accel close back toward pill anchor, empty input region while closing).
+      - Add popup card arrival + expiry/dismissal exit animations (instead of snapping when
+        `popups` shrinks).
+      - Add `Enter`/`Motion`/`Leave` hover state tracking to `NotificationSurface` &
+        `notifications_pointer` (`src/wayland.rs#L7468`), smooth wheel scroll (not discrete
+        step snaps), swipe-up/right-click dismiss, and right-click on `BarHit::Notifications`
+        pill to toggle DND (matching `lucidbar/Notifications.qml`).
+
+- [x] **Polkit agent (`pkexec` currently fails)**:
+      Bwliss registers no `org.freedesktop.PolicyKit1.AuthenticationAgent` on system D-Bus.
+      Implement `src/polkit.rs` (using `zbus = "=5.19.0"` + `/usr/lib/polkit-1/polkit-agent-helper-1`)
+      and render Lucid's 452dp `AuthCard` (`cookie9` badge + password dots + identity switcher
+      matching `Polkit.qml` / `lucidpolkit/{Auth,AuthCard,AuthGlyph}.qml`).
+
+- [x] **`bwliss-files` responsiveness & UX feel**:
+      Currently lags behind `lucidlumen/`: scroll (`vertical.value120` steps 3 rows coarsely
+      without smooth pixel scrolling), hover/press lacks frame-ticked transitions, and key
+      Lumen interactions are missing (see Priority 2 -> Files below).
+
+--------------------------------------------------------------------------------
+## Priority 1: Core Shell Visual, Animation & Interaction Parity
+--------------------------------------------------------------------------------
+
+### Completed foundations (verify visually on final pass)
+- [x] Clock dialog (`BarHit::Clock`): native 5-tab `ClockDialog` (`Today`, `Calendar`,
+      `Timer`, `Stopwatch`, `World`) with rotating `cookie12` hero clock, weather card,
+      6x7 calendar (`pentagon` today hover zoom/tilt, month slide, persistent reminders),
+      timers/Pomodoro/stopwatch/laps, world clocks, enter/exit blur transitions.
+- [x] Tray cutouts & overhaul: `TrayPileIcon` rounded-rect shader cutouts in `collapsed`
+      mode, individual slot strip in `icons` mode, accordion `row_reveal`, `menu_slide`
+      submenu transitions, `dp(36)` squircle press buttons, hidden-apps footer,
+      animated open/close (`closing_at` + blur).
+- [x] OSD core: pre-created hidden surface reuse, immediate frame 0, slider end dot,
+      hover swell, drag handle, inline percentage readout, `CapsLock`/`NumLock`
+      `/sys/class/leds` polling, `brightnessctl` writes, island/notch layout.
+- [x] Notifications icons: `resolve_notification_icon` checks inline pixmap,
+      `image_path`, `app_icon`, `desktop_entry`, and `app_name`.
+- [x] Control Centre header & close: QuickActions (`Settings`, `Lock`, `Suspend`, tonal
+      `PowerOff`) in Lucid header; animated `closing_at` exit on Control Centre and
+      Media Dialog.
+- [x] Dock hide modes & running filter: `dockHideMode` (`off`/`always`/`dynamic`), timed
+      reveal/retract bezier tweens, `dockShowRunning` filter.
+- [x] Configure System control springs: animated `toggle_pos` and `choice_sel` springs for
+      switches and connected choice buttons.
+
+### Remaining Notifications parity (`lucidnotif/*`, `Notifs.qml`, `lucidbar/Notifications.qml`)
+- [x] Audit popup/shade card layout (header height, padding, avatar/header row, typography,
+      action chips, timestamps, progress bar, card radii & spacing) against `NotifCard.qml`,
+      `NotifPopupCard.qml`, and `NotifSurface.qml`.
+- [ ] Match `lucidbar/Notifications.qml` `altOpen` popup stack (newest popup morphs from pill
+      with overflow pill + older popups stacked cleanly underneath).
+- [x] Implement `Notifs.qml` features: grouping by app (`notifGrouping`, expand/collapse
+      `NotifGroup`), quiet hours (`quietHours`, `quietFrom`, `quietTo`, `dndFullscreen`,
+      `notifMutedApps`), inline reply (`NotifCard` reply field), date sections (`New`,
+      `Earlier today`, `Yesterday`, `Older`), rich image thumbnails, live timestamp ticks
+      while shade is open, and remaining notification preferences.
+
+### Remaining Control Centre parity (`lucidbar/System.qml`, `lucidcc/*`)
+- [x] Port subviews & interactive panels:
+      - `WifiPanel.qml` (scan, signal list, connect/disconnect, password prompt)
+      - `BluetoothPanel.qml` (paired/discovered devices, pair/connect/disconnect)
+      - Audio panel (output sinks & per-app stream volume sliders + mute)
+      - `PowerPanel.qml` (confirmation flow + profile picker)
+      - `NightLightPanel.qml` (warmth temperature slider & toggle)
+      - Weather, Network stats, Agenda subviews + standing sliders
+- [x] Port `PanelStudio.qml`: configurable block grid editor, block order, custom tiles,
+      and tile reorder persistence.
+- [x] Match System pill entrance & exit morphs (`bar_full` and floating/island/notch bars),
+      drag sliders, keyboard nav, Escape, outside click.
+
+### Remaining Bar, Tray, OSD & Dock parity
+- [x] **Tray**: verify `exclusive_zone(-1)` + bar gap alignment visually; match subtle hover
+      pills, tooltips on slot/pile hover, and drag/scroll polish against `SysTray.qml`.
+- [ ] **OSD**: inspect `exclusive_zone(-1)` placement on island & notch styles; add keyboard
+      backlight OSD and dock-hosted OSD mode; verify step/drag easing visually.
+- [x] **Dock**: split-island style, hover tooltips (`DockTooltip.qml`), hide-launcher option,
+      pinned reorder via drag, right-click pin/unpin/close context menu, launcher button, and
+      smooth leave magnification decay without cutoff.
+- [ ] **Dock**: shaped notch flares/blends and edit-mode handle/outline parity with `Dock.qml`.
+- [x] **Bar**: full-bar auto-hide, missing modules (`window`, `apps`, `privacy`, `power`),
+      tray hover tooltip, module layout/joining data, and bottom placement (`barBottom`).
+- [ ] **Bar**: notch flares, popup mode vs inline expand, module join capsules/dividers on
+      island/notch styles, and mirrored bottom-bar popup placement.
+- [ ] **Sliders**: finish M3 Expressive standing sliders, inline icon/value readout, and
+      fix bar media capsule wavy slider (missing waves on active left side, missing thumb
+      side gaps, odd button click corner morph) against `lucidbar/Mpris.qml`.
+
+### Launcher (`Launcher*`)
+- [x] Match Lucid font roles/weights, icon sizes, baseline alignment, search field, mode
+      chips, and power chips against `lucid-launcher-video.mkv` and captures.
+- [x] Verify dock-to-launcher morph frame by frame (bounds, corner interpolation, delay,
+      Vulkan content blur, reversal on rapid toggle, bar origin & hidden-dock origin).
+- [x] Finish launcher results & settings: frequent-first sorting, calculator evaluation,
+      settings search routing, web row/URL-first ordering, power search, hidden apps,
+      app desktop actions, window switcher results, keyboard scroll-into-view with mixed
+      row heights.
+
+### Calendar, Desktop Widgets & Desktop Icons
+- [x] **Shape AA quality**: audit calendar widget shape and other shape-bearing surfaces
+      (`src/shapes.rs` / shader AA) so curves (e.g. pill/pentagon/cookie shapes) match
+      Lucid without jagged edges or square-looking radii.
+- [x] **Widget overlap on 1280x800**: fix layout clamping in `src/widgets.rs` so GitHub does
+      not overlap underneath the Media widget on smaller outputs.
+- [x] **Widget interactions & edit mode**: wire remaining widget actions (clock/weather/
+      glance/system tiles/GitHub hover + live GitHub fetch + PipeWire/cava audio visualiser),
+      add pointer hit regions, and implement Lucid widget edit mode (drag, resize, snap,
+      configure, add/remove, persist).
+- [ ] **Desktop icons**: layout, icon theme resolution, hover/select/marquee, drag, double
+      click open, right-click context menu, edit mode & persistence (not yet implemented).
+
+--------------------------------------------------------------------------------
+## Priority 2: Remaining Features (Apps, Configure System, System Services)
+--------------------------------------------------------------------------------
+
+### `bwliss-files` (`src/bin/bwliss-files/`) -> Lumen parity (`lucidlumen/*`, `lumen.qml`)
+- [x] Standalone window (`bwliss-files [dir]`), places sidebar, back/forward/up, refresh,
+      hidden toggle, `xdg-open`, breadcrumbs, sortable columns (`Name`/`Kind`/`Size`),
+      List/Grid toggle, New Folder, XDG Trash (`Delete` + button).
+- [ ] Smooth pixel scrolling (replace coarse 3-row jumps) & frame-ticked hover/press/
+      selection animations.
+- [x] Address/Search bar: editable path mode (`Ctrl+L`) + live filter mode (`Ctrl+F`) + tab
+      strip for multi-tab browsing.
+- [x] Selection & manipulation: marquee/multi-select (`Shift`/`Ctrl`), inline rename (`F2`),
+      clipboard copy/cut/paste (`Ctrl+C`/`X`/`V`), drag-and-drop move/copy, conflict
+      resolution dialog, undo trash/move, properties modal, right-click context menu.
+- [x] Right-hand `PreviewPane` (image preview, text snippet, metadata), collapsible places/
+      bookmarks/mounts/network locations, narrow-window responsive drawer, XDG file chooser
+      mode (`--chooser`), persistent Files prefs synced with Configure System, and survival
+      test across shell restarts.
+
+### Lucidshot (`src/screenshot*.rs`, `lucidshot/*`)
+- [x] Freeze-frame Vulkan overlay (`bwlissctl screenshot`), drag move/resize crop, save
+      and clipboard copy.
+- [x] Match `Capture.qml` preview, floating toolbar, selection handles & post-capture
+      toast/feedback.
+- [x] Window & monitor auto-targeting (via Kit IPC), precision loupe/magnifier, Shift/Alt
+      modifier-assisted selection, delay timer, colour picker mode.
+- [x] Annotations (pen, arrow, rect, ellipse, text, blur/pixelate, undo/redo), OCR text
+      extraction (`ocr.py` equivalent), persistent screen pins (Pin board overlay), screen
+      recording controls + HUD + recording pill indicator, and Capture settings page wiring.
+- [x] Multi-output, fractional scale, and pointer-only save/copy tests.
+
+### Configure System & Glass (`src/render/paint/pref_page.rs`, `lucidprefs/*`, `Prefs.qml`)
+- [x] Existing pages: General, Appearance, Glass, Bar, Dock, Launcher, Compositor,
+      Notifications, About (with connected option buttons & spring-animated controls).
+- [x] **Window chrome & UX**: collapsible narrow sidebar mode, collapsing large top app bar
+      header on scroll, category order/grouping parity, search across settings, reset
+      defaults & disabled explanations, focus order & smooth scroll.
+- [x] **Glass page**: global opacity summary & reset, revert Files to shared level,
+      application catalog, open-window picker, per-app Glass overrides, Kitty opacity
+      integration, KitWM backdrop blur + off-blur legibility verification.
+- [x] **Missing settings pages**: Monitors, Users, Audio, Bluetooth, Network, Power, Capture,
+      Context Menu, Idle, Lock, Titlebar, Widgets, Search, Theme/Wallpaper/Palettes/Colours
+      (accent punch, surface tint/darkness, custom palettes), Date/Time, Workspaces, Windows,
+      Startup, Storage, Environment, Genie, KDE Connect.
+- [ ] Audit every control end-to-end (schema -> save -> live reload -> actual feature effect;
+      zero no-op toggles).
+
+### Media Dialog & Audio Extras (`lucidbar/Mpris.qml`, `Cava.qml`, `LyricsSource.qml`)
+- [x] Lyrics view & synced highlight, wheel volume/seek controls, remote cover art cache,
+      multi-player switcher / queue view, `playerctl --follow` auto-restart on exit & clean
+      SIGTERM teardown.
+- [ ] Live PipeWire/Cava audio visualiser stream shared between Media Dialog and Desktop
+      Visualiser widget.
+
+### Session, Lockscreen, Idle, Overview & Switcher
+- [x] **Lockscreen & Idle daemon**: `ext-session-lock-v1` Lockscreen matching `Lockscreen.qml`
+      / `lucidlock/*` (`PasswordEcho`, PAM unlock via helper/PAM, media/notif preview without
+      launching apps) + `ext-idle-notify-v1` / Kit idle inhibitor daemon (`Idle.qml`,
+      `IdlePage.qml`, dimmer -> lock -> DPMS -> suspend sequence).
+- [x] **Overview (`Workspaces.qml`)**: interactive workspace grid preview & drag/move
+      windows across tags/monitors.
+- [x] **Window Switcher (`Switcher.qml`)**: Alt-Tab live window carousel with app icons,
+      titles & workspace badges.
+- [x] **Session / Power Menu (`Power.qml`, `Session.qml`, `SessionMenu.qml`)**: full-screen/
+      pill power menu with Lock, Logout, Suspend, Reboot, Shutdown + confirmation & countdown.
+
+--------------------------------------------------------------------------------
+## Priority 3: Verification, Process Isolation & Code Hygiene
+--------------------------------------------------------------------------------
+
+- [x] Run `cargo test --offline --locked --lib --bins --quiet` (618 tests passing, 0 failed)
+      and fix the 5 non-blocking dead-code warnings
+      (`osd::{OsdFrame::at, osd_card_rect, osd_scene}`, `tray_ui::TrayUi::hit_boxes`,
+      `widget_layer::WidgetAdapter::paint_draw_lists`).
+- [x] Run `BWLISS_TEST_MEDIA=1 scripts/test-nested.sh --page glass` (91/91 PASS, with Python
+      `close_fds=True`) and additional nested UI captures comparing settled frames, motion
+      timings, and CPU/GPU load against Lucid (`../references/captures/`).
+- [x] **Systemd cgroup / app launch isolation**: spawn launched desktop apps (`spawn_application`)
+      in detached user scopes (`systemd-run --user --scope` or equivalent) so stopping/
+      restarting `bwliss-shell` does not kill user browsers/editors/terminals; verify helper
+      cleanup (`playerctl --follow`, `polkit-agent-helper-1`) on SIGTERM under `KillMode=process`.
+- [x] Keep modules focused and readable with short module doc + SPDX headers (preserve
+      upstream notices such as Apache-2.0 in `src/shapes.rs`).

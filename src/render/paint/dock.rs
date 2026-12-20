@@ -1,0 +1,1681 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! Dock layout, hit testing, animation and scene painting.
+
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Dock
+// ---------------------------------------------------------------------------
+
+/// Logical height of the transparent bottom dock layer surface (includes
+/// headroom above the pill for magnified icons).
+pub const DOCK_SURFACE_HEIGHT: f32 = 112.0;
+pub const DOCK_SIDE_MARGIN: f32 = 16.0;
+pub const DOCK_MIN_ICON: f32 = 24.0;
+pub const DOCK_MIN_SPACING: f32 = 3.0;
+/// Width of the capsule separator between pinned and running groups.
+pub const DOCK_SEPARATOR_WIDTH: f32 = 3.0;
+/// Icon assets are rasterized at peak magnification resolution by the shell;
+/// this constant is kept for compatibility with older layout callers.
+#[allow(dead_code)]
+pub const DOCK_ICON_RASTER: u32 = 96;
+/// Exclusive zone reserved from the bottom edge (visible pill + margin).
+pub const DOCK_EXCLUSIVE_ZONE: f32 = 80.0;
+/// Lucid magnification energy tween duration (140 ms OutCubic).
+pub const DOCK_MAGNIFY_ENERGY_SECS: f32 = 0.240;
+/// Lucid iconRow spacing and runningGroup lead (authored dp tokens).
+pub const DOCK_ROW_SPACING: f32 = 10.0;
+pub const DOCK_RUNNING_LEAD: f32 = 21.0;
+pub const DOCK_LAUNCH_BOUNCE_VELOCITY: f32 = -380.0;
+
+/// One visual dock entry, with its icon already resolved from the cache.
+#[derive(Clone, Debug)]
+pub struct DockEntry {
+    pub key: String,
+    pub name: String,
+    pub pinned: bool,
+    pub running: bool,
+    pub focused: bool,
+    pub icon: Option<Arc<IconAsset>>,
+}
+
+/// Input to the pure dock layout and painter.
+#[derive(Clone, Debug)]
+pub struct DockModel {
+    pub width: f32,
+    pub height: f32,
+    pub entries: Vec<DockEntry>,
+    pub hover: Option<usize>,
+    pub pressed: Option<usize>,
+    /// Latest pointer position in surface logical pixels (kept on leave so a
+    /// fading magnification lobe stays anchored to the last pointer spot).
+    pub pointer_x: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockHit {
+    Item(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DockSlot {
+    /// Index into `DockModel::entries`.
+    pub index: usize,
+    /// Interaction zone including magnified icon headroom.
+    pub hit: Rect,
+    /// Magnified icon box on the current reflowed row, anchored to the floor.
+    pub icon: Rect,
+    /// Cosine-lobe magnification scale applied to this slot (>= 1).
+    pub scale: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockLayout {
+    pub surface: Rect,
+    pub panel: Rect,
+    /// [top-left, top-right, bottom-right, bottom-left] shell radii.
+    pub panel_radii: [f32; 4],
+    pub icon_size: f32,
+    pub glyph_size: f32,
+    pub icon_inset: f32,
+    pub spacing: f32,
+    pub slots: Vec<DockSlot>,
+    pub separator: Option<Rect>,
+    /// Index of the last pinned slot before the pinned/running separator.
+    pub separator_after: Option<usize>,
+    pub headroom_top: f32,
+    /// Y coordinate of the dock floor (icon bottom at rest).
+    pub slot_bottom: f32,
+    pub item_count: usize,
+    pub rest_width: f32,
+    pub mag_width: f32,
+    pub mag_energy: f32,
+    pub magnify_peak: f32,
+}
+
+pub fn dock_row_width(icon: f32, gap: f32, count: usize) -> f32 {
+    if count == 0 {
+        0.0
+    } else {
+        count as f32 * icon + count.saturating_sub(1) as f32 * gap
+    }
+}
+
+pub fn dock_rest_total_width(
+    icon: f32,
+    gap: f32,
+    pinned: usize,
+    running: usize,
+    row_spacing: f32,
+    lead: f32,
+) -> f32 {
+    let pinned_width = dock_row_width(icon, gap, pinned);
+    let running_width = dock_row_width(icon, gap, running);
+    pinned_width
+        + running_width
+        + if pinned > 0 && running > 0 {
+            row_spacing
+        } else {
+            0.0
+        }
+        + if running > 0 { lead } else { 0.0 }
+}
+
+#[derive(Clone, Copy)]
+pub struct DockRestMetrics {
+    pub pinned: usize,
+    pub running: usize,
+    pub visible: usize,
+    pub icon: f32,
+    pub gap: f32,
+    pub pad_left: f32,
+    pub pad_total: f32,
+    pub row_spacing: f32,
+    pub lead: f32,
+    pub pinned_width: f32,
+    pub running_width: f32,
+    pub rest_width: f32,
+}
+
+impl DockRestMetrics {
+    pub fn pitch(&self) -> f32 {
+        self.icon + self.gap
+    }
+
+    pub fn content_left(&self, width: f32) -> f32 {
+        (width - (self.rest_width + self.pad_total)) * 0.5 + self.pad_left
+    }
+
+    pub fn has_separator(&self) -> bool {
+        self.pinned > 0 && self.running > 0
+    }
+
+    pub fn running_row_left(&self, content_left: f32, pinned_growth: f32) -> f32 {
+        content_left
+            + self.pinned_width
+            + pinned_growth
+            + if self.has_separator() {
+                self.row_spacing
+            } else {
+                0.0
+            }
+            + if self.running > 0 { self.lead } else { 0.0 }
+    }
+}
+
+pub fn dock_rest_metrics(
+    width: f32,
+    entries: &[DockEntry],
+    look: &LookConfig,
+) -> DockRestMetrics {
+    let base_icon = look.dock_slot_size();
+    let base_gap = look.dock_spacing_px();
+    let pad_left = look.dp(12.0);
+    let pad_total = look.dp(24.0);
+    let row_spacing = look.dp(DOCK_ROW_SPACING);
+    let lead = look.dp(DOCK_RUNNING_LEAD);
+    let split = entries.iter().position(|entry| !entry.pinned);
+    let counts = |visible: usize| -> (usize, usize) {
+        let pinned = split.map(|index| index.min(visible)).unwrap_or(visible);
+        (pinned, visible - pinned)
+    };
+    let max_panel_w = (width - 2.0 * DOCK_SIDE_MARGIN).max(1.0).min(width);
+    let mut icon = base_icon;
+    let mut gap = base_gap;
+    let mut visible = entries.len();
+    let (pinned, running) = counts(visible);
+    let base_row =
+        dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead);
+    if base_row + pad_total > max_panel_w + 0.001 {
+        let max_row = (max_panel_w - pad_total).max(1.0);
+        // Shrink the scalable icon/gap portion while keeping the row lead
+        // fixed, then hide trailing items only if the minimum still cannot
+        // fit on very narrow outputs.
+        for _ in 0..6 {
+            let (pinned, running) = counts(visible);
+            let row = dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead);
+            if row <= max_row + 0.001 {
+                break;
+            }
+            let fixed = (if pinned > 0 && running > 0 {
+                row_spacing
+            } else {
+                0.0
+            }) + if running > 0 { lead } else { 0.0 };
+            let variable = (row - fixed).max(0.001);
+            let ratio = ((max_row - fixed).max(0.001) / variable).clamp(0.0, 1.0);
+            let next_icon = (icon * ratio).max(DOCK_MIN_ICON);
+            let next_gap = (gap * ratio).max(DOCK_MIN_SPACING);
+            if (next_icon - icon).abs() < 1e-4 && (next_gap - gap).abs() < 1e-4 {
+                break;
+            }
+            icon = next_icon;
+            gap = next_gap;
+        }
+        while visible > 0 {
+            let (pinned, running) = counts(visible);
+            if dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead) + pad_total
+                <= max_panel_w + 0.001
+            {
+                break;
+            }
+            visible -= 1;
+        }
+    }
+    let (pinned, running) = counts(visible);
+    let pinned_width = dock_row_width(icon, gap, pinned);
+    let running_width = dock_row_width(icon, gap, running);
+    let rest_width =
+        dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead);
+    DockRestMetrics {
+        pinned,
+        running,
+        visible,
+        icon,
+        gap,
+        pad_left,
+        pad_total,
+        row_spacing,
+        lead,
+        pinned_width,
+        running_width,
+        rest_width,
+    }
+}
+
+/// Maps a screen-space pointer x onto the Lucid dock row that owns it at the
+/// resting geometry. Each `DockRow` has its own hover area and cosine field.
+pub fn dock_row_for_pointer(
+    rest: &DockRestMetrics,
+    width: f32,
+    pointer_x: Option<f32>,
+) -> Option<usize> {
+    let pointer = pointer_x?;
+    if !pointer.is_finite() {
+        return None;
+    }
+    let content_left = rest.content_left(width);
+    if rest.pinned > 0
+        && pointer >= content_left
+        && pointer <= content_left + rest.pinned_width
+    {
+        return Some(0);
+    }
+    if rest.running > 0 {
+        let row_left = rest.running_row_left(content_left, 0.0);
+        if pointer >= row_left && pointer <= row_left + rest.running_width {
+            return Some(1);
+        }
+    }
+    None
+}
+
+/// The macOS (US patent 7,434,177) cosine lobe falloff:
+/// `cos(pi * d / (2 * mag_width)) * energy` for `d < mag_width`, else 0.
+pub fn dock_cosine_falloff(distance: f32, mag_width: f32, energy: f32) -> f32 {
+    if energy <= 0.001 || mag_width <= 0.0 || !distance.is_finite() || distance >= mag_width {
+        return 0.0;
+    }
+    let angle = std::f32::consts::PI * distance / (2.0 * mag_width);
+    angle.cos().max(0.0) * energy.clamp(0.0, 1.0)
+}
+
+/// Settled or animated magnification scale for one slot.
+#[allow(dead_code)]
+pub fn dock_cosine_scale(distance: f32, mag_width: f32, peak: f32, energy: f32) -> f32 {
+    1.0 + (peak.max(1.0) - 1.0) * dock_cosine_falloff(distance, mag_width, energy)
+}
+
+/// `Easing.OutCubic` for the 140 ms magnification energy tween.
+pub fn dock_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+}
+
+pub fn dock_row_growth(
+    rest: &DockRestMetrics,
+    row: usize,
+    pointer_local: f32,
+    mag_width: f32,
+    peak: f32,
+    energy: f32,
+) -> f32 {
+    if energy <= 0.001 || mag_width <= 0.0 {
+        return 0.0;
+    }
+    let count = if row == 0 {
+        rest.pinned
+    } else {
+        rest.running
+    };
+    let pitch = rest.pitch();
+    let mut growth = 0.0;
+    for index in 0..count {
+        let center = index as f32 * pitch + rest.icon * 0.5;
+        let distance = (pointer_local - center).abs();
+        let falloff = dock_cosine_falloff(distance, mag_width, energy);
+        let scale = 1.0 + (peak - 1.0) * falloff;
+        growth += rest.icon * (scale - 1.0);
+    }
+    growth
+}
+
+/// Pure dock geometry with Lucid defaults and resting (unmagnified) layout.
+#[allow(dead_code)]
+pub fn dock_layout(width: f32, height: f32, entries: &[DockEntry]) -> DockLayout {
+    dock_layout_animated(width, height, entries, &LookConfig::default(), None, 0.0)
+}
+
+/// Resting layout with injected look configuration.
+pub fn dock_layout_look(
+    width: f32,
+    height: f32,
+    entries: &[DockEntry],
+    look: &LookConfig,
+) -> DockLayout {
+    dock_layout_animated(width, height, entries, look, None, 0.0)
+}
+
+/// Exact Lucid dock layout: per-row cosine magnification fields, symmetric
+/// shell recentre, bottom-anchored icon scaling and pointer-aware hit zones.
+pub fn dock_layout_animated(
+    width: f32,
+    height: f32,
+    entries: &[DockEntry],
+    look: &LookConfig,
+    pointer_x: Option<f32>,
+    energy: f32,
+) -> DockLayout {
+    let metrics = dock_rest_metrics(width.max(1.0), entries, look);
+    let enabled = look.dock.magnify && look.dock.magnify_scale > 1.001;
+    let single = if enabled { energy.clamp(0.0, 1.0) } else { 0.0 };
+    let active_row = dock_row_for_pointer(&metrics, width.max(1.0), pointer_x);
+    let rows = [
+        if active_row == Some(0) { single } else { 0.0 },
+        if active_row == Some(1) { single } else { 0.0 },
+    ];
+    dock_layout_animated_rows(width, height, entries, look, pointer_x, rows)
+}
+
+/// Animated dock layout with independent pinned/running row energies, as the
+/// two Lucid `DockRow` hover handlers tween their own 140 ms energy terms.
+pub fn dock_layout_animated_rows(
+    width: f32,
+    height: f32,
+    entries: &[DockEntry],
+    look: &LookConfig,
+    pointer_x: Option<f32>,
+    row_energy: [f32; 2],
+) -> DockLayout {
+    let width = width.max(1.0);
+    let height = height.max(1.0);
+    let surface = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: width,
+        h: height,
+    };
+    let base_icon = look.dock_slot_size();
+    let base_gap = look.dock_spacing_px();
+    let inset = look.dock_icon_inset();
+    let pad_left = look.dp(12.0);
+    let pad_total = look.dp(24.0);
+    let row_spacing = look.dp(DOCK_ROW_SPACING);
+    let lead = look.dp(DOCK_RUNNING_LEAD);
+    let entry_count = entries.len();
+    let base_shell_h = base_icon + look.dp(20.0);
+    let base_panel_y = (height - look.dock_bottom_margin_px() - base_shell_h).max(0.0);
+    let base_radius = look.dock_shell_radius(base_shell_h);
+    let base_radii = if look.dock.style == "notch" {
+        [base_radius, base_radius, 0.0, 0.0]
+    } else {
+        [base_radius; 4]
+    };
+    if entry_count == 0 {
+        return DockLayout {
+            surface,
+            panel: Rect {
+                x: width * 0.5,
+                y: base_panel_y,
+                w: 0.0,
+                h: base_shell_h,
+            },
+            panel_radii: base_radii,
+            icon_size: base_icon,
+            glyph_size: (base_icon - 2.0 * inset).max(1.0),
+            icon_inset: inset,
+            spacing: base_gap,
+            slots: Vec::new(),
+            separator: None,
+            separator_after: None,
+            headroom_top: base_panel_y,
+            slot_bottom: base_panel_y + (base_shell_h + base_icon) * 0.5,
+            item_count: 0,
+            rest_width: 0.0,
+            mag_width: look.dock_mag_width(),
+            mag_energy: 0.0,
+            magnify_peak: look.dock.magnify_scale,
+        };
+    }
+
+    let rest = dock_rest_metrics(width, entries, look);
+    let DockRestMetrics {
+        pinned,
+        visible,
+        icon,
+        gap,
+        pinned_width,
+        rest_width,
+        ..
+    } = rest;
+    let pitch = rest.pitch();
+    let split_eff = rest.has_separator().then_some(pinned);
+
+    let peak = look.dock.magnify_scale.max(1.0);
+    let mag_width = look.dock_mag_width();
+    let enabled = look.dock.magnify && peak > 1.001;
+    let has_pointer = pointer_x.is_some();
+    let row_energy = if enabled && has_pointer {
+        [
+            row_energy[0].clamp(0.0, 1.0),
+            row_energy[1].clamp(0.0, 1.0),
+        ]
+    } else {
+        [0.0, 0.0]
+    };
+    let energy = row_energy[0].max(row_energy[1]);
+    let pointer_screen = pointer_x.unwrap_or(width * 0.5);
+
+    // Fixed point: each row grows from its own hovered local pointer, the
+    // shell recentres symmetrically on the total grown width, and the running
+    // row starts after the pinned row's current (grown) width. This matches
+    // the Lucid DockRow x-bindings plus the outer centred shell.
+    let mut growth_pinned = 0.0_f32;
+    let mut growth_running = 0.0_f32;
+    if energy > 0.0005 && has_pointer && mag_width > 0.0 {
+        for _ in 0..80 {
+            let shell_w = rest_width + pad_total + growth_pinned + growth_running;
+            let content_left = (width - shell_w) * 0.5 + pad_left;
+            let local_pinned = pointer_screen - content_left;
+            let running_left = rest.running_row_left(content_left, growth_pinned);
+            let local_running = pointer_screen - running_left;
+            let next_pinned = dock_row_growth(
+                &rest,
+                0,
+                local_pinned,
+                mag_width,
+                peak,
+                row_energy[0],
+            );
+            let next_running = dock_row_growth(
+                &rest,
+                1,
+                local_running,
+                mag_width,
+                peak,
+                row_energy[1],
+            );
+            let delta = (next_pinned - growth_pinned)
+                .abs()
+                .max((next_running - growth_running).abs());
+            growth_pinned = next_pinned;
+            growth_running = next_running;
+            if delta < 1e-5 {
+                break;
+            }
+        }
+    }
+
+    let shell_w = rest_width + pad_total + growth_pinned + growth_running;
+    let shell_h = icon + look.dp(20.0);
+    let panel_y = (height - look.dock_bottom_margin_px() - shell_h).max(0.0);
+    let panel_x = (width - shell_w) * 0.5;
+    let panel = Rect {
+        x: panel_x,
+        y: panel_y,
+        w: shell_w,
+        h: shell_h,
+    };
+    let shell_radius = look.dock_shell_radius(shell_h);
+    let panel_radii = if look.dock.style == "notch" {
+        [shell_radius, shell_radius, 0.0, 0.0]
+    } else {
+        [shell_radius; 4]
+    };
+    let content_left = panel_x + pad_left;
+    let running_left = rest.running_row_left(content_left, growth_pinned);
+    let pointer_local_pinned = pointer_x.map(|pointer| pointer - content_left);
+    let pointer_local_running = pointer_x.map(|pointer| pointer - running_left);
+    let floor = panel_y + (shell_h + icon) * 0.5;
+    let max_scale = 1.0 + (peak - 1.0) * energy;
+    let max_lift = look.dock_hover_lift(true).max(0.0);
+    let headroom_top = (floor - icon * max_scale - max_lift).min(panel_y).max(0.0);
+
+    let mut slots = Vec::with_capacity(visible);
+    let mut shift_pinned = 0.0_f32;
+    let mut shift_running = 0.0_f32;
+    for index in 0..visible {
+        let (row, slot_index) = if index < pinned {
+            (0usize, index)
+        } else {
+            (1usize, index - pinned)
+        };
+        let row_ptr = if row == 0 {
+            pointer_local_pinned
+        } else {
+            pointer_local_running
+        };
+        let row_energy = row_energy[row];
+        let col_energy = if row_energy > 0.001 {
+            row_energy
+        } else {
+            0.0
+        };
+        let falloff = match row_ptr {
+            Some(local) if col_energy > 0.0 && mag_width > 0.0 => {
+                let center = slot_index as f32 * pitch + icon * 0.5;
+                let distance = (local - center).abs();
+                dock_cosine_falloff(distance, mag_width, col_energy)
+            }
+            _ => 0.0,
+        };
+        let scale = 1.0 + (peak - 1.0) * falloff;
+        let growth = icon * (scale - 1.0);
+        let box_w = icon * scale;
+        let center_x = if row == 0 {
+            content_left + slot_index as f32 * pitch + icon * 0.5 + shift_pinned
+        } else {
+            running_left + slot_index as f32 * pitch + icon * 0.5 + shift_running
+        };
+        let icon_rect = Rect {
+            x: center_x - box_w * 0.5,
+            y: floor - box_w,
+            w: box_w,
+            h: box_w,
+        };
+        let hit = Rect {
+            x: icon_rect.x - gap * 0.5,
+            y: headroom_top,
+            w: (icon_rect.w + gap).max(1.0),
+            h: (panel.bottom() - headroom_top).max(1.0),
+        };
+        slots.push(DockSlot {
+            index,
+            hit,
+            icon: icon_rect,
+            scale,
+        });
+        if row == 0 {
+            shift_pinned += growth;
+        } else {
+            shift_running += growth;
+        }
+    }
+
+    let separator = split_eff.map(|_| {
+        let sep_h = js_round_local(icon * 0.62).max(1.0);
+        let center_x = content_left
+            + pinned_width
+            + growth_pinned
+            + row_spacing
+            + js_round_local(lead * 0.5)
+            + 0.5;
+        Rect {
+            x: center_x - DOCK_SEPARATOR_WIDTH * 0.5,
+            y: panel_y + shell_h * 0.5 - sep_h * 0.5,
+            w: DOCK_SEPARATOR_WIDTH,
+            h: sep_h,
+        }
+    });
+
+    DockLayout {
+        surface,
+        panel,
+        panel_radii,
+        icon_size: icon,
+        glyph_size: (icon - 2.0 * inset).max(1.0),
+        icon_inset: inset,
+        spacing: gap,
+        slots,
+        separator,
+        separator_after: split_eff.map(|index| index - 1),
+        headroom_top,
+        slot_bottom: floor,
+        item_count: visible,
+        rest_width,
+        mag_width,
+        mag_energy: energy,
+        magnify_peak: peak,
+    }
+}
+
+#[inline]
+pub fn js_round_local(value: f32) -> f32 {
+    (value + 0.5).floor()
+}
+
+/// Returns the dock item under `(x, y)` choosing the structurally nearest
+/// visual icon if magnified hit zones overlap.
+pub fn dock_hit(layout: &DockLayout, x: f32, y: f32) -> Option<DockHit> {
+    let mut best: Option<(f32, usize)> = None;
+    for slot in &layout.slots {
+        if !slot.hit.contains(x, y) {
+            continue;
+        }
+        let dx = x - slot.icon.cx();
+        let dy = y - slot.icon.cy();
+        let distance = dx * dx + dy * dy;
+        if best.is_none_or(|(best_distance, _)| distance < best_distance) {
+            best = Some((distance, slot.index));
+        }
+    }
+    best.map(|(_, index)| DockHit::Item(index))
+}
+
+pub fn intersect_rect(a: Rect, b: Rect) -> Option<Rect> {
+    if a.x >= b.x
+        && a.y >= b.y
+        && a.right() <= b.right()
+        && a.bottom() <= b.bottom()
+    {
+        return (a.w > 0.0 && a.h > 0.0).then_some(a);
+    }
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = a.right().min(b.right());
+    let y1 = a.bottom().min(b.bottom());
+    (x1 > x0 && y1 > y0).then_some(Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
+    })
+}
+
+/// Input-region rectangles: the visible expanded shell plus magnified-icon
+/// headroom above occupied slots. Nothing outside the floating dock is
+/// interactive; rectangles are clipped to the surface.
+pub fn dock_input_rects(layout: &DockLayout) -> Vec<Rect> {
+    if layout.slots.is_empty() {
+        return Vec::new();
+    }
+    let mut rects = Vec::with_capacity(1 + layout.slots.len());
+    if let Some(panel) = intersect_rect(layout.panel, layout.surface) {
+        rects.push(panel);
+    }
+    let top = layout.headroom_top;
+    if top < layout.panel.y - 0.001 {
+        for slot in &layout.slots {
+            let extra = layout.spacing.max(0.0);
+            let want_w = (slot.icon.w * 1.15).max(slot.icon.w + extra);
+            let x0 = (slot.icon.cx() - want_w * 0.5)
+                .max(layout.panel.x)
+                .max(layout.surface.x);
+            let x1 = (slot.icon.cx() + want_w * 0.5)
+                .min(layout.panel.right())
+                .min(layout.surface.right());
+            let y0 = top.max(layout.surface.y);
+            let y1 = layout.panel.y.min(layout.surface.bottom());
+            if x1 > x0 && y1 > y0 {
+                rects.push(Rect {
+                    x: x0,
+                    y: y0,
+                    w: x1 - x0,
+                    h: y1 - y0,
+                });
+            }
+        }
+    }
+    rects
+}
+
+/// The monogram letter used when no icon asset can be resolved.
+pub fn dock_monogram(name: &str) -> String {
+    name.chars()
+        .find(|ch| ch.is_alphanumeric())
+        .map(|ch| ch.to_uppercase().to_string())
+        .unwrap_or_else(|| "•".to_owned())
+}
+
+/// Animated per-icon values consumed by the dock painter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DockItemAnim {
+    pub layer: f32,
+    pub hover: f32,
+    pub press: f32,
+    /// Launch bounce vertical offset in logical pixels.
+    pub bounce: f32,
+    /// Running indicator presence in `0..=1` (fade + scale).
+    pub indicator_running: f32,
+    /// Focused indicator morph in `0..=1` (with slight spatial overshoot).
+    pub indicator_focused: f32,
+}
+
+impl Default for DockItemAnim {
+    fn default() -> Self {
+        Self {
+            layer: 0.0,
+            hover: 0.,
+            press: 0.,
+            bounce: 0.0,
+            indicator_running: 0.0,
+            indicator_focused: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DockAnim {
+    pub items: Vec<DockItemAnim>,
+    /// Magnification lobe energy in `0..=1` (140 ms OutCubic tween).
+    pub energy: f32,
+}
+
+impl DockAnim {
+    pub fn snap(model: &DockModel) -> Self {
+        Self::snap_with_look(model, &LookConfig::default())
+    }
+
+    pub fn snap_with_look(model: &DockModel, look: &LookConfig) -> Self {
+        let energy = if look.dock.magnify
+            && look.dock.magnify_scale > 1.001
+            && model.pointer_x.is_some()
+            && model.hover.is_some()
+        {
+            1.0
+        } else {
+            0.0
+        };
+        let items = model
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(index, _)| Self::static_item(model, index))
+            .collect();
+        Self { items, energy }
+    }
+
+    pub fn item_at(&self, model: &DockModel, index: usize) -> DockItemAnim {
+        self.items
+            .get(index)
+            .copied()
+            .unwrap_or_else(|| Self::static_item(model, index))
+    }
+
+    pub fn static_item(model: &DockModel, index: usize) -> DockItemAnim {
+        let hovered = model.hover == Some(index);
+        let pressed = hovered && model.pressed == Some(index);
+        let entry = model.entries.get(index);
+        let running = entry.is_some_and(|e| e.running);
+        let focused = running && entry.is_some_and(|e| e.focused);
+        DockItemAnim {
+            layer: if pressed { STATE_PRESSED } else { 0. },
+            hover: if hovered { 1. } else { 0. },
+            press: if pressed { 1. } else { 0. },
+            bounce: 0.,
+            indicator_running: if running { 1. } else { 0. },
+            indicator_focused: if focused { 1. } else { 0. },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EnergyCurve {
+    pub value: f32,
+    pub from: f32,
+    pub to: f32,
+    pub elapsed: f32,
+    pub duration: f32,
+    pub active: bool,
+}
+
+impl Default for EnergyCurve {
+    fn default() -> Self {
+        Self {
+            value: 0.0,
+            from: 0.0,
+            to: 0.0,
+            elapsed: 0.0,
+            duration: DOCK_MAGNIFY_ENERGY_SECS,
+            active: false,
+        }
+    }
+}
+
+impl EnergyCurve {
+    pub fn set_duration(&mut self, duration: f32) {
+        self.duration = duration.max(0.0);
+    }
+
+    pub fn retarget(&mut self, to: f32) {
+        if (to - self.to).abs() <= 1e-6 && (self.active || (self.value - to).abs() <= 1e-6) {
+            return;
+        }
+        if (to - self.value).abs() <= 1e-6 {
+            self.value = to;
+            self.from = to;
+            self.to = to;
+            self.elapsed = self.duration;
+            self.active = false;
+            return;
+        }
+        self.from = self.value;
+        self.to = to;
+        self.elapsed = 0.0;
+        self.active = true;
+    }
+
+    pub fn step(&mut self, dt: f32) {
+        if !self.active {
+            return;
+        }
+        self.elapsed = (self.elapsed + dt.max(0.0)).min(self.duration);
+        let t = if self.duration > 0.0 {
+            (self.elapsed / self.duration).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        // Smoothstep avoids the 3x initial slope of OutCubic so hovering the
+        // dock ramps magnification smoothly instead of jumping on entry.
+        let eased = t * t * (3.0 - 2.0 * t);
+        self.value = self.from + (self.to - self.from) * eased;
+        if t >= 1.0 {
+            self.value = self.to;
+            self.active = false;
+        }
+    }
+
+    pub fn snap(&mut self) {
+        self.value = self.to;
+        self.from = self.to;
+        self.elapsed = self.duration;
+        self.active = false;
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.active
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DockItemSprings {
+    pub key: String,
+    pub state: DockItemAnim,
+    pub layer: EnergyCurve,
+    pub hover: EnergyCurve,
+    pub press: EnergyCurve,
+    pub bounce: Spring,
+    pub indicator_running: EnergyCurve,
+    pub indicator_focused: Spring,
+}
+
+impl DockItemSprings {
+    pub fn new(key: String) -> Self {
+        let mut bounce = spatial(0.0, MotionRole::FastSpatial);
+        bounce.snap();
+        let mut indicator_focused = spatial(0.0, MotionRole::DefaultSpatial);
+        indicator_focused.snap();
+        Self {
+            key,
+            state: DockItemAnim::default(),
+            layer: EnergyCurve::default(),
+            hover: EnergyCurve::default(),
+            press: EnergyCurve::default(),
+            bounce,
+            indicator_running: EnergyCurve::default(),
+            indicator_focused,
+        }
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.layer.is_animating()
+            || self.hover.is_animating()
+            || self.press.is_animating()
+            || !self.bounce.is_settled()
+            || self.indicator_running.is_animating()
+            || !self.indicator_focused.is_settled()
+    }
+
+    pub fn step(&mut self, dt: f32) {
+        self.layer.step(dt);
+        self.hover.step(dt);
+        self.press.step(dt);
+        self.bounce.step(dt);
+        self.indicator_running.step(dt);
+        self.indicator_focused.step(dt);
+    }
+
+    pub fn snap(&mut self) {
+        self.layer.snap();
+        self.hover.snap();
+        self.press.snap();
+        self.bounce.snap();
+        self.indicator_running.snap();
+        self.indicator_focused.snap();
+    }
+}
+
+/// Persistent magnification energy, state-layer and launch-bounce springs.
+#[derive(Clone, Debug)]
+pub struct DockMotion {
+    pub items: Vec<DockItemSprings>,
+    /// Independent 140 ms OutCubic energy terms for the pinned and running
+    /// DockRows, matching Lucid's two HoverHandler-driven rows.
+    pub energy: [EnergyCurve; 2],
+    pub pointer_x: Option<f32>,
+    pub magnify_enabled: bool,
+    pub peak: f32,
+    pub initialized: bool,
+}
+
+impl Default for DockMotion {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DockMotion {
+    pub fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            energy: [EnergyCurve::default(), EnergyCurve::default()],
+            pointer_x: None,
+            magnify_enabled: true,
+            peak: 2.0,
+            initialized: false,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn sync(&mut self, model: &DockModel) {
+        let look = LookConfig::default();
+        self.sync_with_look(model, &look);
+    }
+
+    pub fn sync_with_look(&mut self, model: &DockModel, look: &LookConfig) {
+        let mut previous = std::mem::take(&mut self.items);
+        let mut next = Vec::with_capacity(model.entries.len());
+        let first_sync = !self.initialized;
+        for (index, entry) in model.entries.iter().enumerate() {
+            let state = DockAnim::static_item(model, index);
+            let mut is_new = false;
+            let mut springs = match previous.iter().position(|item| item.key == entry.key) {
+                Some(position) => previous.swap_remove(position),
+                None => {
+                    is_new = true;
+                    DockItemSprings::new(entry.key.clone())
+                }
+            };
+            springs.state = state;
+            springs.layer.set_duration(look.ms(150.) / 1000.);
+            springs.layer.retarget(state.layer);
+            for (curve, target) in [(&mut springs.hover, state.hover), (&mut springs.press, state.press)] {
+                curve.set_duration(look.ms(180.) / 1000.);
+                curve.retarget(target);
+            }
+            springs.indicator_running.set_duration(look.ms(200.) / 1000.);
+            springs.indicator_running.retarget(state.indicator_running);
+            springs.indicator_focused.retarget(state.indicator_focused);
+            // Snap initial indicators on startup so already-running apps do
+            // not all pop in simultaneously when the shell launches.
+            if first_sync {
+                springs.indicator_running.snap();
+                springs.indicator_focused.snap();
+                springs.layer.snap();
+            } else if is_new && entry.running {
+                // Newly launched running-only app starts dot width at focused/unfocused target.
+                springs.indicator_focused.snap();
+            }
+            next.push(springs);
+        }
+        self.initialized = true;
+        self.items = next;
+        self.pointer_x = model.pointer_x.or(self.pointer_x);
+        self.magnify_enabled = look.dock.magnify && look.dock.magnify_scale > 1.001;
+        self.peak = look.dock.magnify_scale;
+        let duration = look.ms(DOCK_MAGNIFY_ENERGY_SECS * 1000.0) / 1000.0;
+        for curve in &mut self.energy {
+            curve.set_duration(duration);
+        }
+        let pinned_count = model.entries.iter().take_while(|entry| entry.pinned).count();
+        let hover_row = model.hover.and_then(|index| {
+            (index < model.entries.len()).then_some(if index < pinned_count { 0 } else { 1 })
+        });
+        let active = self.magnify_enabled && self.peak > 1.001 && model.pointer_x.is_some();
+        self.energy[0].retarget(if active && hover_row == Some(0) {
+            1.0
+        } else {
+            0.0
+        });
+        self.energy[1].retarget(if active && hover_row == Some(1) {
+            1.0
+        } else {
+            0.0
+        });
+    }
+
+    /// Current magnification energy in `0..=1` (maximum of both dock rows).
+    #[allow(dead_code)]
+    pub fn energy(&self) -> f32 {
+        self.energy[0].value.max(self.energy[1].value)
+    }
+
+    /// Independent pinned/running magnification row energies in `0..=1`.
+    pub fn row_energies(&self) -> [f32; 2] {
+        [self.energy[0].value, self.energy[1].value]
+    }
+
+    /// Latest pointer x handed to sync (kept for anchored fade-out).
+    #[allow(dead_code)]
+    pub fn pointer_x(&self) -> Option<f32> {
+        self.pointer_x
+    }
+
+    /// Starts a one-shot launch bounce for the item with `key`.
+    pub fn bounce(&mut self, key: &str) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
+            return false;
+        };
+        item.bounce.value = 0.0;
+        item.bounce.velocity = DOCK_LAUNCH_BOUNCE_VELOCITY;
+        item.bounce.retarget(0.0);
+        true
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.energy.iter().any(EnergyCurve::is_animating)
+            || self.items.iter().any(DockItemSprings::is_animating)
+    }
+
+    pub fn advance(&mut self, dt: f32) -> bool {
+        let was_animating = self.is_animating();
+        if was_animating {
+            for curve in &mut self.energy {
+                curve.step(dt);
+            }
+            for item in &mut self.items {
+                item.step(dt);
+            }
+        }
+        was_animating || self.is_animating()
+    }
+
+    pub fn snap(&mut self) {
+        for curve in &mut self.energy {
+            curve.snap();
+        }
+        for item in &mut self.items {
+            item.snap();
+        }
+    }
+
+    pub fn snapshot(&self) -> DockAnim {
+        DockAnim {
+            items: self
+                .items
+                .iter()
+                .map(|item| DockItemAnim {
+                    layer: item.layer.value,
+                    hover: item.hover.value,
+                    press: item.press.value,
+                    bounce: item.bounce.value,
+                    indicator_running: item.indicator_running.value,
+                    indicator_focused: item.indicator_focused.value,
+                })
+                .collect(),
+            energy: self.energy[0].value.max(self.energy[1].value),
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub fn dock_scene(model: &DockModel) -> Scene {
+    dock_scene_with_palette(model, &ThemePalette::default())
+}
+
+pub fn dock_scene_with_palette(model: &DockModel, palette: &ThemePalette) -> Scene {
+    dock_scene_animated_with_look(
+        model,
+        palette,
+        &DockAnim::snap(model),
+        &LookConfig::default(),
+    )
+}
+
+#[allow(dead_code)]
+pub fn dock_scene_with_palette_and_look(
+    model: &DockModel,
+    palette: &ThemePalette,
+    look: &LookConfig,
+) -> Scene {
+    dock_scene_animated_with_look(model, palette, &DockAnim::snap_with_look(model, look), look)
+}
+
+#[allow(dead_code)]
+pub fn dock_scene_animated(model: &DockModel, palette: &ThemePalette, anim: &DockAnim) -> Scene {
+    dock_scene_animated_with_look(model, palette, anim, &LookConfig::default())
+}
+
+pub fn dock_legacy_row_energies(
+    model: &DockModel,
+    look: &LookConfig,
+    energy: f32,
+) -> [f32; 2] {
+    if !look.dock.magnify || look.dock.magnify_scale <= 1.001 || energy <= 0.0 {
+        return [0.0, 0.0];
+    }
+    let width = model.width.max(1.0);
+    let rest = dock_rest_metrics(width, &model.entries, look);
+    let active = dock_row_for_pointer(&rest, width, model.pointer_x);
+    let energy = energy.clamp(0.0, 1.0);
+    [
+        if active == Some(0) { energy } else { 0.0 },
+        if active == Some(1) { energy } else { 0.0 },
+    ]
+}
+
+pub fn dock_scene_animated_with_look(
+    model: &DockModel,
+    palette: &ThemePalette,
+    anim: &DockAnim,
+    look: &LookConfig,
+) -> Scene {
+    let rows = dock_legacy_row_energies(model, look, anim.energy);
+    dock_scene_animated_rows_with_look(model, palette, anim, rows, look)
+}
+
+/// Paints the dock with independent pinned/running row magnification energy.
+pub fn dock_scene_animated_rows_with_look(
+    model: &DockModel,
+    palette: &ThemePalette,
+    anim: &DockAnim,
+    row_energy: [f32; 2],
+    look: &LookConfig,
+) -> Scene {
+    let palette = Palette::from_theme_with_glass(palette, look.glass_alpha);
+    dock_scene_in(model, &palette, anim, look, row_energy)
+}
+
+pub fn dock_outline_color(palette: &Palette, look: &LookConfig) -> Rgba {
+    let base = if look.bar.outline_mode == "custom" {
+        parse_hex_rgb(&look.bar.outline_color)
+            .map(|[r, g, b]| [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0])
+            .unwrap_or(palette.primary)
+    } else {
+        palette.primary
+    };
+    with_alpha(base, look.bar.outline_opacity)
+}
+
+pub fn dock_scene_in(
+    model: &DockModel,
+    palette: &Palette,
+    anim: &DockAnim,
+    look: &LookConfig,
+    row_energy: [f32; 2],
+) -> Scene {
+    let layout = dock_layout_animated_rows(
+        model.width,
+        model.height,
+        &model.entries,
+        look,
+        model.pointer_x,
+        row_energy,
+    );
+    let mut scene = Scene::new(hex(0x000000, 0.0));
+    if layout.slots.is_empty() {
+        return scene;
+    }
+
+    let panel = layout.panel;
+    if look.dock.style == "split" {
+        // Split islands: launcher/pins and running apps sit on their own shells.
+        let gap = look.dp(look.dock.split_gap).max(look.dp(4.0));
+        let pinned: Vec<&DockSlot> = layout
+            .slots
+            .iter()
+            .filter(|slot| model.entries.get(slot.index).is_some_and(|entry| entry.pinned))
+            .collect();
+        let running: Vec<&DockSlot> = layout
+            .slots
+            .iter()
+            .filter(|slot| model.entries.get(slot.index).is_some_and(|entry| !entry.pinned))
+            .collect();
+        let draw_island = |scene: &mut Scene, slots: &[&DockSlot], extra_right_gap: f32| {
+            let Some(first) = slots.first() else {
+                return;
+            };
+            let mut x0 = first.hit.x;
+            let mut x1 = first.hit.right();
+            for slot in slots.iter().skip(1) {
+                x0 = x0.min(slot.hit.x);
+                x1 = x1.max(slot.hit.right());
+            }
+            let pad = look.dp(8.0);
+            let x0 = (x0 - pad).max(0.0);
+            let x1 = if extra_right_gap > 0.0 {
+                (x1 + pad - extra_right_gap).max(x0 + 1.0)
+            } else {
+                (x1 + pad).min(model.width)
+            };
+            let w = (x1 - x0).max(1.0);
+            let radii = layout.panel_radii;
+            scene.round_rect_radii(
+                x0,
+                panel.y,
+                w,
+                panel.h,
+                radii,
+                palette.container,
+            );
+            if look.bar.outline_width > 0.0 {
+                scene.outlined_round_rect(
+                    x0,
+                    panel.y,
+                    w,
+                    panel.h,
+                    radii[0].max(0.0),
+                    look.bar.outline_width,
+                    [0.0; 4],
+                    dock_outline_color(palette, look),
+                );
+            }
+        };
+        if !pinned.is_empty() {
+            draw_island(&mut scene, &pinned, if running.is_empty() { 0.0 } else { gap * 0.5 });
+        }
+        if !running.is_empty() {
+            if !pinned.is_empty() {
+                let gap_half = gap * 0.5;
+                // Shift the running island away from the pinned one.
+                let Some(first) = running.first() else {
+                    return scene;
+                };
+                let mut x0 = first.hit.x + gap_half;
+                let mut x1 = first.hit.right() + gap_half;
+                for slot in running.iter().skip(1) {
+                    x0 = x0.min(slot.hit.x + gap_half);
+                    x1 = x1.max(slot.hit.right() + gap_half);
+                }
+                let pad = look.dp(8.0);
+                let x0 = (x0 - pad).max(0.0);
+                let x1 = (x1 + pad).min(model.width);
+                let w = (x1 - x0).max(1.0);
+                let radii = layout.panel_radii;
+                scene.round_rect_radii(x0, panel.y, w, panel.h, radii, palette.container);
+                if look.bar.outline_width > 0.0 {
+                    scene.outlined_round_rect(
+                        x0,
+                        panel.y,
+                        w,
+                        panel.h,
+                        radii[0].max(0.0),
+                        look.bar.outline_width,
+                        [0.0; 4],
+                        dock_outline_color(palette, look),
+                    );
+                }
+            } else {
+                draw_island(&mut scene, &running, 0.0);
+            }
+        }
+    } else {
+        // Lucid shell fill is Theme.bg (container at the configured glass alpha,
+        // so Kit's layer blur shows through instead of an opaque slab).
+        scene.round_rect_radii(
+            panel.x,
+            panel.y,
+            panel.w,
+            panel.h,
+            layout.panel_radii,
+            palette.container,
+        );
+        if look.bar.outline_width > 0.0 {
+            let radius = layout.panel_radii[0].max(0.0);
+            scene.outlined_round_rect(
+                panel.x,
+                panel.y,
+                panel.w,
+                panel.h,
+                radius,
+                look.bar.outline_width,
+                [0.0; 4],
+                dock_outline_color(palette, look),
+            );
+        }
+        if let Some(separator) = layout.separator {
+            scene.round_rect(
+                separator.x,
+                separator.y,
+                separator.w,
+                separator.h,
+                separator.w * 0.5,
+                with_alpha(palette.outline_variant, 0.65),
+            );
+        }
+    }
+
+    let icon_size = layout.icon_size.max(1.0);
+    let item_radius = look.dock_item_radius();
+    let peak = look.dock.magnify_scale.max(0.001);
+    let indicator_unit = (icon_size / 46.0) * peak;
+    for slot in &layout.slots {
+        let Some(entry) = model.entries.get(slot.index) else {
+            continue;
+        };
+        let item_anim = anim.item_at(model, slot.index);
+        let hover = item_anim.hover * (1. - item_anim.press);
+        let factor = 1. + look.dock_hover_swell(entry.running) * hover - 0.06 * item_anim.press;
+        let lift = look.dock_hover_lift(entry.running) * hover + look.dock_press_offset() * item_anim.press;
+        let size = slot.icon.w * factor;
+        let bottom = slot.icon.bottom() - lift + item_anim.bounce;
+        let box_rect = Rect {
+            x: slot.icon.cx() - size * 0.5,
+            y: bottom - size,
+            w: size,
+            h: size,
+        };
+        let scale_visual = box_rect.w / icon_size;
+        let radius = (item_radius * scale_visual).max(0.0);
+        let inset = layout.icon_inset * scale_visual;
+        let glyph = Rect {
+            x: box_rect.x + inset,
+            y: box_rect.y + inset,
+            w: (box_rect.w - inset * 2.0).max(1.0),
+            h: (box_rect.h - inset * 2.0).max(1.0),
+        };
+
+        if look.dock.icon_tiles {
+            scene.round_rect(
+                box_rect.x,
+                box_rect.y,
+                box_rect.w,
+                box_rect.h,
+                radius,
+                with_alpha(palette.container_high, palette.glass_alpha),
+            );
+        }
+        let layer = item_anim.layer.max(0.0);
+        if layer > 0.0005 {
+            scene.round_rect(
+                box_rect.x,
+                box_rect.y,
+                box_rect.w,
+                box_rect.h,
+                radius,
+                with_alpha(palette.on_surface, layer),
+            );
+        }
+        if let Some(asset) = &entry.icon {
+            scene.image(glyph.x, glyph.y, glyph.w, glyph.h, Arc::clone(asset), 1.0);
+            if look.dock.icon_tint {
+                scene.tint_last_image(
+                    palette.primary,
+                    look.dock.icon_tint_amount,
+                    look.dock.icon_tint_mono,
+                );
+            }
+        } else {
+            let mono_radius =
+                ((item_radius - look.dock_icon_inset()).max(0.0) * scale_visual).max(0.0);
+            scene.round_rect(
+                glyph.x,
+                glyph.y,
+                glyph.w,
+                glyph.h,
+                mono_radius,
+                palette.container_highest,
+            );
+            let font_size = (glyph.h * 0.42).max(11.0);
+            scene.text_anchored(
+                glyph.cx(),
+                text_vcenter(glyph.cy(), font_size),
+                dock_monogram(&entry.name),
+                font_size,
+                600,
+                palette.primary,
+                FontFamily::Sans,
+                TextAnchor::Center,
+            );
+        }
+
+        if look.dock.show_indicators && item_anim.indicator_running > 0.01 {
+            // DockItem indicator row: a capsule under the icon, 3-unit height,
+            // smoothly morphing width between unfocused (5) and focused (16)
+            // and fading/scaling with running presence.
+            let to_rest = |value: f32| -> f32 {
+                let raw = (value * indicator_unit + 0.5).floor();
+                raw / peak * scale_visual
+            };
+            let presence = item_anim.indicator_running.clamp(0.0, 1.0);
+            let focus_t = item_anim.indicator_focused.clamp(0.0, 1.3);
+            let base_w = to_rest(5.0) + (to_rest(16.0) - to_rest(5.0)) * focus_t;
+            let seg_w = (base_w * (0.4 + 0.6 * presence)).max(0.5);
+            let seg_h = (to_rest(3.0).max(1.0) * presence).max(0.5);
+            let extra = look.dp(3.0) * (scale_visual / peak) * hover;
+            let top = box_rect.bottom() + to_rest(3.0) + extra + (to_rest(3.0).max(1.0) - seg_h) * 0.5;
+            scene.round_rect(
+                box_rect.cx() - seg_w * 0.5,
+                top,
+                seg_w,
+                seg_h,
+                seg_h * 0.5,
+                with_alpha(palette.primary, presence),
+            );
+        }
+    }
+
+    // Hover tooltip matching DockTooltip.qml, painted in the dock surface's
+    // headroom above the icon row.
+    if let Some(hover) = model.hover {
+        if let (Some(entry), Some(slot)) = (
+            model.entries.get(hover),
+            layout
+                .slots
+                .iter()
+                .find(|slot| slot.index == hover),
+        ) {
+            let label = entry.name.trim();
+            if !label.is_empty() && look.dock.show_tooltips {
+                let label_size = look.fs(12.0).max(9.0);
+                let detail_size = look.fs(10.0).max(8.0);
+                let detail = if entry.focused {
+                    "Active window"
+                } else if entry.running {
+                    "Running"
+                } else {
+                    ""
+                };
+                let label_w = full_text_width(label, label_size, 0.0);
+                let detail_w = full_text_width(detail, detail_size, 0.0);
+                let pad_x = look.dp(10.0);
+                let pad_y = look.dp(6.0);
+                let tip_w = label_w.max(detail_w) + pad_x * 2.0;
+                let line_gap = if detail.is_empty() { 0.0 } else { 1.0 };
+                let tip_h = pad_y * 2.0
+                    + label_size * 1.22
+                    + if detail.is_empty() {
+                        0.0
+                    } else {
+                        line_gap + detail_size * 1.22
+                    };
+                let tip_x = (slot.icon.cx() - tip_w * 0.5)
+                    .clamp(4.0, (model.width - tip_w - 4.0).max(4.0));
+                let tip_y = (slot.icon.y - tip_h - look.dp(6.0))
+                    .clamp(0.0, (model.height - tip_h).max(0.0));
+                scene.outlined_round_rect(
+                    tip_x,
+                    tip_y,
+                    tip_w,
+                    tip_h,
+                    look.rad(8.0).max(4.0),
+                    1.0,
+                    palette.container_high,
+                    with_alpha(palette.outline_variant, 0.45),
+                );
+                scene.text_anchored(
+                    tip_x + tip_w * 0.5,
+                    tip_y + pad_y,
+                    label,
+                    label_size,
+                    520,
+                    palette.on_surface,
+                    FontFamily::Sans,
+                    TextAnchor::Center,
+                );
+                if !detail.is_empty() {
+                    scene.text_anchored(
+                        tip_x + tip_w * 0.5,
+                        tip_y + pad_y + label_size * 1.22 + line_gap,
+                        detail,
+                        detail_size,
+                        420,
+                        palette.on_surface_variant,
+                        FontFamily::Sans,
+                        TextAnchor::Center,
+                    );
+                }
+            }
+        }
+    }
+    scene
+}
+
+// ---------------------------------------------------------------------------
+// Dock audio visualiser strip
+// ---------------------------------------------------------------------------
+//
+// Full-width bars along the bottom edge on their own layer surface, stacked
+// directly beneath the dock surface (same Top band, mapped first). KitWM's
+// layer glass captures the scene beneath the dock — including this strip —
+// and frosts it behind the translucent dock panel, so the panel reflects
+// the bars live. Geometry mirrors Lucid's `VisualiserWidget` columns:
+// integer bar edges, density slot periods (fine 5 / normal 9 / wide 18 px),
+// a minimum bar so a dead band reads as a dot, and peak-folded levels.
+
+/// Idle fade step for the dock visualiser strip: fast attack while sound is
+/// moving, slower release into silence (Lucid fades a silent visualiser out
+/// instead of leaving minimum bars standing).
+pub fn dock_visualiser_fade_step(fade: f32, active: bool, dt: f32) -> f32 {
+    let fade = fade.clamp(0.0, 1.0);
+    let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
+    if active {
+        (fade + dt * 8.0).min(1.0)
+    } else {
+        (fade - dt * 2.5).max(0.0)
+    }
+}
+
+/// Pure bar rectangles for the strip, baseline on the surface bottom edge.
+/// `levels` are folded (peak) to the density-derived bar count for `width`.
+pub fn dock_visualiser_bars(
+    width: f32,
+    height: f32,
+    levels: &[f32],
+    density: bwliss_shell::widgets::Density,
+    min_bar_floor: f32,
+) -> Vec<Rect> {
+    use bwliss_shell::widgets::{fold_visualiser_levels, visualiser_bar_count};
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Vec::new();
+    }
+    let count = visualiser_bar_count(width, density);
+    if count == 0 {
+        return Vec::new();
+    }
+    let folded = fold_visualiser_levels(levels, count);
+    let slot = width / count as f32;
+    let gap = (slot * density.gap_ratio()).max(1.0);
+    // A dead band while the rest are moving reads as a dot, not a gap.
+    let min_bar = min_bar_floor
+        .max((slot - gap).min(height * 0.045))
+        .max(1.0);
+    let mut bars = Vec::with_capacity(count);
+    for (index, level) in folded.iter().enumerate() {
+        let level = if level.is_finite() {
+            level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let bar_h = min_bar.max(level * height);
+        let left = (index as f32 * slot + gap * 0.5).round();
+        let right = (((index + 1) as f32 * slot - gap * 0.5).round()).max(left + 1.0);
+        let span = (right - left).max(1.0);
+        bars.push(Rect {
+            x: left,
+            y: height - bar_h,
+            w: span,
+            h: bar_h,
+        });
+    }
+    bars
+}
+
+/// Paints the dock visualiser strip into a transparent scene. `fade` is the
+/// idle fade (0 = invisible, 1 = full); bar alpha scales by it so a silent
+/// strip dissolves instead of popping.
+pub fn dock_visualiser_scene(
+    width: f32,
+    height: f32,
+    levels: &[f32],
+    fade: f32,
+    look: &LookConfig,
+    theme: &ThemePalette,
+) -> Scene {
+    let mut scene = Scene::new(hex(0x000000, 0.0));
+    let fade = fade.clamp(0.0, 1.0);
+    if fade <= 0.001 || !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0
+    {
+        return scene;
+    }
+    let density = bwliss_shell::widgets::Density::parse(&look.dock.visualiser.density)
+        .unwrap_or(bwliss_shell::widgets::Density::Fine);
+    let bars = dock_visualiser_bars(width, height, levels, density, look.dp(2.0));
+    let count = bars.len();
+    if count == 0 {
+        return scene;
+    }
+    let from_rgb = |color: [u8; 3]| -> Rgba {
+        [
+            color[0] as f32 / 255.0,
+            color[1] as f32 / 255.0,
+            color[2] as f32 / 255.0,
+            1.0,
+        ]
+    };
+    let accent = from_rgb(theme.primary);
+    let tertiary = from_rgb(theme.tertiary);
+    let tint_at = |index: usize| -> Rgba {
+        let base = match look.dock.visualiser.tint.as_str() {
+            "mono" => with_alpha(hex(0xffffff, 1.0), 0.92),
+            "gradient" => {
+                let t = index as f32 / (count.saturating_sub(1).max(1)) as f32;
+                with_alpha(mix_rgb(accent, tertiary, t), accent[3])
+            }
+            _ => accent,
+        };
+        with_alpha(base, base[3] * fade)
+    };
+    let rounded = look.dock.visualiser.rounded;
+    for (index, bar) in bars.iter().enumerate() {
+        let radius = if rounded {
+            bar.w.min(bar.h) * 0.5
+        } else {
+            0.0
+        };
+        scene.round_rect(bar.x, bar.y, bar.w, bar.h, radius, tint_at(index));
+    }
+    scene
+}
+
+#[cfg(test)]
+mod visualiser_tests {
+    use super::*;
+    use bwliss_shell::widgets::Density;
+
+    #[test]
+    fn bars_use_density_counts_and_integer_edges() {
+        let wide = dock_visualiser_bars(1920.0, 140.0, &[1.0, 0.0], Density::Wide, 2.0);
+        assert_eq!(wide.len(), 107);
+        let fine = dock_visualiser_bars(1920.0, 140.0, &[1.0, 0.0], Density::Fine, 2.0);
+        assert_eq!(fine.len(), 320);
+        for bar in wide.iter().chain(fine.iter()) {
+            assert!(bar.x.fract() == 0.0 && bar.w >= 1.0);
+            assert!(bar.bottom() <= 140.0 + 1e-4);
+        }
+        // Silent bands still draw the minimum dot bar at the baseline.
+        let silent = dock_visualiser_bars(180.0, 100.0, &[], Density::Wide, 2.0);
+        assert!(!silent.is_empty());
+        assert!(silent.iter().all(|bar| bar.h >= 1.0 && (bar.bottom() - 100.0).abs() < 1e-4));
+        // Degenerate geometry draws nothing.
+        assert!(dock_visualiser_bars(0.0, 100.0, &[1.0], Density::Fine, 2.0).is_empty());
+        assert!(dock_visualiser_bars(100.0, -1.0, &[1.0], Density::Fine, 2.0).is_empty());
+    }
+
+    #[test]
+    fn fade_attacks_fast_and_releases_slow() {
+        assert!(dock_visualiser_fade_step(0.0, true, 0.05) > 0.3);
+        assert_eq!(dock_visualiser_fade_step(0.9, true, 1.0), 1.0);
+        let released = dock_visualiser_fade_step(1.0, false, 0.05);
+        assert!(released < 1.0 && released > 0.8, "slow release: {released}");
+        assert_eq!(dock_visualiser_fade_step(0.1, false, 1.0), 0.0);
+        assert_eq!(dock_visualiser_fade_step(0.5, true, f32::NAN), 0.5);
+    }
+
+    #[test]
+    fn scene_honours_fade_and_tint() {
+        let mut look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let levels = [1.0f32, 0.5, 0.0];
+        // Fully faded: transparent scene, no bars leak through.
+        let faded = dock_visualiser_scene(180.0, 100.0, &levels, 0.0, &look, &theme);
+        assert!(faded.rects.is_empty() && faded.shapes.is_empty());
+        let shown = dock_visualiser_scene(180.0, 100.0, &levels, 1.0, &look, &theme);
+        assert!(!shown.rects.is_empty() || !shown.shapes.is_empty());
+        // Mono tint is white at Lucid's 0.92 alpha, scaled by fade.
+        look.dock.visualiser.tint = "mono".to_owned();
+        let mono = dock_visualiser_scene(180.0, 100.0, &levels, 0.5, &look, &theme);
+        assert!(!mono.rects.is_empty() || !mono.shapes.is_empty());
+    }
+}
+

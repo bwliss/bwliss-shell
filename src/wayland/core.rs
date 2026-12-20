@@ -1,0 +1,879 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! Main event-loop tick and command/page dispatch, plus spawned-process lifecycle.
+
+use super::*;
+
+impl App {
+    pub(super) fn tick(&mut self) {
+        let now = Instant::now();
+        let dt = now
+            .checked_duration_since(self.last_tick)
+            .map_or(0.0, |elapsed| elapsed.as_secs_f32())
+            .clamp(0.0, 0.1);
+        self.last_tick = now;
+
+        self.poll_theme_and_preferences();
+        self.poll_wallpaper();
+        self.poll_status();
+        self.poll_tray();
+        self.poll_notifications();
+        self.poll_polkit();
+        self.poll_windows();
+        self.poll_workspaces();
+        self.poll_dock();
+        self.poll_launcher_apps();
+        self.poll_launcher_extras();
+        if let Some(until) = self.launcher_power_armed_until {
+            if now >= until {
+                self.launcher_power_armed_until = None;
+                self.launcher_state.set_armed_power(None);
+                self.dirty_launcher = true;
+            }
+        }
+        if let Some(until) = self
+            .control_centre
+            .as_ref()
+            .and_then(|surface| surface.power_armed_until)
+        {
+            if now >= until {
+                if let Some(surface) = self.control_centre.as_mut() {
+                    surface.power_armed_until = None;
+                    surface.state.armed_power_off = false;
+                    surface.state.power_armed = None;
+                }
+                self.dirty_control_centre = true;
+            }
+        }
+        self.tick_bar_auto_hide(now, dt);
+        self.poll_keyboard_layout();
+        self.poll_widgets(dt);
+        self.poll_dock_visualiser(dt);
+        self.poll_screenshot_freeze();
+        self.tick_shot_card();
+        self.tick_launch_bounce();
+        self.tick_recording();
+        self.poll_pins();
+        self.reap_launched_children();
+        match self.ipc.drain() {
+            Ok(commands) => {
+                for command in commands {
+                    self.handle_command(command);
+                }
+            }
+            Err(err) => eprintln!("Bwliss: IPC receive failed: {err}"),
+        }
+
+        if self.clock.last_fetch.elapsed() >= CLOCK_INTERVAL {
+            self.refresh_clock();
+        }
+
+        let (settings_w, settings_h, settings_hover, settings_pressed, rail_target) =
+            match self.settings.as_ref() {
+                Some(settings) => (
+                    settings.logical_w as f32,
+                    settings.logical_h as f32,
+                    settings.hover.clone(),
+                    settings.pressed.clone(),
+                    settings_rail_target_t(
+                        settings.logical_w as f32,
+                        settings.sidebar_collapsed,
+                        !settings.search_query.trim().is_empty(),
+                    ),
+                ),
+                None => (
+                    SETTINGS_DEFAULT_W as f32,
+                    SETTINGS_DEFAULT_H as f32,
+                    None,
+                    None,
+                    1.0,
+                ),
+            };
+        // Lucid folds the rail over durLong (400ms through motionScale).
+        let rail_duration = self.look.ms(400.0) / 1000.0;
+        let page = self.page;
+        let compact = self.prefs.compact_bar;
+        let logo_color = self.prefs.logo_color;
+        if self.control_centre.is_some()
+            && now.duration_since(self.control_system_at) >= Duration::from_secs(2)
+        {
+            self.control_system_at = now;
+            let next = self.control_sampler.sample();
+            if next != self.control_system {
+                self.control_system = next;
+                self.dirty_control_centre = true;
+            }
+        }
+        let bar_hover = if self.bar.media_play_hover && self.bar.hover == Some(BarHit::Media) {
+            None
+        } else {
+            self.bar.hover
+        };
+        let bar_pressed = if self.bar.media_play_pressed && self.bar.pressed == Some(BarHit::Media)
+        {
+            None
+        } else {
+            self.bar.pressed
+        };
+        self.motion
+            .sync_bar_with_look(&self.workspace_bar, bar_hover, bar_pressed, &self.look);
+        self.motion.sync_bar_media_play(
+            self.bar.media_play_hover,
+            self.bar.media_play_pressed,
+            &self.look,
+        );
+        self.motion.sync_settings(
+            settings_w,
+            settings_h,
+            page,
+            settings_hover.as_ref(),
+            settings_pressed.as_ref(),
+            compact,
+            logo_color,
+            rail_target,
+            rail_duration,
+        );
+        if self.settings_is_visible() {
+            if let Some(settings) = self.settings.as_mut() {
+                let limit = settings.scroll_limit;
+                settings.scroll_target = settings.scroll_target.clamp(0.0, limit);
+                let target = settings.scroll_target;
+                if (settings.scroll - target).abs() > 0.05 {
+                    let next = crate::render::paint::smooth_scroll_step(
+                        settings.scroll,
+                        target,
+                        dt,
+                    );
+                    settings.scroll = if (next - target).abs() < 0.2 {
+                        target
+                    } else {
+                        next
+                    };
+                    self.dirty_settings = true;
+                }
+                // An armed action button stands down after 10s.
+                if settings
+                    .armed_action
+                    .is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(10))
+                {
+                    settings.armed_action = None;
+                    self.dirty_settings = true;
+                }
+            }
+            if let Some(pref_page) = crate::render::paint::pref_page_for(page) {
+                for section in pref_page.sections {
+                    for row in section.rows {
+                        match row.control {
+                            bwliss_shell::prefs_schema::PrefControl::Toggle { key } => {
+                                if let Some(on) = bwliss_shell::prefs_schema::current_bool_with(
+                                    &self.look,
+                                    &self.prefs.extra,
+                                    key,
+                                ) {
+                                    self.motion.settings.sync_toggle(key, on);
+                                }
+                            }
+                            bwliss_shell::prefs_schema::PrefControl::Choice { key, options } => {
+                                let cur = bwliss_shell::prefs_schema::current_choice_with(
+                                    &self.look,
+                                    &self.prefs.extra,
+                                    key,
+                                );
+                                for choice in options {
+                                    self.motion.settings.sync_choice(
+                                        key,
+                                        choice.value,
+                                        cur.as_deref() == Some(choice.value),
+                                    );
+                                }
+                            }
+                            bwliss_shell::prefs_schema::PrefControl::FontChoice { .. } => {}
+                            bwliss_shell::prefs_schema::PrefControl::Number { .. } => {}
+                            bwliss_shell::prefs_schema::PrefControl::Action { .. } => {}
+                        }
+                    }
+                }
+            } else if page == SettingsPage::Notifications {
+                for setting in crate::render::paint::NotificationSetting::ALL {
+                    if setting.range().is_none() {
+                        let on = setting.value(&self.notification_prefs) != 0;
+                        self.motion.settings.sync_toggle(setting.key(), on);
+                    }
+                }
+            }
+        }
+        if let Some(model) = self.launcher_model() {
+            self.motion.sync_launcher(&model, &self.look);
+        }
+        if let Some(model) = self.dock_model() {
+            self.motion.sync_dock(&model, &self.look);
+        }
+
+        if self.motion.advance_bar(dt) {
+            self.dirty_bar = true;
+        }
+        if self.motion.advance_settings(dt) && self.settings_is_visible() {
+            self.dirty_settings = true;
+        }
+        // While the rail folds, its rows slide under a stationary pointer:
+        // re-hit-test hover at the animation's current geometry (Lucid's
+        // MouseAreas track their moving items the same way). A press in
+        // flight keeps its captured hit.
+        if self.motion.settings.rail_animating() && self.settings_is_visible() {
+            let pos = self
+                .settings
+                .as_ref()
+                .filter(|settings| settings.pressed.is_none())
+                .and_then(|settings| settings.pointer_pos);
+            if let Some((x, y)) = pos {
+                let hit = self.settings_hit_at(x, y);
+                if let Some(settings) = self.settings.as_mut() {
+                    if settings.hover != hit {
+                        settings.hover = hit;
+                        self.dirty_settings = true;
+                    }
+                }
+            }
+        }
+        if self.motion.advance_launcher(dt) && self.launcher.is_some() {
+            self.dirty_launcher = true;
+        }
+        if self.launcher_state.loading && self.launcher.is_some() {
+            self.dirty_launcher = true;
+        }
+        if self
+            .launcher
+            .as_ref()
+            .is_some_and(|launcher| launcher.closing)
+            && self.motion.launcher_close_finished()
+        {
+            self.destroy_launcher_surface();
+        }
+        if self.motion.advance_dock(dt) && self.dock_surface.is_some() {
+            self.dirty_dock = true;
+        }
+        let dynamic_obstructs = if self.look.dock.auto_hide && self.look.dock.dynamic_hide {
+            let (screen_w, screen_h) = self
+                .screen_logical_size()
+                .map_or((1280.0, 800.0), |(w, h)| (w as f32, h as f32));
+            let panel_h = self.look.dp(self.look.dock.icon_size + 20.0);
+            let footprint_h = panel_h
+                + if self.look.dock.style == "notch" {
+                    0.0
+                } else {
+                    self.look.dp(self.look.dock.bottom_margin)
+                };
+            let est_w = (self.dock_items.len().max(1) as f32
+                * self
+                    .look
+                    .dp(self.look.dock.icon_size + self.look.dock.spacing))
+            .min(screen_w);
+            self.dock_window_obstructs(
+                (screen_w - est_w) * 0.5,
+                est_w,
+                screen_h - footprint_h,
+                footprint_h,
+            )
+        } else {
+            false
+        };
+        let launcher_open = self.launcher.is_some();
+        if let Some(dock) = self.dock_surface.as_mut() {
+            if self.look.dock.dynamic_hide && self.look.dock.auto_hide {
+                if dynamic_obstructs != dock.dynamic_wanted {
+                    dock.dynamic_wanted = dynamic_obstructs;
+                    dock.dynamic_wanted_at = Some(now);
+                }
+                if let Some(at) = dock.dynamic_wanted_at {
+                    let delay = if dock.dynamic_wanted {
+                        Duration::from_millis(350)
+                    } else {
+                        Duration::from_millis(500)
+                    };
+                    if now.saturating_duration_since(at) >= delay {
+                        dock.dynamic_hidden = dock.dynamic_wanted;
+                        dock.dynamic_wanted_at = None;
+                    }
+                }
+            } else {
+                dock.dynamic_wanted = false;
+                dock.dynamic_wanted_at = None;
+                dock.dynamic_hidden = true;
+            }
+            let hides =
+                self.look.dock.auto_hide && (!self.look.dock.dynamic_hide || dock.dynamic_hidden);
+            let pointer_hold = dock.revealed
+                || dock.pointer.hover.is_some()
+                || dock.pointer.pressed.is_some()
+                || dock.leave_at.is_some_and(|at| {
+                    now.saturating_duration_since(at) < Duration::from_millis(450)
+                });
+            let want_hidden = hides && !pointer_hold && !launcher_open;
+            let target = if want_hidden { 1.0 } else { 0.0 };
+            if (dock.hide_to - target).abs() > 0.001 {
+                dock.hide_from = dock.hide_progress;
+                dock.hide_to = target;
+                dock.hide_elapsed = 0.0;
+                // Snappy reveal (190ms emphasized decel), smooth retract (240ms emphasized accel).
+                dock.hide_duration = if want_hidden { 0.24 } else { 0.19 };
+            }
+            if (dock.hide_progress - dock.hide_to).abs() > 0.001 {
+                if self.motion.reduced || dock.hide_duration <= 0.0 {
+                    dock.hide_progress = dock.hide_to;
+                    dock.hide_elapsed = dock.hide_duration;
+                } else {
+                    dock.hide_elapsed = (dock.hide_elapsed + dt.max(0.0)).min(dock.hide_duration);
+                    let t = (dock.hide_elapsed / dock.hide_duration).clamp(0.0, 1.0);
+                    let eased = if dock.hide_to > dock.hide_from {
+                        crate::render::paint::cubic_bezier_ease(t, 0.3, 0.0, 0.8, 0.15)
+                    } else {
+                        crate::render::paint::cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0)
+                    };
+                    dock.hide_progress = dock.hide_from + (dock.hide_to - dock.hide_from) * eased;
+                    if t >= 1.0 {
+                        dock.hide_progress = dock.hide_to;
+                    }
+                }
+                self.dirty_dock = true;
+            }
+        }
+        if self.motion.advance_theme(dt) {
+            self.dirty_bar = true;
+            if self.settings_is_visible() {
+                self.dirty_settings = true;
+            }
+            if self.launcher.is_some() {
+                self.dirty_launcher = true;
+            }
+            if self.dock_surface.is_some() {
+                self.dirty_dock = true;
+            }
+            self.invalidate_notify_ui();
+            self.invalidate_tray_ui();
+            self.mark_widgets_dirty();
+            if self.media_dialog.is_some() {
+                self.dirty_media_dialog = true;
+            }
+            if self.control_centre.is_some() {
+                self.dirty_control_centre = true;
+            }
+            if self.clock_dialog.is_some() {
+                self.dirty_clock_dialog = true;
+            }
+            if self.osd.is_some() {
+                self.dirty_osd = true;
+            }
+        }
+        if self.control_centre.is_some() {
+            self.poll_control_centre_queries(now);
+            self.tick_control_centre_network(now);
+            self.sync_control_centre_model(now);
+            let look = self.look.clone();
+            let reduced = self.motion.reduced;
+            let mut dirty = false;
+            if let Some(surface) = self.control_centre.as_mut() {
+                let model = surface.state.clone();
+                let anim = surface
+                    .anim
+                    .get_or_insert_with(|| ControlCentreAnim::snap(&model));
+                if anim.advance(&model, dt, &look, reduced) {
+                    dirty = true;
+                }
+            }
+            if dirty {
+                self.dirty_control_centre = true;
+            }
+        }
+        let now_ms = unix_millis_now();
+        if self.session_menu.is_some() {
+            self.tick_session_menu(now_ms);
+        }
+        if self.overview_overlay.is_some() {
+            self.tick_overview(now_ms);
+        }
+        if self.switcher_overlay.is_some() {
+            self.tick_switcher(now_ms);
+        }
+        if self.lockscreen.is_some() {
+            self.tick_lockscreen(now_ms);
+        }
+        self.tick_idle(now);
+        self.tick_tray_animations(dt);
+        self.tick_notify_animations(dt);
+        self.tick_clock_dialog(dt);
+        self.poll_osd_locks(now);
+        self.tick_osd(now, dt);
+
+        if let Some(dialog) = self.media_dialog.as_mut() {
+            let playing = self
+                .status
+                .media
+                .as_ref()
+                .is_some_and(|media| media.status == status::PlaybackState::Playing);
+            let seek_hot = dialog.hover == Some(MediaDialogAction::Seek)
+                || dialog.pressed == Some(MediaDialogAction::Seek);
+            let play_hover = dialog.hover == Some(MediaDialogAction::PlayPause);
+            let play_pressed = dialog.pressed == Some(MediaDialogAction::PlayPause);
+            dialog.anim.sync(
+                playing,
+                seek_hot,
+                play_hover,
+                play_pressed,
+                &self.look,
+                self.motion.reduced,
+            );
+            if dialog.anim.advance(dt) {
+                self.dirty_media_dialog = true;
+            }
+            let target = dialog.page.index() as f32;
+            if (dialog.page_pos - target).abs() > 0.001 {
+                if self.motion.reduced {
+                    dialog.page_pos = target;
+                } else {
+                    let duration = (self.look.bar_ms(320.0) / 1000.0).max(0.05);
+                    dialog.page_slide_elapsed += dt.max(0.0);
+                    let raw = (dialog.page_slide_elapsed / duration).clamp(0.0, 1.0);
+                    let eased = crate::render::paint::cubic_bezier_ease(raw, 0.05, 0.7, 0.1, 1.0);
+                    dialog.page_pos = dialog.page_from + (target - dialog.page_from) * eased;
+                    if raw >= 1.0 {
+                        dialog.page_pos = target;
+                    }
+                }
+                self.dirty_media_dialog = true;
+            }
+        }
+        if self.media_dialog.is_some()
+            && now.duration_since(self.media_dialog_progress_at)
+                >= Duration::from_millis(if self.motion.reduced { 500 } else { 16 })
+        {
+            self.media_dialog_progress_at = now;
+            let playing = self
+                .status
+                .media
+                .as_ref()
+                .is_some_and(|media| media.status == status::PlaybackState::Playing);
+            let visualizer = status::shared_visualizer();
+            visualizer.set_active(playing);
+            let live_progress = self.status.media.as_ref().is_some_and(|media| {
+                media.status == status::PlaybackState::Playing && media.position_ms.is_some()
+            }) || self
+                .media_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.anim.wave_amp > 0.05)
+                || self.media_dialog.as_ref().is_some_and(|dialog| {
+                    dialog
+                        .volume_percent
+                        .is_some_and(|(_, at)| now.saturating_duration_since(at) < Duration::from_millis(1100))
+                        || dialog.seek_preview_ms.is_some_and(|(_, at)| {
+                            now.saturating_duration_since(at) < Duration::from_millis(1100)
+                        })
+                })
+                || (visualizer.is_active() && playing);
+            if live_progress {
+                self.dirty_media_dialog = true;
+            }
+        }
+
+        if self.dirty_bar {
+            self.render_bar();
+        }
+        if self.dirty_settings {
+            self.render_settings();
+        }
+        if self.dirty_launcher {
+            self.render_launcher();
+        }
+        if self.dirty_dock {
+            self.render_dock();
+        }
+        if self.dirty_dock_visualiser {
+            self.render_dock_visualiser();
+        }
+        if self.dirty_dock_menu {
+            self.render_dock_menu();
+        }
+        if self.dirty_widgets {
+            self.render_widgets();
+        }
+        if self.dirty_notifications {
+            self.render_notifications();
+        }
+        if self.dirty_tray {
+            self.render_tray_overlay();
+        }
+        if self.dirty_media_dialog {
+            self.render_media_dialog();
+        }
+        if self.dirty_control_centre {
+            self.render_control_centre();
+        }
+        if self.dirty_session {
+            self.render_session_menu();
+        }
+        if self.dirty_overview {
+            self.render_overview();
+        }
+        if self.dirty_switcher {
+            self.render_switcher();
+        }
+        if self.dirty_lockscreen {
+            self.render_lockscreen();
+        }
+        if self.dirty_clock_dialog {
+            self.render_clock_dialog();
+        }
+        if self.dirty_osd {
+            self.render_osd();
+        }
+        if self.dirty_screenshot {
+            self.render_screenshot();
+        }
+        if self.dirty_shot_card {
+            self.render_shot_card();
+        }
+        if self.dirty_launch_bounce {
+            self.render_launch_bounce();
+        }
+        if self.dirty_polkit {
+            self.render_polkit();
+        }
+    }
+
+    pub(super) fn change_page(&mut self, next: SettingsPage) {
+        if next == self.page {
+            return;
+        }
+        let previous = self.page;
+        let visible_in_rail = self.settings_model_for(None, None, String::new())
+            .is_some_and(|model| {
+                crate::render::paint::settings_layout_for(&model, model.height, previous)
+                    .nav.iter().any(|(page, ..)| *page == next)
+            });
+        self.page = next;
+        self.motion.change_settings_page(previous, next);
+        if let Some(settings) = self.settings.as_mut() {
+            settings.hover = None;
+            settings.pressed = None;
+            settings.scroll = 0.0;
+            settings.scroll_target = 0.0;
+            settings.scroll_limit = 0.0;
+            settings.font_dropdown = None;
+            settings.font_focus_key = None;
+            settings.armed_action = None;
+            if !visible_in_rail {
+                settings.rail_scroll = None;
+            }
+        }
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn handle_command(&mut self, command: Command) {
+        match command {
+            Command::SettingsToggle => {
+                if self.settings_is_visible() {
+                    self.close_settings();
+                } else {
+                    self.open_settings(None);
+                }
+            }
+            Command::SettingsOpen => self.open_settings(None),
+            Command::SettingsClose => self.close_settings(),
+            Command::SettingsShow(page) => self.open_settings(Some(&page)),
+            Command::LauncherToggle => {
+                if self
+                    .launcher
+                    .as_ref()
+                    .is_some_and(|launcher| launcher.closing)
+                {
+                    self.open_launcher();
+                } else if self.launcher.is_some() {
+                    self.close_launcher();
+                } else {
+                    self.open_launcher();
+                }
+            }
+            Command::LauncherOpen => self.open_launcher(),
+            Command::LauncherClose => self.close_launcher(),
+            Command::WallpaperNext => self.cycle_wallpaper(1),
+            Command::WallpaperPrev => self.cycle_wallpaper(-1),
+            Command::Screenshot => self.open_screenshot(),
+            Command::ClockClose => self.close_clock_dialog(),
+            Command::ClockToggle => self.toggle_clock_dialog(),
+            Command::ClockOpen(tab) => {
+                let clock_tab = match tab.as_str() {
+                    "calendar" => ClockTab::Calendar,
+                    "timer" => ClockTab::Timer,
+                    "stopwatch" => ClockTab::Stopwatch,
+                    "world" => ClockTab::World,
+                    _ => ClockTab::Today,
+                };
+                self.clock_state.set_tab(clock_tab, self.motion.reduced);
+                self.open_clock_dialog();
+            }
+            Command::NotificationsToggle => self.toggle_notifications_center(),
+            Command::NotificationsOpen => self.open_notifications_center(),
+            Command::NotificationsClose => {
+                // Like Lucid's `notifs close`: only the shade closes;
+                // visible popups are left alone.
+                if self.notifications_open {
+                    self.close_notifications_center();
+                }
+            }
+            Command::FilesOpen => {
+                if let Err(err) = self.open_files() {
+                    eprintln!("Bwliss: Files: {err}");
+                }
+            }
+            Command::FilesClose => {
+                let _ = bwliss_shell::ipc::send_files(&Command::FilesClose);
+            }
+            Command::OverviewToggle => self.toggle_overview(),
+            Command::OverviewClose => self.close_overview(),
+            Command::SessionToggle => self.toggle_session_menu(),
+            Command::SessionOpen => self.open_session_menu(),
+            Command::SessionClose => self.close_session_menu(),
+            Command::SwitcherNext => self.step_switcher(1),
+            Command::SwitcherPrev => self.step_switcher(-1),
+            Command::Lock => self.lock_session(),
+            Command::Unlock => {
+                if let Some(screen) = self.lockscreen.as_mut() {
+                    screen.state.request_unlock(unix_millis_now());
+                    screen.pressed = None;
+                    self.dirty_lockscreen = true;
+                }
+            }
+        }
+    }
+
+    pub(super) fn step_page(&mut self, direction: i32) {
+        let pages = &crate::render::paint::PAGES;
+        let index = pages
+            .iter()
+            .position(|(page, _, _)| *page == self.page)
+            .unwrap_or(0) as i32;
+        let next = pages[(index + direction).rem_euclid(pages.len() as i32) as usize].0;
+        self.change_page(next);
+    }
+
+    /// Drains the status worker without blocking. Only displayed status or
+    /// media changes dirty the bar, and transitions are logged when the
+    /// coarse availability/media summary changes (not on volume/percentage
+    /// steps).
+    pub(super) fn poll_status(&mut self) {
+        let now = Instant::now();
+        if now.saturating_duration_since(self.brightness_checked) >= BRIGHTNESS_POLL_INTERVAL {
+            self.brightness_checked = now;
+            self.brightness = status::read_brightness(Path::new(status::BACKLIGHT_ROOT));
+        }
+        let mut osd_trigger = None;
+        let mut updated = false;
+        while let Some(snapshot) = self.status_service.try_next_snapshot() {
+            updated = true;
+            let key = status_log_key(&snapshot);
+            if self.status_log.as_deref() != Some(key.as_str()) {
+                if self.status_log.is_none() {
+                    eprintln!("Bwliss: status: {key}");
+                } else {
+                    eprintln!("Bwliss: status changed: {key}");
+                }
+                self.status_log = Some(key);
+            }
+            let previous_status = bar_status_from(&self.status);
+            let previous_media = bar_media_from(&self.status);
+            self.status = snapshot;
+            if let Some(model) = self
+                .osd_tracker
+                .observe_status(self.status.audio.as_ref(), self.status.mic.as_ref())
+            {
+                osd_trigger = Some(model);
+            }
+            let next_status = bar_status_from(&self.status);
+            let next_media = bar_media_from(&self.status);
+            if previous_status != next_status
+                || media_display_changed(previous_media.as_ref(), next_media.as_ref())
+            {
+                self.dirty_bar = true;
+            }
+            if next_media.is_none()
+                && (self.bar.hover == Some(BarHit::Media)
+                    || self.bar.pressed == Some(BarHit::Media))
+            {
+                if self.bar.hover == Some(BarHit::Media) {
+                    self.bar.hover = None;
+                }
+                if self.bar.pressed == Some(BarHit::Media) {
+                    self.bar.pressed = None;
+                }
+                self.bar.media_play_hover = false;
+                self.bar.media_play_pressed = false;
+                self.dirty_bar = true;
+            }
+            if self.control_centre.is_some() {
+                self.dirty_control_centre = true;
+            }
+        }
+        if let Some(model) = self.osd_tracker.observe_brightness(self.brightness) {
+            if osd_trigger.is_none() {
+                osd_trigger = Some(model);
+            }
+        }
+        if let Some(model) = osd_trigger {
+            self.show_osd(model);
+        }
+        let art_url = self
+            .status
+            .media
+            .as_ref()
+            .and_then(|media| media.art_url.clone());
+        let next_art = art_url
+            .as_deref()
+            .and_then(|url| self.media_art.resolve(url));
+        let art_changed = match (&self.media_art_asset, &next_art) {
+            (None, None) => false,
+            (Some(old), Some(new)) => !Arc::ptr_eq(old, new) && old.key != new.key,
+            _ => true,
+        };
+        if art_changed {
+            self.media_art_asset = next_art;
+            self.dirty_bar = true;
+            if self.media_dialog.is_some() {
+                self.dirty_media_dialog = true;
+            }
+            if self.control_centre.is_some() {
+                self.dirty_control_centre = true;
+            }
+        }
+        if updated {
+            self.sync_media_dialog_status();
+            self.sync_control_centre_overrides();
+            self.sync_widget_status();
+        }
+    }
+
+    pub(super) fn spawn_application(argv: &[String], terminal: bool) -> Result<Child, String> {
+        let Some(program) = argv.first() else {
+            return Err("application has no executable command".to_owned());
+        };
+        let final_argv: Vec<String> = if terminal {
+            let env_terminal = std::env::var("TERMINAL").ok();
+            let terminal_program = env_terminal
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    "terminal applications need TERMINAL to name a terminal emulator".to_owned()
+                })?;
+            let mut terminal_words = terminal_program.split_whitespace();
+            let terminal_program = terminal_words.next().ok_or_else(|| {
+                "terminal applications need TERMINAL to name a terminal emulator".to_owned()
+            })?;
+            let mut words = vec![terminal_program.to_owned()];
+            words.extend(terminal_words.map(str::to_owned));
+            words.push("-e".to_owned());
+            words.extend(argv.iter().cloned());
+            words
+        } else {
+            argv.to_vec()
+        };
+        // Detach launched applications into a transient user scope/service so
+        // restarting bwliss-shell (or stopping it under KillMode=process) never
+        // takes the user's browsers/editors/terminals down with it.
+        if Self::user_systemd_manager_available() {
+            static APP_LAUNCH_SERIAL: AtomicU64 = AtomicU64::new(0);
+            let serial = APP_LAUNCH_SERIAL.fetch_add(1, Ordering::Relaxed);
+            let unit = format!("bwliss-app-{}-{serial}", std::process::id());
+            let mut cmd = ProcessCommand::new("systemd-run");
+            cmd.arg("--user")
+                .arg("--quiet")
+                .arg("--collect")
+                .arg("--no-block")
+                .arg("--same-dir")
+                .arg(format!("--unit={unit}"))
+                .arg("--description=Bwliss launched application");
+            for key in [
+                "WAYLAND_DISPLAY",
+                "XDG_RUNTIME_DIR",
+                "XDG_CONFIG_HOME",
+                "XDG_DATA_HOME",
+                "XDG_CACHE_HOME",
+                "XDG_STATE_HOME",
+                "XDG_CURRENT_DESKTOP",
+                "XDG_SESSION_TYPE",
+                "XDG_SESSION_DESKTOP",
+                "DBUS_SESSION_BUS_ADDRESS",
+                "KIT_INSTANCE_SIGNATURE",
+                "HOME",
+                "USER",
+                "LOGNAME",
+                "PATH",
+                "LANG",
+                "LC_ALL",
+                "TERM",
+                "DISPLAY",
+                "QT_QPA_PLATFORM",
+                "GDK_BACKEND",
+                "ELECTRON_OZONE_PLATFORM_HINT",
+            ] {
+                if let Ok(value) = std::env::var(key) {
+                    cmd.arg("--setenv").arg(format!("{key}={value}"));
+                }
+            }
+            cmd.arg("--");
+            cmd.args(&final_argv);
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            match cmd.spawn() {
+                Ok(child) => return Ok(child),
+                Err(_) => {
+                    // Fall through to a direct spawn when systemd-run cannot
+                    // be started at all.
+                }
+            }
+        }
+        let mut command = ProcessCommand::new(&final_argv[0]);
+        command.args(&final_argv[1..]);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| format!("could not launch {program}: {err}"))
+    }
+
+    pub(super) fn user_systemd_manager_available() -> bool {
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                // /run/user/<uid> fallback using /proc/self/status Uid.
+                let status = fs::read_to_string("/proc/self/status").ok()?;
+                let uid = status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Uid:"))?
+                    .split_whitespace()
+                    .next()?
+                    .to_owned();
+                Some(PathBuf::from(format!("/run/user/{uid}")))
+            });
+        runtime
+            .map(|dir| dir.join("systemd/private").exists())
+            .unwrap_or(false)
+    }
+
+    pub(super) fn reap_launched_children(&mut self) {
+        self.launched_children
+            .retain_mut(|child| match child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        eprintln!("Bwliss: launched application exited with {status}");
+                    }
+                    false
+                }
+                Err(err) => {
+                    eprintln!("Bwliss: could not check launched application status: {err}");
+                    false
+                }
+            });
+    }
+}

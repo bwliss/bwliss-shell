@@ -1,0 +1,1002 @@
+// SPDX-License-Identifier: LicenseRef-Unknown
+//! Tray service polling, surface lifecycle, menu, animations and overlay rendering.
+
+use super::*;
+
+impl App {
+
+    pub(super) fn poll_tray(&mut self) {
+        let mut latest: Option<Arc<TraySnapshot>> = None;
+        while let Ok(event) = self.tray_events.try_recv() {
+            if let TrayEvent::Snapshot(snapshot) = event {
+                if snapshot.generation != self.tray_generation
+                    && latest
+                        .as_ref()
+                        .is_none_or(|current| snapshot.generation > current.generation)
+                {
+                    latest = Some(snapshot);
+                }
+            }
+        }
+        if let Some(snapshot) = latest {
+            self.apply_tray_snapshot(snapshot);
+        }
+        let snapshot = self.tray.snapshot();
+        if snapshot.generation != self.tray_generation
+            || snapshot.host_registered != self.tray_snapshot.host_registered
+        {
+            self.apply_tray_snapshot(snapshot);
+        }
+        if let Some(error) = self.tray_snapshot.error.as_deref() {
+            if self.tray_error.as_deref() != Some(error) {
+                eprintln!("Bwliss: tray: {error}");
+                self.tray_error = Some(error.to_owned());
+            }
+        } else {
+            self.tray_error = None;
+        }
+    }
+
+    pub(super) fn apply_tray_snapshot(&mut self, snapshot: Arc<TraySnapshot>) {
+        self.tray_generation = snapshot.generation;
+        self.tray_snapshot = snapshot;
+        self.rebuild_tray_items();
+        if let Some(key) = self.tray_ui_state.open_row.clone() {
+            let still_present = self
+                .tray_snapshot
+                .items
+                .iter()
+                .any(|item| item.key == key && item.has_menu());
+            if !still_present {
+                self.tray_ui_state.open_row = None;
+                self.tray_ui_state.menu_path.clear();
+                self.tray_ui_state.scroll = 0.0;
+            }
+        }
+        if let Some(key) = self.tray_menu_item.clone() {
+            if !self.tray_snapshot.items.iter().any(|item| item.key == key) {
+                self.close_tray_overlay();
+                return;
+            }
+        }
+        if self.tray_panel_open && self.tray_snapshot.items.is_empty() {
+            self.close_tray_overlay();
+            return;
+        }
+        self.invalidate_tray_ui();
+    }
+
+    pub(super) fn rebuild_tray_items(&mut self) {
+        let ordered = ordered_tray_items(&self.tray_snapshot.items);
+        let mut items = Vec::with_capacity(ordered.len());
+        for item in ordered {
+            let title = if !item.title.trim().is_empty() {
+                item.title.clone()
+            } else if !item.id.trim().is_empty() {
+                item.id.clone()
+            } else {
+                item.service.clone()
+            };
+            let pixmap_asset = item.display_icon_pixmap().and_then(|pixmap| {
+                IconAsset::from_premultiplied_rgba(
+                    pixmap.width,
+                    pixmap.height,
+                    pixmap.premultiplied_rgba.clone(),
+                )
+                .ok()
+                .map(Arc::new)
+            });
+            let asset = pixmap_asset.or_else(|| {
+                let name = item.display_icon_name()?;
+                let name = bwliss_shell::tray::tray_icon_source(name);
+                if name.is_empty() {
+                    None
+                } else {
+                    self.icons.load(&name, 48)
+                }
+            });
+            items.push(BarTrayItem {
+                key: item.key.clone(),
+                title,
+                asset,
+                attention: item.attention,
+            });
+        }
+        if items != self.tray_items {
+            self.tray_items = items;
+            self.dirty_bar = true;
+        }
+    }
+
+    pub(super) fn ordered_tray_item(&self, index: usize) -> Option<TrayItem> {
+        let key = self.tray_items.get(index)?.key.as_str();
+        self.tray_snapshot
+            .items
+            .iter()
+            .find(|item| item.key == key)
+            .cloned()
+    }
+
+    pub(super) fn tray_bar_anchor(&self, slot: Option<usize>) -> Option<TrayBox> {
+        // The tray module's placed rect (and slot) in every style, in screen
+        // coordinates so a bottom bar anchors its panel above the bar.
+        let model = self.bar_hover_model();
+        let anim = self.motion.bar.snapshot();
+        let layout = full_bar_layout(&model, &self.look, anim.row_hover, anim.grow_slot);
+        if let Some(slot) = slot {
+            if let Some(rect) = layout.tray_slots.get(slot) {
+                let rect = self.bar_rect_to_screen(*rect);
+                return Some(TrayBox::new(rect.x, rect.y, rect.w, rect.h));
+            }
+        }
+        layout.tray.map(|rect| {
+            let rect = self.bar_rect_to_screen(rect);
+            TrayBox::new(rect.x, rect.y, rect.w, rect.h)
+        })
+    }
+
+    pub(super) fn tray_bar_offset(&self) -> f32 {
+        let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        metrics.top_margin + metrics.strip_height + self.look.bar_popup_gap_px()
+    }
+
+    pub(super) fn invalidate_tray_ui(&mut self) {
+        if let Some(surface) = self.tray_surface.as_mut() {
+            surface.ui = None;
+        }
+        if self.tray_surface.is_some() {
+            self.dirty_tray = true;
+        }
+    }
+
+    pub(super) fn sync_tray_surface_lifecycle(&mut self) {
+        let needed = self.tray_panel_open || self.tray_menu_item.is_some();
+        if needed && self.tray_surface.is_none() {
+            if let Err(err) = self.ensure_tray_surface() {
+                eprintln!("Bwliss: could not create tray overlay: {err}");
+                self.tray_panel_open = false;
+                self.tray_menu_item = None;
+                self.dirty_tray = false;
+                return;
+            }
+        } else if !needed && self.tray_surface.is_some() {
+            let already_closing = self
+                .tray_surface
+                .as_ref()
+                .is_some_and(|surface| surface.closing_at.is_some());
+            if !already_closing {
+                self.close_tray_overlay();
+            }
+            return;
+        }
+        self.dirty_tray = needed;
+    }
+
+    pub(super) fn ensure_tray_surface(&mut self) -> Result<(), String> {
+        if self.tray_surface.is_some() {
+            return Ok(());
+        }
+        let input_region = Region::new(&self.compositor_state)
+            .map_err(|err| format!("empty tray input region: {err}"))?;
+        let wl_surface = self.compositor_state.create_surface(&self.qh);
+        let layer = self._layer_shell.create_layer_surface(
+            &self.qh,
+            wl_surface,
+            Layer::Overlay,
+            Some("bwliss-tray"),
+            None,
+        );
+        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_size(0, 0);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer
+            .wl_surface()
+            .set_input_region(Some(input_region.wl_region()));
+        drop(input_region);
+        layer.commit();
+
+        let (display_handle, window_handle) = raw_handles(&self.conn, layer.wl_surface());
+        let wgpu_surface = self
+            .renderer
+            .create_surface(display_handle, window_handle)
+            .map_err(|err| err.to_string())?;
+        let switched = self
+            .renderer
+            .ensure_adapter_for_surface(&wgpu_surface)
+            .map_err(|err| err.to_string())?;
+        if switched {
+            self.rebind_bar_device();
+        }
+        let (logical_w, logical_h) = self.screen_logical_size().unwrap_or((960, 600));
+        let target = self
+            .renderer
+            .create_target(wgpu_surface, true, logical_w, logical_h, 1.0)
+            .map_err(|err| err.to_string())?;
+        self.tray_surface = Some(TraySurface {
+            layer,
+            target: Some(target),
+            logical_w,
+            logical_h,
+            scale: 1.0,
+            configured: false,
+            ui: None,
+            presented_logged: false,
+            shown_at: Instant::now(),
+            closing_at: None,
+        });
+        self.dirty_tray = true;
+        Ok(())
+    }
+
+    pub(super) fn close_tray_surface(&mut self) {
+        if let Some(mut surface) = self.tray_surface.take() {
+            drop(surface.target.take());
+            drop(surface.layer);
+        }
+        self.tray_panel_open = false;
+        self.tray_menu_item = None;
+        self.tray_anchor = None;
+        self.tray_ui_state = TrayUiState::default();
+        self.tray_row_target = 0.0;
+        self.tray_menu_slide_elapsed = 0.0;
+        self.dirty_tray = false;
+    }
+
+    pub(super) fn close_tray_overlay(&mut self) {
+        self.tray_panel_open = false;
+        self.tray_menu_item = None;
+        self.tray_anchor = None;
+        self.tray_ui_state.hover = None;
+        self.tray_ui_state.pressed = None;
+        if self.motion.reduced {
+            self.close_tray_surface();
+            return;
+        }
+        if let Some(surface) = self.tray_surface.as_mut() {
+            if surface.closing_at.is_none() {
+                surface.closing_at = Some(Instant::now());
+                // Pass clicks through immediately while the tray animates out.
+                if let Ok(region) = Region::new(&self.compositor_state) {
+                    surface
+                        .layer
+                        .wl_surface()
+                        .set_input_region(Some(region.wl_region()));
+                }
+            }
+            self.dirty_tray = true;
+        } else {
+            self.tray_ui_state = TrayUiState::default();
+            self.tray_row_target = 0.0;
+            self.dirty_tray = false;
+        }
+    }
+
+    pub(super) fn clear_bar_tray_state(&mut self) {
+        if self
+            .bar
+            .pressed
+            .is_some_and(|hit| matches!(hit, BarHit::Tray(_)))
+        {
+            self.bar.pressed = None;
+            self.dirty_bar = true;
+        }
+        if self
+            .bar
+            .hover
+            .is_some_and(|hit| matches!(hit, BarHit::Tray(_)))
+        {
+            self.bar.hover = None;
+            self.dirty_bar = true;
+        }
+    }
+
+    pub(super) fn open_tray_panel(&mut self) {
+        self.close_control_centre();
+        self.close_clock_dialog();
+        self.destroy_screenshot_surface();
+        self.clear_bar_tray_state();
+        if self.tray_panel_open && self.tray_menu_item.is_none() {
+            self.close_tray_overlay();
+            eprintln!("Bwliss: tray panel closed");
+            return;
+        }
+        self.tray_panel_open = true;
+        self.tray_menu_item = None;
+        self.tray_anchor = self.tray_bar_anchor(None);
+        self.tray_ui_state = TrayUiState::default();
+        self.tray_row_target = 0.0;
+        self.tray_menu_slide_elapsed = 0.0;
+        self.invalidate_tray_ui();
+        self.sync_tray_surface_lifecycle();
+        if let Some(surface) = self.tray_surface.as_mut() {
+            surface.closing_at = None;
+            surface.shown_at = Instant::now();
+        }
+        eprintln!("Bwliss: tray panel opened");
+    }
+
+    pub(super) fn open_tray_menu(&mut self, item_key: &str, anchor: TrayBox) {
+        self.destroy_screenshot_surface();
+        self.clear_bar_tray_state();
+        if self.tray_menu_item.as_deref() == Some(item_key) && !self.tray_panel_open {
+            self.close_tray_overlay();
+            eprintln!("Bwliss: tray menu closed");
+            return;
+        }
+        self.tray_panel_open = false;
+        self.tray_menu_item = Some(item_key.to_owned());
+        self.tray_anchor = Some(anchor);
+        self.tray_ui_state = TrayUiState::default();
+        self.tray_row_target = 0.0;
+        self.tray_menu_slide_elapsed = 0.0;
+        if !self.tray.menu_about_to_show(item_key) {
+            eprintln!("Bwliss: tray menu request ignored for {item_key}");
+        }
+        self.invalidate_tray_ui();
+        self.sync_tray_surface_lifecycle();
+        if let Some(surface) = self.tray_surface.as_mut() {
+            surface.closing_at = None;
+            surface.shown_at = Instant::now();
+        }
+        eprintln!("Bwliss: tray menu opened for {item_key}");
+    }
+
+    pub(super) fn toggle_tray_row(&mut self, item_key: &str) {
+        if self.tray_ui_state.open_row.as_deref() == Some(item_key) && self.tray_row_target > 0.5 {
+            self.tray_row_target = 0.0;
+            if self.motion.reduced {
+                self.tray_ui_state.row_reveal = 0.0;
+                self.tray_ui_state.open_row = None;
+                self.tray_ui_state.menu_path.clear();
+                self.tray_ui_state.prev_menu_path = None;
+            }
+        } else {
+            let switching = self.tray_ui_state.open_row.as_deref() != Some(item_key);
+            self.tray_ui_state.open_row = Some(item_key.to_owned());
+            if switching {
+                self.tray_ui_state.row_reveal = if self.motion.reduced { 1.0 } else { 0.01 };
+            }
+            self.tray_row_target = 1.0;
+            self.tray_ui_state.menu_path.clear();
+            self.tray_ui_state.prev_menu_path = None;
+            self.tray_ui_state.menu_slide = 1.0;
+            self.tray_ui_state.scroll = 0.0;
+            if !self.tray.menu_about_to_show(item_key) {
+                eprintln!("Bwliss: tray menu request ignored for {item_key}");
+            }
+        }
+        self.tray_ui_state.hover = None;
+        self.tray_ui_state.pressed = None;
+        self.invalidate_tray_ui();
+    }
+
+    pub(super) fn tick_tray_animations(&mut self, dt: f32) {
+        if self.tray_surface.is_none() {
+            return;
+        }
+        if self
+            .tray_surface
+            .as_ref()
+            .is_some_and(|surface| surface.closing_at.is_some())
+        {
+            self.dirty_tray = true;
+            return;
+        }
+        let mut changed = false;
+        let reveal_diff = self.tray_row_target - self.tray_ui_state.row_reveal;
+        if reveal_diff.abs() > 0.002 {
+            let dur = if self.motion.reduced {
+                0.0
+            } else if self.tray_row_target > self.tray_ui_state.row_reveal {
+                (self.look.ms(280.0) / 1000.0).max(0.05)
+            } else {
+                (self.look.ms(180.0) / 1000.0).max(0.05)
+            };
+            if dur <= 0.0 {
+                self.tray_ui_state.row_reveal = self.tray_row_target;
+            } else {
+                let step = (dt.max(0.0) / dur).clamp(0.0, 1.0);
+                let next = self.tray_ui_state.row_reveal
+                    + reveal_diff * (1.0 - (1.0 - step).powi(2)).max(step * 2.4).min(1.0);
+                self.tray_ui_state.row_reveal = if (self.tray_row_target - next).abs() < 0.01 {
+                    self.tray_row_target
+                } else {
+                    next
+                };
+            }
+            if self.tray_ui_state.row_reveal <= 0.002 && self.tray_row_target <= 0.001 {
+                self.tray_ui_state.row_reveal = 0.0;
+                self.tray_ui_state.open_row = None;
+                self.tray_ui_state.menu_path.clear();
+                self.tray_ui_state.prev_menu_path = None;
+            }
+            changed = true;
+        }
+        if self.tray_ui_state.prev_menu_path.is_some() {
+            let slide_dur = if self.motion.reduced {
+                0.0
+            } else {
+                (self.look.bar_ms(320.0) / 1000.0).max(0.05)
+            };
+            if slide_dur <= 0.0 {
+                self.tray_ui_state.menu_slide = 1.0;
+                self.tray_ui_state.prev_menu_path = None;
+            } else {
+                self.tray_menu_slide_elapsed += dt.max(0.0);
+                let raw = (self.tray_menu_slide_elapsed / slide_dur).clamp(0.0, 1.0);
+                self.tray_ui_state.menu_slide =
+                    crate::render::paint::cubic_bezier_ease(raw, 0.05, 0.7, 0.1, 1.0);
+                if raw >= 1.0 {
+                    self.tray_ui_state.menu_slide = 1.0;
+                    self.tray_ui_state.prev_menu_path = None;
+                }
+            }
+            changed = true;
+        }
+        if changed {
+            self.invalidate_tray_ui();
+        }
+    }
+
+    pub(super) fn tray_bar_right_click(&mut self, index: usize, x: f32, y: f32) {
+        if self.look.bar.tray_style != "icons" {
+            self.open_settings(Some("bar-layout"));
+            return;
+        }
+        let info = if index == usize::MAX {
+            self.ordered_tray_item(0)
+        } else {
+            self.ordered_tray_item(index)
+        };
+        let Some(item) = info else {
+            return;
+        };
+        if item.has_menu() {
+            let anchor = if index == usize::MAX {
+                self.tray_bar_anchor(None)
+            } else {
+                self.tray_bar_anchor(Some(index))
+            }
+            .or_else(|| Some(TrayBox::new(x, y, 1.0, 1.0)));
+            if let Some(anchor) = anchor {
+                self.open_tray_menu(&item.key, anchor);
+            }
+        } else if !self
+            .tray
+            .context_menu(&item.key, x.round() as i32, y.round() as i32)
+        {
+            eprintln!("Bwliss: tray context menu ignored for {}", item.key);
+        }
+    }
+
+    pub(super) fn tray_bar_secondary(&mut self, index: usize, x: f32, y: f32) {
+        let item = if index == usize::MAX {
+            self.ordered_tray_item(0)
+        } else {
+            self.ordered_tray_item(index)
+        };
+        let Some(item) = item else {
+            return;
+        };
+        if !self
+            .tray
+            .secondary_activate(&item.key, x.round() as i32, y.round() as i32)
+        {
+            eprintln!("Bwliss: tray secondary activation ignored for {}", item.key);
+        }
+    }
+
+    pub(super) fn tray_bar_scroll(&mut self, index: usize, delta: i32, horizontal: bool) {
+        let item = if index == usize::MAX {
+            self.ordered_tray_item(0)
+        } else {
+            self.ordered_tray_item(index)
+        };
+        let Some(item) = item else {
+            return;
+        };
+        let sent = if horizontal {
+            self.tray.scroll_horizontal(&item.key, delta)
+        } else {
+            self.tray.scroll(&item.key, delta)
+        };
+        if !sent {
+            eprintln!("Bwliss: tray scroll ignored for {}", item.key);
+        }
+    }
+
+    pub(super) fn apply_tray_hit(&mut self, hit: TrayHit, button: u32, x: f32, y: f32) {
+        let xi = x.round() as i32;
+        let yi = y.round() as i32;
+        match hit {
+            TrayHit::Close => self.close_tray_overlay(),
+            TrayHit::Panel | TrayHit::Noop => {}
+            TrayHit::Settings => {
+                self.close_tray_overlay();
+                self.open_settings(Some("bar"));
+            }
+            TrayHit::Row { item_key } => {
+                let Some(item) = self
+                    .tray_snapshot
+                    .items
+                    .iter()
+                    .find(|item| item.key == item_key)
+                    .cloned()
+                else {
+                    return;
+                };
+                if button == BTN_MIDDLE {
+                    if !self.tray.secondary_activate(&item_key, xi, yi) {
+                        eprintln!("Bwliss: tray secondary activation ignored for {item_key}");
+                    }
+                } else if button == BTN_RIGHT {
+                    if item.has_menu() {
+                        self.toggle_tray_row(&item_key);
+                    } else if !self.tray.context_menu(&item_key, xi, yi) {
+                        eprintln!("Bwliss: tray context menu ignored for {item_key}");
+                    }
+                } else if item.only_menu() {
+                    self.toggle_tray_row(&item_key);
+                } else {
+                    let sent = self.tray.activate(&item_key, xi, yi);
+                    self.close_tray_overlay();
+                    if !sent {
+                        eprintln!("Bwliss: tray activation ignored for {item_key}");
+                    }
+                }
+            }
+            TrayHit::More { item_key } => {
+                if button == BTN_LEFT || button == BTN_RIGHT {
+                    self.toggle_tray_row(&item_key);
+                }
+            }
+            TrayHit::RowMenuEntry {
+                item_key,
+                entry_id,
+                has_children,
+            } => {
+                if button != BTN_LEFT {
+                    return;
+                }
+                if has_children {
+                    self.tray_ui_state.prev_menu_path = Some(self.tray_ui_state.menu_path.clone());
+                    self.tray_ui_state.menu_path.push(entry_id);
+                    self.tray_ui_state.menu_slide = if self.motion.reduced { 1.0 } else { 0.0 };
+                    self.tray_ui_state.menu_slide_dir = 1.0;
+                    self.tray_menu_slide_elapsed = 0.0;
+                    self.tray_ui_state.scroll = 0.0;
+                    self.tray_ui_state.hover = None;
+                    self.tray_ui_state.pressed = None;
+                    self.invalidate_tray_ui();
+                } else {
+                    if !self.tray.menu_activate(&item_key, entry_id) {
+                        eprintln!("Bwliss: tray menu item ignored for {item_key}:{entry_id}");
+                    }
+                    self.close_tray_overlay();
+                }
+            }
+            TrayHit::RowMenuBack => {
+                self.tray_ui_state.prev_menu_path = Some(self.tray_ui_state.menu_path.clone());
+                self.tray_ui_state.menu_path.pop();
+                self.tray_ui_state.menu_slide = if self.motion.reduced { 1.0 } else { 0.0 };
+                self.tray_ui_state.menu_slide_dir = -1.0;
+                self.tray_menu_slide_elapsed = 0.0;
+                self.tray_ui_state.scroll = 0.0;
+                self.tray_ui_state.hover = None;
+                self.tray_ui_state.pressed = None;
+                self.invalidate_tray_ui();
+            }
+            TrayHit::RowMenuBareOpen { item_key } => {
+                let sent = self.tray.activate(&item_key, xi, yi);
+                self.close_tray_overlay();
+                if !sent {
+                    eprintln!("Bwliss: tray activation ignored for {item_key}");
+                }
+            }
+            TrayHit::MenuEntry {
+                item_key,
+                entry_id,
+                has_children,
+            } => {
+                if button != BTN_LEFT {
+                    return;
+                }
+                if has_children {
+                    self.tray_ui_state.menu_path.push(entry_id);
+                    self.tray_ui_state.scroll = 0.0;
+                    self.tray_ui_state.hover = None;
+                    self.tray_ui_state.pressed = None;
+                    self.invalidate_tray_ui();
+                } else {
+                    if !self.tray.menu_activate(&item_key, entry_id) {
+                        eprintln!("Bwliss: tray menu item ignored for {item_key}:{entry_id}");
+                    }
+                    self.close_tray_overlay();
+                }
+            }
+            TrayHit::MenuBack => {
+                self.tray_ui_state.menu_path.pop();
+                self.tray_ui_state.scroll = 0.0;
+                self.tray_ui_state.hover = None;
+                self.tray_ui_state.pressed = None;
+                self.invalidate_tray_ui();
+            }
+            TrayHit::MenuBareOpen { item_key } => {
+                let sent = self.tray.activate(&item_key, xi, yi);
+                self.close_tray_overlay();
+                if !sent {
+                    eprintln!("Bwliss: tray activation ignored for {item_key}");
+                }
+            }
+        }
+    }
+
+    pub(super) fn tray_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
+        let (x, y) = (position.0 as f32, position.1 as f32);
+        let hit = self
+            .tray_surface
+            .as_ref()
+            .and_then(|surface| surface.ui.as_ref())
+            .and_then(|ui| ui.hit(x, y));
+        match kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                if self.tray_ui_state.hover != hit {
+                    self.tray_ui_state.hover = hit;
+                    self.dirty_tray = true;
+                }
+            }
+            PointerEventKind::Leave { .. } => {
+                let changed = self.tray_ui_state.hover.take().is_some()
+                    | self.tray_ui_state.pressed.take().is_some();
+                if changed {
+                    self.dirty_tray = true;
+                }
+            }
+            PointerEventKind::Press { button, .. }
+                if *button == BTN_LEFT || *button == BTN_RIGHT || *button == BTN_MIDDLE =>
+            {
+                self.tray_ui_state.hover = hit.clone();
+                self.tray_ui_state.pressed = hit;
+                self.dirty_tray = true;
+            }
+            PointerEventKind::Release { button, .. }
+                if *button == BTN_LEFT || *button == BTN_RIGHT || *button == BTN_MIDDLE =>
+            {
+                let pressed = self.tray_ui_state.pressed.take();
+                let released = self
+                    .tray_surface
+                    .as_ref()
+                    .and_then(|surface| surface.ui.as_ref())
+                    .and_then(|ui| ui.hit(x, y));
+                self.tray_ui_state.hover = released.clone();
+                self.dirty_tray = true;
+                if let (Some(pressed), Some(released)) = (pressed, released) {
+                    if pressed == released {
+                        self.apply_tray_hit(released, *button, x, y);
+                    }
+                }
+            }
+            PointerEventKind::Axis {
+                vertical,
+                horizontal,
+                ..
+            } => {
+                let vertical_delta = if vertical.absolute != 0.0 {
+                    vertical.absolute as f32
+                } else if vertical.value120 != 0 {
+                    vertical.value120 as f32 * 0.5
+                } else {
+                    vertical.discrete as f32 * 48.0
+                };
+                let horizontal_delta = if horizontal.absolute != 0.0 {
+                    horizontal.absolute as f32
+                } else if horizontal.value120 != 0 {
+                    horizontal.value120 as f32 * 0.5
+                } else {
+                    horizontal.discrete as f32 * 48.0
+                };
+                let max_scroll = self
+                    .tray_surface
+                    .as_ref()
+                    .and_then(|surface| surface.ui.as_ref())
+                    .map_or(0.0, |ui| ui.max_scroll);
+                if max_scroll > 0.0 && vertical_delta != 0.0 {
+                    let next = (self.tray_ui_state.scroll + vertical_delta).clamp(0.0, max_scroll);
+                    if next != self.tray_ui_state.scroll {
+                        self.tray_ui_state.scroll = next;
+                        self.tray_ui_state.hover = None;
+                        self.tray_ui_state.pressed = None;
+                        self.dirty_tray = true;
+                    }
+                } else if let Some(hit) = hit {
+                    let item_key = match hit {
+                        TrayHit::Row { item_key } | TrayHit::More { item_key } => Some(item_key),
+                        _ => None,
+                    };
+                    if let Some(item_key) = item_key {
+                        let (delta, horizontal_axis) = if vertical_delta != 0.0 {
+                            (vertical_delta.round() as i32, false)
+                        } else {
+                            (horizontal_delta.round() as i32, true)
+                        };
+                        if delta != 0 {
+                            let sent = if horizontal_axis {
+                                self.tray.scroll_horizontal(&item_key, delta)
+                            } else {
+                                self.tray.scroll(&item_key, delta)
+                            };
+                            if !sent {
+                                eprintln!("Bwliss: tray scroll ignored for {item_key}");
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn render_tray_overlay(&mut self) {
+        let (configured, width, height) = match self.tray_surface.as_ref() {
+            Some(surface) => (
+                surface.configured,
+                surface.logical_w as f32,
+                surface.logical_h as f32,
+            ),
+            None => {
+                self.dirty_tray = false;
+                return;
+            }
+        };
+        if !configured {
+            return;
+        }
+        let needs_build = self
+            .tray_surface
+            .as_ref()
+            .is_some_and(|surface| surface.ui.is_none());
+        if needs_build {
+            if self.tray_menu_item.is_some() {
+                let key = self.tray_menu_item.clone().unwrap_or_default();
+                let item = self
+                    .tray_snapshot
+                    .items
+                    .iter()
+                    .find(|item| item.key == key)
+                    .cloned();
+                let Some(item) = item else {
+                    self.close_tray_overlay();
+                    return;
+                };
+                let mut item_icons: HashMap<String, Arc<IconAsset>> = HashMap::new();
+                for bar_item in &self.tray_items {
+                    if let Some(asset) = bar_item.asset.as_ref() {
+                        item_icons.insert(bar_item.key.clone(), Arc::clone(asset));
+                    }
+                }
+                let mut menu_icons: HashMap<String, Arc<IconAsset>> = HashMap::new();
+                let mut names = Vec::new();
+                if let Some(menu) = item.menu.as_ref() {
+                    collect_tray_menu_icon_names(&menu.entries, &mut names);
+                }
+                for name in names {
+                    if let Some(asset) = self.icons.load(&name, 32) {
+                        menu_icons.insert(name, asset);
+                    }
+                }
+                let anchor = self.tray_anchor;
+                let bar_offset = self.tray_bar_offset();
+                let ui = build_tray_menu_card(
+                    &item,
+                    item_icons.get(&item.key),
+                    &menu_icons,
+                    &self.tray_ui_state,
+                    self.motion.theme(),
+                    &self.look,
+                    width,
+                    height,
+                    anchor,
+                    bar_offset,
+                );
+                let applied_scroll = ui.scroll;
+                if let Some(surface) = self.tray_surface.as_mut() {
+                    surface.ui = Some(ui);
+                }
+                self.tray_ui_state.scroll = applied_scroll;
+            } else {
+                let mut item_icons: HashMap<String, Arc<IconAsset>> = HashMap::new();
+                for bar_item in &self.tray_items {
+                    if let Some(asset) = bar_item.asset.as_ref() {
+                        item_icons.insert(bar_item.key.clone(), Arc::clone(asset));
+                    }
+                }
+                let mut menu_icons: HashMap<String, Arc<IconAsset>> = HashMap::new();
+                if let Some(key) = self.tray_ui_state.open_row.clone() {
+                    let mut names = Vec::new();
+                    if let Some(item) = self.tray_snapshot.items.iter().find(|item| item.key == key)
+                    {
+                        if let Some(menu) = item.menu.as_ref() {
+                            collect_tray_menu_icon_names(&menu.entries, &mut names);
+                        }
+                    }
+                    for name in names {
+                        if let Some(asset) = self.icons.load(&name, 32) {
+                            menu_icons.insert(name, asset);
+                        }
+                    }
+                }
+                let anchor = self.tray_bar_anchor(None);
+                let bar_offset = self.tray_bar_offset();
+                let ui = build_tray_panel(
+                    &self.tray_snapshot.items,
+                    &item_icons,
+                    &menu_icons,
+                    &self.tray_ui_state,
+                    self.motion.theme(),
+                    &self.look,
+                    width,
+                    height,
+                    anchor,
+                    bar_offset,
+                );
+                let applied_scroll = ui.scroll;
+                if let Some(surface) = self.tray_surface.as_mut() {
+                    surface.ui = Some(ui);
+                }
+                self.tray_ui_state.scroll = applied_scroll;
+            }
+        }
+        let is_closing = self
+            .tray_surface
+            .as_ref()
+            .is_some_and(|surface| surface.closing_at.is_some());
+        if !is_closing {
+            if let Ok(region) = Region::new(&self.compositor_state) {
+                let w = width.ceil().max(1.0) as i32;
+                let h = height.ceil().max(1.0) as i32;
+                region.add(0, 0, w, h);
+                if let Some(surface) = self.tray_surface.as_ref() {
+                    surface
+                        .layer
+                        .wl_surface()
+                        .set_input_region(Some(region.wl_region()));
+                }
+            }
+        }
+        let now = Instant::now();
+        let close_duration = (self.look.bar_ms(190.0) / 1000.0).max(0.0);
+        if let Some(closing_at) = self
+            .tray_surface
+            .as_ref()
+            .and_then(|surface| surface.closing_at)
+        {
+            let elapsed = now.saturating_duration_since(closing_at).as_secs_f32();
+            if close_duration <= 0.0 || elapsed >= close_duration {
+                self.close_tray_surface();
+                return;
+            }
+        }
+        let appear_duration = (self.look.bar_ms(320.0) / 1000.0).max(0.0);
+        let (animated_scene, animating) = {
+            let Some(surface) = self.tray_surface.as_ref() else {
+                self.dirty_tray = false;
+                return;
+            };
+            let Some(ui) = surface.ui.as_ref() else {
+                self.dirty_tray = false;
+                return;
+            };
+            let (origin, scale_base) = if let Some(card) = ui.card {
+                ((card.x, card.y), 0.84)
+            } else if let Some(panel) = ui.panel {
+                let anchor_x = self.tray_anchor.map_or(panel.cx(), |anchor| anchor.cx());
+                let x = if anchor_x > panel.cx() {
+                    panel.x + panel.w
+                } else {
+                    panel.x
+                };
+                ((x, panel.y), 0.92)
+            } else {
+                ((0.0, 0.0), 1.0)
+            };
+            if let Some(closing_at) = surface.closing_at {
+                let elapsed = now.saturating_duration_since(closing_at).as_secs_f32();
+                let t = (elapsed / close_duration.max(0.001)).clamp(0.0, 1.0);
+                let eased = crate::render::paint::cubic_bezier_ease(t, 0.3, 0.0, 0.8, 0.15);
+                let alpha = (1.0 - eased).clamp(0.0, 1.0);
+                let scale = 1.0 - (1.0 - scale_base) * eased;
+                let mut scene = Scene::new([0.0; 4]);
+                scene.append_scaled_transformed(
+                    &ui.scene,
+                    origin,
+                    scale,
+                    (0.0, -eased * self.look.dp(8.0)),
+                    alpha,
+                );
+                (Some(scene.blurred(eased * self.look.dp(24.))), true)
+            } else {
+                let elapsed = now
+                    .saturating_duration_since(surface.shown_at)
+                    .as_secs_f32();
+                let mut scene_out: Option<Scene> = None;
+                let mut still_anim = false;
+                if appear_duration > 0.0 && elapsed < appear_duration {
+                    let t = (elapsed / appear_duration).clamp(0.0, 1.0);
+                    let eased = crate::render::paint::cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0);
+                    let scale = scale_base + (1.0 - scale_base) * eased;
+                    let mut scene = Scene::new([0.0; 4]);
+                    scene.append_scaled_transformed(
+                        &ui.scene,
+                        origin,
+                        scale,
+                        (0.0, (1.0 - eased) * self.look.dp(6.0)),
+                        eased,
+                    );
+                    scene_out = Some(scene.blurred((1.0 - eased) * self.look.dp(28.)));
+                    still_anim = true;
+                }
+                (scene_out, still_anim)
+            }
+        };
+        let outcome = {
+            let Some(surface) = self.tray_surface.as_mut() else {
+                self.dirty_tray = false;
+                return;
+            };
+            let Some(target) = surface.target.as_mut() else {
+                self.dirty_tray = false;
+                return;
+            };
+            let Some(ui) = surface.ui.as_ref() else {
+                self.dirty_tray = false;
+                return;
+            };
+            let scene = animated_scene.as_ref().unwrap_or(&ui.scene);
+            self.renderer.render(target, scene)
+        };
+        match outcome {
+            Ok(RenderOutcome::Presented) => {
+                self.dirty_tray = animating;
+                self.tray_render_error = None;
+                let log_first = self
+                    .tray_surface
+                    .as_ref()
+                    .is_some_and(|surface| !surface.presented_logged);
+                if log_first {
+                    if let Some(surface) = self.tray_surface.as_mut() {
+                        surface.presented_logged = true;
+                    }
+                    eprintln!("Bwliss: tray overlay presented");
+                }
+            }
+            Ok(RenderOutcome::Deferred) => {}
+            Err(err) => {
+                let message = err.to_string();
+                if self.tray_render_error.as_deref() != Some(message.as_str()) {
+                    eprintln!("Bwliss: tray overlay render failed: {message}");
+                    self.tray_render_error = Some(message);
+                }
+                self.dirty_tray = false;
+            }
+        }
+    }
+
+    pub(super) fn set_tray_scale(&mut self, scale: f64) {
+        if let Some(surface) = self.tray_surface.as_mut() {
+            if (surface.scale - scale).abs() < f64::EPSILON {
+                return;
+            }
+            surface.scale = scale;
+            let buffer_scale = scale.round().max(1.0) as i32;
+            surface.layer.wl_surface().set_buffer_scale(buffer_scale);
+            let (w, h) = (surface.logical_w, surface.logical_h);
+            let device = self.renderer.device();
+            if let Some(target) = surface.target.as_mut() {
+                target.resize(device, w, h, scale);
+            }
+            surface.ui = None;
+            self.dirty_tray = true;
+        }
+    }
+}
