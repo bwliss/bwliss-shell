@@ -1,0 +1,44 @@
+Copyright (c) 2026 buwryy
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+## Provenance
+
+Bwliss Shell is buwryy's own native Rust reimplementation, imported
+into this repository on 2026-12-20 (`Import Bwliss shell with libglint,
+libsystematics and app extractions`). It reimplements Lucid's behaviour
+and reads Lucid configuration files at run time; no Lucid/QML source is
+vendored in this repository (the tiny control fixture under
+`tests/reference/control/` is an original test fixture), and any
+upstream rights in Lucid itself are not claimed by this notice. Design
+research notes under `docs/` record token values taken from AndroidX
+Compose Material 3 (Apache-2.0 upstream); those notes are documentation,
+not copied AndroidX code.
+
+Per-file `SPDX-License-Identifier: LicenseRef-Unknown` headers in `src/`
+predate this licensing pass and were not rewritten while concurrent work
+was in flight in the same tree; this repository's `LICENSE` and
+`Cargo.toml` (`MPL-2.0`) govern until a follow-up header sweep lands.
+
+## Bundled fonts and symbols
+
+- `assets/fonts/Figtree.ttf`, `Fredoka.ttf`, `GoogleSansCode.ttf` and
+  `GoogleSansFlex.ttf` are licensed under the SIL Open Font License 1.1;
+  the full license texts are in `assets/fonts/OFL-*.txt`.
+- Material Symbols path data in `assets/symbols/` is from Google
+  Material Symbols (extracted from Lucid's generated symbol table),
+  licensed under the Apache License 2.0; see `assets/symbols/LICENSE`
+  and `assets/symbols/NOTICE`.
+
+## Dependencies
+
+This application depends on sibling Bwliss repositories, which are not
+redistributed here: `libglint` (Apache-2.0 for buwryy's original code,
+with GPL-3.0-or-later components — see that repository's `NOTICE`),
+`libsystematics` (MIT), `configure-system` (MPL-2.0),
+`bwliss-screenshot` (BSD-3-Clause), and `bwliss-core`. At the time of
+this notice `bwliss-core` had no license file (`LicenseRef-Unknown` in
+its `Cargo.toml`); its upstream license applies to that dependency and
+is not changed by this repository's MPL-2.0 licensing.
