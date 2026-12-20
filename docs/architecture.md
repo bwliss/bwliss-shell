@@ -13,7 +13,7 @@ local layout is sibling checkouts:
 | `bwliss-files` | Standalone Bwliss Files application | `libglint`, `configure-system`, `bwliss-core`, Wayland client stack |
 | `bwliss-screenshot` | Screenshot capture core (frozen frames, targeting, annotations, OCR/pins, recording, overlay draw lists) and standalone CLI | `libglint`, `configure-system`, `bwliss-core`, `cosmic-text` |
 | `bwliss-shell` | Integrated native shell: bar, dock, launcher, overlays, widgets, notifications, tray UI, lockscreen, idle, polkit, media, integrated Configure System window and live capture overlay | `libglint`, `libsystematics`, `configure-system`, `bwliss-core`, `bwliss-screenshot` |
-| `kitwm` | KitWM Rust/Vulkan Wayland compositor (existing history preserved); shared effect geometry comes from `libglint` | `libglint` (`compositor` feature), Smithay pinned rev |
+| `kitwm` | KitWM Rust/Vulkan Wayland compositor (existing history preserved); shared effect geometry comes from `libglint`. Nested host windowing uses SDL3 + Vulkan; the legacy Smithay/winit GLES fallback is opt-in via `--features winit-gles` | `libglint` (`compositor` feature), SDL3, Smithay pinned rev |
 
 Online integrations (GitHub fetch, weather download, media artwork URLs) stay
 in `bwliss-shell`; `libsystematics` only handles local system interactions.
@@ -54,9 +54,12 @@ in `bwliss-shell`; `libsystematics` only handles local system interactions.
    `bwliss-screenshot`, wiring the CLI capture path to the interactive overlay
    and pins. The core state machine, annotations, OCR and draw lists already
    build and test in the separate repository.
-3. **KitWM rebuild verification**: `kitwm` has been updated to depend on
-   `libglint`'s `compositor` feature; verify a full DRM/nested session and
-   update any stale local install scripts outside the repository.
+3. **KitWM SDL3 nested verification**: the default nested backend now opens
+   an SDL3 window and presents through Vulkan WSI without winit; the old
+   Smithay winit/GLES backend remains behind the `winit-gles` feature for
+   machines without hardware Vulkan. Verify a full nested Wayland session
+   (input, resize, first frame) and DRM session, then update any stale
+   local install scripts outside the repository.
 4. **Shell-specific system services**: `status.rs` media/lyrics/visualiser and
    polkit/notification daemons remain in the shell; later split local media
    status into `libsystematics` only if it stays local, while online metadata
