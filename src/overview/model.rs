@@ -15,6 +15,8 @@ pub struct OverviewWindow {
     pub h: f32,
     pub workspace: u32,
     pub monitor: String,
+    /// Compositor stacking index (`0` = bottommost).
+    pub z_order: u32,
 }
 
 impl OverviewWindow {
@@ -36,6 +38,7 @@ impl OverviewWindow {
             h: 540.0,
             workspace,
             monitor: monitor.into(),
+            z_order: 0,
         }
     }
 
@@ -49,6 +52,11 @@ impl OverviewWindow {
 
     pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn with_z_order(mut self, z_order: u32) -> Self {
+        self.z_order = z_order;
         self
     }
 }
@@ -115,6 +123,7 @@ pub struct WindowPreviewModel {
     pub clamped: [f32; 4],
     /// Normalized `[x, y, w, h]` within the monitor (`0..=1`).
     pub norm: [f32; 4],
+    pub z_order: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -187,6 +196,7 @@ pub fn clamp_preview(window: &OverviewWindow, monitor_size: (f32, f32)) -> Optio
         icon: window.icon.clone(),
         clamped: [x0, y0, cw, ch],
         norm,
+        z_order: window.z_order,
     })
 }
 
@@ -402,6 +412,7 @@ impl OverviewModel {
                 previews.push(preview);
             }
         }
+        previews.sort_by_key(|p| (p.z_order, p.id));
         let active = id == self.active_workspace;
         let occupied = !previews.is_empty();
         let index = self.tiles.len();
@@ -587,8 +598,14 @@ pub struct OverviewState {
     pub selected: Option<usize>,
     pub hovered_tile: Option<usize>,
     pub hovered_window: Option<u64>,
+    tile_growth: Vec<f32>,
+    hover_frame_ms: Option<u64>,
     pub opened_at_ms: u64,
     pub closed_at_ms: Option<u64>,
+    pub opened_at: Option<Instant>,
+    pub closed_at: Option<Instant>,
+    /// Bar workspaces pill rect in screen coordinates, used as the morph origin.
+    pub anchor: Option<Rect>,
     pub pending_moves: Vec<PendingMove>,
     pub pending_swaps: Vec<PendingSwap>,
     drag: Option<DragMachine>,
@@ -607,18 +624,48 @@ impl OverviewState {
             selected,
             hovered_tile: None,
             hovered_window: None,
+            tile_growth: Vec::new(),
+            hover_frame_ms: None,
             opened_at_ms: 0,
             closed_at_ms: None,
+            opened_at: None,
+            closed_at: None,
+            anchor: None,
             pending_moves: Vec::new(),
             pending_swaps: Vec::new(),
             drag: None,
         }
     }
 
+    pub fn advance_tile_hover(&mut self, now_ms: u64, look: &LookConfig, reduced: bool) {
+        let dt = self.hover_frame_ms.replace(now_ms).map_or(0.0, |last| {
+            now_ms.saturating_sub(last).min(34) as f32
+        });
+        self.tile_growth.resize(self.model.tiles.len() + 1, 0.0);
+        let hovered = if self.is_dragging() { None } else { self.hovered_tile };
+        let blend = if reduced || look.ms(1.0) <= 0.001 { 1.0 }
+            else { 1.0 - (-dt / look.ms(48.0)).exp() };
+        for (index, value) in self.tile_growth.iter_mut().enumerate() {
+            let target = f32::from(hovered == Some(index));
+            *value += (target - *value) * blend;
+            if (target - *value).abs() < 0.001 {
+                *value = target;
+            }
+        }
+    }
+
+    pub fn tile_growth(&self, index: usize) -> f32 {
+        self.tile_growth.get(index).copied().unwrap_or_default()
+    }
+
     pub fn open_at(&mut self, now_ms: u64) {
+        self.tile_growth.clear();
+        self.hover_frame_ms = Some(now_ms);
         self.open = true;
         self.closed_at_ms = None;
         self.opened_at_ms = now_ms;
+        self.opened_at = None;
+        self.closed_at = None;
         self.drag = None;
         self.hovered_tile = None;
         self.hovered_window = None;
@@ -630,15 +677,30 @@ impl OverviewState {
             .or(if self.model.tiles.is_empty() { None } else { Some(0) });
     }
 
+    pub fn open_at_instant(&mut self, now_ms: u64, now: Instant, anchor: Option<Rect>) {
+        self.open_at(now_ms);
+        self.opened_at = Some(now);
+        self.anchor = anchor;
+    }
+
     pub fn close(&mut self, now_ms: u64) {
         if !self.open && self.closed_at_ms.is_some() {
             return;
         }
         self.open = false;
         self.closed_at_ms = Some(now_ms);
+        self.closed_at = None;
         self.drag = None;
         self.hovered_tile = None;
         self.hovered_window = None;
+    }
+
+    pub fn close_at_instant(&mut self, now_ms: u64, now: Instant) {
+        let was_open = self.open;
+        self.close(now_ms);
+        if was_open || self.closed_at.is_none() {
+            self.closed_at = Some(now);
+        }
     }
 
     pub fn toggle(&mut self, now_ms: u64) {
@@ -668,44 +730,122 @@ impl OverviewState {
             .map(|d| (d.target_tile, d.swap_window))
     }
 
-    /// 0 → 1 reveal, linear over 420 ms open / 200 ms close (`Workspaces.qml`).
+    /// 0 → 1 reveal driven by elapsed time (uses `Instant` when available for
+    /// sub-millisecond smoothness, else falls back to `now_ms`).
     pub fn reveal_at(&self, now_ms: u64, look: &LookConfig) -> f32 {
         if self.open {
-            let dur = look.ms(OVERVIEW_OPEN_MS).max(1.0);
-            let t = (now_ms.saturating_sub(self.opened_at_ms) as f32 / dur).clamp(0.0, 1.0);
-            t
+            let dur_ms = look.ms(OVERVIEW_OPEN_MS).max(1.0);
+            let elapsed_ms = if let Some(opened) = self.opened_at {
+                opened.elapsed().as_secs_f32() * 1000.0
+            } else {
+                now_ms.saturating_sub(self.opened_at_ms) as f32
+            };
+            (elapsed_ms / dur_ms).clamp(0.0, 1.0)
         } else if let Some(closed) = self.closed_at_ms {
-            let dur = look.ms(OVERVIEW_CLOSE_MS).max(1.0);
-            let t = (now_ms.saturating_sub(closed) as f32 / dur).clamp(0.0, 1.0);
-            1.0 - t
+            let dur_ms = look.ms(OVERVIEW_CLOSE_MS).max(1.0);
+            let elapsed_ms = if let Some(closed_at) = self.closed_at {
+                closed_at.elapsed().as_secs_f32() * 1000.0
+            } else {
+                now_ms.saturating_sub(closed) as f32
+            };
+            1.0 - (elapsed_ms / dur_ms).clamp(0.0, 1.0)
         } else {
             0.0
         }
     }
 
     pub fn is_visible(&self, now_ms: u64, look: &LookConfig) -> bool {
-        self.open || self.reveal_at(now_ms, look) > 0.01
+        self.open || self.reveal_at(now_ms, look) > 0.005
     }
 
-    /// Entrance/exit animation frame derived from the linear reveal driver.
+    /// Evaluates a damped spring from `0 -> 1` using `libglint`'s M3 Expressive
+    /// spatial/effects parameters so the overview morph feels fluid and settled.
+    fn eval_spring(elapsed_secs: f32, scheme: glint::motion::MotionScheme, role: glint::motion::MotionRole) -> f32 {
+        if elapsed_secs <= 0.0 {
+            return 0.0;
+        }
+        let mut spring = glint::motion::Spring::spatial(0.0, scheme, role).with_target(1.0);
+        let steps = (elapsed_secs / (1.0 / 240.0)).ceil().clamp(1.0, 320.0) as usize;
+        let dt = elapsed_secs / steps as f32;
+        for _ in 0..steps {
+            spring.step(dt);
+        }
+        spring.value
+    }
+
+    /// Entrance/exit animation frame derived from the reveal driver + M3
+    /// Expressive springs for pill-to-card morphing.
     pub fn frame(&self, now_ms: u64, look: &LookConfig) -> OverviewFrame {
         let reveal = self.reveal_at(now_ms, look).clamp(0.0, 1.0);
-        let scrim = if look.blur > 0.0 { 0.34 } else { 0.55 };
+        let scrim = if look.blur > 0.0 { 0.36 } else { 0.56 };
+        let morph = if self.open {
+            let dur_s = (look.ms(OVERVIEW_OPEN_MS).max(1.0) / 1000.0).max(0.05);
+            let elapsed_s = if let Some(opened) = self.opened_at {
+                opened.elapsed().as_secs_f32()
+            } else {
+                now_ms.saturating_sub(self.opened_at_ms) as f32 / 1000.0
+            };
+            // Time-scale slightly to land cleanly at `reveal == 1.0`.
+            if reveal >= 1.0 {
+                1.0
+            } else {
+                let speed = 0.36 / dur_s;
+                Self::eval_spring(
+                    elapsed_s * speed,
+                    glint::motion::MotionScheme::Expressive,
+                    glint::motion::MotionRole::DefaultSpatial,
+                )
+                .clamp(0.0, 1.035)
+            }
+        } else {
+            // Smooth monotonic ease-in-out on close back into the bar pill.
+            let t = reveal;
+            t * t * (3.0 - 2.0 * t)
+        };
+        // Delay and smoothstep the backdrop scrim on open so the bar pill
+        // pulls away brightly before the screen dims around it.
+        let scrim_t = if self.open {
+            let t = ((reveal - 0.16) / 0.84).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        } else {
+            reveal * reveal
+        };
+        // Keep the morphing pill crisp and solid right out of the bar so the
+        // expansion reads as a physical object instead of fading in late.
+        let card_alpha = if self.anchor.is_some() {
+            if self.open {
+                (reveal / 0.14).clamp(0.0, 1.0)
+            } else {
+                (reveal / 0.28).clamp(0.0, 1.0)
+            }
+        } else if self.open {
+            1.0 - (1.0 - reveal).powi(3)
+        } else {
+            reveal * reveal
+        };
+        let content_alpha = if self.open {
+            ((reveal - 0.26) / 0.46).clamp(0.0, 1.0)
+        } else {
+            ((reveal - 0.42) / 0.58).clamp(0.0, 1.0)
+        };
         OverviewFrame {
             reveal,
-            scrim_alpha: scrim * reveal,
-            card_alpha: reveal.min(1.0),
-            card_scale: 0.94 + 0.06 * reveal,
-            y_offset: (1.0 - reveal) * look.dp(12.0),
-            blur_radius: look.blur * 64.0 * reveal,
+            morph,
+            scrim_alpha: scrim * scrim_t,
+            card_alpha,
+            content_alpha,
+            card_scale: 0.94 + 0.06 * morph.min(1.0),
+            y_offset: (1.0 - morph.min(1.0)) * look.dp(12.0),
+            blur_radius: look.blur * 64.0 * scrim_t,
         }
     }
 
     /// Stagger factor for one tile in visual order (`Workspaces.qml::stagger`).
     pub fn stagger(&self, reveal: f32, rank: usize, order_len: usize) -> f32 {
-        let start = 0.18 + rank as f32 / order_len.max(1) as f32 * 0.4;
-        let t = ((reveal - start) / 0.3).clamp(0.0, 1.0);
-        1.0 - (1.0 - t).powi(3)
+        let start = 0.12 + rank as f32 / order_len.max(1) as f32 * 0.34;
+        let t = ((reveal - start) / 0.34).clamp(0.0, 1.0);
+        // C² quintic smootherstep for silky tile arrival.
+        t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
     }
 
     /// Base windows with pending moves/swaps overlaid (optimistic preview).
@@ -1077,8 +1217,10 @@ impl OverviewState {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverviewFrame {
     pub reveal: f32,
+    pub morph: f32,
     pub scrim_alpha: f32,
     pub card_alpha: f32,
+    pub content_alpha: f32,
     pub card_scale: f32,
     pub y_offset: f32,
     pub blur_radius: f32,

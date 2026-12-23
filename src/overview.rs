@@ -7,16 +7,19 @@
 //! pointer/keyboard state (including cross-workspace, cross-monitor and swap
 //! drags) and [`build_overview_ui`] paints the animated overlay.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Instant;
 
+use bwliss_shell::icons::IconAsset;
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::theme::ThemePalette;
 
 use crate::render::paint::Rect;
-use crate::render::{line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
+use crate::render::{line_height, text_vcenter, with_alpha, BlurClip, FontFamily, Rgba, Scene, TextAnchor};
 
-pub const OVERVIEW_OPEN_MS: f32 = 420.0;
-pub const OVERVIEW_CLOSE_MS: f32 = 200.0;
+pub const OVERVIEW_OPEN_MS: f32 = 500.0;
+pub const OVERVIEW_CLOSE_MS: f32 = 280.0;
 /// Pending optimistic moves/swaps are dropped after this long (`pendingMoves`
 /// in Workspaces.qml).
 pub const PENDING_TIMEOUT_MS: u64 = 2_500;

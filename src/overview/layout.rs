@@ -13,6 +13,7 @@ pub struct WindowLayout {
     pub title: String,
     pub app_id: String,
     pub rect: Rect,
+    pub z_order: u32,
     pub hovered: bool,
     pub swap_target: bool,
     pub dragged: bool,
@@ -49,6 +50,7 @@ pub struct OverviewLayout {
     pub screen_w: f32,
     pub screen_h: f32,
     pub card: Rect,
+    pub header: Rect,
     pub tiles: Vec<OverviewTileLayout>,
     pub groups: Vec<OverviewGroupLayout>,
     pub visual_order: Vec<usize>,
@@ -262,18 +264,29 @@ pub fn overview_layout(
         cursor_x += w + group_gap;
     }
     let grid_width = boxes.last().map(|(x, w)| x + w).unwrap_or(tile_w);
+    let header_h = look.dp(26.0).max(20.0);
+    let header_gap = look.dp(10.0).max(6.0);
+    let header_block = header_h + header_gap;
     let regular_bottom =
         group_head + regular_rows as f32 * (tile_h + tile_spacing) - tile_spacing;
     let card_width = (grid_width + card_padding * 2.0).max(1.0).round();
-    let card_height = (regular_bottom.max(tile_h) + card_padding * 2.0).max(1.0).round();
+    let card_height = (header_block + regular_bottom.max(tile_h) + card_padding * 2.0)
+        .max(1.0)
+        .round();
     let card = Rect {
         x: ((width - card_width) * 0.5).round(),
         y: ((height - card_height) * 0.5).round(),
         w: card_width,
         h: card_height,
     };
+    let header = Rect {
+        x: card.x + card_padding,
+        y: card.y + card_padding,
+        w: (card.w - card_padding * 2.0).max(1.0),
+        h: header_h,
+    };
     let content_x = card.x + card_padding;
-    let content_y = card.y + card_padding;
+    let content_y = card.y + card_padding + header_block;
     let step_x = tile_w + tile_spacing;
     let step_y = tile_h + tile_spacing;
 
@@ -386,11 +399,13 @@ pub fn overview_layout(
                     title: window.title.clone(),
                     app_id: window.app_id.clone(),
                     rect,
+                    z_order: window.z_order,
                     hovered: state.hovered_window == Some(window.id),
                     swap_target,
                     dragged: dragged == Some(window.id),
                 });
             }
+            windows_layout.sort_by_key(|w| (w.z_order, w.id));
         }
         tiles.push(OverviewTileLayout {
             index,
@@ -439,6 +454,7 @@ pub fn overview_layout(
         screen_w: width,
         screen_h: height,
         card,
+        header,
         tiles,
         groups: group_layouts,
         visual_order,
