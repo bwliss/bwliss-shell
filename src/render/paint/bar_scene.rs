@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Bar scene painting.
 
+use crate::render::{icon_vcenter, line_height};
+use super::weather_icon::paint_weather_icon;
 use super::*;
 
 #[allow(dead_code)]
@@ -84,8 +86,219 @@ pub fn flare_outline(mirrored: bool) -> Arc<ShapeGeometry> {
     }
 }
 
+/// Closed perimeter outline for one bar module including optional left/right
+/// concave notch flares, normalized into `(x - lf_w, y, lf_w + w + rf_w, h)`.
+#[allow(clippy::too_many_arguments)]
+pub fn bar_module_notch_outline_geometry(
+    w: f32,
+    h: f32,
+    radii: [f32; 4],
+    lf_w: f32,
+    lf_d: f32,
+    rf_w: f32,
+    rf_d: f32,
+    lw: f32,
+) -> ShapeGeometry {
+    let bw = (lf_w + w + rf_w).max(1.0);
+    let bh = h.max(1.0);
+    let half = (lw * 0.5).clamp(0.0, bh * 0.25);
+    let k = 0.552_284_8_f32;
+    let max_r = (w.min(h) * 0.5 - half).max(0.0);
+    let has_l = lf_w > 0.5 && lf_d > 0.5;
+    let has_r = rf_w > 0.5 && rf_d > 0.5;
+    let tl = if has_l { 0.0 } else { radii[0].clamp(0.0, max_r) };
+    let tr = if has_r { 0.0 } else { radii[1].clamp(0.0, max_r) };
+    let br = radii[2].clamp(0.0, max_r);
+    let bl = radii[3].clamp(0.0, max_r);
+    let norm = |p: [f32; 2]| [p[0] / bw, p[1] / bh];
+    let line = |a: [f32; 2], b: [f32; 2]| {
+        let a = norm(a);
+        let b = norm(b);
+        Cubic::straight_line(a[0], a[1], b[0], b[1])
+    };
+    let mut cubics = Vec::with_capacity(10);
+    let left_edge = lf_w + half;
+    let right_edge = lf_w + w - half;
+    let top_y = half;
+    let bot_y = bh - half;
+
+    let top_l = if has_l { [half, top_y] } else { [lf_w + tl, top_y] };
+    let top_r = if has_r { [bw - half, top_y] } else { [lf_w + w - tr, top_y] };
+    cubics.push(line(top_l, top_r));
+
+    if has_r {
+        let rd = rf_d.min(bh - br - half).max(top_y);
+        let end = [right_edge, rd];
+        let sx = top_r[0] - end[0];
+        let sy = end[1] - top_r[1];
+        cubics.push(Cubic::from_points(
+            norm(top_r),
+            norm([top_r[0] - k * sx, top_r[1]]),
+            norm([end[0], end[1] - k * sy]),
+            norm(end),
+        ));
+        cubics.push(line(end, [right_edge, bh - br]));
+    } else {
+        if tr > 0.5 {
+            let p1 = [right_edge, tr];
+            let sx = p1[0] - top_r[0];
+            let sy = p1[1] - top_r[1];
+            cubics.push(Cubic::from_points(
+                norm(top_r),
+                norm([top_r[0] + k * sx, top_r[1]]),
+                norm([p1[0], p1[1] - k * sy]),
+                norm(p1),
+            ));
+        }
+        cubics.push(line([right_edge, tr.max(top_y)], [right_edge, bh - br]));
+    }
+
+    if br > 0.5 {
+        let p0 = [right_edge, bh - br];
+        let p1 = [lf_w + w - br, bot_y];
+        let sx = p0[0] - p1[0];
+        let sy = p1[1] - p0[1];
+        cubics.push(Cubic::from_points(
+            norm(p0),
+            norm([p0[0], p0[1] + k * sy]),
+            norm([p1[0] + k * sx, p1[1]]),
+            norm(p1),
+        ));
+    }
+    cubics.push(line([lf_w + w - br, bot_y], [lf_w + bl, bot_y]));
+
+    if bl > 0.5 {
+        let p0 = [lf_w + bl, bot_y];
+        let p1 = [left_edge, bh - bl];
+        let sx = p0[0] - p1[0];
+        let sy = p0[1] - p1[1];
+        cubics.push(Cubic::from_points(
+            norm(p0),
+            norm([p0[0] - k * sx, p0[1]]),
+            norm([p1[0], p1[1] + k * sy]),
+            norm(p1),
+        ));
+    }
+
+    if has_l {
+        let ld = lf_d.min(bh - bl - half).max(top_y);
+        let start = [left_edge, ld];
+        cubics.push(line([left_edge, bh - bl], start));
+        let sx = start[0] - top_l[0];
+        let sy = start[1] - top_l[1];
+        cubics.push(Cubic::from_points(
+            norm(start),
+            norm([start[0], start[1] - k * sy]),
+            norm([top_l[0] + k * sx, top_l[1]]),
+            norm(top_l),
+        ));
+    } else {
+        cubics.push(line([left_edge, bh - bl], [left_edge, tl.max(top_y)]));
+        if tl > 0.5 {
+            let p0 = [left_edge, tl];
+            let sx = top_l[0] - p0[0];
+            let sy = p0[1] - top_l[1];
+            cubics.push(Cubic::from_points(
+                norm(p0),
+                norm([p0[0], p0[1] - k * sy]),
+                norm([top_l[0] - k * sx, top_l[1]]),
+                norm(top_l),
+            ));
+        }
+    }
+    ShapeGeometry::new(cubics, [0.5, 0.5])
+}
+
+/// The full bar's outline as one closed perimeter stroke: top edge, both
+/// screen edges (continued down the flare sides), the inset bottom edge
+/// between the flares, and the two flare arcs joining them. The path is
+/// inset half the line width from the surface boundary so the centred
+/// stroke sits flush inside the painted shape, matching the straight
+/// edges the outline used to draw as separate rects. Stroking the whole
+/// perimeter (instead of flat rects plus fully bordered flare shapes,
+/// whose top edge doubled the strip's bottom line across each flare)
+/// keeps one uniform line with no doubled seams or corner overlaps.
+///
+/// Coordinates are normalized into `(0, 0, width, height + corner)`; the
+/// arcs are sub-arcs of the flare circles (centres at the flares'
+/// bottom-inner corners) grown by half the line width so they meet the
+/// inset bottom and screen edges tangentially / at their intersections.
+/// Callers guarantee `corner > 0`, `height > corner`, `width > 2*corner`
+/// and `lw < 2*corner`.
+pub fn full_bar_outline_geometry(
+    width: f32,
+    height: f32,
+    corner: f32,
+    lw: f32,
+) -> ShapeGeometry {
+    let total = height + corner;
+    let half = lw * 0.5;
+    let radius = corner + half;
+    // Distance from an arc centre up to where the grown arc meets the
+    // inset screen edge: sqrt(radius^2 - (corner - half)^2).
+    let drop = (2.0 * corner * lw).sqrt();
+    let norm = |x: f32, y: f32| [x / width, y / total];
+    let line = |a: [f32; 2], b: [f32; 2]| {
+        Cubic::straight_line(a[0] / width, a[1] / total, b[0] / width, b[1] / total)
+    };
+    // Travel direction along a flare arc whose angle decreases from the
+    // top point (-90deg) toward the screen edge.
+    let travel = |theta: f32| [theta.sin(), -theta.cos()];
+    let arc = |p0: [f32; 2], theta0: f32, p1: [f32; 2], theta1: f32| {
+        let span = (theta0 - theta1).abs();
+        let k = 4.0 / 3.0 * (span * 0.25).tan() * radius;
+        let v0 = travel(theta0);
+        let v1 = travel(theta1);
+        Cubic::from_points(
+            norm(p0[0], p0[1]),
+            norm(p0[0] + v0[0] * k, p0[1] + v0[1] * k),
+            norm(p1[0] - v1[0] * k, p1[1] - v1[1] * k),
+            norm(p1[0], p1[1]),
+        )
+    };
+    let top_left = [half, half];
+    let top_right = [width - half, half];
+    let right_meet = [width - half, total - drop];
+    let right_arc_top = [width - corner, height - half];
+    let left_arc_top = [corner, height - half];
+    let left_meet = [half, total - drop];
+    let right_centre = [width - corner, total];
+    let left_centre = [corner, total];
+    let theta_right_meet = (right_meet[1] - right_centre[1]).atan2(right_meet[0] - right_centre[0]);
+    let theta_left_meet = (left_meet[1] - left_centre[1]).atan2(left_meet[0] - left_centre[0]);
+    let top = -core::f32::consts::FRAC_PI_2;
+    ShapeGeometry::new(
+        vec![
+            line(top_left, top_right),
+            line(top_right, right_meet),
+            arc(right_meet, theta_right_meet, right_arc_top, top),
+            line(right_arc_top, left_arc_top),
+            arc(left_arc_top, top, left_meet, theta_left_meet),
+            line(left_meet, top_left),
+        ],
+        [0.5, 0.5],
+    )
+}
+
 pub fn hover_opacity(layer: f32) -> f32 {
     (layer / STATE_HOVER).clamp(0.0, 1.0)
+}
+
+/// Optical vertical position for the percent label beside the filled volume
+/// icon: line-box centring leaves cap-height digits about 0.10em high.
+pub fn volume_level_text_y(center_y: f32, size: f32) -> f32 {
+    text_vcenter(center_y + size * 0.10, size)
+}
+
+/// Baseline-aligned top for the clock's small tokens (seconds, AM/PM)
+/// beside the larger hour/minute digits. Line-box centring
+/// (`text_vcenter`, 1.32em box) places each token's baseline at
+/// `top + ~1.26em` (the bundled display faces all sit in the
+/// 1.26–1.29 range), so a smaller token centred on the same line
+/// floats `(1.26 − 0.66) × (main − small)` above the digits' baseline.
+/// Shifting it down by that amount puts every token on one baseline.
+pub fn clock_small_token_y(center_y: f32, small_size: f32, main_size: f32) -> f32 {
+    text_vcenter(center_y, small_size) + (main_size - small_size) * 0.60
 }
 
 pub fn full_hover_grow(look: &LookConfig) -> f32 {
@@ -117,40 +330,64 @@ pub fn paint_full_clock(
     let date_w = clock_date_width(look, clock);
     let weather_w = clock_weather_width(look, weather);
 
-    let draw_time_tokens = |scene: &mut Scene,
-                            start_x: f32,
-                            center_y: f32,
-                            ink: Rgba,
-                            muted_ink: Rgba| {
-        let mut x = start_x;
-        for (token, _size, pad, tracking) in clock_tokens(look) {
-            let (size, weight, color) = match token {
-                ClockToken::Hour | ClockToken::Minute => (main_size, 700, ink),
-                ClockToken::Colon => {
-                    let alpha = if !look.bar.clock_show_seconds && clock.second_odd {
-                        0.35
-                    } else {
-                        1.0
-                    };
-                    (main_size, 700, with_alpha(ink, ink[3] * alpha))
-                }
-                ClockToken::Seconds | ClockToken::Ampm => (small_size, 600, muted_ink),
-            };
-            let text = clock_token_text(clock, token);
-            scene.text(
-                x + pad,
-                text_vcenter(center_y, size),
-                text,
-                size,
-                weight,
-                color,
-                FontFamily::Mono,
-            );
-            x += pad + full_text_width(text, size, tracking);
-        }
-    };
+    let draw_time_tokens =
+        |scene: &mut Scene, start_x: f32, center_y: f32, ink: Rgba, muted_ink: Rgba| {
+            let mut x = start_x;
+            for (token, _size, pad, tracking) in clock_tokens(look) {
+                let (size, weight, color) = match token {
+                    ClockToken::Hour | ClockToken::Minute => {
+                        (main_size, BAR_ROUNDED_TEXT_WEIGHT, ink)
+                    }
+                    ClockToken::Colon => {
+                        let alpha = if !look.bar.clock_show_seconds && clock.second_odd {
+                            0.35
+                        } else {
+                            1.0
+                        };
+                        (
+                            main_size,
+                            BAR_ROUNDED_TEXT_WEIGHT,
+                            with_alpha(ink, ink[3] * alpha),
+                        )
+                    }
+                    ClockToken::Seconds | ClockToken::Ampm => (small_size, 700, muted_ink),
+                };
+                let text = clock_token_text(clock, token);
+                // Rounded display face (configured family or bundled Fredoka)
+                // with tabular figures so the clock columns stay aligned.
+                let tabular = matches!(
+                    token,
+                    ClockToken::Hour | ClockToken::Minute | ClockToken::Seconds
+                );
+                // Small tokens share the digits' baseline instead of the
+                // line-box centre, so AM/PM never floats above the time.
+                let token_y = if matches!(token, ClockToken::Seconds | ClockToken::Ampm) {
+                    clock_small_token_y(center_y, size, main_size)
+                } else {
+                    text_vcenter(center_y, size)
+                };
+                scene.text_anchored_styled(
+                    x + pad,
+                    token_y,
+                    text,
+                    size,
+                    weight,
+                    color,
+                    FontFamily::Display,
+                    TextAnchor::Start,
+                    tabular,
+                    None,
+                );
+                x += pad + full_text_width(text, size, tracking);
+            }
+        };
 
-    let draw_date = |scene: &mut Scene, start_x: f32, center_y: f32, size: f32, day_color: Rgba, date_color: Rgba| {
+    let draw_date = |scene: &mut Scene,
+                     start_x: f32,
+                     center_y: f32,
+                     size: f32,
+                     day_color: Rgba,
+                     date_color: Rgba| {
         let mut x = start_x;
         if !clock.day.trim().is_empty() {
             scene.text(
@@ -160,7 +397,7 @@ pub fn paint_full_clock(
                 size,
                 700,
                 day_color,
-                FontFamily::Sans,
+                FontFamily::Display,
             );
             x += full_text_width(&clock.day, size, 0.2) + look.bar_dp(3.0);
         }
@@ -172,28 +409,46 @@ pub fn paint_full_clock(
                 size,
                 700,
                 date_color,
-                FontFamily::Sans,
+                FontFamily::Display,
             );
         }
     };
 
     let draw_weather = |scene: &mut Scene, start_x: f32| {
         if let (Some(wx), Some(info)) = (weather_w, weather) {
-            let icon = look.bar_dp(20.0);
+            // Slightly oversized vs the reserved slot so the symbol
+            // parts stay crisp at bar size (Lucid draws vector-sharp).
+            let icon = look.bar_dp(20.0) * 1.18;
             let gap = look.bar_dp(3.0);
             let size = look.bar_fs(13.5);
-            let icon_color = palette.primary;
-            let glyph = js_round(icon * 1.05);
-            scene.text_anchored(
+            // Lucid WeatherIcon: filled symbol parts, cloud/mist in the
+            // subtext ink, the rest (sun, moon, drops...) in the accent.
+            // Both tones come from palette roles, never fixed colours.
+            let painted = paint_weather_icon(
+                scene,
+                info,
                 start_x + icon * 0.5,
-                text_vcenter(cy, glyph),
-                info.icon_name(info.night()),
-                glyph,
-                400,
-                icon_color,
-                FontFamily::Icons,
-                TextAnchor::Center,
+                cy,
+                icon,
+                palette.primary,
+                palette.on_surface_variant,
             );
+            if !painted {
+                let glyph = js_round(icon * 1.1);
+                scene.text_anchored(
+                    start_x + icon * 0.5,
+                    icon_vcenter(cy, glyph),
+                    info.icon_name(info.night()),
+                    glyph,
+                    400,
+                    palette.primary,
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
+                if let Some(last) = scene.texts.last_mut() {
+                    last.symbol_filled = true;
+                }
+            }
             let temp = info.temp_text(look.bar.units != "imperial");
             let temp_x = start_x + icon + gap;
             scene.text(
@@ -201,7 +456,7 @@ pub fn paint_full_clock(
                 text_vcenter(cy, size),
                 temp,
                 size,
-                600,
+                700,
                 palette.on_surface,
                 FontFamily::Sans,
             );
@@ -211,12 +466,28 @@ pub fn paint_full_clock(
 
     match look.bar.clock_style.as_str() {
         "stacked" => {
-            let show_date = look.bar.clock_show_date && (!clock.date.is_empty() || !clock.day.is_empty());
+            let show_date =
+                look.bar.clock_show_date && (!clock.date.is_empty() || !clock.day.is_empty());
             let time_stack_w = time_w.max(if show_date { date_w } else { 0.0 });
             let row_w = time_stack_w + weather_w.map_or(0.0, |w| row_gap + w);
             let row_x = rect.cx() - row_w * 0.5;
             let time_x = row_x + (time_stack_w - time_w) * 0.5;
-            let time_y = cy - 4.2;
+            // Lucid stacks the rows in a Column with spacing
+            // `-barDp(2)`: the time line box sits `(date_line - gap) / 2`
+            // above centre and the date box `(time_line - gap) / 2`
+            // below it, so both centres follow the scaled font sizes
+            // instead of fixed pixel offsets. Without a date the time
+            // row is simply centred.
+            let date_size = look.bar_fs(10.0);
+            let (time_y, date_y) = if show_date {
+                let gap = look.bar_dp(2.0);
+                (
+                    cy - line_height(date_size) * 0.5 + gap * 0.5,
+                    cy + line_height(main_size) * 0.5 - gap * 0.5,
+                )
+            } else {
+                (cy, cy)
+            };
             draw_time_tokens(
                 scene,
                 time_x,
@@ -225,12 +496,11 @@ pub fn paint_full_clock(
                 with_alpha(palette.on_surface, 0.7),
             );
             if show_date {
-                let date_size = look.bar_fs(10.0);
                 let date_x = row_x + (time_stack_w - date_w) * 0.5;
                 draw_date(
                     scene,
                     date_x,
-                    cy + 4.2,
+                    date_y,
                     date_size,
                     palette.on_surface_variant,
                     palette.primary,
@@ -341,13 +611,11 @@ pub fn paint_full_battery(
     }
     let radius = 4.5 * look.bar_content_scale;
     let empty = with_alpha(palette.on_surface, 0.28);
-    let fill_color = if charging {
-        palette.primary
-    } else if low {
-        palette.error
-    } else {
-        palette.on_surface
-    };
+    let _ = charging;
+    // Accent fill at every level (Lucid reserves the accent for charging
+    // and uses text tone otherwise; the accent fill is the house style
+    // here). Low battery stays error-red so the state still reads.
+    let fill_color = if low { palette.error } else { palette.primary };
     let level = f32::from(percent.min(100)) / 100.0;
     scene.round_rect(rect.x, rect.y, body_w, body_h, radius, empty);
     let fill_w = js_round(body_w * level).max(if level > 0.0 { 1.0 } else { 0.0 });
@@ -365,54 +633,76 @@ pub fn paint_full_battery(
     let nub_w = look.bar_dp(2.0);
     let nub_h = look.bar_dp(6.0);
     let nub_color = if level >= 0.99 { fill_color } else { empty };
-    scene.round_rect(
-        nub_x,
-        rect.cy() - nub_h * 0.5,
-        nub_w,
-        nub_h,
-        1.0,
-        nub_color,
-    );
+    scene.round_rect(nub_x, rect.cy() - nub_h * 0.5, nub_w, nub_h, 1.0, nub_color);
     let size = look.bar_fs(10.5);
     let text = percent.to_string();
     let text_color = if level >= 0.5 {
-        palette.container_opaque
+        palette.fg_on_fill
     } else {
         palette.on_surface
     };
+    if look.power_show_percentage {
+        scene.text_anchored(
+            rect.x + body_w * 0.5,
+            text_vcenter(rect.cy(), size),
+            text,
+            size,
+            BAR_ROUNDED_TEXT_WEIGHT,
+            text_color,
+            FontFamily::Display,
+            TextAnchor::Center,
+        );
+    }
+}
+
+fn paint_media_play(scene: &mut Scene, palette: &Palette, look: &LookConfig, anim: &BarAnim, button: Rect, status: PlaybackState) {
+    let base_r = look.bar_dp(12.0).min(button.h * 0.5);
+    let press_r = look.bar_dp(8.0).min(button.h * 0.5);
+    // Allow curveDefaultSpatial overshoot while clamping inside valid pill bounds.
+    let radius = (base_r + (press_r - base_r) * anim.media_play_press)
+        .clamp(look.bar_dp(4.0).min(button.h * 0.5), button.h * 0.5);
+    scene.round_rect(
+        button.x,
+        button.y,
+        button.w,
+        button.h,
+        radius,
+        palette.primary,
+    );
+    let icon_layer = anim.media_play_layer.clamp(0.0, STATE_PRESSED * 1.5);
+    if icon_layer > 0.0005 {
+        scene.round_rect(
+            button.x,
+            button.y,
+            button.w,
+            button.h,
+            radius,
+            with_alpha(palette.fg_on_fill, icon_layer),
+        );
+    }
+    let icon = match status {
+        PlaybackState::Playing => "pause",
+        PlaybackState::Paused => "play_arrow",
+    };
+    let icon_size = look.bar_dp(16.0);
     scene.text_anchored(
-        rect.x + body_w * 0.5,
-        text_vcenter(rect.cy(), size),
-        text,
-        size,
-        600,
-        text_color,
-        FontFamily::Mono,
+        button.cx(),
+        icon_vcenter(button.cy(), icon_size),
+        icon,
+        icon_size,
+        400,
+        palette.fg_on_fill,
+        FontFamily::Icons,
         TextAnchor::Center,
     );
+    if let Some(last) = scene.texts.last_mut() {
+        last.symbol_filled = true;
+    }
 }
 
 /// Whether the pointer is over a module, for hover growth and washes.
 pub fn module_hovered(key: FullModuleKey, model: &BarModel) -> bool {
-    match key {
-        FullModuleKey::Start => model.hover == Some(BarHit::Launcher),
-        FullModuleKey::Workspaces => {
-            matches!(model.hover, Some(BarHit::Workspaces | BarHit::Workspace(_)))
-        }
-        FullModuleKey::Media => model.hover == Some(BarHit::Media),
-        FullModuleKey::Tray => matches!(model.hover, Some(BarHit::Tray(_))),
-        FullModuleKey::Clock => {
-            matches!(model.hover, Some(BarHit::Clock | BarHit::Configure))
-        }
-        FullModuleKey::Notifications => model.hover == Some(BarHit::Notifications),
-        FullModuleKey::System => {
-            matches!(model.hover, Some(BarHit::System | BarHit::KeyboardLayout))
-        }
-        FullModuleKey::Window => model.hover == Some(BarHit::Window),
-        FullModuleKey::Apps => model.hover == Some(BarHit::Apps),
-        FullModuleKey::Privacy => model.hover == Some(BarHit::Privacy),
-        FullModuleKey::Power => model.hover == Some(BarHit::Power),
-    }
+    super::bar_layout::hovered_module(model.hover) == Some(key)
 }
 
 /// State-layer wash alpha for a module from its spring (or, for the modules
@@ -473,8 +763,16 @@ pub fn module_radii(placement: &ModulePlacement, look: &LookConfig) -> [f32; 4] 
     let base = look.bar_pill_radius().max(0.0);
     let notch = look.bar.style == "notch";
     [
-        if notch || placement.join_left { 0.0 } else { base },
-        if notch || placement.join_right { 0.0 } else { base },
+        if notch || placement.join_left {
+            0.0
+        } else {
+            base
+        },
+        if notch || placement.join_right {
+            0.0
+        } else {
+            base
+        },
         if placement.join_right || placement.meet_right {
             0.0
         } else {
@@ -517,7 +815,14 @@ pub fn paint_pill_backdrops(
             return;
         }
         let outline = flare_outline(spec.mirrored);
-        scene.shape_outline(spec.x, spec.y, spec.size, spec.depth, Arc::clone(&outline), palette.container);
+        scene.shape_outline(
+            spec.x,
+            spec.y,
+            spec.size,
+            spec.depth,
+            Arc::clone(&outline),
+            palette.container,
+        );
         if spec.owner != FullModuleKey::Workspaces && module_hovered(spec.owner, model) {
             scene.shape_outline(
                 spec.x,
@@ -530,7 +835,13 @@ pub fn paint_pill_backdrops(
         }
     };
     for bridge in &layout.edge_bridges {
-        scene.rect(bridge.rect.x, bridge.rect.y, bridge.rect.w, bridge.rect.h, palette.container);
+        scene.rect(
+            bridge.rect.x,
+            bridge.rect.y,
+            bridge.rect.w,
+            bridge.rect.h,
+            palette.container,
+        );
         if bridge.owner != FullModuleKey::Workspaces && module_hovered(bridge.owner, model) {
             scene.rect(
                 bridge.rect.x,
@@ -545,12 +856,13 @@ pub fn paint_pill_backdrops(
         flare_tinted(scene, spec);
     }
 
-    let grow_px = bar_hover_grow_px(look);
+    let max_growth = bar_hover_grow_px(look);
     let outline_color = bar_outline_color(palette, look);
     for placement in &layout.placements {
         let hovered = module_hovered(placement.key, model);
         let joined = placement.join_left || placement.join_right;
-        let surface = if hovered && !joined && grow_px > 0.0 {
+        let grow_px = max_growth * anim.module_growth[placement.key as usize];
+        let surface = if !joined && grow_px > 0.0 {
             Rect {
                 x: (placement.rect.x - grow_px).max(0.0),
                 y: placement.rect.y,
@@ -561,7 +873,53 @@ pub fn paint_pill_backdrops(
             placement.rect
         };
         let radii = module_radii(placement, look);
-        if look.bar.outline_width > 0.0 && look.bar.outline_opacity > 0.0 {
+        let (mut lf_w, mut lf_d, mut rf_w, mut rf_d) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        if notch {
+            for spec in &layout.notch_flares {
+                if spec.owner == placement.key {
+                    if spec.x < placement.rect.x {
+                        lf_w = spec.size;
+                        lf_d = spec.depth;
+                    } else {
+                        rf_w = spec.size;
+                        rf_d = spec.depth;
+                    }
+                }
+            }
+        }
+        let has_flare = lf_w > 0.5 || rf_w > 0.5;
+        if has_flare {
+            scene.round_rect_radii(
+                surface.x,
+                surface.y,
+                surface.w,
+                surface.h,
+                radii,
+                palette.container,
+            );
+            if look.bar.outline_width > 0.0 && look.bar.outline_opacity > 0.0 {
+                let geom = bar_module_notch_outline_geometry(
+                    surface.w,
+                    surface.h,
+                    radii,
+                    lf_w,
+                    lf_d,
+                    rf_w,
+                    rf_d,
+                    look.bar.outline_width,
+                );
+                scene.shape_outline_bordered(
+                    surface.x - lf_w,
+                    surface.y,
+                    surface.w + lf_w + rf_w,
+                    surface.h,
+                    Arc::new(geom),
+                    [0.0; 4],
+                    look.bar.outline_width,
+                    outline_color,
+                );
+            }
+        } else if look.bar.outline_width > 0.0 && look.bar.outline_opacity > 0.0 {
             scene.outlined_round_rect_radii(
                 surface.x,
                 surface.y,
@@ -573,9 +931,19 @@ pub fn paint_pill_backdrops(
                 outline_color,
             );
         } else {
-            scene.round_rect_radii(surface.x, surface.y, surface.w, surface.h, radii, palette.container);
+            scene.round_rect_radii(
+                surface.x,
+                surface.y,
+                surface.w,
+                surface.h,
+                radii,
+                palette.container,
+            );
         }
-        if (joined || notch) && hovered {
+        if (joined || notch)
+            && hovered
+            && !(placement.key == FullModuleKey::Tray && look.bar.tray_style == "icons")
+        {
             let alpha = module_wash_alpha(placement.key, model, anim);
             if alpha > 0.0005 {
                 scene.round_rect_radii(
@@ -644,7 +1012,7 @@ pub fn paint_full_bar(
         paint_pill_backdrops(scene, palette, model, anim, look, &layout);
     }
 
-    let hover_island = |scene: &mut Scene, rect: Rect, opacity: f32| {
+    let hover_island = |scene: &mut Scene, key: FullModuleKey, rect: Rect, opacity: f32| {
         if !full || opacity <= 0.001 {
             return;
         }
@@ -653,6 +1021,7 @@ pub fn paint_full_bar(
             return;
         }
         let color = palette.with_blur(palette.container_high);
+        let hover_grow = hover_grow * anim.module_growth[key as usize];
         scene.round_rect(
             rect.x - hover_grow,
             rect.y + inset,
@@ -665,13 +1034,11 @@ pub fn paint_full_bar(
 
     // Launcher / start button.
     if let Some(rect) = layout.start {
-        hover_island(scene, rect, hover_opacity(anim.launcher.layer));
+        hover_island(scene, FullModuleKey::Start, rect, hover_opacity(anim.launcher.layer));
         let glyph = (height - look.dp(8.0))
             .min(
-                look.bar_dp(16.0).max(
-                    look.bar_dp(22.0)
-                        .min(height - look.dp(14.0)),
-                ),
+                look.bar_dp(16.0)
+                    .max(look.bar_dp(22.0).min(height - look.dp(14.0))),
             )
             .max(1.0);
         let press = anim.launcher.press.clamp(0.0, 1.2);
@@ -782,7 +1149,8 @@ pub fn paint_full_bar(
             let workspace_anim = anim_for(slot.id);
             let focused = slot.focused;
             let occupied = slot.occupied;
-            let lit_here = anim.lit_slot == Some(slot.index) || (anim.lit_slot.is_none() && focused);
+            let lit_here =
+                anim.lit_slot == Some(slot.index) || (anim.lit_slot.is_none() && focused);
             let mark_opacity = (1.0 - reveal).clamp(0.0, 1.0);
             if mark_opacity > 0.001 && slot.mark_size > 0.0 {
                 let (from, to, progress, morphing, radial_from) = if let Some(wa) = workspace_anim {
@@ -833,18 +1201,9 @@ pub fn paint_full_bar(
                         if let Some(radial_from) = radial_from {
                             let mixed = mix_radial(&radial_from, &to.radii(), progress);
                             let outline = shapes::radial_outline(&mixed, 0.0);
-                            scene.shape_outline(
-                                x,
-                                y,
-                                size,
-                                size,
-                                Arc::new(outline),
-                                ink,
-                            );
+                            scene.shape_outline(x, y, size, size, Arc::new(outline), ink);
                         } else {
-                            scene.shape_morph(
-                                x, y, size, size, from, to, progress, ink,
-                            );
+                            scene.shape_morph(x, y, size, size, from, to, progress, ink);
                         }
                     } else {
                         scene.shape_outline(x, y, size, size, cached_material_outline(to), ink);
@@ -857,7 +1216,8 @@ pub fn paint_full_bar(
                 } else {
                     look.bar_fs(13.0)
                 };
-                // QML scales numbers 0.6 -> 1 alongside the 0 -> 1 opacity.
+                // QML scales numbers 0.6 -> 1 alongside the 0 -> 1 opacity;
+                // push variable wght/ROND to max so small digits read bold and round.
                 let size = base_size * (0.6 + 0.4 * reveal);
                 let color = if focused && anim.lit_slot != Some(slot.index) {
                     palette.primary
@@ -872,19 +1232,33 @@ pub fn paint_full_bar(
                     text_vcenter(slot.slot.cy(), size),
                     slot.id.to_string(),
                     size,
-                    700,
+                    900,
                     color,
-                    FontFamily::Sans,
+                    FontFamily::Display,
                     TextAnchor::Center,
                 );
+                scene.text_rond(100.0);
             }
         }
     }
 
     // Media.
     if let (Some(rect), Some(media)) = (layout.media, model.media.as_ref()) {
-        hover_island(scene, rect, hover_opacity(anim.media.layer));
-        let spec = full_media_spec(look, media);
+        hover_island(scene, FullModuleKey::Media, rect, hover_opacity(anim.media.layer));
+        let mut spec = full_media_spec(look, media);
+        if anim.media_width_delta != 0.0 {
+            let title_w = (spec.title_w + anim.media_width_delta).max(0.0);
+            spec.row_w += title_w - spec.title_w;
+            spec.title_w = title_w;
+        }
+        if spec.progress_pill && model.media_progress > 0.0 {
+            let inset = look.bar_dp(4.0);
+            let height = (rect.h - inset * 2.0).max(0.0);
+            let available = (rect.w - inset * 2.0).max(0.0);
+            let width = (available * model.media_progress.clamp(0.0, 1.0)).max(height).min(available);
+            scene.round_rect(rect.x + inset, rect.y + inset, width, height, height * 0.5,
+                with_alpha(palette.primary, 0.28));
+        }
         let row_x = rect.cx() - spec.row_w * 0.5;
         let cy = rect.cy();
         let mut x = row_x;
@@ -894,7 +1268,22 @@ pub fn paint_full_bar(
             w: spec.icon_size,
             h: spec.icon_size,
         };
-        if spec.cover {
+        if spec.controls {
+            let play = Rect { x: x + spec.skip_w + spec.skip_gap, y: cy - spec.button_h * 0.5,
+                w: spec.button_w, h: spec.button_h };
+            paint_media_play(scene, palette, look, anim, play, media.status);
+            for (centre, glyph, enabled) in [
+                (x + spec.skip_w * 0.5, "skip_previous", model.media_can_previous),
+                (play.right() + spec.skip_gap + spec.skip_w * 0.5, "skip_next", model.media_can_next),
+            ] {
+                let size = look.bar_dp(16.0);
+                scene.text_anchored(centre, icon_vcenter(cy, size), glyph, size, 400,
+                    with_alpha(palette.on_surface, if enabled { 1.0 } else { 0.38 }),
+                    FontFamily::Icons, TextAnchor::Center);
+                scene.icon_fill(1.0);
+            }
+            x += spec.button_w + 2.0 * (spec.skip_w + spec.skip_gap);
+        } else if spec.cover {
             if let Some(art) = model.media_art.as_ref() {
                 scene.image_rounded(
                     icon_rect.x,
@@ -905,6 +1294,9 @@ pub fn paint_full_bar(
                     Arc::clone(art),
                     1.0,
                 );
+                // Square thumb: crop to fill instead of stretching
+                // non-square artwork.
+                scene.cover_crop_last_image();
             } else {
                 // Album art fallback: tinted tile with a music note.
                 let tint = with_alpha(mix_rgb(palette.primary, palette.secondary, 0.35), 0.26);
@@ -919,7 +1311,7 @@ pub fn paint_full_bar(
                 let note = look.bar_dp(16.0);
                 scene.text_anchored(
                     icon_rect.cx(),
-                    text_vcenter(cy, note),
+                    icon_vcenter(cy, note),
                     "music_note",
                     note,
                     400,
@@ -929,45 +1321,81 @@ pub fn paint_full_bar(
                 );
             }
         } else {
-            // Disc / progress ring look with a neutral album fallback.
-            let ring = spec.ring_size;
-            scene.circle(
-                icon_rect.cx(),
-                cy,
-                ring * 0.5,
-                with_alpha(palette.on_surface_variant, 0.22),
-            );
-            scene.circle(
-                icon_rect.cx(),
-                cy,
-                ring * 0.5 * 0.72,
-                palette.container_highest,
-            );
-            let note = look.bar_dp(16.0);
-            scene.text_anchored(
-                icon_rect.cx(),
-                text_vcenter(cy, note),
-                "music_note",
-                note,
-                400,
-                palette.primary,
-                FontFamily::Icons,
-                TextAnchor::Center,
-            );
+            let thickness = look.bar_dp(2.5);
+            let progress = model.media_progress.clamp(0.0, 1.0);
+            let start = -std::f32::consts::FRAC_PI_2;
+            let sweep = progress * std::f32::consts::TAU;
+            if !spec.progress_pill {
+                let gap = if progress > 0.0 { 0.36 } else { 0.0 };
+                scene.ring_arc(icon_rect.x, icon_rect.y, icon_rect.w, icon_rect.h, thickness,
+                    start + sweep + gap, (std::f32::consts::TAU - sweep - gap * 2.0).max(0.0),
+                    with_alpha(palette.on_surface_variant, 0.22));
+                scene.ring_arc(icon_rect.x, icon_rect.y, icon_rect.w, icon_rect.h, thickness,
+                    start, sweep, palette.primary);
+            }
+            if let Some(art) = model.media_art.as_ref().filter(|_| spec.disc || spec.progress_pill) {
+                let size = look.bar_dp(18.0).min(icon_rect.w);
+                scene.image_rounded(icon_rect.cx() - size * 0.5, cy - size * 0.5, size, size, size * 0.5,
+                    Arc::clone(art), 1.0);
+                scene.cover_crop_last_image();
+                scene.rotate_last_image(model.media_rotation);
+            } else {
+                let size = look.bar_dp(16.0);
+                scene.text_anchored(icon_rect.cx(), icon_vcenter(cy, size), "music_note", size, 400,
+                    palette.primary, FontFamily::Icons, TextAnchor::Center);
+            }
         }
         x += spec.icon_size;
         if spec.show_title {
             x += spec.spacing;
-            let shown = full_capped_text(&spec.title, spec.title_w, spec.title_size);
-            scene.text(
-                x,
-                text_vcenter(cy, spec.title_size),
-                shown,
-                spec.title_size,
-                650,
-                palette.on_surface,
-                FontFamily::Sans,
-            );
+            let segment = anim.media_marquee_segment;
+            if segment > 0.0 {
+                // Lucid marquee: the (overflowing) title scrolls in a
+                // loop of `title + separator`, clipped to the title
+                // slot with soft edges. BarMotion only activates this
+                // while playing.
+                let offset = anim.media_marquee_offset.rem_euclid(segment);
+                let edge = look.bar_dp(2.0);
+                for k in 0..2 {
+                    let tx = x - offset + segment * k as f32;
+                    if tx >= x + spec.title_w {
+                        continue;
+                    }
+                    scene.text(
+                        tx,
+                        text_vcenter(cy, spec.title_size),
+                        format!("{}     \u{2022}     ", spec.title),
+                        spec.title_size,
+                        BAR_MEDIA_TITLE_WEIGHT,
+                        palette.on_surface,
+                        FontFamily::Display,
+                    );
+                    if let Some(text) = scene.texts.last_mut() {
+                        let left = offset - segment * k as f32;
+                        text.fade_left = Some((left, left + edge));
+                        text.fade_right = Some((
+                            x + spec.title_w - tx - edge,
+                            x + spec.title_w - tx,
+                        ));
+                    }
+                }
+            } else {
+                scene.text(
+                    x,
+                    text_vcenter(cy, spec.title_size),
+                    &spec.title,
+                    spec.title_size,
+                    BAR_MEDIA_TITLE_WEIGHT,
+                    palette.on_surface,
+                    FontFamily::Display,
+                );
+                if let Some(text) = scene.texts.last_mut() {
+                    let fade_width = look.bar_dp(16.0).min(spec.title_w);
+                    if fade_width > 0.0 {
+                        text.fade_right = Some((spec.title_w - fade_width, spec.title_w));
+                    }
+                }
+            }
             x += spec.title_w;
         }
         if spec.show_play {
@@ -978,53 +1406,18 @@ pub fn paint_full_bar(
                 w: spec.button_w,
                 h: spec.button_h,
             };
-            let base_r = look.bar_dp(12.0).min(button.h * 0.5);
-            let press_r = look.bar_dp(8.0).min(button.h * 0.5);
-            // Allow curveDefaultSpatial overshoot while clamping inside valid pill bounds.
-            let radius = (base_r + (press_r - base_r) * anim.media_play_press)
-                .clamp(look.bar_dp(4.0).min(button.h * 0.5), button.h * 0.5);
-            scene.round_rect(
-                button.x,
-                button.y,
-                button.w,
-                button.h,
-                radius,
-                palette.primary,
-            );
-            let icon_layer = anim.media_play_layer.clamp(0.0, STATE_PRESSED * 1.5);
-            if icon_layer > 0.0005 {
-                scene.round_rect(
-                    button.x,
-                    button.y,
-                    button.w,
-                    button.h,
-                    radius,
-                    with_alpha(palette.fg_on_fill, icon_layer),
-                );
-            }
-            let icon = match media.status {
-                PlaybackState::Playing => "pause",
-                PlaybackState::Paused => "play_arrow",
-            };
-            let icon_size = look.bar_dp(16.0);
-            scene.text_anchored(
-                button.cx(),
-                text_vcenter(cy, icon_size),
-                icon,
-                icon_size,
-                400,
-                palette.fg_on_fill,
-                FontFamily::Icons,
-                TextAnchor::Center,
-            );
-            if let Some(last) = scene.texts.last_mut() {
-                last.symbol_filled = true;
-            }
+            paint_media_play(scene, palette, look, anim, button, media.status);
         }
     }
 
     // System tray (collapsed pile with rounded-rect alpha cutouts, or individual icon slots).
-    if let (Some(rect), Some(metrics)) = (layout.tray, layout.tray.as_ref().map(|_| full_tray_metrics(look, model.tray.len()))) {
+    if let (Some(rect), Some(metrics)) = (
+        layout.tray,
+        layout
+            .tray
+            .as_ref()
+            .map(|_| full_tray_metrics(look, model.tray.len())),
+    ) {
         if !model.tray.is_empty() {
             let pile_x = rect.x + metrics.horizontal_padding;
             let cy = rect.cy();
@@ -1039,21 +1432,20 @@ pub fn paint_full_bar(
                     let slot_hit = BarHit::Tray(index);
                     let hot = model.hover == Some(slot_hit);
                     let down = model.pressed == Some(slot_hit);
-                    let hl_alpha = if down {
-                        STATE_PRESSED + 0.04
-                    } else if hot {
-                        STATE_HOVER + 0.02
-                    } else {
-                        0.0
-                    };
+                    let hl_alpha =
+                        glint::widgets::slot_state_layer_opacity(hot, down, item.menu_open);
                     if hl_alpha > 0.0 {
-                        scene.round_rect(
-                            slot_cx - slot_hl_w * 0.5,
-                            cy - slot_hl_h * 0.5,
-                            slot_hl_w,
-                            slot_hl_h,
-                            slot_hl_r,
-                            with_alpha(palette.on_surface, hl_alpha),
+                        glint::widgets::state_layer(
+                            scene,
+                            Rect::new(
+                                slot_cx - slot_hl_w * 0.5,
+                                cy - slot_hl_h * 0.5,
+                                slot_hl_w,
+                                slot_hl_h,
+                            ),
+                            [slot_hl_r; 4],
+                            palette.on_surface,
+                            hl_alpha,
                         );
                     }
                     let scale = if down { 0.9 } else { 1.0 };
@@ -1099,10 +1491,32 @@ pub fn paint_full_bar(
                     }
                 }
             } else {
-                hover_island(scene, rect, hover_opacity(anim.tray.layer));
                 let cut_gap = look.bar_dp(2.0);
                 let cut_size = metrics.glyph + 2.0 * cut_gap;
                 let cut_radius = cut_size * 0.32;
+                // Per-icon hover highlight on the hovered pile icon (Lucid
+                // TraySlot state layer); the whole-pile island wash only
+                // shows when the pointer is on the overflow/padding area.
+                let hot_index = match model.hover {
+                    Some(BarHit::Tray(index)) if index < metrics.shown => Some(index),
+                    _ => None,
+                };
+                if hot_index.is_none() {
+                    hover_island(scene, FullModuleKey::Tray, rect, hover_opacity(anim.tray.layer));
+                } else if let Some(index) = hot_index {
+                    let down = model.pressed == Some(BarHit::Tray(index));
+                    let hl_alpha = glint::widgets::slot_state_layer_opacity(true, down, false);
+                    if hl_alpha > 0.0 {
+                        let hx = pile_x + index as f32 * metrics.step - cut_gap;
+                        glint::widgets::state_layer(
+                            scene,
+                            Rect::new(hx, cy - cut_size * 0.5, cut_size, cut_size),
+                            [cut_radius; 4],
+                            palette.on_surface,
+                            hl_alpha,
+                        );
+                    }
+                }
                 // Draw back-to-front so the front icon overlaps the next, cutting
                 // an inverted rounded-rect hole out of behind icons (TrayPileIcon.qml).
                 for index in (0..metrics.shown.min(model.tray.len())).rev() {
@@ -1186,16 +1600,9 @@ pub fn paint_full_bar(
 
     // Clock.
     if let Some(rect) = layout.clock {
-        hover_island(scene, rect, hover_opacity(anim.configure.layer));
+        hover_island(scene, FullModuleKey::Clock, rect, hover_opacity(anim.configure.layer));
         if let Some(clock) = model.clock.as_ref() {
-            paint_full_clock(
-                scene,
-                palette,
-                look,
-                rect,
-                clock,
-                model.weather.as_ref(),
-            );
+            paint_full_clock(scene, palette, look, rect, clock, model.weather.as_ref());
         } else {
             let time_size = look.bar_fs(13.0);
             scene.text_anchored(
@@ -1203,9 +1610,9 @@ pub fn paint_full_bar(
                 text_vcenter(rect.cy(), time_size),
                 &model.time,
                 time_size,
-                600,
+                BAR_ROUNDED_TEXT_WEIGHT,
                 palette.on_surface,
-                FontFamily::Mono,
+                FontFamily::Display,
                 TextAnchor::Center,
             );
         }
@@ -1213,7 +1620,7 @@ pub fn paint_full_bar(
 
     // Notifications bell (+ unread badge / silenced face).
     if let Some(rect) = layout.notifications {
-        hover_island(scene, rect, hover_opacity(anim.notifications.layer));
+        hover_island(scene, FullModuleKey::Notifications, rect, hover_opacity(anim.notifications.layer));
         let icon = look.bar_dp(17.0);
         let (glyph, ink) = if model.notif_dnd {
             ("notifications_off", palette.primary)
@@ -1222,7 +1629,7 @@ pub fn paint_full_bar(
         };
         scene.text_anchored(
             rect.cx(),
-            text_vcenter(rect.cy(), icon),
+            icon_vcenter(rect.cy(), icon),
             glyph,
             icon,
             400,
@@ -1261,14 +1668,7 @@ pub fn paint_full_bar(
                 } else {
                     palette.on_primary
                 };
-                scene.round_rect(
-                    badge_x,
-                    badge_y,
-                    badge_w,
-                    badge_h,
-                    badge_h * 0.5,
-                    fill,
-                );
+                scene.round_rect(badge_x, badge_y, badge_w, badge_h, badge_h * 0.5, fill);
                 scene.text_anchored(
                     badge_x + badge_w * 0.5,
                     badge_y + (badge_h - text_size * 1.22) * 0.5,
@@ -1285,7 +1685,7 @@ pub fn paint_full_bar(
 
     // System items.
     if let Some(rect) = layout.system {
-        hover_island(scene, rect, hover_opacity(anim.system.layer));
+        hover_island(scene, FullModuleKey::System, rect, hover_opacity(anim.system.layer));
         let kb_hovered = model.hover == Some(BarHit::KeyboardLayout)
             || model.pressed == Some(BarHit::KeyboardLayout);
         for part in &layout.system_parts {
@@ -1332,7 +1732,7 @@ pub fn paint_full_bar(
                     let size = part.rect.w;
                     scene.text_anchored(
                         part.rect.cx(),
-                        text_vcenter(cy, size),
+                        icon_vcenter(cy, size),
                         name,
                         size,
                         400,
@@ -1349,7 +1749,7 @@ pub fn paint_full_bar(
                     let size = part.rect.w;
                     scene.text_anchored(
                         part.rect.cx(),
-                        text_vcenter(cy, size),
+                        icon_vcenter(cy, size),
                         name,
                         size,
                         400,
@@ -1363,15 +1763,13 @@ pub fn paint_full_bar(
                         Some(BarAudio::Muted) => ("volume_off", palette.error),
                         Some(BarAudio::Low) => ("volume_down", palette.on_surface),
                         Some(BarAudio::Normal) => ("volume_up", palette.on_surface),
-                        None => (
-                            "volume_off",
-                            with_alpha(palette.on_surface_variant, 0.55),
-                        ),
+                        None => ("volume_off", with_alpha(palette.on_surface_variant, 0.55)),
                     };
-                    let size = part.rect.w;
+                    // Filled glyph, a few px smaller than the slot (Lucid).
+                    let size = (part.rect.w - look.bar_dp(3.0)).max(6.0);
                     scene.text_anchored(
                         part.rect.cx(),
-                        text_vcenter(cy, size),
+                        icon_vcenter(cy, size),
                         name,
                         size,
                         400,
@@ -1379,12 +1777,15 @@ pub fn paint_full_bar(
                         FontFamily::Icons,
                         TextAnchor::Center,
                     );
+                    if let Some(last) = scene.texts.last_mut() {
+                        last.symbol_filled = true;
+                    }
                 }
                 SystemPartKind::VolumeLevel { percent } => {
                     let size = look.bar_fs(12.0);
                     scene.text(
                         part.rect.x,
-                        text_vcenter(cy, size),
+                        volume_level_text_y(cy, size),
                         percent.to_string(),
                         size,
                         620,
@@ -1393,32 +1794,35 @@ pub fn paint_full_bar(
                     );
                 }
                 SystemPartKind::Mic => {
-                    let size = part.rect.w;
+                    // Muted (incl. 0% volume) shows the red mic_off.
+                    let muted = model.status.mic_muted
+                        || model.status.mic_percent == Some(0);
+                    let (name, color) = if muted {
+                        ("mic_off", palette.error)
+                    } else {
+                        ("mic", palette.on_surface_variant)
+                    };
+                    let size = (part.rect.w - look.bar_dp(3.0)).max(6.0);
                     scene.text_anchored(
                         part.rect.cx(),
-                        text_vcenter(cy, size),
-                        "mic",
+                        icon_vcenter(cy, size),
+                        name,
                         size,
                         400,
-                        palette.on_surface_variant,
+                        color,
                         FontFamily::Icons,
                         TextAnchor::Center,
                     );
+                    if let Some(last) = scene.texts.last_mut() {
+                        last.symbol_filled = true;
+                    }
                 }
                 SystemPartKind::Battery {
                     percent,
                     charging,
                     low,
                 } => {
-                    paint_full_battery(
-                        scene,
-                        palette,
-                        look,
-                        part.rect,
-                        *percent,
-                        *charging,
-                        *low,
-                    );
+                    paint_full_battery(scene, palette, look, part.rect, *percent, *charging, *low);
                 }
             }
         }
@@ -1449,7 +1853,7 @@ pub fn paint_full_bar(
         let icon = look.bar_dp(17.0);
         scene.text_anchored(
             rect.cx(),
-            text_vcenter(rect.cy(), icon),
+            icon_vcenter(rect.cy(), icon),
             "grid_view",
             icon,
             400,
@@ -1476,7 +1880,7 @@ pub fn paint_full_bar(
             let pad = look.bar_dp(7.0);
             scene.text_anchored(
                 rect.x + pad + icon * 0.5,
-                text_vcenter(rect.cy(), icon),
+                icon_vcenter(rect.cy(), icon),
                 "window",
                 icon,
                 400,
@@ -1514,7 +1918,7 @@ pub fn paint_full_bar(
         let icon = look.bar_dp(17.0);
         scene.text_anchored(
             rect.cx(),
-            text_vcenter(rect.cy(), icon),
+            icon_vcenter(rect.cy(), icon),
             "shield",
             icon,
             400,
@@ -1558,7 +1962,7 @@ pub fn paint_full_bar(
         let size = look.bar_dp(17.0);
         scene.text_anchored(
             rect.cx(),
-            text_vcenter(rect.cy(), size),
+            icon_vcenter(rect.cy(), size),
             icon,
             size,
             400,
@@ -1566,84 +1970,84 @@ pub fn paint_full_bar(
             FontFamily::Icons,
             TextAnchor::Center,
         );
-        if let Some(last) = scene.texts.last_mut() {
-            last.symbol_filled = matches!(model.status.battery, Some(BarBattery::Charging))
-                || model.status.battery_percent.is_some_and(|p| p >= 95);
-        }
+        scene.icon_fill(anim.battery_icon_fill);
     }
 
     // Tray hover tooltip, tucked just below the strip inside the flare band
     // when there is room; drawn as a compact label pill over the tray slot.
     // (Island and notch surfaces end at the strip, so the tray panel itself
-    // carries this there.)
-    if let Some(hover) = model.hover.filter(|_| full) {
-        let tooltip = match hover {
-            BarHit::Tray(index) => {
-                let item = if index == usize::MAX {
-                    model.tray.last()
-                } else {
-                    model.tray.get(index)
-                };
-                item.map(|item| item.title.clone())
-            }
-            _ => None,
-        };
-        if let Some(title) = tooltip.filter(|title| !title.trim().is_empty()) {
-            if let Some(tray_rect) = layout.tray {
-                let size = look.bar_fs(11.0);
-                let max_w = look.bar_dp(220.0);
-                let text = full_capped_text(title.trim(), max_w, size);
-                let text_w = full_text_width(&text, size, 0.0);
-                let pad = look.bar_dp(8.0);
-                let h = look.bar_dp(20.0);
-                let w = (text_w + pad * 2.0).min(max_w + pad * 2.0);
-                let x = (tray_rect.cx() - w * 0.5)
-                    .clamp(look.bar_dp(4.0), (width - w - look.bar_dp(4.0)).max(0.0));
-                let y = (height + look.dp(2.0)).min(layout.surface_height - h - 1.0).max(0.0);
-                scene.outlined_round_rect(
-                    x,
-                    y,
-                    w,
-                    h,
-                    h * 0.5,
-                    1.0,
-                    palette.container_highest,
-                    with_alpha(palette.outline_variant, 0.5),
-                );
-                scene.text_anchored(
-                    x + w * 0.5,
-                    text_vcenter(y + h * 0.5, size),
-                    text,
-                    size,
-                    560,
-                    palette.on_surface,
-                    FontFamily::Sans,
-                    TextAnchor::Center,
-                );
+    // carries this there.) Motion comes from the libglint TooltipTracker
+    // via the model, including the exit tail after hover ends.
+    if full {
+        if let Some(tip) = &model.tip {
+            if !tip.title.trim().is_empty() {
+                let anchor_cx = tip
+                    .slot
+                    .and_then(|slot| layout.tray_slots.get(slot).map(|rect| rect.cx()))
+                    .or_else(|| layout.tray.map(|rect| rect.cx()));
+                if let Some(center_x) = anchor_cx {
+                    let mut tip_style =
+                        glint::widgets::TooltipStyle::lucid(look.bar_dp(1.0), look.bar_fs(1.0));
+                    tip_style.label_size = look.bar_fs(11.0).max(8.0);
+                    tip_style.pad_x = look.bar_dp(8.0);
+                    tip_style.pad_y = look.bar_dp(4.0);
+                    tip_style.max_width = look.bar_dp(240.0);
+                    tip_style.alpha = tip.alpha;
+                    tip_style.scale = tip.scale;
+                    tip_style.y_offset = tip.y_offset;
+                    let tip_theme = palette.to_tooltip_theme();
+                    glint::widgets::tooltip(
+                        scene,
+                        Rect::new(0.0, 0.0, width, layout.surface_height),
+                        glint::widgets::TooltipAnchor::Below {
+                            center_x,
+                            top_y: height + look.dp(2.0),
+                        },
+                        tip.title.trim(),
+                        tip.detail.as_deref().filter(|text| !text.trim().is_empty()),
+                        &tip_theme,
+                        tip_style,
+                    );
+                }
             }
         }
     }
 
     // Full-bar outline above the strip (width/opacity from prefs). Island
     // and notch pills carry their own outlines in the backdrop pass.
+    // With corner flares this is a single perimeter stroke (see
+    // `full_bar_outline_geometry`): top edge, screen edges continued down
+    // the flare sides, inset bottom edge between the flares, and the
+    // flare arcs — no flat rects or fully bordered flares doubling the
+    // seams where they met.
     if full && look.bar.outline_width > 0.0 && look.bar.outline_opacity > 0.0 {
-        let color = if look.bar.outline_mode == "custom" {
-            parse_hex_rgb(&look.bar.outline_color)
-                .map(|rgb| rgba(rgb, look.bar.outline_opacity))
-                .unwrap_or_else(|| with_alpha(palette.on_surface, look.bar.outline_opacity))
+        let color = bar_outline_color(palette, look);
+        let lw = look.bar.outline_width;
+        let corner = look.full_corner_px();
+        if corner > 0.0 && height > corner && width > corner * 2.0 && lw < corner * 2.0 {
+            let outline = full_bar_outline_geometry(width, height, corner, lw);
+            scene.shape_outline_bordered(
+                0.0,
+                0.0,
+                width,
+                height + corner,
+                Arc::new(outline),
+                [0.0; 4],
+                lw,
+                color,
+            );
         } else {
-            with_alpha(palette.primary, look.bar.outline_opacity)
-        };
-        scene.outlined_round_rect(
-            0.0,
-            0.0,
-            width,
-            height,
-            0.0,
-            look.bar.outline_width,
-            [0.0; 4],
-            color,
-        );
+            scene.outlined_round_rect(
+                0.0,
+                0.0,
+                width,
+                height,
+                0.0,
+                lw,
+                [0.0; 4],
+                color,
+            );
+        }
     }
 }
 

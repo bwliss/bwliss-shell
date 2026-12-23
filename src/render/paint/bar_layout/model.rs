@@ -71,6 +71,10 @@ pub struct BarStatus {
     pub bluetooth: Option<BarBluetooth>,
     pub audio: Option<BarAudio>,
     pub audio_percent: Option<u8>,
+    /// Default capture-source percent; `None` when unknown.
+    pub mic_percent: Option<u8>,
+    /// Mic muted, counting a 0% capture volume as muted (Lucid).
+    pub mic_muted: bool,
     pub battery: Option<BarBattery>,
     pub battery_percent: Option<u8>,
 }
@@ -106,15 +110,21 @@ pub struct BarMedia {
 pub struct BarTrayItem {
     pub key: String,
     pub title: String,
+    pub detail: String,
     pub asset: Option<Arc<IconAsset>>,
     pub attention: bool,
+    pub has_menu: bool,
+    pub menu_open: bool,
 }
 
 impl PartialEq for BarTrayItem {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
             && self.title == other.title
+            && self.detail == other.detail
             && self.attention == other.attention
+            && self.has_menu == other.has_menu
+            && self.menu_open == other.menu_open
             && match (&self.asset, &other.asset) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.key == b.key,
@@ -140,6 +150,10 @@ pub struct BarModel {
     pub media: Option<BarMedia>,
     /// Decoded cover art for the current media item, when available.
     pub media_art: Option<Arc<IconAsset>>,
+    pub media_progress: f32,
+    pub media_rotation: f32,
+    pub media_can_previous: bool,
+    pub media_can_next: bool,
     /// System tray entries in display order (empty when no tray or disabled).
     pub tray: Vec<BarTrayItem>,
     /// Unread notification count for the bell badge (`0` hides the badge).
@@ -155,6 +169,20 @@ pub struct BarModel {
     pub active_window: Option<String>,
     /// Whether a privacy-sensitive device is active (screenshot/recording).
     pub privacy_active: bool,
+    /// Animated tray tooltip frame (libglint `TooltipTracker` output);
+    /// `None` when no tray tooltip is on screen.
+    pub tip: Option<BarTip>,
+}
+
+/// Tray tooltip paint data for one frame (motion from the tracker).
+#[derive(Clone, Debug)]
+pub struct BarTip {
+    pub title: String,
+    pub detail: Option<String>,
+    pub slot: Option<usize>,
+    pub alpha: f32,
+    pub scale: f32,
+    pub y_offset: f32,
 }
 
 impl BarModel {
@@ -172,6 +200,10 @@ impl BarModel {
             status: BarStatus::default(),
             media: None,
             media_art: None,
+            media_progress: 0.0,
+            media_rotation: 0.0,
+            media_can_previous: false,
+            media_can_next: false,
             tray: Vec::new(),
             notif_unread: 0,
             notif_critical: false,
@@ -180,6 +212,7 @@ impl BarModel {
             keyboard_layout: None,
             active_window: None,
             privacy_active: false,
+            tip: None,
         }
     }
 }
@@ -206,12 +239,12 @@ pub struct BarSurfaceMetrics {
 /// style (the parameter stays for call-site compatibility).
 pub fn bar_surface_metrics(look: &LookConfig, _compact: bool) -> BarSurfaceMetrics {
     let strip = look.full_strip_height();
-    let exclusive_zone = if !look.bar.enabled || look.bar.auto_hide || !look.bar.any_module_enabled()
-    {
-        0.0
-    } else {
-        (strip + look.shell_gap).max(0.0)
-    };
+    let exclusive_zone =
+        if !look.bar.enabled || look.bar.auto_hide || !look.bar.any_module_enabled() {
+            0.0
+        } else {
+            (strip + look.shell_gap).max(0.0)
+        };
     if look.bar_full() {
         BarSurfaceMetrics {
             layer_height: strip + look.full_corner_px(),
@@ -311,10 +344,15 @@ pub fn full_workspace_metrics(look: &LookConfig) -> FullWorkspaceMetrics {
 }
 
 /// `barCount = Math.max(Prefs.workspacesShown, highestWorkspaceId)`.
+/// Kit reports every defined tag, empty ones included, so the
+/// highest id only counts workspaces that are occupied or focused:
+/// empty trailing tags must not inflate the pill past the user's
+/// configured count, while occupied/focused ones always stay visible.
 pub fn full_workspace_slot_count(workspaces: &WorkspaceBar, look: &LookConfig) -> usize {
     let highest = workspaces
         .workspaces
         .iter()
+        .filter(|workspace| workspace.occupied || workspace.focused)
         .map(|workspace| workspace.id as usize)
         .max()
         .unwrap_or(0);
@@ -428,6 +466,11 @@ pub struct FullBarLayout {
 #[derive(Clone, Debug)]
 pub struct FullMediaSpec {
     pub cover: bool,
+    pub controls: bool,
+    pub progress_pill: bool,
+    pub disc: bool,
+    pub skip_w: f32,
+    pub skip_gap: f32,
     pub icon_size: f32,
     pub icon_radius: f32,
     pub ring_size: f32,
@@ -462,41 +505,92 @@ pub fn media_display_text(look: &LookConfig, media: &BarMedia) -> String {
     }
 }
 
+/// Extra weight for the bar's rounded display text. `FontFamily::Display`
+/// follows the configured family, falling back to the bundled rounded face.
+pub const BAR_ROUNDED_TEXT_WEIGHT: u16 = 800;
+
+/// The bar media title is bold in Lucid; the rounded face makes it
+/// extra-bold where the loaded font supports that weight.
+pub const BAR_MEDIA_TITLE_WEIGHT: u16 = BAR_ROUNDED_TEXT_WEIGHT;
+
+/// Real advance measure for the bar media title, shared with the desktop
+/// media widget (`glint::desktop_widgets::text_width`). The generic
+/// `full_text_width` estimate under-measures this text by ~10% at weight
+/// 700, which let glyphs run into the play button (the cramped spacing
+/// in the live captures).
+pub fn media_text_width(text: &str, size: f32) -> f32 {
+    glint::desktop_widgets::text_width(text, size, BAR_MEDIA_TITLE_WEIGHT)
+}
+
+pub fn media_capped_text(text: &str, max_width: f32, size: f32) -> String {
+    if max_width <= 0.0 || size <= 0.0 {
+        return String::new();
+    }
+    if media_text_width(text, size) <= max_width {
+        return text.to_owned();
+    }
+    let ellipsis = '…';
+    let ellipsis_w = media_text_width("…", size);
+    let mut out = String::new();
+    let mut width = 0.0;
+    for ch in text.chars() {
+        let w = media_text_width(&ch.to_string(), size);
+        if width + w + ellipsis_w > max_width {
+            break;
+        }
+        out.push(ch);
+        width += w;
+    }
+    out.push(ellipsis);
+    out
+}
+
 pub fn full_media_spec(look: &LookConfig, media: &BarMedia) -> FullMediaSpec {
     let style = look.bar.media_style.as_str();
     let cover = style == "cover";
     let compact_face = style == "compact";
-    let icon_size = if cover {
+    let controls = style == "controls";
+    let progress_pill = style == "progress";
+    let disc = style == "disc";
+    let icon_size = if controls {
+        0.0
+    } else if cover {
         look.bar_dp(22.0)
     } else {
         look.bar_dp(26.0)
     };
-    let icon_radius = if cover {
-        look.bar_dp(6.0)
-    } else {
-        0.0
-    };
+    let icon_radius = if cover { look.bar_dp(6.0) } else { 0.0 };
     let ring_size = icon_size;
     let title = media_display_text(look, media);
     let title_size = look.bar_fs(13.0);
     let title_max = look.bar_dp(look.bar.media_title_width);
     let title_min = look.bar_dp(60.0);
-    let natural = full_text_width(&title, title_size, 0.0);
+    let natural = media_text_width(&title, title_size);
     let show_title = !compact_face;
+    // Pixel-snapped like the rest of the bar layout: a fractional title
+    // width would leave sub-pixel gaps between joined modules.
     let title_w = if show_title {
-        title_max.min(title_min.max(natural))
+        js_round(title_max.min(title_min.max(natural)))
     } else {
         0.0
     };
-    let show_play = look.bar.media_play_button;
+    let show_play = look.bar.media_play_button && !controls;
     let button_w = js_round(look.bar_dp(24.0) * 1.3);
     let button_h = look.bar_dp(24.0);
     let spacing = look.bar_dp(8.0);
-    let row_w = icon_size
+    let skip_w = look.bar_dp(24.0);
+    let skip_gap = look.bar_dp(2.0);
+    let lead_w = if controls { button_w + 2.0 * (skip_w + skip_gap) } else { icon_size };
+    let row_w = lead_w
         + if show_title { spacing + title_w } else { 0.0 }
         + if show_play { spacing + button_w } else { 0.0 };
     FullMediaSpec {
         cover,
+        controls,
+        progress_pill,
+        disc,
+        skip_w,
+        skip_gap,
         icon_size,
         icon_radius,
         ring_size,

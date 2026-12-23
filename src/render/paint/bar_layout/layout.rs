@@ -89,7 +89,8 @@ pub fn clock_weather_width(look: &LookConfig, weather: Option<&WeatherInfo>) -> 
         return None;
     }
     let weather = weather?;
-    let icon = look.bar_dp(20.0);
+    // Mirrors the oversized draw in `paint_full_clock::draw_weather`.
+    let icon = look.bar_dp(20.0) * 1.18;
     let gap = look.bar_dp(3.0);
     let size = look.bar_fs(13.5);
     let temp = weather.temp_text(look.bar.units != "imperial");
@@ -275,7 +276,11 @@ pub fn system_layout_parts(
     (x, parts)
 }
 
-pub fn full_system_width(look: &LookConfig, status: &BarStatus, keyboard_layout: Option<&str>) -> f32 {
+pub fn full_system_width(
+    look: &LookConfig,
+    status: &BarStatus,
+    keyboard_layout: Option<&str>,
+) -> f32 {
     let (content_w, _) = system_layout_parts(look, status, keyboard_layout, 0.0);
     content_w + look.bar_dp(16.0) * 2.0
 }
@@ -465,11 +470,7 @@ pub fn zone_module_list(
         .collect()
 }
 
-pub fn full_zone_modules(
-    look: &LookConfig,
-    model: &BarModel,
-    zone: &str,
-) -> Vec<FullModuleKey> {
+pub fn full_zone_modules(look: &LookConfig, model: &BarModel, zone: &str) -> Vec<FullModuleKey> {
     zone_module_list(look, model, zone)
         .into_iter()
         .filter_map(|(key, present)| present.then_some(key))
@@ -580,7 +581,7 @@ pub fn full_bar_layout(
     grow: f32,
     grow_slot: Option<usize>,
 ) -> FullBarLayout {
-    full_bar_layout_with_growth(model, look, grow, grow_slot, None)
+    full_bar_layout_with_growth(model, look, grow, grow_slot, None, 0.0)
 }
 
 pub fn full_bar_layout_animated(
@@ -599,6 +600,7 @@ pub fn full_bar_layout_animated(
         anim.row_hover.clamp(0.0, 1.0),
         anim.grow_slot,
         growth,
+        anim.media_width_delta,
     )
 }
 
@@ -608,6 +610,7 @@ pub fn full_bar_layout_with_growth(
     grow: f32,
     grow_slot: Option<usize>,
     slot_growth: Option<&[f32]>,
+    media_delta: f32,
 ) -> FullBarLayout {
     let width = model.width.max(0.0);
     let height = look.full_strip_height();
@@ -642,7 +645,11 @@ pub fn full_bar_layout_with_growth(
     } else {
         None
     };
-    let media_w = media_spec.as_ref().map_or(0.0, |spec| spec.module_w);
+    let media_w = media_spec.as_ref().map_or(0.0, |spec| {
+        // Player-switch settling delta: the pill keeps the previous
+        // title width and eases (with slight overshoot) to the new one.
+        (spec.module_w + media_delta).max(0.0)
+    });
     let tray_metrics = if look.bar.show_tray && !model.tray.is_empty() {
         Some(full_tray_metrics(look, model.tray.len()))
     } else {
@@ -661,11 +668,7 @@ pub fn full_bar_layout_with_growth(
     );
     let notifications_pad = look.bar_dp(10.0);
     let notifications_w = notifications_pad * 2.0 + look.bar_dp(17.0);
-    let system_w = full_system_width(
-        look,
-        &model.status,
-        model.keyboard_layout.as_deref(),
-    );
+    let system_w = full_system_width(look, &model.status, model.keyboard_layout.as_deref());
     let window_text = model
         .active_window
         .as_deref()
@@ -675,8 +678,7 @@ pub fn full_bar_layout_with_growth(
     let window_w = if look.bar.show_window && !window_text.is_empty() {
         (look.bar_dp(18.0)
             + look.bar_dp(6.0)
-            + full_text_width(window_text, look.bar_fs(12.0), 0.2)
-                .min(look.bar_dp(160.0))
+            + full_text_width(window_text, look.bar_fs(12.0), 0.2).min(look.bar_dp(160.0))
             + look.bar_dp(14.0))
         .max(look.bar_dp(64.0))
     } else {
@@ -746,10 +748,10 @@ pub fn full_bar_layout_with_growth(
 
     let mut placements: Vec<ModulePlacement> = Vec::new();
     let place_zone = |list: &[(FullModuleKey, bool)],
-                          widths: &[f32],
-                          origin: f32,
-                          zone: BarZone,
-                          placements: &mut Vec<ModulePlacement>| {
+                      widths: &[f32],
+                      origin: f32,
+                      zone: BarZone,
+                      placements: &mut Vec<ModulePlacement>| {
         let (places, _) = place_group_joined(look, list, widths, origin, spacing);
         for (index, (key, present)) in list.iter().enumerate() {
             if !*present {
@@ -771,7 +773,13 @@ pub fn full_bar_layout_with_growth(
             });
         }
     };
-    place_zone(&left_mods, &left_widths, left_origin, BarZone::Left, &mut placements);
+    place_zone(
+        &left_mods,
+        &left_widths,
+        left_origin,
+        BarZone::Left,
+        &mut placements,
+    );
     place_zone(
         &centre_mods,
         &centre_widths,
@@ -779,7 +787,13 @@ pub fn full_bar_layout_with_growth(
         BarZone::Center,
         &mut placements,
     );
-    place_zone(&right_mods, &right_widths, right_origin, BarZone::Right, &mut placements);
+    place_zone(
+        &right_mods,
+        &right_widths,
+        right_origin,
+        BarZone::Right,
+        &mut placements,
+    );
 
     // Notch dressing: side flares on every module, and — with `barNotchEdge` —
     // a curve into the screen side for a module that reaches it, the side
@@ -1065,10 +1079,7 @@ pub fn full_bar_layout_with_growth(
 
 /// For hit testing / input routing: derives the current row-hover growth from
 /// the model's hover state.
-pub fn workspace_hover_grow(
-    model: &BarModel,
-    look: &LookConfig,
-) -> (f32, Option<usize>) {
+pub fn workspace_hover_grow(model: &BarModel, look: &LookConfig) -> (f32, Option<usize>) {
     let slot_count = full_workspace_slot_count(&model.workspaces, look);
     let focused = focused_slot(&model.workspaces, slot_count);
     let hovered_slot = match model.hover {
@@ -1078,10 +1089,7 @@ pub fn workspace_hover_grow(
         }
         _ => None,
     };
-    let row_hovered = matches!(
-        model.hover,
-        Some(BarHit::Workspaces | BarHit::Workspace(_))
-    );
+    let row_hovered = matches!(model.hover, Some(BarHit::Workspaces | BarHit::Workspace(_)));
     if row_hovered {
         (1.0, hovered_slot.or(focused))
     } else {
@@ -1121,12 +1129,7 @@ pub fn placement_hit_rect(placement: &ModulePlacement, look: &LookConfig) -> Rec
 /// Hit testing for every bar style from the arranged placements: modules
 /// answer wherever `barLayout` put them, workspace cells and tray slots
 /// keep their finer targets inside their module.
-pub fn bar_hit_with_look(
-    model: &BarModel,
-    x: f32,
-    y: f32,
-    look: &LookConfig,
-) -> Option<BarHit> {
+pub fn bar_hit_with_look(model: &BarModel, x: f32, y: f32, look: &LookConfig) -> Option<BarHit> {
     if !look.bar.enabled {
         return None;
     }
@@ -1162,8 +1165,7 @@ pub fn bar_hit_with_look(
                 .system_parts
                 .iter()
                 .find(|part| {
-                    matches!(part.kind, SystemPartKind::KeyboardLayout)
-                        && part.group.contains(x, y)
+                    matches!(part.kind, SystemPartKind::KeyboardLayout) && part.group.contains(x, y)
                 })
                 .map_or(BarHit::System, |_| BarHit::KeyboardLayout),
             FullModuleKey::Window => BarHit::Window,
@@ -1191,11 +1193,7 @@ pub fn bar_input_rects_with_look(model: &BarModel, look: &LookConfig) -> Vec<Rec
 }
 
 /// Input rects using the animated workspace growth (matches what was painted).
-pub fn bar_input_rects_with_anim(
-    model: &BarModel,
-    look: &LookConfig,
-    anim: &BarAnim,
-) -> Vec<Rect> {
+pub fn bar_input_rects_with_anim(model: &BarModel, look: &LookConfig, anim: &BarAnim) -> Vec<Rect> {
     if !look.bar.enabled {
         return Vec::new();
     }

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Bar scene and motion tests.
 
-use super::*;
 use super::paint_test_support::*;
-
+use super::*;
 
 #[test]
 fn compact_row_is_hit_and_close_and_nav_work() {
@@ -34,7 +33,6 @@ fn compact_row_is_hit_and_close_and_nav_work() {
         Some(SettingsHit::Nav(SettingsPage::About))
     );
 }
-
 
 #[test]
 fn logo_choices_are_named_laid_out_and_hit_testable() {
@@ -72,7 +70,6 @@ fn logo_choices_are_named_laid_out_and_hit_testable() {
     assert!(narrow.logo_chips.iter().all(|(_, rect)| rect.w >= 80.0));
 }
 
-
 #[test]
 fn mark_is_drawn_in_bar_and_configure_header() {
     let look = live_look_with_style("island");
@@ -89,8 +86,7 @@ fn mark_is_drawn_in_bar_and_configure_header() {
     let start = layout.start.expect("start module missing");
     assert_eq!(glyph.tint, ThemePalette::default().primary);
     assert!(
-        (glyph.x + glyph.height * Scene::compact_mark_aspect() * 0.5 - start.cx()).abs()
-            < 0.01
+        (glyph.x + glyph.height * Scene::compact_mark_aspect() * 0.5 - start.cx()).abs() < 0.01
     );
     assert_eq!(
         scene.marks.len(),
@@ -109,7 +105,6 @@ fn mark_is_drawn_in_bar_and_configure_header() {
         assert!(!scene.marks.is_empty(), "{page:?} has no mark");
     }
 }
-
 
 #[test]
 fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
@@ -180,7 +175,9 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
     ] {
         model.page = page;
         let scene = settings_scene_with_palette(&model, &theme);
-        assert_eq!(scene.clear, palette.container);
+        // Transparent clear: glass comes from the pane fill below, so
+        // the compositor frosts behind Configure System.
+        assert_eq!(scene.clear, [0.0; 4]);
         assert_eq!(scene.rects[0].fill, palette.container_low);
         assert!(!scene.texts.is_empty());
     }
@@ -206,6 +203,7 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
         mode: LauncherMode::Apps,
         rows: vec![LauncherRow {
             icon: None,
+            thumb: None,
             result_index: 0,
             name: "Applications".to_owned(),
             comment: "Browse installed apps".to_owned(),
@@ -225,6 +223,10 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
         empty_label: None,
         empty_hint: None,
         armed_power: None,
+        wallpaper_picker: None,
+        query_cursor: 0,
+        query_anchor: 0,
+        caret_visible: true,
     };
     let scene = launcher_scene_with_palette(&launcher, &theme);
     assert_eq!(scene.clear, [0.0; 4]);
@@ -233,13 +235,14 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
         .rects
         .iter()
         .any(|rect| rect.fill == palette.container_high));
-    assert!(scene
-        .texts
-        .iter()
-        .any(|text| text.text.contains("app directory unavailable")
-            && text.color == palette.error));
+    assert!(
+        scene
+            .texts
+            .iter()
+            .any(|text| text.text.contains("app directory unavailable")
+                && text.color == palette.error)
+    );
 }
-
 
 #[test]
 fn bar_compact_glyph_and_preview_follow_mark_tint() {
@@ -272,14 +275,13 @@ fn bar_compact_glyph_and_preview_follow_mark_tint() {
     assert_eq!(glyph.tint, theme.secondary);
 }
 
-
 #[test]
 fn state_layers_use_m3_tokens_and_matching_content_colours() {
     let palette = Palette::default();
-    assert_eq!(palette.state_hover(), with_alpha(palette.on_surface, 0.08));
+    assert_eq!(palette.state_hover(), with_alpha(palette.on_surface, STATE_HOVER));
     assert_eq!(
         palette.state_pressed(),
-        with_alpha(palette.on_surface, 0.10)
+        with_alpha(palette.on_surface, STATE_PRESSED)
     );
 
     let mut model = SettingsModel::new("adapter".to_owned());
@@ -291,7 +293,7 @@ fn state_layers_use_m3_tokens_and_matching_content_colours() {
     assert!(scene.rects.iter().any(|item| {
         (item.x - wallpaper.next.x).abs() < 1e-4
             && (item.y - wallpaper.next.y).abs() < 1e-4
-            && item.fill == with_alpha(palette.on_primary, 0.08)
+            && item.fill == with_alpha(palette.on_primary, STATE_HOVER)
     }));
 
     let active_nav = layout
@@ -305,10 +307,63 @@ fn state_layers_use_m3_tokens_and_matching_content_colours() {
     assert!(scene.rects.iter().any(|item| {
         (item.x - active_nav.x).abs() < 1e-4
             && (item.y - active_nav.y).abs() < 1e-4
-            && item.fill == with_alpha(palette.on_secondary_container, 0.08)
+            && item.fill == with_alpha(palette.on_secondary_container, STATE_HOVER)
     }));
 }
 
+#[test]
+fn bar_media_switch_animates_width_with_slight_overshoot() {
+    let look = live_look_with_style("full");
+    let first = BarMedia {
+        player: "player-a".to_owned(),
+        status: PlaybackState::Playing,
+        title: "Under Your Spell".to_owned(),
+        artist: String::new(),
+    };
+    let second = BarMedia {
+        player: "player-b".to_owned(),
+        status: PlaybackState::Paused,
+        title: "El Alma Que Te Trajo".to_owned(),
+        artist: String::new(),
+    };
+    let spec_first = full_media_spec(&look, &first);
+    let spec_second = full_media_spec(&look, &second);
+    // The measured title width is the real (widget-shared) advance, wider
+    // than the generic estimate that used to crowd the play button.
+    let natural = media_text_width(&first.title, spec_first.title_size);
+    let estimate = full_text_width(&first.title, spec_first.title_size, 0.0);
+    assert!(natural > estimate, "{natural} !> {estimate}");
+    assert!(spec_second.title_w > spec_first.title_w + 10.0);
+
+    let mut motion = BarMotion::new();
+    motion.sync_media(Some(&first), &look);
+    assert_eq!(motion.snapshot().media_width_delta, 0.0);
+
+    // Switching players: delta starts at the previous width difference
+    // and eases to zero, overshooting slightly past the new width.
+    motion.sync_media(Some(&second), &look);
+    let start_delta = motion.snapshot().media_width_delta;
+    assert!(
+        (start_delta - (spec_first.title_w - spec_second.title_w)).abs() < 0.5,
+        "start delta {start_delta}"
+    );
+    let mut overshot = false;
+    for _ in 0..600 {
+        if !motion.is_animating() {
+            break;
+        }
+        motion.advance(1.0 / 120.0);
+        if motion.snapshot().media_width_delta > 0.0 {
+            overshot = true;
+        }
+    }
+    assert!(overshot, "default-spatial ease should overshoot slightly");
+    assert_eq!(motion.snapshot().media_width_delta, 0.0);
+
+    // Same player/title again: no new animation.
+    motion.sync_media(Some(&second), &look);
+    assert!(!motion.media_delta.is_animating());
+}
 
 #[test]
 fn bar_motion_hover_press_and_workspace_focus_animate_and_settle() {
@@ -323,6 +378,8 @@ fn bar_motion_hover_press_and_workspace_focus_animate_and_settle() {
     let mid = motion.snapshot();
     assert!(mid.launcher.layer > 0.0 && mid.launcher.layer < STATE_HOVER);
     assert_eq!(mid.launcher.press, 0.0);
+    let i = FullModuleKey::Start as usize;
+    assert!(mid.module_growth[i] > 0.0 && mid.module_growth[i] < 1.0);
     for _ in 0..600 {
         if !motion.is_animating() {
             break;
@@ -348,13 +405,14 @@ fn bar_motion_hover_press_and_workspace_focus_animate_and_settle() {
     let layout = full_bar_layout(&model, &look, 0.0, None);
     let start = layout.start.expect("start module missing");
     let scene = bar_scene_animated_with_look(&model, &ThemePalette::default(), &pressed, &look);
+    let grow = bar_hover_grow_px(&look);
     let brand = scene
         .rects
         .iter()
         .find(|rect| {
-            (rect.x - start.x).abs() < 1e-4
+            (rect.x - (start.x - grow).max(0.0)).abs() < 1e-4
                 && (rect.y - start.y).abs() < 1e-4
-                && (rect.w - start.w).abs() < 1e-4
+                && (rect.w - (start.w + 2.0 * grow)).abs() < 1e-4
                 && (rect.h - start.h).abs() < 1e-4
         })
         .expect("start pill missing");
@@ -456,3 +514,283 @@ fn bar_motion_hover_press_and_workspace_focus_animate_and_settle() {
     assert!(!ws_motion.is_animating());
 }
 
+#[test]
+fn bar_battery_clock_and_media_title_use_rounded_bold_face() {
+    let look = live_full_look();
+    let model = live_full_model();
+    let anim = BarAnim::snap_with_look(&model, &look);
+    let scene = bar_scene_animated_with_look(&model, &ThemePalette::default(), &anim, &look);
+
+    let battery = scene
+        .texts
+        .iter()
+        .find(|t| t.text == "98")
+        .expect("battery level text missing");
+    assert_eq!(battery.family, FontFamily::Display);
+    assert_eq!(battery.weight, BAR_ROUNDED_TEXT_WEIGHT);
+    assert_eq!(battery.anchor, TextAnchor::Center);
+
+    for token in ["3", "09", ":"] {
+        let text = scene
+            .texts
+            .iter()
+            .find(|t| t.text == token && t.family == FontFamily::Display)
+            .unwrap_or_else(|| panic!("rounded clock token {token} missing"));
+        assert_eq!(text.weight, BAR_ROUNDED_TEXT_WEIGHT);
+        assert_eq!(text.anchor, TextAnchor::Start);
+    }
+    let pm = scene
+        .texts
+        .iter()
+        .find(|t| t.text == "PM" && t.family == FontFamily::Display)
+        .expect("rounded AM/PM missing");
+    assert_eq!(pm.weight, 700);
+    // AM/PM shares the digits' baseline: its line-box top sits exactly
+    // one baseline-rise (1.26em of the size delta) below the hour's top,
+    // instead of floating line-box-centred above the time.
+    let hour = scene
+        .texts
+        .iter()
+        .find(|t| t.text == "3" && t.family == FontFamily::Display)
+        .expect("hour token missing");
+    let stacked = look.bar.clock_style == "stacked";
+    let main_size = look.bar_fs(if stacked { 12.0 } else { 13.5 });
+    let small_size = look.bar_fs(12.0);
+    let expected_rise = (main_size - small_size) * 1.26;
+    assert!(
+        (pm.y - hour.y - expected_rise).abs() < 0.05,
+        "AM/PM top {} vs hour top {}: expected rise {expected_rise}",
+        pm.y,
+        hour.y
+    );
+    let date = scene
+        .texts
+        .iter()
+        .find(|t| t.text == "12/18/26")
+        .expect("clock date missing");
+    assert_eq!(date.family, FontFamily::Display);
+
+    let title = scene
+        .texts
+        .iter()
+        .find(|t| t.text == "yes, and?" && t.family == FontFamily::Display)
+        .expect("rounded media title missing");
+    assert_eq!(title.weight, BAR_MEDIA_TITLE_WEIGHT);
+    assert_eq!(BAR_MEDIA_TITLE_WEIGHT, BAR_ROUNDED_TEXT_WEIGHT);
+}
+
+#[test]
+fn media_marquee_title_uses_rounded_bold_face() {
+    let look = live_full_look();
+    let mut model = live_full_model();
+    let media = model.media.as_mut().unwrap();
+    media.status = PlaybackState::Playing;
+    media.title = "A song title far too long for the media capsule".to_owned();
+
+    let mut motion = BarMotion::new();
+    motion.sync_with_look(&model.workspaces, None, None, &look);
+    motion.sync_media(model.media.as_ref(), &look);
+    let mut anim = motion.snapshot();
+    assert!(anim.media_marquee_segment > 0.0, "marquee did not start");
+    // One full lap puts the second copy inside the slot without sleeping
+    // for the hold + scroll delay.
+    anim.media_marquee_offset = (anim.media_marquee_segment - 1.0).max(0.0);
+
+    let scene = bar_scene_animated_with_look(&model, &ThemePalette::default(), &anim, &look);
+    let copies: Vec<_> = scene
+        .texts
+        .iter()
+        .filter(|t| t.text.contains("A song title far too long"))
+        .collect();
+    assert_eq!(copies.len(), 2, "marquee draws two scrolling copies");
+    for copy in copies {
+        assert_eq!(copy.family, FontFamily::Display);
+        assert_eq!(copy.weight, BAR_MEDIA_TITLE_WEIGHT);
+        assert!(copy.fade_right.is_some(), "marquee copy must fade at the slot edge");
+    }
+}
+
+#[test]
+fn bar_fallback_clock_uses_rounded_bold_face() {
+    let look = live_full_look();
+    let mut model = live_full_model();
+    model.clock = None;
+    let anim = BarAnim::snap_with_look(&model, &look);
+    let scene = bar_scene_animated_with_look(&model, &ThemePalette::default(), &anim, &look);
+
+    let time = scene
+        .texts
+        .iter()
+        .find(|t| t.text == "15:09")
+        .expect("fallback clock missing");
+    assert_eq!(time.family, FontFamily::Display);
+    assert_eq!(time.weight, BAR_ROUNDED_TEXT_WEIGHT);
+    assert_eq!(time.anchor, TextAnchor::Center);
+}
+
+#[test]
+fn power_battery_icon_fill_morphs_between_charged_and_discharging() {
+    let mut look = live_full_look();
+    look.bar.show_power = true;
+    let mut model = live_full_model();
+    model.status.battery = Some(BarBattery::High);
+    model.status.battery_percent = Some(70);
+
+    // Start fully filled (charging), then retarget to the outlined tier.
+    let mut motion = BarMotion::new();
+    motion.sync_with_look(&model.workspaces, None, None, &look);
+    motion.sync_battery(Some(BarBattery::Charging), Some(70), &look);
+    motion.snap();
+    assert_eq!(motion.snapshot().battery_icon_fill, 1.0);
+
+    motion.sync_battery(model.status.battery, model.status.battery_percent, &look);
+    assert!(motion.advance(0.05));
+    let anim = motion.snapshot();
+    let mid = anim.battery_icon_fill;
+    assert!(mid > 0.0 && mid < 1.0, "mid battery fill {mid}");
+    let scene = bar_scene_animated_with_look(&model, &ThemePalette::default(), &anim, &look);
+    let icon = scene
+        .texts
+        .iter()
+        .find(|text| text.text == "battery_5_bar")
+        .expect("power battery icon missing");
+    assert!((icon.icon_fill.unwrap() - mid).abs() < 1e-4);
+    assert!(!icon.symbol_filled);
+
+    // Settles exactly to the outlined target.
+    assert!(motion.advance(1.0) || !motion.is_animating());
+    let settled = motion.snapshot();
+    assert_eq!(settled.battery_icon_fill, 0.0);
+    let scene = bar_scene_animated_with_look(&model, &ThemePalette::default(), &settled, &look);
+    let icon = scene
+        .texts
+        .iter()
+        .find(|text| text.text == "battery_5_bar")
+        .unwrap();
+    assert_eq!(icon.icon_fill, Some(0.0));
+
+    // Static snapshots keep the exact filled state for charging / >=95%.
+    let mut full = live_full_model();
+    full.status.battery = Some(BarBattery::Full);
+    full.status.battery_percent = Some(98);
+    let snap = BarAnim::snap_with_look(&full, &look);
+    assert_eq!(snap.battery_icon_fill, 1.0);
+    let scene = bar_scene_animated_with_look(&full, &ThemePalette::default(), &snap, &look);
+    let icon = scene
+        .texts
+        .iter()
+        .find(|text| text.text == "battery_full")
+        .unwrap();
+    assert_eq!(icon.icon_fill, Some(1.0));
+
+    // Reduced motion / zero motion scale retargets in a single frame.
+    look.motion_scale = 0.0;
+    let mut reduced = BarMotion::new();
+    reduced.sync_battery(Some(BarBattery::Charging), Some(50), &look);
+    assert_eq!(reduced.snapshot().battery_icon_fill, 1.0);
+    assert!(!reduced.is_animating());
+}
+
+#[test]
+fn workspace_numbers_use_bolder_round_flex_axes() {
+    let look = live_look_with_style("full");
+    let mut bar = sample_bar(1280.0, false);
+    bar.hover = Some(BarHit::Workspaces);
+    let anim = BarAnim::snap_with_look(&bar, &look);
+    let scene = bar_scene_animated_with_look(&bar, &ThemePalette::default(), &anim, &look);
+    let numbers: Vec<_> = scene
+        .texts
+        .iter()
+        .filter(|text| text.text.chars().all(|ch| ch.is_ascii_digit()) && text.size >= 8.0)
+        .collect();
+    assert!(!numbers.is_empty(), "no workspace digits painted");
+    assert!(
+        numbers.iter().any(|text| {
+            text.weight == 900
+                && text.family == FontFamily::Display
+                && (text.rond - 100.0).abs() < 1e-6
+        }),
+        "workspace numbers must request Display wght 900 + ROND 100: {numbers:?}"
+    );
+}
+
+#[test]
+fn volume_level_centres_with_the_filled_icon() {
+    let look = live_look_with_style("full");
+    let size = look.bar_fs(12.0).max(1.0);
+    let cy = 18.0_f32;
+    let text_top = volume_level_text_y(cy, size);
+    assert!(
+        text_top > text_vcenter(cy, size),
+        "digits need the optical downward nudge"
+    );
+    assert!((text_top - text_vcenter(cy + size * 0.10, size)).abs() < 1e-6);
+
+    let mut model = sample_bar(1280.0, false);
+    model.status.audio = Some(BarAudio::Normal);
+    model.status.audio_percent = Some(40);
+    let layout = full_bar_layout(&model, &look, 0.0, None);
+    let volume = layout
+        .system_parts
+        .iter()
+        .find(|part| matches!(part.kind, SystemPartKind::Volume { .. }))
+        .expect("volume icon part");
+    let level = layout
+        .system_parts
+        .iter()
+        .find(|part| matches!(part.kind, SystemPartKind::VolumeLevel { .. }))
+        .expect("volume level part");
+    assert!(volume.group.contains(level.rect.cx(), level.rect.cy()));
+    assert!(volume.group.right() >= level.rect.right() - 0.01);
+    let anim = BarAnim::snap_with_look(&model, &look);
+    let scene = bar_scene_animated_with_look(&model, &ThemePalette::default(), &anim, &look);
+    let icon = scene
+        .texts
+        .iter()
+        .find(|text| text.text == "volume_up")
+        .expect("volume glyph");
+    let digits = scene
+        .texts
+        .iter()
+        .find(|text| text.text == "40")
+        .expect("volume level");
+    let icon_center = icon.y + icon.size * 0.5;
+    let digits_line_center = digits.y + digits.size * 1.32 * 0.5;
+    let optical_center = digits_line_center - digits.size * 0.10;
+    assert!(
+        (icon_center - optical_center).abs() < 0.01,
+        "icon centre {icon_center} vs digits optical centre {optical_center}"
+    );
+}
+
+#[test]
+fn media_styles_use_distinct_bar_faces() {
+    let mut look = live_look_with_style("island");
+    let mut model = sample_bar(1280.0, false);
+    model.media = Some(BarMedia {
+        player: "fixture".into(),
+        status: PlaybackState::Playing,
+        title: "Test track".into(),
+        artist: "".into(),
+    });
+    model.media_progress = 0.25;
+    let theme = ThemePalette::default();
+    let palette = Palette::from_theme(&theme);
+
+    look.bar.media_style = "disc".into();
+    let disc = bar_scene_animated_with_look(&model, &theme, &BarAnim::snap(&model), &look);
+    assert!(disc.rects.iter().any(|rect| matches!(rect.mask, glint::render::RectMask::RingArc { .. })));
+    assert!(!disc.texts.iter().any(|text| text.text == "skip_next"));
+
+    look.bar.media_style = "progress".into();
+    let progress = bar_scene_animated_with_look(&model, &theme, &BarAnim::snap(&model), &look);
+    assert!(!progress.rects.iter().any(|rect| matches!(rect.mask, glint::render::RectMask::RingArc { .. })));
+    assert!(progress.rects.iter().any(|rect| rect.fill == with_alpha(palette.primary, 0.28)));
+
+    look.bar.media_play_button = false;
+    look.bar.media_style = "controls".into();
+    let controls = bar_scene_animated_with_look(&model, &theme, &BarAnim::snap(&model), &look);
+    for glyph in ["skip_previous", "pause", "skip_next"] {
+        assert!(controls.texts.iter().any(|text| text.text == glyph));
+    }
+}

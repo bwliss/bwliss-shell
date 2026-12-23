@@ -32,6 +32,21 @@ impl App {
     }
 
     pub(super) fn tick_bar_auto_hide(&mut self, now: Instant, dt: f32) {
+        let enabled_target = f32::from(self.look.bar.enabled);
+        if (self.bar.enabled_spring.target() - enabled_target).abs() > 0.001 {
+            self.bar.enabled_spring.retarget(enabled_target);
+        }
+        if !self.bar.enabled_spring.is_settled() {
+            if self.motion.reduced {
+                self.bar.enabled_spring.snap();
+            } else {
+                self.bar.enabled_spring.step(dt);
+            }
+            self.dirty_bar = true;
+            if self.surface_edit_active() {
+                self.mark_widgets_dirty();
+            }
+        }
         if !self.look.bar.auto_hide {
             if self.bar.hide_progress != 0.0 || self.bar.hide_to != 0.0 {
                 self.bar.hide_progress = 0.0;
@@ -42,7 +57,7 @@ impl App {
             }
             return;
         }
-        let pointer_hold = self.bar.revealed
+        let pointer_hold = self.surface_edit_active() || self.bar.revealed
             || self.bar.hover.is_some()
             || self.bar.pressed.is_some()
             || self
@@ -92,6 +107,20 @@ impl App {
         model.status = bar_status_from(&self.status);
         model.media = bar_media_from(&self.status);
         model.media_art = self.media_art_asset.clone();
+        if let Some(media) = self.status.media.as_ref() {
+            let base = media.position_ms.unwrap_or(0);
+            let elapsed = if media.status == status::PlaybackState::Playing {
+                self.bar.media_position_at.elapsed().as_millis() as u64
+            } else {
+                0
+            };
+            model.media_progress = media.length_ms.filter(|&len| len > 0).map_or(0.0, |len| {
+                (base.saturating_add(elapsed) as f32 / len as f32).clamp(0.0, 1.0)
+            });
+            model.media_rotation = self.bar.media_rotation;
+            model.media_can_previous = self.media_dialog.as_ref().is_none_or(|d| d.controls.can_go_previous_now());
+            model.media_can_next = self.media_dialog.as_ref().is_none_or(|d| d.controls.can_go_next_now());
+        }
         model.tray = self.tray_items.clone();
         model.notif_unread = self.notify_snapshot.unread_count;
         model.notif_critical = self
@@ -124,7 +153,70 @@ impl App {
         model.time = self.clock.time.clone();
         model.date = self.clock.date.clone();
         model.mark_tint = self.motion.theme().logo_tint(self.prefs.logo_color);
+        model.tray = self
+            .tray_items
+            .iter()
+            .map(|item| {
+                let mut item = item.clone();
+                item.menu_open = self.tray_menu_item.as_deref() == Some(item.key.as_str());
+                item
+            })
+            .collect();
+        model.tip = self.bar.tip_motion.and_then(|motion| {
+            self.bar.tooltip.current().map(|(label, detail)| BarTip {
+                title: label.to_owned(),
+                detail: detail.map(str::to_owned),
+                slot: match self.bar.hover {
+                    Some(BarHit::Tray(index)) if index != usize::MAX => Some(index),
+                    _ => None,
+                },
+                alpha: motion.alpha,
+                scale: motion.scale,
+                y_offset: motion.y_offset,
+            })
+        });
         model
+    }
+
+    /// Advance the tray tooltip tracker from the current bar hover
+    /// once per tick (full-bar only, mirroring the paint gate).
+    pub(super) fn sync_bar_tooltip(&mut self, now: Instant) {
+        let tip_info: Option<(String, Option<String>)> = if self.look.bar_full() {
+            match self.bar.hover {
+                Some(BarHit::Tray(index)) => {
+                    let item = if index == usize::MAX {
+                        self.tray_items.first().or_else(|| self.tray_items.last())
+                    } else {
+                        self.tray_items.get(index)
+                    };
+                    item.filter(|item| !item.menu_open && !item.title.trim().is_empty())
+                        .map(|item| {
+                            let detail = if !item.detail.trim().is_empty() {
+                                Some(item.detail.trim().to_owned())
+                            } else if item.attention {
+                                Some("Wants your attention".to_owned())
+                            } else {
+                                None
+                            };
+                            (item.title.clone(), detail)
+                        })
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let (enter_ms, exit_ms) = tooltip_timing(&self.look);
+        let shift = self.look.bar_dp(8.0);
+        self.bar.tip_motion = self.bar.tooltip.update(
+            tip_info
+                .as_ref()
+                .map(|(title, detail)| (title.as_str(), detail.as_deref())),
+            now,
+            enter_ms,
+            exit_ms,
+            shift,
+        );
     }
 
     pub(super) fn bar_media(&self) -> Option<BarMedia> {
@@ -226,21 +318,40 @@ impl App {
     }
 
     pub(super) fn render_bar(&mut self) {
+        if self.surface_edit_active() {
+            self.mark_widgets_dirty();
+        }
         // Layer surfaces must not attach a buffer until the configure that
         // follows the initial commit or any set_size commit has arrived.
-        if !self.bar.configured {
+        // Exception: a disabled bar must still present its (empty)
+        // frame to clear a stale presented bar immediately.
+        if !self.bar.configured && (self.look.bar.enabled || !self.bar_presented_once) {
             return;
         }
+        let enabled_val = self.bar.enabled_spring.value.clamp(0.0, 1.0);
+        let sliding_out = !self.look.bar.enabled && enabled_val > 0.005;
         let model = self.bar_model();
         let anim = self.motion.bar.snapshot();
-        let base_scene =
-            bar_scene_animated_with_look(&model, self.motion.theme(), &anim, &self.look);
-        let scene = if self.look.bar.auto_hide && self.bar.hide_progress > 0.001 {
-            let shift = self.bar.hide_progress * (self.bar.logical_h as f32);
+        let base_scene = if sliding_out {
+            let mut look = self.look.clone();
+            look.bar.enabled = true;
+            bar_scene_animated_with_look(&model, self.motion.theme(), &anim, &look)
+        } else {
+            bar_scene_animated_with_look(&model, self.motion.theme(), &anim, &self.look)
+        };
+        let auto_slide = if self.look.bar.auto_hide {
+            self.bar.hide_progress.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let enable_slide = 1.0 - enabled_val;
+        let combined_slide = auto_slide.max(enable_slide);
+        let scene = if combined_slide > 0.001 {
+            let slide_dist = self.bar.logical_h as f32 + self.look.bar_top_margin_px();
             let shift_y = if self.look.bar.position == "bottom" {
-                shift
+                combined_slide * slide_dist
             } else {
-                -shift
+                -combined_slide * slide_dist
             };
             let mut shifted = Scene::new([0.0; 4]);
             shifted.append_scaled_transformed(
@@ -248,20 +359,23 @@ impl App {
                 (0.0, 0.0),
                 1.0,
                 (0.0, shift_y),
-                1.0 - 0.1 * self.bar.hide_progress,
+                (1.0 - 0.1 * auto_slide).min(1.0),
             );
             shifted
         } else {
             base_scene
         };
+        self.bar_scene_cache = Some(scene.clone());
         self.update_bar_input_region(&anim);
         let Some(target) = self.bar.target.as_mut() else {
             return;
         };
         match self.renderer.render(target, &scene) {
             Ok(RenderOutcome::Presented) => {
-                self.dirty_bar = self.look.bar.auto_hide
-                    && (self.bar.hide_progress - self.bar.hide_to).abs() > 0.001;
+                self.bar_presented_once = true;
+                self.dirty_bar = !self.bar.enabled_spring.is_settled()
+                    || (self.look.bar.auto_hide
+                        && (self.bar.hide_progress - self.bar.hide_to).abs() > 0.001);
                 self.bar_render_error = None;
             }
             Ok(RenderOutcome::Deferred) => {}
@@ -279,11 +393,18 @@ impl App {
     /// Only the visible bar pills accept input; gaps between islands pass
     /// clicks to windows behind the bar.
     pub(super) fn update_bar_input_region(&mut self, anim: &BarAnim) {
-        let model = self.bar_model();
-        let rects = bar_input_rects_with_anim(&model, &self.look, anim);
         let Ok(region) = Region::new(&self.compositor_state) else {
             return;
         };
+        if !self.look.bar.enabled {
+            self.bar
+                .layer
+                .wl_surface()
+                .set_input_region(Some(region.wl_region()));
+            return;
+        }
+        let model = self.bar_model();
+        let rects = bar_input_rects_with_anim(&model, &self.look, anim);
         let bar_bottom = self.look.bar.position == "bottom";
         let logical_h = self.bar.logical_h as f32;
         if self.look.bar.auto_hide && self.bar.hide_progress >= 0.99 {
@@ -354,6 +475,47 @@ impl App {
         self.dirty_bar = true;
     }
 
+    /// Inline bar editor (Lucid): right-clicking empty bar space or
+    /// the workspaces opens the shared context menu with module
+    /// visibility toggles, instead of directing to Settings.
+    pub(super) fn open_bar_menu(&mut self, x: f32) {
+        let toggle = |label: &str, key: &'static str, on: bool, divider_before: bool| DockMenuChoice {
+            label: label.to_owned(),
+            action: DockMenuAction::TogglePref(key),
+            danger: false,
+            icon: if on { "toggle_on" } else { "toggle_off" },
+            divider_before,
+        };
+        let bar = &self.look.bar;
+        let options = vec![
+            toggle("Start", "showStart", bar.show_start, false),
+            toggle("Workspaces", "showWorkspaces", bar.show_workspaces, false),
+            toggle("Media", "showMedia", bar.show_media, false),
+            toggle("Clock", "showClock", bar.show_clock, false),
+            toggle("Notifications", "showNotifications", bar.show_notifications, false),
+            toggle("System", "showSystem", bar.show_system, false),
+            toggle("Tray icons", "showTray", bar.show_tray, false),
+            toggle("Window title", "showWindow", bar.show_window, false),
+            toggle("Apps", "showApps", bar.show_apps, false),
+            toggle("Privacy", "showPrivacy", bar.show_privacy, false),
+            toggle("Power", "showPower", bar.show_power, false),
+            toggle("Floating bar", "barPopupMode", bar.popup_mode, true),
+            DockMenuChoice {
+                label: "Bar Settings".to_owned(),
+                action: DockMenuAction::OpenBarSettings,
+                danger: false,
+                icon: "settings",
+                divider_before: true,
+            },
+        ];
+        let anchor_y = if self.look.bar.position == "bottom" {
+            self.screen_logical_size().map_or(0.0, |(_, h)| h as f32) - self.look.dp(8.0)
+        } else {
+            self.tray_bar_offset()
+        };
+        self.present_dock_menu(options, None, "bar".to_owned(), x, anchor_y);
+    }
+
     pub(super) fn bar_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
         let (x, raw_y) = (position.0 as f32, position.1 as f32);
         let y = if self.look.bar.position == "bottom" {
@@ -408,13 +570,6 @@ impl App {
                 self.bar.pressed = hit;
                 self.bar.media_play_pressed = false;
                 self.dirty_bar = true;
-                if let Some(BarHit::Tray(index)) = hit {
-                    if *button == BTN_RIGHT {
-                        self.tray_bar_right_click(index, x, y);
-                    } else {
-                        self.tray_bar_secondary(index, x, y);
-                    }
-                }
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 let pressed = self.bar.pressed.take();
@@ -441,39 +596,57 @@ impl App {
                     hit == Some(BarHit::Media) && self.media_bar_play_rect_hit(x, y);
                 self.dirty_bar = true;
                 if *button == BTN_RIGHT
-                    && pressed == Some(BarHit::Notifications)
-                    && hit == Some(BarHit::Notifications)
+                    && matches!(
+                        hit,
+                        None | Some(BarHit::Workspaces | BarHit::Workspace(_))
+                    )
                 {
-                    let desired = !self.notify_snapshot.dnd;
-                    self.save_notification_setting(
-                        crate::render::paint::NotificationSetting::DoNotDisturb,
-                        desired.into(),
-                    );
-                    eprintln!(
-                        "Bwliss: notifications DND {}",
-                        if desired { "on" } else { "off" }
-                    );
+                    self.open_bar_menu(x);
+                } else if let (Some(pressed), Some(hit)) = (pressed, hit) {
+                    if pressed == hit {
+                        if let BarHit::Tray(index) = hit {
+                            if *button == BTN_RIGHT {
+                                self.tray_bar_right_click(index, x, y);
+                            } else {
+                                self.tray_bar_secondary(index, x, y);
+                            }
+                        } else if *button == BTN_RIGHT && hit == BarHit::Notifications {
+                            let desired = !self.notify_snapshot.dnd;
+                            self.save_notification_setting(
+                                crate::render::paint::NotificationSetting::DoNotDisturb,
+                                desired.into(),
+                            );
+                            eprintln!(
+                                "Bwliss: notifications DND {}",
+                                if desired { "on" } else { "off" }
+                            );
+                        }
+                    }
                 }
             }
+            // Wheel handling (workspace switching, tray scroll) is
+            // style-independent: it runs on the bar surface in every
+            // bar style, not just the full-width strip.
             PointerEventKind::Axis {
                 vertical,
                 horizontal,
                 ..
-            } if self.look.bar_full() => {
-                let vertical_delta = if vertical.value120 != 0 {
-                    vertical.value120
-                } else if vertical.discrete != 0 {
-                    vertical.discrete * 120
-                } else {
-                    vertical.absolute.round() as i32
-                };
-                let horizontal_delta = if horizontal.value120 != 0 {
-                    horizontal.value120
-                } else if horizontal.discrete != 0 {
-                    horizontal.discrete * 120
-                } else {
-                    horizontal.absolute.round() as i32
-                };
+            } => {
+                // v120 units (the workspace accumulator below works
+                // in them); fractional touchpad notches round into
+                // the same accumulator instead of truncating to 0.
+                let vertical_delta = (glint::scroll::axis_notches(
+                    vertical.absolute,
+                    vertical.discrete,
+                    vertical.value120,
+                ) * 120.0)
+                    .round() as i32;
+                let horizontal_delta = (glint::scroll::axis_notches(
+                    horizontal.absolute,
+                    horizontal.discrete,
+                    horizontal.value120,
+                ) * 120.0)
+                    .round() as i32;
                 let hit = bar_hit_with_look(&self.bar_hover_model(), x, y, &self.look);
                 if matches!(hit, Some(BarHit::Workspace(_) | BarHit::Workspaces))
                     && self.look.bar.workspaces_wheel

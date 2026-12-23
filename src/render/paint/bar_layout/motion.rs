@@ -106,7 +106,11 @@ pub fn lucid_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
-pub fn mix_radial(a: &[f32; RADIAL_SAMPLES], b: &[f32; RADIAL_SAMPLES], t: f32) -> [f32; RADIAL_SAMPLES] {
+pub fn mix_radial(
+    a: &[f32; RADIAL_SAMPLES],
+    b: &[f32; RADIAL_SAMPLES],
+    t: f32,
+) -> [f32; RADIAL_SAMPLES] {
     let mut out = [0.0; RADIAL_SAMPLES];
     for i in 0..RADIAL_SAMPLES {
         out[i] = a[i] + (b[i] - a[i]) * t;
@@ -158,13 +162,41 @@ impl Default for WorkspaceAnim {
     }
 }
 
+const BAR_MODULE_COUNT: usize = FullModuleKey::Power as usize + 1;
+
+pub(crate) fn hovered_module(hit: Option<BarHit>) -> Option<FullModuleKey> {
+    Some(match hit? {
+        BarHit::Launcher => FullModuleKey::Start,
+        BarHit::Workspaces | BarHit::Workspace(_) => FullModuleKey::Workspaces,
+        BarHit::Media => FullModuleKey::Media,
+        BarHit::Tray(_) => FullModuleKey::Tray,
+        BarHit::Clock | BarHit::Configure => FullModuleKey::Clock,
+        BarHit::Notifications => FullModuleKey::Notifications,
+        BarHit::System | BarHit::KeyboardLayout => FullModuleKey::System,
+        BarHit::Window => FullModuleKey::Window,
+        BarHit::Apps => FullModuleKey::Apps,
+        BarHit::Privacy => FullModuleKey::Privacy,
+        BarHit::Power => FullModuleKey::Power,
+    })
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BarAnim {
+    pub module_growth: [f32; BAR_MODULE_COUNT],
     pub launcher: PillAnim,
     pub configure: PillAnim,
     pub media: PillAnim,
     pub media_play_press: f32,
     pub media_play_layer: f32,
+    /// Animated extra title-slot width while a player/title switch settles
+    /// (ease from the previous width to the new one, slight overshoot).
+    pub media_width_delta: f32,
+    /// Bar-media marquee scroll offset in px (0 when inactive/paused).
+    pub media_marquee_offset: f32,
+    /// Marquee segment width (title + separator) in px, 0 when inactive.
+    pub media_marquee_segment: f32,
+    /// Animated Material Symbols FILL for the bar power/battery icon.
+    pub battery_icon_fill: f32,
     pub notifications: PillAnim,
     pub system: PillAnim,
     pub tray: PillAnim,
@@ -181,6 +213,17 @@ pub struct BarAnim {
     pub pill: Option<Rect>,
 }
 
+/// Bar-media marquee offset: 0 during the hold, then constant-speed
+/// scroll wrapping over the segment. Speed is in px/s (callers stamp
+/// 1dp/35ms through `look.bar_dp`), hold in seconds.
+pub fn marquee_offset(elapsed: f32, segment_w: f32, speed: f32, hold: f32) -> f32 {
+    if segment_w <= 0.0 || speed <= 0.0 || !elapsed.is_finite() {
+        return 0.0;
+    }
+    let scrolled = (elapsed - hold.max(0.0)).max(0.0) * speed;
+    scrolled % segment_w
+}
+
 pub fn state_layer_target(hovered: bool, pressed: bool) -> f32 {
     if pressed {
         STATE_PRESSED
@@ -191,26 +234,39 @@ pub fn state_layer_target(hovered: bool, pressed: bool) -> f32 {
     }
 }
 
+/// Press corner morph for pill-shaped buttons: the pressed target is
+/// a size-aware fraction of the rest radius (see
+/// `glint::widgets::press_corner_radius`), with the pill's height as
+/// the smaller side.
 pub fn pressed_radius(full: f32, press: f32) -> f32 {
-    let radius = full + (SHAPE_S - full) * press;
-    radius.clamp(SHAPE_S.min(full) * 0.5, full)
+    glint::widgets::press_corner_radius(full, full * 2.0, press)
+}
+
+pub fn battery_icon_fill_target(battery: Option<BarBattery>, percent: Option<u8>) -> f32 {
+    if matches!(battery, Some(BarBattery::Charging)) || percent.is_some_and(|value| value >= 95) {
+        1.0
+    } else {
+        0.0
+    }
 }
 
 impl BarAnim {
     pub fn snap(model: &BarModel) -> Self {
-        Self::snap_parts(model.hover, model.pressed, &model.workspaces)
+        let mut anim = Self::snap_parts(model.hover, model.pressed, &model.workspaces);
+        anim.battery_icon_fill =
+            battery_icon_fill_target(model.status.battery, model.status.battery_percent);
+        anim
     }
 
     /// Static snapshot for a full-style bar on a given look (no motion).
     #[allow(dead_code)]
     pub fn snap_with_look(model: &BarModel, look: &LookConfig) -> Self {
         let mut anim = Self::snap_parts(model.hover, model.pressed, &model.workspaces);
+        anim.battery_icon_fill =
+            battery_icon_fill_target(model.status.battery, model.status.battery_percent);
         let slot_count = full_workspace_slot_count(&model.workspaces, look);
         let (grow, grow_slot) = workspace_hover_grow(model, look);
-        let row_hovered = matches!(
-            model.hover,
-            Some(BarHit::Workspaces | BarHit::Workspace(_))
-        );
+        let row_hovered = matches!(model.hover, Some(BarHit::Workspaces | BarHit::Workspace(_)));
         let focused = focused_slot(&model.workspaces, slot_count);
         let hovered = match model.hover {
             Some(BarHit::Workspace(id)) => {
@@ -305,12 +361,21 @@ impl BarAnim {
             matches!(hover, Some(BarHit::Tray(_))),
             matches!(pressed, Some(BarHit::Tray(_))),
         );
+        let mut module_growth = [0.0; BAR_MODULE_COUNT];
+        if let Some(key) = hovered_module(hover) {
+            module_growth[key as usize] = 1.0;
+        }
         Self {
+            module_growth,
             launcher: pill(BarHit::Launcher),
             configure: pill(BarHit::Configure),
             media: pill(BarHit::Media),
             media_play_press: 0.0,
             media_play_layer: 0.0,
+            media_width_delta: 0.0,
+            media_marquee_offset: 0.0,
+            media_marquee_segment: 0.0,
+            battery_icon_fill: 0.0,
             notifications: pill(BarHit::Notifications),
             system: pill(BarHit::System),
             tray: PillAnim {
@@ -378,6 +443,7 @@ pub enum EaseCurve {
     OutCubic,
     Standard,
     DefaultSpatial,
+    EmphasizedDecel,
 }
 
 impl EaseCurve {
@@ -388,11 +454,13 @@ impl EaseCurve {
             // Lucid `Theme.curveStandard = [0.2, 0, 0, 1, 1, 1]`.
             Self::Standard => cubic_bezier_ease(t, 0.2, 0.0, 0.0, 1.0),
             Self::DefaultSpatial => lucid_default_spatial_curve(t),
+            // Lucid `Theme.curveEmphasizedDecel = [0.05, 0.7, 0.1, 1, 1, 1]`.
+            Self::EmphasizedDecel => cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EaseTween {
     pub value: f32,
     pub from: f32,
@@ -507,11 +575,7 @@ pub struct WorkspaceSprings {
 }
 
 impl WorkspaceSprings {
-    pub fn new(
-        workspace: &BarWorkspace,
-        layer: f32,
-        counter: &mut usize,
-    ) -> Self {
+    pub fn new(workspace: &BarWorkspace, layer: f32, counter: &mut usize) -> Self {
         let focus = if workspace.focused { 1.0 } else { 0.0 };
         let focus_shape = if workspace.focused {
             Some(deal_focus_shape(None, counter))
@@ -555,8 +619,8 @@ impl WorkspaceSprings {
         if let Some(from) = self.shape_radial_from {
             mix_radial(&from, &self.shape_to.radii(), self.shape_progress)
         } else {
-            let outline = shapes::Morph::new(self.shape_from, self.shape_to)
-                .outline(self.shape_progress);
+            let outline =
+                shapes::Morph::new(self.shape_from, self.shape_to).outline(self.shape_progress);
             let profile = outline.radial_profile(RADIAL_SAMPLES);
             let mut radii = [0.0; RADIAL_SAMPLES];
             if profile.len() == RADIAL_SAMPLES {
@@ -704,11 +768,28 @@ impl WorkspaceSprings {
 /// growth, active-pill glide and focus-shape morphing.
 #[derive(Clone, Debug)]
 pub struct BarMotion {
+    module_growth: [EaseTween; BAR_MODULE_COUNT],
     pub launcher: PillSprings,
     pub configure: PillSprings,
     pub media: PillSprings,
     pub media_play_press: EaseTween,
     pub media_play_layer: EaseTween,
+    /// Title-width delta tween for player/title switches (see
+    /// `BarAnim::media_width_delta`); `media_last_*` remember the previous
+    /// settled spec so a switch starts from the on-screen width.
+    pub media_delta: EaseTween,
+    pub media_last_title_w: Option<f32>,
+    pub media_last_key: Option<String>,
+    /// Bar-media marquee: Lucid scrolls an overflowing title at a
+    /// constant speed after a 900ms hold, only while playing. The
+    /// speed/hold are stamped at sync time (snapshot has no `look`).
+    pub media_marquee_key: Option<String>,
+    pub media_marquee_started: Option<std::time::Instant>,
+    pub media_marquee_segment: f32,
+    pub media_marquee_speed: f32,
+    pub media_marquee_hold: f32,
+    pub media_marquee_active: bool,
+    pub battery_icon_fill: EaseTween,
     pub notifications: PillSprings,
     pub system: PillSprings,
     pub tray: PillSprings,
@@ -734,11 +815,22 @@ impl Default for PillSprings {
 impl Default for BarMotion {
     fn default() -> Self {
         Self {
+            module_growth: std::array::from_fn(|_| EaseTween::new(0.0)),
             launcher: PillSprings::default(),
             configure: PillSprings::default(),
             media: PillSprings::default(),
             media_play_press: EaseTween::new(0.0),
             media_play_layer: EaseTween::new(0.0),
+            media_delta: EaseTween::new(0.0),
+            media_last_title_w: None,
+            media_last_key: None,
+            media_marquee_key: None,
+            media_marquee_started: None,
+            media_marquee_segment: 0.0,
+            media_marquee_speed: 0.0,
+            media_marquee_hold: 0.0,
+            media_marquee_active: false,
+            battery_icon_fill: EaseTween::new(0.0),
             notifications: PillSprings::default(),
             system: PillSprings::default(),
             tray: PillSprings::default(),
@@ -781,6 +873,11 @@ impl BarMotion {
         pressed: Option<BarHit>,
         look: &LookConfig,
     ) {
+        let hovered = hovered_module(hover).map(|key| key as usize);
+        for (index, grow) in self.module_growth.iter_mut().enumerate() {
+            let over = hovered == Some(index);
+            grow.retarget(f32::from(over), look.bar_ms(if over { 150.0 } else { 220.0 }) / 1000.0);
+        }
         self.launcher.retarget(
             hover == Some(BarHit::Launcher),
             pressed == Some(BarHit::Launcher),
@@ -851,10 +948,7 @@ impl BarMotion {
             }
             _ => None,
         };
-        let row_hovered = matches!(
-            hover,
-            Some(BarHit::Workspaces | BarHit::Workspace(_))
-        );
+        let row_hovered = matches!(hover, Some(BarHit::Workspaces | BarHit::Workspace(_)));
         let new_lit = if row_hovered {
             hovered_slot.or(active_slot)
         } else {
@@ -915,8 +1009,7 @@ impl BarMotion {
                 let old_target = self.pill_target.unwrap_or(target);
                 if lit_changed {
                     let current_left = old_target.x + self.pill_off_l.value;
-                    let current_right =
-                        old_target.x + old_target.w + self.pill_off_r.value;
+                    let current_right = old_target.x + old_target.w + self.pill_off_r.value;
                     let current_height = old_target.h + self.pill_off_h.value;
                     self.pill_off_l.set_value(current_left - target.x);
                     self.pill_off_r
@@ -934,21 +1027,12 @@ impl BarMotion {
                     };
                     let left_duration = if forward { trail } else { lead };
                     let right_duration = if forward { lead } else { trail };
-                    self.pill_off_l.restart_with_curve(
-                        0.0,
-                        left_duration,
-                        spatial_curve,
-                    );
-                    self.pill_off_r.restart_with_curve(
-                        0.0,
-                        right_duration,
-                        spatial_curve,
-                    );
-                    self.pill_off_h.restart_with_curve(
-                        0.0,
-                        lead,
-                        EaseCurve::Standard,
-                    );
+                    self.pill_off_l
+                        .restart_with_curve(0.0, left_duration, spatial_curve);
+                    self.pill_off_r
+                        .restart_with_curve(0.0, right_duration, spatial_curve);
+                    self.pill_off_h
+                        .restart_with_curve(0.0, lead, EaseCurve::Standard);
                 }
                 self.pill_target = Some(target);
             }
@@ -963,25 +1047,103 @@ impl BarMotion {
 
     /// Retargets the full-bar media play button separately from the capsule.
     pub fn sync_media_play(&mut self, hovered: bool, pressed: bool, look: &LookConfig) {
-        let press_dur = look.ms(350.0) / 1000.0;
+        // Small button: snappier than the 350ms base (size-scaled).
+        let press_dur =
+            look.ms(glint::motion::press_morph_duration_ms(look.bar_dp(24.0), 350.0)) / 1000.0;
         let layer_dur = look.ms(150.0) / 1000.0;
         self.media_play_press.retarget_with_curve(
             if pressed { 1.0 } else { 0.0 },
             press_dur,
             EaseCurve::DefaultSpatial,
         );
-        self.media_play_layer.retarget(
-            state_layer_target(hovered, pressed),
-            layer_dur,
+        self.media_play_layer
+            .retarget(state_layer_target(hovered, pressed), layer_dur);
+    }
+
+    /// Animates the media pill's title width when the player or track
+    /// changes: the width delta eases from the previous on-screen width
+    /// to the new one on the default-spatial curve (slight overshoot), so
+    /// the pill and its neighbours glide instead of snapping. Same-width
+    /// switches need no motion (nothing moves).
+    pub fn sync_media(&mut self, media: Option<&BarMedia>, look: &LookConfig) {
+        let Some(media) = media else {
+            self.media_last_title_w = None;
+            self.media_last_key = None;
+            self.media_delta.set_value(0.0);
+            self.media_marquee_key = None;
+            self.media_marquee_started = None;
+            self.media_marquee_active = false;
+            return;
+        };
+        if !look.bar.show_media {
+            return;
+        }
+        let spec = full_media_spec(look, media);
+        let key = format!(
+            "{}|{:?}|{}|{}|{}|{}",
+            media.player, media.status, media.title, media.artist, spec.show_play, spec.cover
         );
+        // Marquee stamp: constant-speed scroll (dp/s) after a 900ms
+        // hold, only while playing with an overflowing title. A key
+        // change (player/track/play-state) restarts the hold, so the
+        // title snaps to its start instead of sliding.
+        {
+            let natural = media_text_width(&spec.title, spec.title_size);
+            let separator = media_text_width("     \u{2022}     ", spec.title_size);
+            self.media_marquee_active = media.status == PlaybackState::Playing
+                && spec.show_title
+                && natural > spec.title_w + 0.5;
+            self.media_marquee_segment = natural + separator;
+            self.media_marquee_speed = look.bar_dp(1000.0 / 35.0);
+            self.media_marquee_hold = look.bar_ms(900.0) / 1000.0;
+            if self.media_marquee_key.as_deref() != Some(key.as_str()) {
+                self.media_marquee_key = Some(key.clone());
+                self.media_marquee_started = Some(std::time::Instant::now());
+            }
+        }
+        let target = spec.title_w;
+        let Some(last_w) = self.media_last_title_w else {
+            self.media_last_title_w = Some(target);
+            self.media_last_key = Some(key);
+            self.media_delta.set_value(0.0);
+            return;
+        };
+        let changed = self.media_last_key.as_deref() != Some(key.as_str());
+        if changed && (last_w - target).abs() > 0.5 {
+            let current = last_w + self.media_delta.value;
+            self.media_delta.set_value(current - target);
+            let duration = look.bar_ms(340.0) / 1000.0;
+            self.media_delta
+                .restart_with_curve(0.0, duration, EaseCurve::DefaultSpatial);
+        }
+        self.media_last_title_w = Some(target);
+        self.media_last_key = Some(key);
+    }
+
+    /// Retargets the power/battery icon's Material Symbols FILL axis when
+    /// charging or the >=95% full tier changes.
+    pub fn sync_battery(
+        &mut self,
+        battery: Option<BarBattery>,
+        percent: Option<u8>,
+        look: &LookConfig,
+    ) {
+        let target = battery_icon_fill_target(battery, percent);
+        let duration = look.ms(200.0) / 1000.0;
+        self.battery_icon_fill
+            .retarget_with_curve(target, duration, EaseCurve::EmphasizedDecel);
     }
 
     pub fn is_animating(&self) -> bool {
-        self.launcher.is_animating()
+        self.module_growth.iter().any(EaseTween::is_animating)
+            || self.launcher.is_animating()
             || self.configure.is_animating()
             || self.media.is_animating()
             || self.media_play_press.is_animating()
             || self.media_play_layer.is_animating()
+            || self.media_delta.is_animating()
+            || self.media_marquee_active
+            || self.battery_icon_fill.is_animating()
             || self.notifications.is_animating()
             || self.system.is_animating()
             || self.tray.is_animating()
@@ -1001,11 +1163,16 @@ impl BarMotion {
     pub fn advance(&mut self, dt: f32) -> bool {
         let was_animating = self.is_animating();
         if was_animating {
+            for grow in &mut self.module_growth {
+                grow.advance(dt);
+            }
             self.launcher.step(dt);
             self.configure.step(dt);
             self.media.step(dt);
             self.media_play_press.advance(dt);
             self.media_play_layer.advance(dt);
+            self.media_delta.advance(dt);
+            self.battery_icon_fill.advance(dt);
             self.notifications.step(dt);
             self.system.step(dt);
             self.tray.step(dt);
@@ -1027,11 +1194,16 @@ impl BarMotion {
     }
 
     pub fn snap(&mut self) {
+        for grow in &mut self.module_growth {
+            grow.snap();
+        }
         self.launcher.snap();
         self.configure.snap();
         self.media.snap();
         self.media_play_press.snap();
         self.media_play_layer.snap();
+        self.media_delta.snap();
+        self.battery_icon_fill.snap();
         self.notifications.snap();
         self.system.snap();
         self.tray.snap();
@@ -1066,11 +1238,30 @@ impl BarMotion {
             None
         };
         BarAnim {
+            module_growth: std::array::from_fn(|i| self.module_growth[i].value.clamp(0.0, 1.0)),
             launcher: self.launcher.snapshot(),
             configure: self.configure.snapshot(),
             media: self.media.snapshot(),
             media_play_press: self.media_play_press.value,
             media_play_layer: self.media_play_layer.value,
+            media_width_delta: self.media_delta.value,
+            media_marquee_offset: if self.media_marquee_active {
+                marquee_offset(
+                    self.media_marquee_started
+                        .map_or(0.0, |started| started.elapsed().as_secs_f32()),
+                    self.media_marquee_segment,
+                    self.media_marquee_speed,
+                    self.media_marquee_hold,
+                )
+            } else {
+                0.0
+            },
+            media_marquee_segment: if self.media_marquee_active {
+                self.media_marquee_segment
+            } else {
+                0.0
+            },
+            battery_icon_fill: self.battery_icon_fill.value.clamp(0.0, 1.0),
             notifications: self.notifications.snapshot(),
             system: self.system.snapshot(),
             tray: self.tray.snapshot(),
@@ -1103,12 +1294,62 @@ impl BarMotion {
             row_hover: self.row_hover.value,
             grow_slot: self.grow_slot,
             lit_slot: self.lit_slot,
-            slot_growth: self
-                .slot_growth
-                .iter()
-                .map(|tween| tween.value)
-                .collect(),
+            slot_growth: self.slot_growth.iter().map(|tween| tween.value).collect(),
             pill,
         }
+    }
+}
+
+#[cfg(test)]
+mod marquee_tests {
+    use super::*;
+
+    #[test]
+    fn marquee_holds_then_scrolls_at_constant_speed_and_wraps() {
+        let seg = 280.0;
+        let speed = 1000.0 / 35.0; // 1dp per 35ms
+        assert_eq!(marquee_offset(0.0, seg, speed, 0.9), 0.0);
+        assert_eq!(marquee_offset(0.9, seg, speed, 0.9), 0.0);
+        let one_sec = marquee_offset(1.9, seg, speed, 0.9);
+        assert!((one_sec - speed).abs() < 1e-3, "{one_sec}");
+        // Same elapsed scroll time ⇒ same offset regardless of segment.
+        let a = marquee_offset(3.0, 200.0, speed, 0.9);
+        let b = marquee_offset(3.0, 500.0, speed, 0.9);
+        assert!((a - b).abs() < 1e-3);
+        // Wraps into [0, segment).
+        let looped = marquee_offset(100.0, seg, speed, 0.9);
+        assert!(looped >= 0.0 && looped < seg);
+        assert_eq!(marquee_offset(100.0, 0.0, speed, 0.9), 0.0);
+    }
+
+    #[test]
+    fn marquee_activates_only_for_playing_overflowing_titles() {
+        let look = LookConfig::default();
+        let mut motion = BarMotion::default();
+        let long = BarMedia {
+            player: "test".into(),
+            status: PlaybackState::Playing,
+            title: "A very long track title that overflows the slot".into(),
+            artist: String::new(),
+        };
+        motion.sync_media(Some(&long), &look);
+        assert!(motion.media_marquee_active);
+        assert!(motion.media_marquee_segment > 0.0);
+        let snap = motion.snapshot();
+        assert!(snap.media_marquee_segment > 0.0);
+
+        let mut paused = long.clone();
+        paused.status = PlaybackState::Paused;
+        motion.sync_media(Some(&paused), &look);
+        assert!(!motion.media_marquee_active);
+
+        let short = BarMedia {
+            player: "test".into(),
+            status: PlaybackState::Playing,
+            title: "Short".into(),
+            artist: String::new(),
+        };
+        motion.sync_media(Some(&short), &look);
+        assert!(!motion.media_marquee_active);
     }
 }
