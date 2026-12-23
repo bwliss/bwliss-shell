@@ -14,6 +14,8 @@ use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positi
 
 const FONT_PANEL_PAD: f32 = 6.0;
 const FONT_SEARCH_H: f32 = 36.0;
+/// Logical pixels kept clear around a popup card for its shadow falloff.
+const POPUP_MARGIN: f32 = 24.0;
 
 impl App {
     /// Window-space popup geometry for the open font dropdown.
@@ -68,14 +70,20 @@ impl App {
             }
             return;
         }
-        let Some((panel, trigger, above)) = self.settings_popup_geometry() else {
+        let Some((panel, _trigger, _above)) = self.settings_popup_geometry() else {
             return;
         };
         let scroll = self.settings.as_ref().map_or(0.0, |s| s.scroll);
-        let origin = (panel.panel.x, panel.panel.y - scroll);
+        // The card sits inset by POPUP_MARGIN inside a larger surface so
+        // its shadow falls off inside the surface instead of clipping
+        // square at the edges.
+        let origin = (
+            panel.panel.x - POPUP_MARGIN,
+            panel.panel.y - scroll - POPUP_MARGIN,
+        );
         let size = (
-            panel.panel.w.round().max(1.0) as u32,
-            panel.panel.h.round().max(1.0) as u32,
+            (panel.panel.w + 2.0 * POPUP_MARGIN).round().max(1.0) as u32,
+            (panel.panel.h + 2.0 * POPUP_MARGIN).round().max(1.0) as u32,
         );
         if let Some(popup) = self.settings_popup.as_mut() {
             if popup.origin != origin {
@@ -104,28 +112,17 @@ impl App {
         };
         let (w_i, h_i) = (size.0 as i32, size.1 as i32);
         positioner.set_size(w_i, h_i);
-        let gap = 4.0_f32;
-        if above {
-            // Bottom edge sits 4dp above the trigger (matches panel geometry).
-            positioner.set_anchor_rect(
-                trigger.x.round() as i32,
-                (trigger.y - gap).round() as i32,
-                trigger.w.round().max(1.0) as i32,
-                trigger.h.round().max(1.0) as i32,
-            );
-            positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
-            positioner.set_gravity(xdg_positioner::Gravity::TopRight);
-        } else {
-            // Top-left sits 4dp below the trigger.
-            positioner.set_anchor_rect(
-                trigger.x.round() as i32,
-                (trigger.bottom() + gap).round() as i32,
-                trigger.w.round().max(1.0) as i32,
-                trigger.h.round().max(1.0) as i32,
-            );
-            positioner.set_anchor(xdg_positioner::Anchor::BottomLeft);
-            positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
-        }
+        // Surface top-left lands on the inset origin; the card inside
+        // then sits exactly on the panel geometry (which already
+        // flips above the trigger when the pane bottom is near).
+        positioner.set_anchor_rect(
+            origin.0.round() as i32,
+            origin.1.round() as i32,
+            1,
+            1,
+        );
+        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
         positioner.set_constraint_adjustment(
             xdg_positioner::ConstraintAdjustment::SlideX
                 | xdg_positioner::ConstraintAdjustment::SlideY,
@@ -213,8 +210,11 @@ impl App {
             w: rect.w,
             h: rect.h,
         };
-        let origin = (panel.panel.x, panel.panel.y - self.settings.as_ref().map_or(0.0, |s| s.scroll));
-        let card = Rect::new(0.0, 0.0, panel.panel.w, panel.panel.h);
+        let origin = (
+            panel.panel.x - POPUP_MARGIN,
+            panel.panel.y - self.settings.as_ref().map_or(0.0, |s| s.scroll) - POPUP_MARGIN,
+        );
+        let card = Rect::new(POPUP_MARGIN, POPUP_MARGIN, panel.panel.w, panel.panel.h);
         let layout = glint::dropdown::ComboBoxPopupLayout {
             card,
             search: local(panel.search, origin),

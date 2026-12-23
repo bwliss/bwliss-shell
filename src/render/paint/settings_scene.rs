@@ -1787,6 +1787,7 @@ pub fn paint_rail(
             icon,
             badge: None,
             selected: active,
+            filled: false,
         };
         // The animated state layer above already paints hover/press for this
         // row; hand the widget zero progress so it only draws the shared
