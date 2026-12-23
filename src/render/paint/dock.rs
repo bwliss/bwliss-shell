@@ -36,6 +36,7 @@ pub struct DockEntry {
     pub pinned: bool,
     pub running: bool,
     pub focused: bool,
+    pub window_count: usize,
     pub icon: Option<Arc<IconAsset>>,
 }
 
@@ -47,9 +48,23 @@ pub struct DockModel {
     pub entries: Vec<DockEntry>,
     pub hover: Option<usize>,
     pub pressed: Option<usize>,
+    /// Animated hover tooltip frame (libglint `TooltipTracker`);
+    /// replaces the instant hover tooltip, including during exit.
+    pub tip: Option<DockTip>,
     /// Latest pointer position in surface logical pixels (kept on leave so a
     /// fading magnification lobe stays anchored to the last pointer spot).
     pub pointer_x: Option<f32>,
+}
+
+/// One frame of the animated dock tooltip (tracker output + target).
+#[derive(Clone, Debug)]
+pub struct DockTip {
+    pub index: usize,
+    pub label: String,
+    pub detail: Option<String>,
+    pub alpha: f32,
+    pub scale: f32,
+    pub y_offset: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,11 +178,7 @@ impl DockRestMetrics {
     }
 }
 
-pub fn dock_rest_metrics(
-    width: f32,
-    entries: &[DockEntry],
-    look: &LookConfig,
-) -> DockRestMetrics {
+pub fn dock_rest_metrics(width: f32, entries: &[DockEntry], look: &LookConfig) -> DockRestMetrics {
     let base_icon = look.dock_slot_size();
     let base_gap = look.dock_spacing_px();
     let pad_left = look.dp(12.0);
@@ -184,8 +195,7 @@ pub fn dock_rest_metrics(
     let mut gap = base_gap;
     let mut visible = entries.len();
     let (pinned, running) = counts(visible);
-    let base_row =
-        dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead);
+    let base_row = dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead);
     if base_row + pad_total > max_panel_w + 0.001 {
         let max_row = (max_panel_w - pad_total).max(1.0);
         // Shrink the scalable icon/gap portion while keeping the row lead
@@ -225,8 +235,7 @@ pub fn dock_rest_metrics(
     let (pinned, running) = counts(visible);
     let pinned_width = dock_row_width(icon, gap, pinned);
     let running_width = dock_row_width(icon, gap, running);
-    let rest_width =
-        dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead);
+    let rest_width = dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead);
     DockRestMetrics {
         pinned,
         running,
@@ -255,10 +264,7 @@ pub fn dock_row_for_pointer(
         return None;
     }
     let content_left = rest.content_left(width);
-    if rest.pinned > 0
-        && pointer >= content_left
-        && pointer <= content_left + rest.pinned_width
-    {
+    if rest.pinned > 0 && pointer >= content_left && pointer <= content_left + rest.pinned_width {
         return Some(0);
     }
     if rest.running > 0 {
@@ -303,11 +309,7 @@ pub fn dock_row_growth(
     if energy <= 0.001 || mag_width <= 0.0 {
         return 0.0;
     }
-    let count = if row == 0 {
-        rest.pinned
-    } else {
-        rest.running
-    };
+    let count = if row == 0 { rest.pinned } else { rest.running };
     let pitch = rest.pitch();
     let mut growth = 0.0;
     for index in 0..count {
@@ -436,10 +438,7 @@ pub fn dock_layout_animated_rows(
     let enabled = look.dock.magnify && peak > 1.001;
     let has_pointer = pointer_x.is_some();
     let row_energy = if enabled && has_pointer {
-        [
-            row_energy[0].clamp(0.0, 1.0),
-            row_energy[1].clamp(0.0, 1.0),
-        ]
+        [row_energy[0].clamp(0.0, 1.0), row_energy[1].clamp(0.0, 1.0)]
     } else {
         [0.0, 0.0]
     };
@@ -459,22 +458,10 @@ pub fn dock_layout_animated_rows(
             let local_pinned = pointer_screen - content_left;
             let running_left = rest.running_row_left(content_left, growth_pinned);
             let local_running = pointer_screen - running_left;
-            let next_pinned = dock_row_growth(
-                &rest,
-                0,
-                local_pinned,
-                mag_width,
-                peak,
-                row_energy[0],
-            );
-            let next_running = dock_row_growth(
-                &rest,
-                1,
-                local_running,
-                mag_width,
-                peak,
-                row_energy[1],
-            );
+            let next_pinned =
+                dock_row_growth(&rest, 0, local_pinned, mag_width, peak, row_energy[0]);
+            let next_running =
+                dock_row_growth(&rest, 1, local_running, mag_width, peak, row_energy[1]);
             let delta = (next_pinned - growth_pinned)
                 .abs()
                 .max((next_running - growth_running).abs());
@@ -526,11 +513,7 @@ pub fn dock_layout_animated_rows(
             pointer_local_running
         };
         let row_energy = row_energy[row];
-        let col_energy = if row_energy > 0.001 {
-            row_energy
-        } else {
-            0.0
-        };
+        let col_energy = if row_energy > 0.001 { row_energy } else { 0.0 };
         let falloff = match row_ptr {
             Some(local) if col_energy > 0.0 && mag_width > 0.0 => {
                 let center = slot_index as f32 * pitch + icon * 0.5;
@@ -633,11 +616,7 @@ pub fn dock_hit(layout: &DockLayout, x: f32, y: f32) -> Option<DockHit> {
 }
 
 pub fn intersect_rect(a: Rect, b: Rect) -> Option<Rect> {
-    if a.x >= b.x
-        && a.y >= b.y
-        && a.right() <= b.right()
-        && a.bottom() <= b.bottom()
-    {
+    if a.x >= b.x && a.y >= b.y && a.right() <= b.right() && a.bottom() <= b.bottom() {
         return (a.w > 0.0 && a.h > 0.0).then_some(a);
     }
     let x0 = a.x.max(b.x);
@@ -709,6 +688,9 @@ pub struct DockItemAnim {
     pub indicator_running: f32,
     /// Focused indicator morph in `0..=1` (with slight spatial overshoot).
     pub indicator_focused: f32,
+    /// Genie landing squash scale around the icon's bottom-center
+    /// (`1.0` at rest, dipping toward `0.82` when a flight lands).
+    pub genie_pulse: f32,
 }
 
 impl Default for DockItemAnim {
@@ -720,6 +702,7 @@ impl Default for DockItemAnim {
             bounce: 0.0,
             indicator_running: 0.0,
             indicator_focused: 0.0,
+            genie_pulse: 1.0,
         }
     }
 }
@@ -775,6 +758,7 @@ impl DockAnim {
             bounce: 0.,
             indicator_running: if running { 1. } else { 0. },
             indicator_focused: if focused { 1. } else { 0. },
+            genie_pulse: 1.0,
         }
     }
 }
@@ -857,6 +841,34 @@ impl EnergyCurve {
     }
 }
 
+/// Lucid's genie-pulse timeline (`DockItem.qml` `geniePulseAnim`): an
+/// 80 ms OutQuad squash to `0.82`, then a 340 ms OutBack settle (overshoot
+/// 3.2) back to `1.0`.
+pub const GENIE_PULSE_SQUASH_MS: f32 = 80.0;
+pub const GENIE_PULSE_SETTLE_MS: f32 = 340.0;
+pub const GENIE_PULSE_SQUASH_SCALE: f32 = 0.82;
+
+/// The genie-pulse scale at `elapsed_ms` into the landing pulse.
+pub fn genie_pulse_scale_at(elapsed_ms: f32) -> f32 {
+    if !elapsed_ms.is_finite() || elapsed_ms <= 0.0 {
+        return 1.0;
+    }
+    if elapsed_ms < GENIE_PULSE_SQUASH_MS {
+        let t = elapsed_ms / GENIE_PULSE_SQUASH_MS;
+        let eased = 1.0 - (1.0 - t) * (1.0 - t);
+        1.0 + (GENIE_PULSE_SQUASH_SCALE - 1.0) * eased
+    } else if elapsed_ms < GENIE_PULSE_SQUASH_MS + GENIE_PULSE_SETTLE_MS {
+        let t = (elapsed_ms - GENIE_PULSE_SQUASH_MS) / GENIE_PULSE_SETTLE_MS;
+        let c1 = 3.2;
+        let c3 = c1 + 1.0;
+        let u = t - 1.0;
+        let back = 1.0 + c3 * u * u * u + c1 * u * u;
+        GENIE_PULSE_SQUASH_SCALE + (1.0 - GENIE_PULSE_SQUASH_SCALE) * back
+    } else {
+        1.0
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DockItemSprings {
     pub key: String,
@@ -867,6 +879,10 @@ pub struct DockItemSprings {
     pub bounce: Spring,
     pub indicator_running: EnergyCurve,
     pub indicator_focused: Spring,
+    /// Current genie-pulse scale (`1.0` at rest).
+    pub genie_pulse: f32,
+    /// Milliseconds into the current genie pulse; negative when idle.
+    pub genie_pulse_elapsed_ms: f32,
 }
 
 impl DockItemSprings {
@@ -884,6 +900,8 @@ impl DockItemSprings {
             bounce,
             indicator_running: EnergyCurve::default(),
             indicator_focused,
+            genie_pulse: 1.0,
+            genie_pulse_elapsed_ms: -1.0,
         }
     }
 
@@ -894,6 +912,7 @@ impl DockItemSprings {
             || !self.bounce.is_settled()
             || self.indicator_running.is_animating()
             || !self.indicator_focused.is_settled()
+            || self.genie_pulse_elapsed_ms >= 0.0
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -903,6 +922,14 @@ impl DockItemSprings {
         self.bounce.step(dt);
         self.indicator_running.step(dt);
         self.indicator_focused.step(dt);
+        if self.genie_pulse_elapsed_ms >= 0.0 {
+            self.genie_pulse_elapsed_ms += dt.max(0.0) * 1000.0;
+            self.genie_pulse = genie_pulse_scale_at(self.genie_pulse_elapsed_ms);
+            if self.genie_pulse_elapsed_ms >= GENIE_PULSE_SQUASH_MS + GENIE_PULSE_SETTLE_MS {
+                self.genie_pulse = 1.0;
+                self.genie_pulse_elapsed_ms = -1.0;
+            }
+        }
     }
 
     pub fn snap(&mut self) {
@@ -912,6 +939,8 @@ impl DockItemSprings {
         self.bounce.snap();
         self.indicator_running.snap();
         self.indicator_focused.snap();
+        self.genie_pulse = 1.0;
+        self.genie_pulse_elapsed_ms = -1.0;
     }
 }
 
@@ -969,11 +998,16 @@ impl DockMotion {
             springs.state = state;
             springs.layer.set_duration(look.ms(150.) / 1000.);
             springs.layer.retarget(state.layer);
-            for (curve, target) in [(&mut springs.hover, state.hover), (&mut springs.press, state.press)] {
+            for (curve, target) in [
+                (&mut springs.hover, state.hover),
+                (&mut springs.press, state.press),
+            ] {
                 curve.set_duration(look.ms(180.) / 1000.);
                 curve.retarget(target);
             }
-            springs.indicator_running.set_duration(look.ms(200.) / 1000.);
+            springs
+                .indicator_running
+                .set_duration(look.ms(200.) / 1000.);
             springs.indicator_running.retarget(state.indicator_running);
             springs.indicator_focused.retarget(state.indicator_focused);
             // Snap initial indicators on startup so already-running apps do
@@ -997,7 +1031,11 @@ impl DockMotion {
         for curve in &mut self.energy {
             curve.set_duration(duration);
         }
-        let pinned_count = model.entries.iter().take_while(|entry| entry.pinned).count();
+        let pinned_count = model
+            .entries
+            .iter()
+            .take_while(|entry| entry.pinned)
+            .count();
         let hover_row = model.hover.and_then(|index| {
             (index < model.entries.len()).then_some(if index < pinned_count { 0 } else { 1 })
         });
@@ -1031,12 +1069,28 @@ impl DockMotion {
         self.pointer_x
     }
 
+    /// Starts the genie landing pulse (squash-and-settle) for `key`.
+    pub fn pulse(&mut self, key: &str) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
+            return false;
+        };
+        item.genie_pulse_elapsed_ms = 0.0;
+        item.genie_pulse = 1.0;
+        true
+    }
+
     /// Starts a one-shot launch bounce for the item with `key`.
     pub fn bounce(&mut self, key: &str) -> bool {
         let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
             return false;
         };
-        item.bounce.value = 0.0;
+        // Impulse from the current offset (no teleport to rest on a
+        // retrigger): the spring keeps its value and gains the upward
+        // launch velocity, then settles cleanly back to 0 once the window
+        // opens — syncs preserve this spring by key across snapshots.
+        if item.bounce.value > 0.0 {
+            item.bounce.value = 0.0;
+        }
         item.bounce.velocity = DOCK_LAUNCH_BOUNCE_VELOCITY;
         item.bounce.retarget(0.0);
         true
@@ -1081,6 +1135,7 @@ impl DockMotion {
                     bounce: item.bounce.value,
                     indicator_running: item.indicator_running.value,
                     indicator_focused: item.indicator_focused.value,
+                    genie_pulse: item.genie_pulse,
                 })
                 .collect(),
             energy: self.energy[0].value.max(self.energy[1].value),
@@ -1116,11 +1171,7 @@ pub fn dock_scene_animated(model: &DockModel, palette: &ThemePalette, anim: &Doc
     dock_scene_animated_with_look(model, palette, anim, &LookConfig::default())
 }
 
-pub fn dock_legacy_row_energies(
-    model: &DockModel,
-    look: &LookConfig,
-    energy: f32,
-) -> [f32; 2] {
+pub fn dock_legacy_row_energies(model: &DockModel, look: &LookConfig, energy: f32) -> [f32; 2] {
     if !look.dock.magnify || look.dock.magnify_scale <= 1.001 || energy <= 0.0 {
         return [0.0, 0.0];
     }
@@ -1167,6 +1218,194 @@ pub fn dock_outline_color(palette: &Palette, look: &LookConfig) -> Rgba {
     with_alpha(base, look.bar.outline_opacity)
 }
 
+fn dock_flare_outline(right: bool) -> Arc<ShapeGeometry> {
+    static LEFT: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
+    static RIGHT: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
+    let build = || {
+        let k = 0.552_284_8_f32;
+        let cubics = if right {
+            // Right bottom flare: concave arc from (1,1) on bottom edge to (0,0) on dock side.
+            vec![
+                Cubic::from_points([1.0, 1.0], [1.0 - k, 1.0], [0.0, k], [0.0, 0.0]),
+                Cubic::straight_line(0.0, 0.0, 0.0, 1.0),
+                Cubic::straight_line(0.0, 1.0, 1.0, 1.0),
+            ]
+        } else {
+            // Left bottom flare: concave arc from (0,1) on bottom edge to (1,0) on dock side.
+            vec![
+                Cubic::from_points([0.0, 1.0], [k, 1.0], [1.0, k], [1.0, 0.0]),
+                Cubic::straight_line(1.0, 0.0, 1.0, 1.0),
+                Cubic::straight_line(1.0, 1.0, 0.0, 1.0),
+            ]
+        };
+        Arc::new(ShapeGeometry::new(cubics, [0.5, 0.5]))
+    };
+    if right {
+        Arc::clone(RIGHT.get_or_init(build))
+    } else {
+        Arc::clone(LEFT.get_or_init(build))
+    }
+}
+
+/// Computes the two concave bottom-edge flare rects for a notch dock, if active.
+pub fn dock_notch_flares(
+    layout: &DockLayout,
+    look: &LookConfig,
+) -> Option<(Rect, Rect)> {
+    if look.dock.style != "notch" || look.dock_bottom_margin_px() > 1.0 || layout.panel.w <= 0.0 {
+        return None;
+    }
+    let flare = look.dp(look.dock.notch_flare).max(0.0);
+    if flare <= 0.5 {
+        return None;
+    }
+    let top_r = layout.panel_radii[0].max(0.0);
+    let depth = flare.min((layout.panel.h - top_r).max(0.0));
+    if depth <= 0.5 {
+        return None;
+    }
+    let left_w = flare.min(layout.panel.x.max(0.0));
+    let right_w = flare.min((layout.surface.w - layout.panel.right()).max(0.0));
+    let y = layout.panel.bottom() - depth;
+    Some((
+        Rect {
+            x: layout.panel.x - left_w,
+            y,
+            w: left_w,
+            h: depth,
+        },
+        Rect {
+            x: layout.panel.right(),
+            y,
+            w: right_w,
+            h: depth,
+        },
+    ))
+}
+
+fn paint_dock_notch_flares(
+    scene: &mut Scene,
+    layout: &DockLayout,
+    look: &LookConfig,
+    palette: &Palette,
+) {
+    let Some((left, right)) = dock_notch_flares(layout, look) else {
+        return;
+    };
+    if left.w > 0.5 && left.h > 0.5 {
+        scene.shape_outline(
+            left.x,
+            left.y,
+            left.w,
+            left.h,
+            dock_flare_outline(false),
+            palette.container,
+        );
+    }
+    if right.w > 0.5 && right.h > 0.5 {
+        scene.shape_outline(
+            right.x,
+            right.y,
+            right.w,
+            right.h,
+            dock_flare_outline(true),
+            palette.container,
+        );
+    }
+}
+
+/// Closed perimeter outline for a flush notch dock including its concave
+/// bottom-edge flares, normalized into `(panel.x - left_w, panel.y, panel.w + left_w + right_w, panel.h)`.
+pub fn dock_notch_outline_geometry(
+    w: f32,
+    h: f32,
+    top_r: f32,
+    left_w: f32,
+    right_w: f32,
+    depth: f32,
+    lw: f32,
+) -> ShapeGeometry {
+    let bw = (left_w + w + right_w).max(1.0);
+    let bh = h.max(1.0);
+    let half = (lw * 0.5).clamp(0.0, bh * 0.25);
+    let k = 0.552_284_8_f32;
+    let tr = top_r.clamp(0.0, (bh - depth).max(0.0).min(w * 0.5));
+    let norm = |p: [f32; 2]| [p[0] / bw, p[1] / bh];
+    let line = |a: [f32; 2], b: [f32; 2]| {
+        let a = norm(a);
+        let b = norm(b);
+        Cubic::straight_line(a[0], a[1], b[0], b[1])
+    };
+    let lx = left_w + half;
+    let rx = left_w + w - half;
+    let top_y = half;
+    let bot_y = bh - half;
+    let flare_top = (bh - depth).max(tr);
+    let mut cubics = Vec::with_capacity(10);
+
+    // Top edge left -> right.
+    let top_l = [left_w + tr, top_y];
+    let top_r_pt = [left_w + w - tr, top_y];
+    cubics.push(line(top_l, top_r_pt));
+    if tr > 0.5 {
+        let p1 = [rx, top_y + tr];
+        let sx = p1[0] - top_r_pt[0];
+        let sy = p1[1] - top_r_pt[1];
+        cubics.push(Cubic::from_points(
+            norm(top_r_pt),
+            norm([top_r_pt[0] + k * sx, top_r_pt[1]]),
+            norm([p1[0], p1[1] - k * sy]),
+            norm(p1),
+        ));
+    }
+    // Right wall + right concave flare.
+    cubics.push(line([rx, top_y + tr], [rx, flare_top]));
+    if right_w > 0.5 && depth > 0.5 {
+        let p0 = [rx, flare_top];
+        let p1 = [bw - half, bot_y];
+        let sx = p1[0] - p0[0];
+        let sy = p1[1] - p0[1];
+        cubics.push(Cubic::from_points(
+            norm(p0),
+            norm([p0[0], p0[1] + k * sy]),
+            norm([p1[0] - k * sx, p1[1]]),
+            norm(p1),
+        ));
+        cubics.push(line(p1, [half, bot_y]));
+    } else {
+        cubics.push(line([rx, flare_top], [rx, bot_y]));
+        cubics.push(line([rx, bot_y], [lx, bot_y]));
+    }
+    // Left concave flare + left wall.
+    if left_w > 0.5 && depth > 0.5 {
+        let p0 = [half, bot_y];
+        let p1 = [lx, flare_top];
+        let sx = p1[0] - p0[0];
+        let sy = p0[1] - p1[1];
+        cubics.push(Cubic::from_points(
+            norm(p0),
+            norm([p0[0] + k * sx, p0[1]]),
+            norm([p1[0], p1[1] + k * sy]),
+            norm(p1),
+        ));
+        cubics.push(line(p1, [lx, top_y + tr]));
+    } else {
+        cubics.push(line([lx, bot_y], [lx, top_y + tr]));
+    }
+    if tr > 0.5 {
+        let p0 = [lx, top_y + tr];
+        let sx = top_l[0] - p0[0];
+        let sy = p0[1] - top_l[1];
+        cubics.push(Cubic::from_points(
+            norm(p0),
+            norm([p0[0], p0[1] - k * sy]),
+            norm([top_l[0] - k * sx, top_l[1]]),
+            norm(top_l),
+        ));
+    }
+    ShapeGeometry::new(cubics, [0.5, 0.5])
+}
+
 pub fn dock_scene_in(
     model: &DockModel,
     palette: &Palette,
@@ -1194,12 +1433,22 @@ pub fn dock_scene_in(
         let pinned: Vec<&DockSlot> = layout
             .slots
             .iter()
-            .filter(|slot| model.entries.get(slot.index).is_some_and(|entry| entry.pinned))
+            .filter(|slot| {
+                model
+                    .entries
+                    .get(slot.index)
+                    .is_some_and(|entry| entry.pinned)
+            })
             .collect();
         let running: Vec<&DockSlot> = layout
             .slots
             .iter()
-            .filter(|slot| model.entries.get(slot.index).is_some_and(|entry| !entry.pinned))
+            .filter(|slot| {
+                model
+                    .entries
+                    .get(slot.index)
+                    .is_some_and(|entry| !entry.pinned)
+            })
             .collect();
         let draw_island = |scene: &mut Scene, slots: &[&DockSlot], extra_right_gap: f32| {
             let Some(first) = slots.first() else {
@@ -1220,21 +1469,19 @@ pub fn dock_scene_in(
             };
             let w = (x1 - x0).max(1.0);
             let radii = layout.panel_radii;
-            scene.round_rect_radii(
-                x0,
-                panel.y,
-                w,
-                panel.h,
-                radii,
-                palette.container,
-            );
+            scene.round_rect_radii(x0, panel.y, w, panel.h, radii, palette.container);
+            let outline_h = if look.dock.style == "notch" && look.dock_bottom_margin_px() <= 0.0 {
+                panel.h + look.bar.outline_width
+            } else {
+                panel.h
+            };
             if look.bar.outline_width > 0.0 {
-                scene.outlined_round_rect(
+                scene.outlined_round_rect_radii(
                     x0,
                     panel.y,
                     w,
-                    panel.h,
-                    radii[0].max(0.0),
+                    outline_h,
+                    radii,
                     look.bar.outline_width,
                     [0.0; 4],
                     dock_outline_color(palette, look),
@@ -1242,7 +1489,11 @@ pub fn dock_scene_in(
             }
         };
         if !pinned.is_empty() {
-            draw_island(&mut scene, &pinned, if running.is_empty() { 0.0 } else { gap * 0.5 });
+            draw_island(
+                &mut scene,
+                &pinned,
+                if running.is_empty() { 0.0 } else { gap * 0.5 },
+            );
         }
         if !running.is_empty() {
             if !pinned.is_empty() {
@@ -1264,12 +1515,18 @@ pub fn dock_scene_in(
                 let radii = layout.panel_radii;
                 scene.round_rect_radii(x0, panel.y, w, panel.h, radii, palette.container);
                 if look.bar.outline_width > 0.0 {
-                    scene.outlined_round_rect(
+                    let outline_h =
+                        if look.dock.style == "notch" && look.dock_bottom_margin_px() <= 0.0 {
+                            panel.h + look.bar.outline_width
+                        } else {
+                            panel.h
+                        };
+                    scene.outlined_round_rect_radii(
                         x0,
                         panel.y,
                         w,
-                        panel.h,
-                        radii[0].max(0.0),
+                        outline_h,
+                        radii,
                         look.bar.outline_width,
                         [0.0; 4],
                         dock_outline_color(palette, look),
@@ -1282,6 +1539,8 @@ pub fn dock_scene_in(
     } else {
         // Lucid shell fill is Theme.bg (container at the configured glass alpha,
         // so Kit's layer blur shows through instead of an opaque slab).
+        let flares = dock_notch_flares(&layout, look);
+        paint_dock_notch_flares(&mut scene, &layout, look, palette);
         scene.round_rect_radii(
             panel.x,
             panel.y,
@@ -1291,17 +1550,44 @@ pub fn dock_scene_in(
             palette.container,
         );
         if look.bar.outline_width > 0.0 {
-            let radius = layout.panel_radii[0].max(0.0);
-            scene.outlined_round_rect(
-                panel.x,
-                panel.y,
-                panel.w,
-                panel.h,
-                radius,
-                look.bar.outline_width,
-                [0.0; 4],
-                dock_outline_color(palette, look),
-            );
+            if let Some((left, right)) = flares {
+                let lw = look.bar.outline_width;
+                let geom = dock_notch_outline_geometry(
+                    panel.w,
+                    panel.h,
+                    layout.panel_radii[0],
+                    left.w,
+                    right.w,
+                    left.h.max(right.h),
+                    lw,
+                );
+                scene.shape_outline_bordered(
+                    panel.x - left.w,
+                    panel.y,
+                    panel.w + left.w + right.w,
+                    panel.h,
+                    Arc::new(geom),
+                    [0.0; 4],
+                    lw,
+                    dock_outline_color(palette, look),
+                );
+            } else {
+                let outline_h = if look.dock.style == "notch" && look.dock_bottom_margin_px() <= 0.0 {
+                    panel.h + look.bar.outline_width
+                } else {
+                    panel.h
+                };
+                scene.outlined_round_rect_radii(
+                    panel.x,
+                    panel.y,
+                    panel.w,
+                    outline_h,
+                    layout.panel_radii,
+                    look.bar.outline_width,
+                    [0.0; 4],
+                    dock_outline_color(palette, look),
+                );
+            }
         }
         if let Some(separator) = layout.separator {
             scene.round_rect(
@@ -1326,8 +1612,9 @@ pub fn dock_scene_in(
         let item_anim = anim.item_at(model, slot.index);
         let hover = item_anim.hover * (1. - item_anim.press);
         let factor = 1. + look.dock_hover_swell(entry.running) * hover - 0.06 * item_anim.press;
-        let lift = look.dock_hover_lift(entry.running) * hover + look.dock_press_offset() * item_anim.press;
-        let size = slot.icon.w * factor;
+        let lift = look.dock_hover_lift(entry.running) * hover
+            + look.dock_press_offset() * item_anim.press;
+        let size = slot.icon.w * factor * item_anim.genie_pulse.max(0.05);
         let bottom = slot.icon.bottom() - lift + item_anim.bounce;
         let box_rect = Rect {
             x: slot.icon.cx() - size * 0.5,
@@ -1369,8 +1656,24 @@ pub fn dock_scene_in(
         if let Some(asset) = &entry.icon {
             scene.image(glyph.x, glyph.y, glyph.w, glyph.h, Arc::clone(asset), 1.0);
             if look.dock.icon_tint {
+                // Darken the tint toward on_surface on light themes so high
+                // tint intensity keeps icons legible against a light dock.
+                let bg_luma = 0.2126 * palette.container[0]
+                    + 0.7152 * palette.container[1]
+                    + 0.0722 * palette.container[2];
+                let tint_color = if bg_luma > 0.55 {
+                    let t = (look.dock.icon_tint_amount * 0.6).clamp(0.0, 0.55);
+                    [
+                        palette.primary[0] * (1.0 - t) + palette.on_surface[0] * t,
+                        palette.primary[1] * (1.0 - t) + palette.on_surface[1] * t,
+                        palette.primary[2] * (1.0 - t) + palette.on_surface[2] * t,
+                        palette.primary[3],
+                    ]
+                } else {
+                    palette.primary
+                };
                 scene.tint_last_image(
-                    palette.primary,
+                    tint_color,
                     look.dock.icon_tint_amount,
                     look.dock.icon_tint_mono,
                 );
@@ -1400,101 +1703,78 @@ pub fn dock_scene_in(
         }
 
         if look.dock.show_indicators && item_anim.indicator_running > 0.01 {
-            // DockItem indicator row: a capsule under the icon, 3-unit height,
-            // smoothly morphing width between unfocused (5) and focused (16)
-            // and fading/scaling with running presence.
             let to_rest = |value: f32| -> f32 {
                 let raw = (value * indicator_unit + 0.5).floor();
                 raw / peak * scale_visual
             };
             let presence = item_anim.indicator_running.clamp(0.0, 1.0);
             let focus_t = item_anim.indicator_focused.clamp(0.0, 1.3);
-            let base_w = to_rest(5.0) + (to_rest(16.0) - to_rest(5.0)) * focus_t;
-            let seg_w = (base_w * (0.4 + 0.6 * presence)).max(0.5);
-            let seg_h = (to_rest(3.0).max(1.0) * presence).max(0.5);
             let extra = look.dp(3.0) * (scale_visual / peak) * hover;
-            let top = box_rect.bottom() + to_rest(3.0) + extra + (to_rest(3.0).max(1.0) - seg_h) * 0.5;
-            scene.round_rect(
-                box_rect.cx() - seg_w * 0.5,
-                top,
-                seg_w,
-                seg_h,
-                seg_h * 0.5,
-                with_alpha(palette.primary, presence),
-            );
+            let white = [1.0, 1.0, 1.0, presence];
+            let dot_count = entry.window_count.max(1).min(4);
+            if dot_count == 1 {
+                let base_w = to_rest(6.0) + (to_rest(18.0) - to_rest(6.0)) * focus_t;
+                let seg_w = (base_w * (0.4 + 0.6 * presence)).max(0.5);
+                let seg_h = (to_rest(3.5).max(1.0) * presence).max(0.5);
+                let top = box_rect.bottom()
+                    + to_rest(3.0)
+                    + extra
+                    + (to_rest(3.5).max(1.0) - seg_h) * 0.5;
+                scene.round_rect(
+                    box_rect.cx() - seg_w * 0.5,
+                    top,
+                    seg_w,
+                    seg_h,
+                    seg_h * 0.5,
+                    white,
+                );
+            } else {
+                let dot_h = (to_rest(3.2).max(1.0) * presence).max(0.5);
+                let dot_w = (to_rest(4.0) + to_rest(1.0) * focus_t.min(1.0)) * (0.4 + 0.6 * presence);
+                let gap = to_rest(3.0) * presence;
+                let total_w = dot_count as f32 * dot_w + (dot_count - 1) as f32 * gap;
+                let start_x = box_rect.cx() - total_w * 0.5;
+                let top = box_rect.bottom()
+                    + to_rest(3.0)
+                    + extra
+                    + (to_rest(3.5).max(1.0) - dot_h) * 0.5;
+                for i in 0..dot_count {
+                    scene.round_rect(
+                        start_x + i as f32 * (dot_w + gap),
+                        top,
+                        dot_w.max(0.5),
+                        dot_h,
+                        dot_h * 0.5,
+                        white,
+                    );
+                }
+            }
         }
     }
 
     // Hover tooltip matching DockTooltip.qml, painted in the dock surface's
-    // headroom above the icon row.
-    if let Some(hover) = model.hover {
-        if let (Some(entry), Some(slot)) = (
-            model.entries.get(hover),
-            layout
-                .slots
-                .iter()
-                .find(|slot| slot.index == hover),
-        ) {
-            let label = entry.name.trim();
-            if !label.is_empty() && look.dock.show_tooltips {
-                let label_size = look.fs(12.0).max(9.0);
-                let detail_size = look.fs(10.0).max(8.0);
-                let detail = if entry.focused {
-                    "Active window"
-                } else if entry.running {
-                    "Running"
-                } else {
-                    ""
-                };
-                let label_w = full_text_width(label, label_size, 0.0);
-                let detail_w = full_text_width(detail, detail_size, 0.0);
-                let pad_x = look.dp(10.0);
-                let pad_y = look.dp(6.0);
-                let tip_w = label_w.max(detail_w) + pad_x * 2.0;
-                let line_gap = if detail.is_empty() { 0.0 } else { 1.0 };
-                let tip_h = pad_y * 2.0
-                    + label_size * 1.22
-                    + if detail.is_empty() {
-                        0.0
-                    } else {
-                        line_gap + detail_size * 1.22
-                    };
-                let tip_x = (slot.icon.cx() - tip_w * 0.5)
-                    .clamp(4.0, (model.width - tip_w - 4.0).max(4.0));
-                let tip_y = (slot.icon.y - tip_h - look.dp(6.0))
-                    .clamp(0.0, (model.height - tip_h).max(0.0));
-                scene.outlined_round_rect(
-                    tip_x,
-                    tip_y,
-                    tip_w,
-                    tip_h,
-                    look.rad(8.0).max(4.0),
-                    1.0,
-                    palette.container_high,
-                    with_alpha(palette.outline_variant, 0.45),
+    // headroom above the icon row. Motion (fade/shift/scale, Lucid
+    // curves) comes from the libglint TooltipTracker via the model.
+    if let Some(tip) = &model.tip {
+        if let Some(slot) = layout.slots.iter().find(|slot| slot.index == tip.index) {
+            if !tip.label.trim().is_empty() && look.dock.show_tooltips {
+                let mut tip_style = glint::widgets::TooltipStyle::lucid(look.dp(1.0), look.fs(1.0));
+                tip_style.alpha = tip.alpha;
+                tip_style.scale = tip.scale;
+                tip_style.y_offset = tip.y_offset;
+                let tip_theme = palette.to_tooltip_theme();
+                glint::widgets::tooltip(
+                    &mut scene,
+                    Rect::new(0.0, 0.0, model.width, model.height),
+                    glint::widgets::TooltipAnchor::Above {
+                        center_x: slot.icon.cx(),
+                        bottom_y: slot.icon.y - look.dp(6.0),
+                    },
+                    &tip.label,
+                    tip.detail.as_deref(),
+                    &tip_theme,
+                    tip_style,
                 );
-                scene.text_anchored(
-                    tip_x + tip_w * 0.5,
-                    tip_y + pad_y,
-                    label,
-                    label_size,
-                    520,
-                    palette.on_surface,
-                    FontFamily::Sans,
-                    TextAnchor::Center,
-                );
-                if !detail.is_empty() {
-                    scene.text_anchored(
-                        tip_x + tip_w * 0.5,
-                        tip_y + pad_y + label_size * 1.22 + line_gap,
-                        detail,
-                        detail_size,
-                        420,
-                        palette.on_surface_variant,
-                        FontFamily::Sans,
-                        TextAnchor::Center,
-                    );
-                }
             }
         }
     }
@@ -1547,9 +1827,7 @@ pub fn dock_visualiser_bars(
     let slot = width / count as f32;
     let gap = (slot * density.gap_ratio()).max(1.0);
     // A dead band while the rest are moving reads as a dot, not a gap.
-    let min_bar = min_bar_floor
-        .max((slot - gap).min(height * 0.045))
-        .max(1.0);
+    let min_bar = min_bar_floor.max((slot - gap).min(height * 0.045)).max(1.0);
     let mut bars = Vec::with_capacity(count);
     for (index, level) in folded.iter().enumerate() {
         let level = if level.is_finite() {
@@ -1584,8 +1862,7 @@ pub fn dock_visualiser_scene(
 ) -> Scene {
     let mut scene = Scene::new(hex(0x000000, 0.0));
     let fade = fade.clamp(0.0, 1.0);
-    if fade <= 0.001 || !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0
-    {
+    if fade <= 0.001 || !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return scene;
     }
     let density = bwliss_shell::widgets::Density::parse(&look.dock.visualiser.density)
@@ -1618,11 +1895,7 @@ pub fn dock_visualiser_scene(
     };
     let rounded = look.dock.visualiser.rounded;
     for (index, bar) in bars.iter().enumerate() {
-        let radius = if rounded {
-            bar.w.min(bar.h) * 0.5
-        } else {
-            0.0
-        };
+        let radius = if rounded { bar.w.min(bar.h) * 0.5 } else { 0.0 };
         scene.round_rect(bar.x, bar.y, bar.w, bar.h, radius, tint_at(index));
     }
     scene
@@ -1646,7 +1919,9 @@ mod visualiser_tests {
         // Silent bands still draw the minimum dot bar at the baseline.
         let silent = dock_visualiser_bars(180.0, 100.0, &[], Density::Wide, 2.0);
         assert!(!silent.is_empty());
-        assert!(silent.iter().all(|bar| bar.h >= 1.0 && (bar.bottom() - 100.0).abs() < 1e-4));
+        assert!(silent
+            .iter()
+            .all(|bar| bar.h >= 1.0 && (bar.bottom() - 100.0).abs() < 1e-4));
         // Degenerate geometry draws nothing.
         assert!(dock_visualiser_bars(0.0, 100.0, &[1.0], Density::Fine, 2.0).is_empty());
         assert!(dock_visualiser_bars(100.0, -1.0, &[1.0], Density::Fine, 2.0).is_empty());
@@ -1679,3 +1954,81 @@ mod visualiser_tests {
     }
 }
 
+#[cfg(test)]
+mod genie_pulse_tests {
+    use super::*;
+
+    #[test]
+    fn pulse_scale_follows_lucid_squash_and_settle() {
+        assert_eq!(genie_pulse_scale_at(0.0), 1.0);
+        assert_eq!(genie_pulse_scale_at(-5.0), 1.0);
+        assert_eq!(genie_pulse_scale_at(f32::NAN), 1.0);
+        // OutQuad halfway into the squash, then the 0.82 floor at 80 ms.
+        let mid = genie_pulse_scale_at(40.0);
+        assert!((mid - 0.865).abs() < 1e-4, "mid squash {mid}");
+        assert!(
+            (genie_pulse_scale_at(80.0) - GENIE_PULSE_SQUASH_SCALE).abs() < 1e-6,
+            "squash floor {}",
+            genie_pulse_scale_at(80.0)
+        );
+        // Settle overshoots slightly past 1.0, then rests exactly at 1.0.
+        let mut peak = 0.0_f32;
+        let mut elapsed = 80.0;
+        while elapsed <= 420.0 {
+            peak = peak.max(genie_pulse_scale_at(elapsed));
+            elapsed += 10.0;
+        }
+        assert!(peak > 1.0 && peak < 1.05, "settle peak {peak}");
+        assert_eq!(genie_pulse_scale_at(420.0), 1.0);
+        assert_eq!(genie_pulse_scale_at(10_000.0), 1.0);
+    }
+
+    #[test]
+    fn motion_pulse_animates_only_the_target_item() {
+        let mut model = DockModel {
+            width: 800.0,
+            height: 112.0,
+            entries: vec![
+                DockEntry {
+                    key: "app-0".into(),
+                    name: "App".into(),
+                    pinned: true,
+                    running: true,
+                    focused: false,
+                    window_count: 1,
+                    icon: None,
+                },
+                DockEntry {
+                    key: "app-1".into(),
+                    name: "Other".into(),
+                    pinned: true,
+                    running: true,
+                    focused: false,
+                    window_count: 1,
+                    icon: None,
+                },
+            ],
+            hover: None,
+            pressed: None,
+            tip: None,
+            pointer_x: None,
+        };
+        let mut motion = DockMotion::new();
+        motion.sync_with_look(&model, &LookConfig::default());
+        assert!(!motion.pulse("missing"));
+        assert!(motion.pulse("app-1"));
+        assert!(motion.is_animating());
+        motion.advance(0.08);
+        let snap = motion.snapshot();
+        assert!(
+            (snap.items[1].genie_pulse - GENIE_PULSE_SQUASH_SCALE).abs() < 1e-4,
+            "pulsed item should be squashed, got {}",
+            snap.items[1].genie_pulse
+        );
+        assert_eq!(snap.items[0].genie_pulse, 1.0);
+        model.entries.clear();
+        motion.advance(1.0);
+        assert_eq!(motion.snapshot().items[1].genie_pulse, 1.0);
+        assert!(!motion.is_animating());
+    }
+}

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Dock layout, magnification and scene tests.
 
-use super::*;
 use super::paint_test_support::*;
-
+use super::*;
 
 #[test]
 fn dock_layout_fits_many_items_at_supported_output_widths() {
@@ -30,8 +29,7 @@ fn dock_layout_fits_many_items_at_supported_output_widths() {
             DOCK_SURFACE_HEIGHT - look.dock_bottom_margin_px() - shell_h
         );
         assert!(
-            (layout.panel.bottom() - (DOCK_SURFACE_HEIGHT - look.dock_bottom_margin_px()))
-                .abs()
+            (layout.panel.bottom() - (DOCK_SURFACE_HEIGHT - look.dock_bottom_margin_px())).abs()
                 < 0.001
         );
         assert_eq!(layout.separator_after, Some(13));
@@ -100,6 +98,7 @@ fn dock_layout_fits_many_items_at_supported_output_widths() {
             pinned: true,
             running: false,
             focused: false,
+            window_count: 1,
             icon: None,
         })
         .collect();
@@ -110,7 +109,6 @@ fn dock_layout_fits_many_items_at_supported_output_widths() {
         slot.icon.x >= cramped.panel.x && slot.icon.right() <= cramped.panel.right() + 0.001
     }));
 }
-
 
 #[test]
 fn dock_live_layout_matches_lucid_geometry_and_notch_shell() {
@@ -180,6 +178,7 @@ fn dock_live_layout_matches_lucid_geometry_and_notch_shell() {
             pinned: true,
             running: true,
             focused: false,
+            window_count: 1,
             icon: None,
         }))
         .collect();
@@ -189,7 +188,6 @@ fn dock_live_layout_matches_lucid_geometry_and_notch_shell() {
     assert!((no_sep.rest_width - 826.0).abs() < 1e-3);
     assert!((no_sep.panel.w - 846.0).abs() < 1e-3);
 }
-
 
 #[test]
 fn dock_cosine_magnification_and_reflow_match_lucid_formula() {
@@ -351,7 +349,6 @@ fn dock_cosine_magnification_and_reflow_match_lucid_formula() {
     assert!(disabled.slots.iter().all(|slot| slot.scale == 1.0));
 }
 
-
 #[test]
 fn dock_split_rows_magnify_independently_without_crossing_separator() {
     let look = live_look();
@@ -399,17 +396,12 @@ fn dock_split_rows_magnify_independently_without_crossing_separator() {
         Some(running_pointer),
         [0.25, 0.75],
     );
-    assert!(both.slots.iter().any(|slot| slot.index == 14 && slot.scale > 1.2));
-    let pinned_rest = dock_row_width(
-        look.dock_slot_size(),
-        look.dock_spacing_px(),
-        14,
-    );
-    let running_rest = dock_row_width(
-        look.dock_slot_size(),
-        look.dock_spacing_px(),
-        1,
-    );
+    assert!(both
+        .slots
+        .iter()
+        .any(|slot| slot.index == 14 && slot.scale > 1.2));
+    let pinned_rest = dock_row_width(look.dock_slot_size(), look.dock_spacing_px(), 14);
+    let running_rest = dock_row_width(look.dock_slot_size(), look.dock_spacing_px(), 1);
     let pinned_local = running_pointer - (both.panel.x + look.dp(12.0));
     let running_local = running_pointer
         - (both.panel.x
@@ -456,7 +448,6 @@ fn dock_split_rows_magnify_independently_without_crossing_separator() {
     );
 }
 
-
 #[test]
 fn dock_motion_tweens_pinned_and_running_row_energies_independently() {
     let look = live_look();
@@ -470,6 +461,7 @@ fn dock_motion_tweens_pinned_and_running_row_energies_independently() {
         entries,
         hover: Some(13),
         pressed: None,
+        tip: None,
         pointer_x: Some(pinned_x),
     };
     let mut motion = DockMotion::new();
@@ -492,7 +484,6 @@ fn dock_motion_tweens_pinned_and_running_row_energies_independently() {
     assert!((motion.row_energies()[1] - 1.0).abs() < 1e-4);
 }
 
-
 #[test]
 fn dock_magnify_energy_is_theme_ms_140_out_cubic_with_anchored_leave() {
     let look = live_look();
@@ -504,6 +495,7 @@ fn dock_magnify_energy_is_theme_ms_140_out_cubic_with_anchored_leave() {
             pinned: true,
             running: index == 0,
             focused: index == 0,
+            window_count: usize::from(index == 0),
             icon: (index == 0).then(|| Arc::clone(&asset)),
         })
         .collect();
@@ -515,6 +507,7 @@ fn dock_magnify_energy_is_theme_ms_140_out_cubic_with_anchored_leave() {
         entries: entries.clone(),
         hover: None,
         pressed: None,
+        tip: None,
         pointer_x: None,
     };
     let mut motion = DockMotion::new();
@@ -623,7 +616,6 @@ fn dock_magnify_energy_is_theme_ms_140_out_cubic_with_anchored_leave() {
     assert_eq!(motion.snapshot().items[0].bounce, 0.0);
 }
 
-
 #[test]
 fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
     let look = live_look();
@@ -635,6 +627,7 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
             pinned: true,
             running: true,
             focused: true,
+            window_count: 1,
             icon: Some(Arc::clone(&asset)),
         },
         DockEntry {
@@ -643,6 +636,7 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
             pinned: true,
             running: false,
             focused: false,
+            window_count: 1,
             icon: None,
         },
         DockEntry {
@@ -651,6 +645,7 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
             pinned: false,
             running: true,
             focused: false,
+            window_count: 1,
             icon: None,
         },
     ];
@@ -660,6 +655,7 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
         entries,
         hover: None,
         pressed: None,
+        tip: None,
         pointer_x: None,
     };
     assert_eq!(dock_monogram("zen browser"), "Z");
@@ -745,25 +741,25 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
         .iter()
         .any(|rect| rect.fill == with_alpha(palette.primary, 0.16)));
 
-    // Indicators: focused active = 16-unit capsule, running = 5-unit.
+    // Indicators: focused active = 18-unit capsule, running = 6-unit, white.
     let unit = (layout.icon_size / 46.0) * look.dock.magnify_scale;
-    let expected_focused_w = ((16.0 * unit + 0.5).floor()) / look.dock.magnify_scale;
-    let expected_running_w = ((5.0 * unit + 0.5).floor()) / look.dock.magnify_scale;
-    let expected_h = ((3.0 * unit + 0.5).floor()) / look.dock.magnify_scale;
+    let expected_focused_w = ((18.0 * unit + 0.5).floor()) / look.dock.magnify_scale;
+    let expected_running_w = ((6.0 * unit + 0.5).floor()) / look.dock.magnify_scale;
+    let expected_h = ((3.5 * unit + 0.5).floor()) / look.dock.magnify_scale;
     assert!(scene.rects.iter().any(|rect| {
-        rect.fill == palette.primary
+        rect.fill == [1.0, 1.0, 1.0, 1.0]
             && (rect.w - expected_focused_w).abs() < 1e-3
             && (rect.h - expected_h).abs() < 1e-3
     }));
     assert!(scene.rects.iter().any(|rect| {
-        rect.fill == palette.primary
+        rect.fill == [1.0, 1.0, 1.0, 1.0]
             && (rect.w - expected_running_w).abs() < 1e-3
             && (rect.h - expected_h).abs() < 1e-3
     }));
     for rect in scene
         .rects
         .iter()
-        .filter(|rect| rect.fill == palette.primary && rect.h < 4.0)
+        .filter(|rect| rect.fill == [1.0, 1.0, 1.0, 1.0] && rect.h < 4.0)
     {
         assert!(
             rect.y > layout.slot_bottom,
@@ -776,7 +772,6 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
     }
 }
 
-
 #[test]
 fn dock_hover_swell_lift_and_press_apply_after_magnify() {
     let look = live_look();
@@ -787,6 +782,7 @@ fn dock_hover_swell_lift_and_press_apply_after_magnify() {
             pinned: true,
             running: true,
             focused: false,
+            window_count: 1,
             icon: None,
         },
         DockEntry {
@@ -795,6 +791,7 @@ fn dock_hover_swell_lift_and_press_apply_after_magnify() {
             pinned: true,
             running: false,
             focused: false,
+            window_count: 1,
             icon: None,
         },
     ];
@@ -805,6 +802,7 @@ fn dock_hover_swell_lift_and_press_apply_after_magnify() {
         entries: entries.clone(),
         hover: None,
         pressed: None,
+        tip: None,
         pointer_x: None,
     };
     let layout = dock_layout_look(960.0, DOCK_SURFACE_HEIGHT, &entries, &look);
@@ -842,9 +840,7 @@ fn dock_hover_swell_lift_and_press_apply_after_magnify() {
         })
         .expect("hover swell box missing");
     assert!((hover_rect.y + hover_rect.h - (base_rect.y + base_rect.h - lift)).abs() < 0.01);
-    assert!(
-        (hover_rect.x + hover_rect.w * 0.5 - (base_rect.x + base_rect.w * 0.5)).abs() < 0.01
-    );
+    assert!((hover_rect.x + hover_rect.w * 0.5 - (base_rect.x + base_rect.w * 0.5)).abs() < 0.01);
     assert_eq!(
         layout.slots[0].scale, 1.0,
         "hover swell is separate from magnify"
@@ -873,7 +869,6 @@ fn dock_hover_swell_lift_and_press_apply_after_magnify() {
     );
 }
 
-
 #[test]
 fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
     let look = live_look();
@@ -897,6 +892,7 @@ fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
         mode: LauncherMode::Apps,
         rows: vec![LauncherRow {
             icon: None,
+            thumb: None,
             result_index: 0,
             name: "Applications".to_owned(),
             comment: "Browse installed apps".to_owned(),
@@ -916,13 +912,13 @@ fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
         empty_label: None,
         empty_hint: None,
         armed_power: None,
+        wallpaper_picker: None,
+        query_cursor: 0,
+        query_anchor: 0,
+        caret_visible: true,
     };
-    let launcher_scene = launcher_scene_animated_with_look(
-        &launcher,
-        &theme,
-        &LauncherAnim::snap(&launcher),
-        &look,
-    );
+    let launcher_scene =
+        launcher_scene_animated_with_look(&launcher, &theme, &LauncherAnim::snap(&launcher), &look);
     let panel = &launcher_scene.rects[0];
     assert_eq!(panel.fill, palette.container);
     assert!((panel.fill[3] - 0.32).abs() < 1e-6);
@@ -934,39 +930,72 @@ fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
         .any(|rect| rect.fill == search_fill && (rect.fill[3] - 0.32).abs() < 1e-6));
 
     let mut settings = SettingsModel::new("adapter".to_owned());
-    let settings_scene = settings_scene_animated_with_look(
-        &settings,
-        &theme,
-        &SettingsAnim::snap(&settings),
-        &look,
-    );
-    assert_eq!(settings_scene.clear, palette.container_opaque);
-    assert!((settings_scene.clear[3] - 1.0).abs() < 1e-6);
+    let settings_scene =
+        settings_scene_animated_with_look(&settings, &theme, &SettingsAnim::snap(&settings), &look);
+    // Clear is transparent so the glass pane (0.32 below) actually
+    // frosts — an opaque clear forced Configure System opaque.
+    assert_eq!(settings_scene.clear, [0.0; 4]);
     let pane = &settings_scene.rects[0];
     assert_eq!(pane.fill, palette.container_low);
     assert!((pane.fill[3] - 0.32).abs() < 1e-6);
     // Setting rows are withBlur(bgTile); the preview card / about hero are
     // opaque bgTile.
     settings.page = SettingsPage::General;
-    let general = settings_scene_animated_with_look(
-        &settings,
-        &theme,
-        &SettingsAnim::snap(&settings),
-        &look,
-    );
+    let general =
+        settings_scene_animated_with_look(&settings, &theme, &SettingsAnim::snap(&settings), &look);
     assert!(general.rects.iter().any(|rect| rect.fill
         == palette.with_blur(palette.container_high)
         && (rect.fill[3] - 0.32).abs() < 1e-6));
     settings.page = SettingsPage::About;
-    let about = settings_scene_animated_with_look(
-        &settings,
-        &theme,
-        &SettingsAnim::snap(&settings),
-        &look,
-    );
+    let about =
+        settings_scene_animated_with_look(&settings, &theme, &SettingsAnim::snap(&settings), &look);
     assert!(about
         .rects
         .iter()
         .any(|rect| rect.fill == palette.container_high && rect.fill[3] == 1.0));
 }
 
+#[test]
+fn dock_notch_flare_draws_side_curves_when_notch_is_flush() {
+    let theme = ThemePalette::default();
+    let entries: Vec<DockEntry> = many_dock_entries().into_iter().take(4).collect();
+    let model = DockModel {
+        width: 960.0,
+        height: DOCK_SURFACE_HEIGHT,
+        entries: entries.clone(),
+        hover: None,
+        pressed: None,
+        tip: None,
+        pointer_x: None,
+    };
+    let mut look = LookConfig::from_parts(Default::default(), 0.0);
+    look.dock.style = "notch".to_owned();
+    look.dock.bottom_margin = 0.0;
+    look.dock.notch_flare = 0.0;
+    let layout = dock_layout_look(960.0, DOCK_SURFACE_HEIGHT, &entries, &look);
+    assert!(dock_notch_flares(&layout, &look).is_none());
+    let flat_scene = dock_scene_animated_with_look(
+        &model,
+        &theme,
+        &DockAnim::snap_with_look(&model, &look),
+        &look,
+    );
+
+    look.dock.notch_flare = 18.0;
+    let (left, right) = dock_notch_flares(&layout, &look).expect("flares active");
+    assert_eq!(left.w, 18.0);
+    assert_eq!(right.w, 18.0);
+    assert!((left.right() - layout.panel.x).abs() < 0.01);
+    assert!((right.x - layout.panel.right()).abs() < 0.01);
+    assert!((left.bottom() - layout.panel.bottom()).abs() < 0.01);
+    let flared_scene = dock_scene_animated_with_look(
+        &model,
+        &theme,
+        &DockAnim::snap_with_look(&model, &look),
+        &look,
+    );
+    assert_eq!(flared_scene.shapes.len(), flat_scene.shapes.len() + 2);
+
+    look.dock.style = "island".to_owned();
+    assert!(dock_notch_flares(&layout, &look).is_none());
+}

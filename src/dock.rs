@@ -5,13 +5,16 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::kit::{Kit, KitClient};
+use crate::kit::{GenieDone, GenieTarget, Kit, KitClient};
+
 use crate::workspaces::DispatchOutcome;
 
 /// How often the dock worker polls `get all-clients`.
@@ -80,6 +83,8 @@ pub enum DockUpdate {
     Snapshot(Vec<DockItem>),
     /// Kit/pinned configuration error, deduplicated while it persists.
     Error(String),
+    /// A genie flight landed in KitWM (`watch genie` done event).
+    GenieDone(GenieDone),
 }
 
 /// Result of one asynchronous focus request.
@@ -88,6 +93,17 @@ pub struct FocusOutcome {
     /// Client id that was targeted.
     pub id: u64,
     /// Whether Kit accepted the focus dispatch.
+    pub result: Result<(), String>,
+}
+
+/// Result of one asynchronous genie restore request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoreOutcome {
+    /// Client id that was targeted.
+    pub id: u64,
+    /// Whether an explicit icon rect was sent with the restore.
+    pub targeted: bool,
+    /// Whether Kit accepted the restore request.
     pub result: Result<(), String>,
 }
 
@@ -494,6 +510,13 @@ pub struct DockService {
     focus_results: Receiver<FocusOutcome>,
     focus_results_tx: Sender<FocusOutcome>,
     pending_focus: HashSet<u64>,
+    restore_results: Receiver<RestoreOutcome>,
+    restore_results_tx: Sender<RestoreOutcome>,
+    pending_restore: HashSet<u64>,
+    /// Latest visible dock-icon rects, handed to the poll worker which
+    /// publishes changes to KitWM over IPC off the UI thread.
+    genie_targets: Arc<Mutex<Vec<GenieTarget>>>,
+    watch_stop: Arc<AtomicBool>,
     stop: Option<Sender<()>>,
 }
 
@@ -539,7 +562,10 @@ impl DockService {
     ) -> Self {
         let (updates_tx, updates) = mpsc::channel();
         let (focus_results_tx, focus_results) = mpsc::channel();
+        let (restore_results_tx, restore_results) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
+        let genie_targets = Arc::new(Mutex::new(Vec::new()));
+        let watch_stop = Arc::new(AtomicBool::new(false));
         let mut service = Self {
             kit: None,
             pinned: pinned.clone(),
@@ -548,6 +574,11 @@ impl DockService {
             focus_results,
             focus_results_tx,
             pending_focus: HashSet::new(),
+            restore_results,
+            restore_results_tx,
+            pending_restore: HashSet::new(),
+            genie_targets: Arc::clone(&genie_targets),
+            watch_stop: Arc::clone(&watch_stop),
             stop: None,
         };
         if let Some(err) = initial_error {
@@ -568,12 +599,23 @@ impl DockService {
                             stop_rx,
                             poll_interval,
                             max_retry,
+                            genie_targets,
                         );
                     });
                 match spawned {
                     Ok(_) => {
+                        let watch_kit = kit.clone();
                         service.kit = Some(kit);
                         service.stop = Some(stop_tx);
+                        // Genie completion events stream in on their own
+                        // blocking connection; failures reconnect with
+                        // backoff until the service is dropped.
+                        let watch_updates = updates_tx.clone();
+                        let _ = thread::Builder::new()
+                            .name("bwliss-kit-genie-watch".to_owned())
+                            .spawn(move || {
+                                genie_watch_loop(watch_kit, watch_updates, watch_stop);
+                            });
                     }
                     Err(err) => {
                         let _ = updates_tx.send(DockUpdate::Error(format!(
@@ -668,6 +710,74 @@ impl DockService {
         }
     }
 
+    /// Hands the poll worker a fresh set of visible dock-icon rects to
+    /// publish to KitWM as genie targets. The worker sends only changes,
+    /// off the UI thread; an empty set means the dock is not visible and
+    /// nothing is sent (KitWM targets only upsert, they cannot be cleared).
+    pub fn set_genie_targets(&self, targets: Vec<GenieTarget>) {
+        if let Ok(mut shared) = self.genie_targets.lock() {
+            *shared = targets;
+        }
+    }
+
+    /// Starts `Kit::genie_restore` on a per-request worker thread. Repeated
+    /// requests for the same id while pending are ignored. A `None` target
+    /// (or a zero-size one) sends the bare restore, so KitWM unfolds the
+    /// window from the icon captured when it minimized.
+    pub fn restore_client(
+        &mut self,
+        id: u64,
+        target: Option<GenieTarget>,
+    ) -> DispatchOutcome {
+        if id == 0 {
+            return DispatchOutcome::Failed;
+        }
+        let Some(kit) = self.kit.clone() else {
+            return DispatchOutcome::Unavailable;
+        };
+        if !self.pending_restore.insert(id) {
+            return DispatchOutcome::AlreadyPending;
+        }
+        let targeted = target
+            .as_ref()
+            .is_some_and(|target| target.width > 0 && target.height > 0);
+        let results = self.restore_results_tx.clone();
+        let spawned = thread::Builder::new()
+            .name(format!("bwliss-kit-genie-restore-{id}"))
+            .spawn(move || {
+                let result = kit
+                    .genie_restore(id, target.as_ref())
+                    .map_err(|err| err.to_string());
+                let _ = results.send(RestoreOutcome {
+                    id,
+                    targeted,
+                    result,
+                });
+            });
+        match spawned {
+            Ok(_) => DispatchOutcome::Queued,
+            Err(_) => {
+                self.pending_restore.remove(&id);
+                DispatchOutcome::Failed
+            }
+        }
+    }
+
+    /// Drains completed restore requests.
+    pub fn poll_restore_results(&mut self) -> Vec<RestoreOutcome> {
+        let mut results = Vec::new();
+        loop {
+            match self.restore_results.try_recv() {
+                Ok(outcome) => {
+                    self.pending_restore.remove(&outcome.id);
+                    results.push(outcome);
+                }
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+        results
+    }
+
     /// Drains completed focus requests.
     pub fn poll_focus_results(&mut self) -> Vec<FocusOutcome> {
         let mut results = Vec::new();
@@ -686,6 +796,7 @@ impl DockService {
 
 impl Drop for DockService {
     fn drop(&mut self) {
+        self.watch_stop.store(true, Ordering::Relaxed);
         drop(self.stop.take());
     }
 }
@@ -697,6 +808,7 @@ fn poll_loop(
     stop: Receiver<()>,
     poll_interval: Duration,
     max_retry: Duration,
+    genie_targets: Arc<Mutex<Vec<GenieTarget>>>,
 ) {
     let min_delay = Duration::from_millis(1);
     let poll_interval = poll_interval.max(min_delay);
@@ -704,6 +816,8 @@ fn poll_loop(
     let mut retry = poll_interval.min(max_retry);
     let mut last_sent_snapshot: Option<Vec<DockItem>> = None;
     let mut last_error: Option<String> = None;
+    let mut last_genie_targets: Vec<GenieTarget> = Vec::new();
+    let mut last_genie_error: Option<String> = None;
 
     loop {
         match kit.clients() {
@@ -716,6 +830,38 @@ fn poll_loop(
                         break;
                     }
                     last_sent_snapshot = Some(items);
+                }
+                // Publish dock-icon rects KitWM genie animations fly to.
+                // Announcements only fire when the visible batch changed,
+                // and an empty batch (dock hidden) sends nothing: targets
+                // upsert over IPC and there is no clear, so the last
+                // visible rects stay in KitWM until the dock reappears.
+                let current_genie = genie_targets
+                    .lock()
+                    .map(|targets| targets.clone())
+                    .unwrap_or_default();
+                if current_genie != last_genie_targets {
+                    if current_genie.is_empty() {
+                        last_genie_targets = current_genie;
+                        last_genie_error = None;
+                    } else {
+                        match kit.genie_targets(&current_genie) {
+                            Ok(()) => {
+                                last_genie_targets = current_genie;
+                                last_genie_error = None;
+                            }
+                            Err(err) => {
+                                let reason = format!(
+                                    "Kit genie targets {}: {err}",
+                                    kit.path().display()
+                                );
+                                if last_genie_error.as_deref() != Some(reason.as_str()) {
+                                    let _ = updates.send(DockUpdate::Error(reason.clone()));
+                                    last_genie_error = Some(reason);
+                                }
+                            }
+                        }
+                    }
                 }
                 if !wait_or_stop(&stop, poll_interval) {
                     break;
@@ -736,6 +882,36 @@ fn poll_loop(
                 retry = retry.saturating_mul(2).min(max_retry).max(min_delay);
             }
         }
+    }
+}
+
+/// Forwards `watch genie` completions to the dock updates channel,
+/// reconnecting with backoff after drops until the service is dropped.
+fn genie_watch_loop(kit: Kit, updates: Sender<DockUpdate>, stop: Arc<AtomicBool>) {
+    let mut backoff = Duration::from_millis(250);
+    while !stop.load(Ordering::Relaxed) {
+        match kit.watch_genie() {
+            Ok(mut watch) => {
+                backoff = Duration::from_millis(250);
+                while !stop.load(Ordering::Relaxed) {
+                    match watch.next_done() {
+                        Ok(Some(done)) => {
+                            if updates.send(DockUpdate::GenieDone(done)).is_err() {
+                                return;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+            Err(_) => {}
+        }
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        thread::sleep(backoff);
+        backoff = backoff.saturating_mul(2).min(Duration::from_secs(2));
     }
 }
 
@@ -806,6 +982,7 @@ mod tests {
             y: 0,
             width: 0,
             height: 0,
+            z_order: None,
         }
     }
 
@@ -1196,6 +1373,11 @@ mod tests {
             focus_results: mpsc::channel().1,
             focus_results_tx: mpsc::channel().0,
             pending_focus: HashSet::new(),
+            restore_results: mpsc::channel().1,
+            restore_results_tx: mpsc::channel().0,
+            pending_restore: HashSet::new(),
+            genie_targets: Arc::new(Mutex::new(Vec::new())),
+            watch_stop: Arc::new(AtomicBool::new(false)),
             stop: None,
         };
         assert_eq!(service.action_for("zen"), Some(DockAction::Focus(2)));
@@ -1214,6 +1396,10 @@ mod tests {
         let (request_tx, requests) = mpsc::channel();
         let server = FixtureServer::spawn(move |mut stream| {
             let request = read_request_line(&mut stream);
+            if request == "watch genie" {
+                thread::sleep(Duration::from_millis(50));
+                return;
+            }
             let _ = request_tx.send(request);
             write_response_line(&mut stream, clients_json);
         });
@@ -1276,7 +1462,13 @@ mod tests {
         let replies = Arc::new(AtomicUsize::new(0));
         let replies_thread = Arc::clone(&replies);
         let server = FixtureServer::spawn(move |mut stream| {
-            let _ = read_request_line(&mut stream);
+            let request = read_request_line(&mut stream);
+            if request == "watch genie" {
+                // The service's genie watch is not a poll reply; hold it
+                // briefly without consuming a scripted response.
+                thread::sleep(Duration::from_millis(50));
+                return;
+            }
             let reply = replies_thread.fetch_add(1, Ordering::SeqCst);
             let body = if reply == 0 {
                 r#"{"clients":[]}"#
@@ -1321,7 +1513,11 @@ mod tests {
         let attempts = Arc::new(AtomicUsize::new(0));
         let attempts_thread = Arc::clone(&attempts);
         let server = FixtureServer::spawn(move |mut stream| {
-            let _ = read_request_line(&mut stream);
+            let request = read_request_line(&mut stream);
+            if request == "watch genie" {
+                thread::sleep(Duration::from_millis(50));
+                return;
+            }
             let attempt = attempts_thread.fetch_add(1, Ordering::SeqCst);
             if attempt < 2 {
                 let _ = stream.shutdown(Shutdown::Both);
@@ -1436,5 +1632,200 @@ mod tests {
             other => panic!("expected error update, got {other:?}"),
         }
         assert_eq!(service.focus_client(1), DispatchOutcome::Unavailable);
+        assert_eq!(
+            service.restore_client(1, None),
+            DispatchOutcome::Unavailable
+        );
+    }
+
+    fn genie_target(app_id: &str, x: i32, y: i32, width: u32, height: u32) -> GenieTarget {
+        GenieTarget {
+            app_id: app_id.to_owned(),
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn restore_client_dispatches_targeted_then_bare_on_worker() {
+        let (request_tx, requests) = mpsc::channel();
+        let server = FixtureServer::spawn(move |mut stream| {
+            let request = read_request_line(&mut stream);
+            let _ = request_tx.send(request.clone());
+            if request.starts_with("genie restore") {
+                write_response_line(&mut stream, r#"{"success":true}"#);
+            } else {
+                write_response_line(&mut stream, r#"{"clients":[]}"#);
+            }
+        });
+        let kit = Kit::at(server.path()).unwrap();
+        let mut service = DockService::start_with(
+            Ok(kit),
+            Vec::new(),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        );
+        wait_for_update(&mut service, Duration::from_secs(2), |update| {
+            matches!(update, DockUpdate::Snapshot(_))
+        });
+
+        assert_eq!(service.restore_client(0, None), DispatchOutcome::Failed);
+        let target = genie_target("zen", 100, 700, 46, 46);
+        assert_eq!(
+            service.restore_client(5, Some(target)),
+            DispatchOutcome::Queued
+        );
+        assert_eq!(
+            service.restore_client(5, None),
+            DispatchOutcome::AlreadyPending
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut outcomes = Vec::new();
+        while Instant::now() < deadline && outcomes.is_empty() {
+            outcomes.extend(service.poll_restore_results());
+            if outcomes.is_empty() {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(
+            outcomes,
+            vec![RestoreOutcome {
+                id: 5,
+                targeted: true,
+                result: Ok(()),
+            }]
+        );
+
+        assert_eq!(service.restore_client(6, None), DispatchOutcome::Queued);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut outcomes = Vec::new();
+        while Instant::now() < deadline && outcomes.is_empty() {
+            outcomes.extend(service.poll_restore_results());
+            if outcomes.is_empty() {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(
+            outcomes,
+            vec![RestoreOutcome {
+                id: 6,
+                targeted: false,
+                result: Ok(()),
+            }]
+        );
+
+        let mut saw: Vec<String> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && saw.len() < 2 {
+            if let Ok(request) = requests.try_recv() {
+                if request.starts_with("genie restore") {
+                    saw.push(request);
+                }
+            } else {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(
+            saw,
+            vec![
+                "genie restore 5 100 700 46 46".to_owned(),
+                "genie restore 6".to_owned(),
+            ]
+        );
+        drop(service);
+        server.finish();
+    }
+
+    #[test]
+    fn genie_targets_publish_through_poll_worker_once_per_change() {
+        let (request_tx, requests) = mpsc::channel();
+        let server = FixtureServer::spawn(move |mut stream| {
+            let request = read_request_line(&mut stream);
+            let _ = request_tx.send(request.clone());
+            if request.starts_with("genie targets") {
+                write_response_line(&mut stream, r#"{"success":true}"#);
+            } else if request == "watch genie" {
+                // Hold the watch open briefly so the accept loop can move
+                // on to poll connections queued behind it.
+                thread::sleep(Duration::from_millis(50));
+            } else {
+                write_response_line(&mut stream, r#"{"clients":[]}"#);
+            }
+        });
+        let kit = Kit::at(server.path()).unwrap();
+        let mut service = DockService::start_with(
+            Ok(kit),
+            Vec::new(),
+            Duration::from_millis(20),
+            Duration::from_millis(80),
+        );
+        wait_for_update(&mut service, Duration::from_secs(2), |update| {
+            matches!(update, DockUpdate::Snapshot(_))
+        });
+
+        let targets = vec![
+            genie_target("zen", 100, 700, 46, 46),
+            genie_target("org.other", 160, 700, 46, 46),
+        ];
+        service.set_genie_targets(targets.clone());
+
+        let expected = "genie targets zen 100 700 46 46;org.other 160 700 46 46";
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut saw_published = false;
+        while Instant::now() < deadline && !saw_published {
+            if let Ok(request) = requests.try_recv() {
+                saw_published |= request == expected;
+            } else {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert!(saw_published, "poll worker never published genie targets");
+
+        // Re-setting the identical batch must not republish.
+        service.set_genie_targets(targets);
+        thread::sleep(Duration::from_millis(160));
+        let mut republished = false;
+        while let Ok(request) = requests.try_recv() {
+            republished |= request == expected;
+        }
+        assert!(!republished, "unchanged targets were republished");
+        drop(service);
+        server.finish();
+    }
+
+    #[test]
+    fn genie_watch_forwards_done_events() {
+        let server = FixtureServer::spawn(move |mut stream| {
+            let request = read_request_line(&mut stream);
+            if request == "watch genie" {
+                write_response_line(
+                    &mut stream,
+                    r#"{"event":"done","id":7,"appid":"zen","restore":true}"#,
+                );
+                thread::sleep(Duration::from_millis(100));
+            } else {
+                write_response_line(&mut stream, r#"{"clients":[]}"#);
+            }
+        });
+        let kit = Kit::at(server.path()).unwrap();
+        let mut service = DockService::start_with(
+            Ok(kit),
+            Vec::new(),
+            Duration::from_millis(20),
+            Duration::from_millis(80),
+        );
+        let seen = wait_for_update(&mut service, Duration::from_secs(3), |update| {
+            matches!(update, DockUpdate::GenieDone(done) if done.id == 7)
+        });
+        assert!(seen.iter().any(|update| matches!(
+            update,
+            DockUpdate::GenieDone(done)
+                if done.app_id == "zen" && done.restore
+        )));
+        drop(service);
+        server.finish();
     }
 }
