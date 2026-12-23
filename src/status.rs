@@ -12,10 +12,8 @@
 //! - `visualizer::shared_visualizer()`: one shared cava → parec fallback
 //!   sampler publishing smoothed `Arc<VisualizerFrame>` snapshots.
 
-use std::collections::HashMap;
-use std::fs;
-use std::io::{self, BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -29,6 +27,8 @@ mod types;
 mod wheel;
 
 pub mod lyrics;
+mod lyrics_fetch;
+pub mod media_controls;
 pub mod visualizer;
 
 #[allow(unused_imports)]
@@ -58,61 +58,89 @@ fn collect_status_inner(
     battery_root: &Path,
     pinned_player: Option<&str>,
 ) -> SystemStatus {
-    let audio = runner
-        .run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])
-        .and_then(|output| parse_wpctl(&output));
+    // Query each subsystem concurrently: bluetoothctl/nmcli can take a second
+    // or more when cold or under load, and a serial poll used to bunch every
+    // timeout together and make radio state lag by several seconds.
+    let (audio, mic, wifi_enabled, network, bluetooth, media) = thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            runner
+                .run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])
+                .and_then(|output| parse_wpctl(&output))
+        });
 
-    let mic = runner
-        .run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"])
-        .and_then(|output| parse_wpctl(&output));
+        let mic = scope.spawn(|| {
+            runner
+                .run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"])
+                .and_then(|output| parse_wpctl(&output))
+        });
 
-    let wifi_enabled = runner
-        .run("nmcli", &["radio", "wifi"])
-        .and_then(|output| parse_nmcli_radio(&output));
+        let wifi_enabled = scope.spawn(|| {
+            runner
+                .run("nmcli", &["radio", "wifi"])
+                .and_then(|output| parse_nmcli_radio(&output))
+        });
 
-    let network = runner
-        .run(
-            "nmcli",
-            &["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"],
+        let network = scope.spawn(|| {
+            runner
+                .run(
+                    "nmcli",
+                    &["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"],
+                )
+                .and_then(|output| parse_nmcli_devices(&output, None))
+                .map(|mut status| {
+                    if status.connected && status.kind == NetworkKind::Wifi {
+                        status.signal = runner
+                            .run(
+                                "nmcli",
+                                &[
+                                    "-t",
+                                    "-f",
+                                    "IN-USE,SIGNAL",
+                                    "device",
+                                    "wifi",
+                                    "list",
+                                    "--rescan",
+                                    "no",
+                                ],
+                            )
+                            .and_then(|output| parse_wifi_signal(&output))
+                            .unwrap_or(0);
+                    }
+                    status
+                })
+        });
+
+        let bluetooth = scope.spawn(|| {
+            runner
+                .run("bluetoothctl", &["show"])
+                .and_then(|output| parse_bluetooth_show(&output))
+                .map(|powered| {
+                    let devices = if powered {
+                        runner
+                            .run("bluetoothctl", &["devices", "Connected"])
+                            .map_or_else(Vec::new, |output| parse_bluetooth_devices(&output, true))
+                    } else {
+                        Vec::new()
+                    };
+                    BluetoothStatus {
+                        powered,
+                        connected: devices.len(),
+                        devices,
+                    }
+                })
+        });
+
+        let media = scope.spawn(|| collect_media_for_player(runner, pinned_player));
+
+        (
+            audio.join().ok().flatten(),
+            mic.join().ok().flatten(),
+            wifi_enabled.join().ok().flatten(),
+            network.join().ok().flatten(),
+            bluetooth.join().ok().flatten(),
+            media.join().ok().flatten(),
         )
-        .and_then(|output| parse_nmcli_devices(&output, None))
-        .map(|mut status| {
-            if status.connected && status.kind == NetworkKind::Wifi {
-                status.signal = runner
-                    .run(
-                        "nmcli",
-                        &[
-                            "-t",
-                            "-f",
-                            "IN-USE,SIGNAL",
-                            "device",
-                            "wifi",
-                            "list",
-                            "--rescan",
-                            "no",
-                        ],
-                    )
-                    .and_then(|output| parse_wifi_signal(&output))
-                    .unwrap_or(0);
-            }
-            status
-        });
-
-    let bluetooth = runner
-        .run("bluetoothctl", &["show"])
-        .and_then(|output| parse_bluetooth_show(&output))
-        .map(|powered| BluetoothStatus {
-            powered,
-            connected: if powered {
-                runner
-                    .run("bluetoothctl", &["devices", "Connected"])
-                    .map_or(0, |output| parse_connected_devices(&output))
-            } else {
-                0
-            },
-        });
-
-    let media = collect_media_for_player(runner, pinned_player);
+    });
 
     SystemStatus {
         audio,
@@ -153,453 +181,16 @@ fn collect_media_for_player(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Multi-player switcher and queue models
-// ---------------------------------------------------------------------------
+pub use systematics::media::{
+    collect_players, controls_from_mpris_props, list_players, loop_args, parse_loop_status,
+    parse_player_summaries, parse_playerctl_players, parse_shuffle_state, query_mpris_queue,
+    queue_from_mpris_metadata, raise_args, sanitize_player_instance, seek_args,
+    select_active_player, shuffle_args, LoopStatus, MediaControls, MprisClient, PlayerSummary,
+    PlayerSwitcher, MAX_PLAYER_LIST, MAX_QUEUE_ENTRIES, PLAYERCTL_SUMMARY_FORMAT,
+};
 
-pub const MAX_PLAYER_LIST: usize = 32;
-pub const MAX_QUEUE_ENTRIES: usize = 256;
-pub const PLAYERCTL_SUMMARY_FORMAT: &str =
-    "{{playerInstance}}\t{{playerName}}\t{{status}}\t{{title}}\t{{artist}}";
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PlayerSummary {
-    pub instance: String,
-    pub name: String,
-    pub status: Option<PlaybackState>,
-    pub title: String,
-    pub artist: String,
-}
-
-/// Parses `playerctl -l` output. Filters the synthetic `playerctld` entry and
-/// deduplicates while preserving order.
-pub fn parse_playerctl_players(output: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for raw in output.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.eq_ignore_ascii_case("No players found") {
-            continue;
-        }
-        if line.to_ascii_lowercase().contains("playerctld") {
-            continue;
-        }
-        let clean: String = line
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(128)
-            .collect();
-        if clean.is_empty() || out.iter().any(|item| item == &clean) {
-            continue;
-        }
-        out.push(clean);
-        if out.len() >= MAX_PLAYER_LIST {
-            break;
-        }
-    }
-    out
-}
-
-/// Parses one record per line from [`PLAYERCTL_SUMMARY_FORMAT`] (5 fields) or
-/// the shorter 4-field `instance/status/title/artist` form.
-pub fn parse_player_summaries(output: &str) -> Vec<PlayerSummary> {
-    let mut out: Vec<PlayerSummary> = Vec::new();
-    for raw in output.lines() {
-        let line = raw.trim_end_matches(['\r', '\n']);
-        if line.trim().is_empty() || line.trim().eq_ignore_ascii_case("No players found") {
-            continue;
-        }
-        let fields: Vec<&str> = line.split('\t').collect();
-        let parsed = if fields.len() >= 5 {
-            let instance = clean_field(fields[0]);
-            if instance.is_empty() {
-                continue;
-            }
-            let name = clean_field(fields[1]);
-            let status = parse_playback_state(fields[2]);
-            let title = clean_field(fields[3]);
-            let artist = clean_field(fields[4]);
-            PlayerSummary {
-                name: if name.is_empty() {
-                    instance.clone()
-                } else {
-                    name
-                },
-                instance,
-                status,
-                title,
-                artist,
-            }
-        } else if fields.len() == 4 && parse_playback_state(fields[1]).is_some() {
-            let instance = clean_field(fields[0]);
-            if instance.is_empty() {
-                continue;
-            }
-            PlayerSummary {
-                name: instance.clone(),
-                instance,
-                status: parse_playback_state(fields[1]),
-                title: clean_field(fields[2]),
-                artist: clean_field(fields[3]),
-            }
-        } else {
-            continue;
-        };
-        if let Some(existing) = out.iter_mut().find(|item| item.instance == parsed.instance) {
-            *existing = parsed;
-        } else {
-            if out.len() >= MAX_PLAYER_LIST {
-                break;
-            }
-            out.push(parsed);
-        }
-    }
-    out
-}
-
-/// Collects all MPRIS players known to playerctl using a command runner.
-pub fn collect_players(runner: &dyn CommandRunner) -> Vec<PlayerSummary> {
-    if let Some(output) = runner.run(
-        "playerctl",
-        &["-a", "metadata", "--format", PLAYERCTL_SUMMARY_FORMAT],
-    ) {
-        let summaries = parse_player_summaries(&output);
-        if !summaries.is_empty() {
-            return summaries;
-        }
-    }
-    runner
-        .run("playerctl", &["-l"])
-        .map(|output| {
-            parse_playerctl_players(&output)
-                .into_iter()
-                .map(|instance| PlayerSummary {
-                    name: instance.clone(),
-                    instance,
-                    ..PlayerSummary::default()
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Index of the preferred player, mirroring Lucid Mpris.qml: pinned name,
-/// then a playing player, then Spotify, then the first entry.
-pub fn select_active_player(players: &[PlayerSummary], pinned: Option<&str>) -> Option<usize> {
-    if players.is_empty() {
-        return None;
-    }
-    let pinned = pinned.map(str::trim).filter(|name| !name.is_empty());
-    if let Some(pinned) = pinned {
-        if let Some(index) = players.iter().position(|player| {
-            player.instance.eq_ignore_ascii_case(pinned) || player.name.eq_ignore_ascii_case(pinned)
-        }) {
-            return Some(index);
-        }
-    }
-    if let Some(index) = players
-        .iter()
-        .position(|player| player.status == Some(PlaybackState::Playing))
-    {
-        return Some(index);
-    }
-    if let Some(index) = players.iter().position(|player| {
-        player.instance.to_ascii_lowercase().contains("spotify")
-            || player.name.to_ascii_lowercase().contains("spotify")
-    }) {
-        return Some(index);
-    }
-    Some(0)
-}
-
-/// Pure multi-player switcher state.
-#[derive(Clone, Debug, Default)]
-pub struct PlayerSwitcher {
-    pub players: Vec<PlayerSummary>,
-    pub pinned: Option<String>,
-    pub active: Option<usize>,
-}
-
-impl PlayerSwitcher {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn update(&mut self, players: Vec<PlayerSummary>) -> bool {
-        let changed = players.len() != self.players.len()
-            || players
-                .iter()
-                .zip(&self.players)
-                .any(|(left, right)| left != right);
-        self.players = players;
-        self.recompute();
-        changed
-    }
-
-    pub fn recompute(&mut self) {
-        self.active = select_active_player(&self.players, self.pinned.as_deref());
-    }
-
-    pub fn active(&self) -> Option<&PlayerSummary> {
-        self.active.and_then(|index| self.players.get(index))
-    }
-
-    pub fn active_instance(&self) -> Option<&str> {
-        self.active().map(|player| player.instance.as_str())
-    }
-
-    /// Pins a specific player by instance/name. Returns false if unknown.
-    pub fn select(&mut self, instance: &str) -> bool {
-        let Some(index) = self.players.iter().position(|player| {
-            player.instance.eq_ignore_ascii_case(instance)
-                || player.name.eq_ignore_ascii_case(instance)
-        }) else {
-            return false;
-        };
-        self.active = Some(index);
-        self.pinned = Some(self.players[index].instance.clone());
-        true
-    }
-
-    /// Moves to the next player and returns its instance name.
-    pub fn cycle(&mut self) -> Option<String> {
-        if self.players.is_empty() {
-            return None;
-        }
-        let current = self.active.unwrap_or(0);
-        let next = (current + 1) % self.players.len();
-        self.active = Some(next);
-        self.pinned = Some(self.players[next].instance.clone());
-        Some(self.players[next].instance.clone())
-    }
-
-    pub fn cycle_request(&mut self, direction: i32) -> Option<String> {
-        if self.players.is_empty() || direction == 0 {
-            return None;
-        }
-        let len = self.players.len() as i32;
-        let current = self.active.unwrap_or(0) as i32;
-        let next = ((current + direction.signum()) % len + len) % len;
-        let index = next as usize;
-        self.active = Some(index);
-        self.pinned = Some(self.players[index].instance.clone());
-        Some(self.players[index].instance.clone())
-    }
-}
-
-fn sanitize_player_instance(instance: &str) -> Option<String> {
-    let trimmed = instance.trim();
-    if trimmed.is_empty() || trimmed.len() > 128 {
-        return None;
-    }
-    let valid = trimmed
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte));
-    valid.then(|| trimmed.to_owned())
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct QueueEntry {
-    pub title: String,
-    pub artist: String,
-    pub art_url: Option<String>,
-    pub length_ms: Option<u64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct QueueModel {
-    pub entries: Vec<QueueEntry>,
-    pub current: Option<usize>,
-}
-
-impl QueueModel {
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn current_entry(&self) -> Option<&QueueEntry> {
-        self.current.and_then(|index| self.entries.get(index))
-    }
-
-    pub fn set_entries(&mut self, entries: Vec<QueueEntry>) {
-        self.entries = entries;
-        if self
-            .current
-            .is_some_and(|index| index >= self.entries.len())
-        {
-            self.current = None;
-        }
-    }
-
-    pub fn sync_current(&mut self, title: &str, artist: &str) {
-        let title = title.trim();
-        let artist = artist.trim();
-        if title.is_empty() {
-            self.current = None;
-            return;
-        }
-        self.current = self.entries.iter().position(|entry| {
-            entry.title.trim().eq_ignore_ascii_case(title)
-                && (artist.is_empty()
-                    || entry.artist.trim().is_empty()
-                    || entry.artist.trim().eq_ignore_ascii_case(artist))
-        });
-    }
-}
-
-/// Parses line-oriented queue output:
-/// `title\tartist\tart=<url>\tlen=<ms>` (also accepts plain `title — artist`).
-pub fn parse_queue_output(output: &str) -> Vec<QueueEntry> {
-    let mut out = Vec::new();
-    for raw in output.lines() {
-        let line = raw.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let fields: Vec<&str> = line.split('\t').collect();
-        let entry = if fields.len() >= 2 {
-            let title = clean_field(fields[0]);
-            if title.is_empty() {
-                continue;
-            }
-            let artist = clean_field(fields[1]);
-            let mut art_url = None;
-            let mut length_ms = None;
-            for token in fields.iter().skip(2) {
-                if let Some(value) = token.strip_prefix("art=") {
-                    art_url = clean_art_url(value);
-                } else if let Some(value) = token.strip_prefix("len=") {
-                    length_ms = value.trim().parse::<u64>().ok().map(|ms| ms / 1000);
-                }
-            }
-            QueueEntry {
-                title,
-                artist,
-                art_url,
-                length_ms,
-            }
-        } else {
-            QueueEntry {
-                title: clean_field(line),
-                ..QueueEntry::default()
-            }
-        };
-        out.push(entry);
-        if out.len() >= MAX_QUEUE_ENTRIES {
-            break;
-        }
-    }
-    out
-}
-
-/// Converts MPRIS TrackList metadata dictionaries (`aa{sv}`) into queue entries.
-pub fn queue_from_mpris_metadata(
-    metadata: &[HashMap<String, zbus::zvariant::OwnedValue>],
-) -> Vec<QueueEntry> {
-    let mut out = Vec::new();
-    for map in metadata {
-        let title = map
-            .get("xesam:title")
-            .map(owned_value_string)
-            .unwrap_or_default()
-            .trim()
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(MAX_TEXT_FIELD)
-            .collect::<String>();
-        if title.is_empty() && map.is_empty() {
-            continue;
-        }
-        let artist = map
-            .get("xesam:artist")
-            .map(owned_value_artist)
-            .unwrap_or_default();
-        let art_url = map
-            .get("mpris:artUrl")
-            .map(owned_value_string)
-            .map(|value| clean_art_url(&value))
-            .unwrap_or(None);
-        let length_ms = map.get("mpris:length").and_then(|value| {
-            i64::try_from(value)
-                .ok()
-                .filter(|micros| *micros >= 0)
-                .map(|micros| micros as u64 / 1000)
-                .or_else(|| u64::try_from(value).ok().map(|micros| micros / 1000))
-        });
-        out.push(QueueEntry {
-            title,
-            artist,
-            art_url,
-            length_ms,
-        });
-        if out.len() >= MAX_QUEUE_ENTRIES {
-            break;
-        }
-    }
-    out
-}
-
-fn owned_value_string(value: &zbus::zvariant::OwnedValue) -> String {
-    value
-        .try_clone()
-        .ok()
-        .and_then(|owned| String::try_from(owned).ok())
-        .unwrap_or_default()
-}
-
-fn owned_value_artist(value: &zbus::zvariant::OwnedValue) -> String {
-    if let Ok(artists) = value.try_clone().and_then(Vec::<String>::try_from) {
-        return artists
-            .into_iter()
-            .map(|artist| clean_field(&artist))
-            .filter(|artist| !artist.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
-    }
-    clean_field(&owned_value_string(value))
-}
-
-/// Best-effort MPRIS `org.mpris.MediaPlayer2.TrackList` query. This is a
-/// blocking D-Bus call: invoke it from a worker thread, not the render loop.
-pub fn query_mpris_queue(instance: &str) -> Vec<QueueEntry> {
-    let Some(instance) = sanitize_player_instance(instance) else {
-        return Vec::new();
-    };
-    let destination = format!("org.mpris.MediaPlayer2.{instance}");
-    let Ok(connection) = zbus::blocking::Connection::session() else {
-        return Vec::new();
-    };
-    let Ok(proxy) = zbus::blocking::Proxy::new(
-        &connection,
-        destination.as_str(),
-        "/org/mpris/MediaPlayer2",
-        "org.mpris.MediaPlayer2.TrackList",
-    ) else {
-        return Vec::new();
-    };
-    let Ok(tracks) = proxy.get_property::<Vec<zbus::zvariant::OwnedObjectPath>>("Tracks") else {
-        return Vec::new();
-    };
-    if tracks.is_empty() {
-        return Vec::new();
-    }
-    let Ok(metadata) = proxy.call::<_, _, Vec<HashMap<String, zbus::zvariant::OwnedValue>>>(
-        "GetTracksMetadata",
-        &(tracks,),
-    ) else {
-        return Vec::new();
-    };
-    queue_from_mpris_metadata(&metadata)
-}
-
-/// Convenience helper for callers switching players: runs a one-shot query.
-pub fn list_players() -> Vec<PlayerSummary> {
-    collect_players(&ProcessRunner)
-}
-
+#[allow(unused_imports)]
+pub use systematics::media::{parse_queue_output, QueueEntry, QueueModel};
 
 /// Owns a worker thread that polls system status without blocking the UI.
 pub struct StatusService {
@@ -611,6 +202,7 @@ pub struct StatusService {
 }
 
 enum StatusRequest {
+    RefreshSystem,
     RefreshMedia,
     RefreshAudio,
     Seek(f64),
@@ -830,6 +422,13 @@ impl StatusService {
             && self.requests.try_send(StatusRequest::Seek(seconds)).is_ok()
     }
 
+    /// Requests an immediate full system poll, e.g. right after a Wi-Fi or
+    /// Bluetooth radio/connection command so the UI catches up before the
+    /// optimistic override window closes.
+    pub fn refresh_system(&self) -> bool {
+        self.requests.try_send(StatusRequest::RefreshSystem).is_ok()
+    }
+
     pub fn raise_player(&self) -> bool {
         self.requests.try_send(StatusRequest::Raise).is_ok()
     }
@@ -887,6 +486,7 @@ fn worker_loop(
     loop {
         let mut confirm_seek = false;
         let mut refresh_audio = false;
+        let mut refresh_system = false;
         let snapshot = if Instant::now() >= deadline {
             let snapshot = collect_status_inner(
                 runner.as_ref(),
@@ -899,21 +499,18 @@ fn worker_loop(
             match requests.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Err(RecvTimeoutError::Timeout) => continue,
                 Ok(StatusRequest::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(StatusRequest::RefreshSystem) => {
+                    refresh_system = true;
+                }
                 Ok(StatusRequest::RefreshMedia) => (),
                 Ok(StatusRequest::RefreshAudio) => {
                     refresh_audio = true;
                 }
                 Ok(StatusRequest::Seek(seconds)) => {
                     confirm_seek = true;
-                    let position = format!("{seconds:.6}");
-                    match pinned_player.as_deref().and_then(sanitize_player_instance) {
-                        Some(instance) => {
-                            let player_arg = format!("--player={instance}");
-                            runner.run("playerctl", &[&player_arg, "position", &position]);
-                        }
-                        None => {
-                            runner.run("playerctl", &["position", &position]);
-                        }
+                    if let Some((program, args)) = seek_args(seconds, pinned_player.as_deref()) {
+                        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                        runner.run(&program, &refs);
                     }
                 }
                 Ok(StatusRequest::SelectPlayer(instance)) => {
@@ -937,31 +534,22 @@ fn worker_loop(
                             .run("playerctl", &["metadata", "--format", "{{playerInstance}}"]),
                     };
                     if let Some(instance) = instance_output {
-                        let instance = instance.trim();
-                        if !instance.is_empty()
-                            && instance
-                                .bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                        {
-                            runner.run(
-                                "gdbus",
-                                &[
-                                    "call",
-                                    "--session",
-                                    "--dest",
-                                    &format!("org.mpris.MediaPlayer2.{instance}"),
-                                    "--object-path",
-                                    "/org/mpris/MediaPlayer2",
-                                    "--method",
-                                    "org.mpris.MediaPlayer2.Raise",
-                                ],
-                            );
+                        if let Some(args) = raise_args(instance.trim()) {
+                            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                            runner.run("gdbus", &refs);
                         }
                     }
                     continue;
                 }
             }
-            if refresh_audio {
+            if refresh_system {
+                deadline = Instant::now() + interval;
+                collect_status_inner(
+                    runner.as_ref(),
+                    Path::new(POWER_SUPPLY_ROOT),
+                    pinned_player.as_deref(),
+                )
+            } else if refresh_audio {
                 let audio = runner
                     .run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])
                     .and_then(|output| parse_wpctl(&output));
@@ -992,18 +580,27 @@ fn worker_loop(
 
 
 pub use lyrics::{
-    extract_embedded_lyrics, load_lyrics, lyrics_scroll_start, parse_lrc, LyricLine, LyricWord,
-    Lyrics, LyricsState, MAX_EMBEDDED_SCAN_BYTES, MAX_LYRICS_FILE_BYTES, MAX_LYRICS_LINES,
+    extract_embedded_lyrics, file_path_from_url, interlude_dot_fill, interlude_dot_swell,
+    line_has_bg_word_timings, line_has_word_timings, load_lyrics, lyric_interludes,
+    lyric_line_bg_words, lyric_line_words, lyrics_query_for_media,
+    lyrics_scroll_start, lrclib_get_url, muse_cache_path, parse_lrclib_response, parse_lrc,
+    parse_muse_cache, resolve_lyrics, resolve_lyrics_for_media, word_glow_pulse,
+    word_long_weight, word_sung_fraction, LyricLine, LyricWord, Lyrics,
+    LyricsFetcher, LyricsQuery, LyricsState, MAX_EMBEDDED_SCAN_BYTES, MAX_LYRICS_FILE_BYTES,
+    MAX_LYRICS_LINES,
 };
 pub use visualizer::{
     cava_config_text, compute_pcm_bands, parse_cava_frame, parse_default_sink, shared_visualizer,
     smooth_visualizer_levels, SharedVisualizer, VisualizerFrame, VisualizerSource,
-    VISUALIZER_DEFAULT_BANDS, VISUALIZER_MAX_BANDS, VISUALIZER_MIN_BANDS, VISUALIZER_SAMPLE_RATE,
+    VISUALIZER_CONSUMER_AUDIO_CONTROLS, VISUALIZER_CONSUMER_MEDIA, VISUALIZER_CONSUMER_WIDGET, VISUALIZER_DEFAULT_BANDS,
+    VISUALIZER_MAX_BANDS, VISUALIZER_MIN_BANDS, VISUALIZER_SAMPLE_RATE,
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::PathBuf;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Mutex as StdMutex;
@@ -1586,6 +1183,53 @@ mod tests {
     }
 
     #[test]
+    fn collect_status_queries_subsystems_in_parallel() {
+        let fixture = FixtureDir::new();
+        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let max_active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let active_runner = Arc::clone(&active);
+        let max_runner = Arc::clone(&max_active);
+        let runner = move |program: &str, args: &[&str]| -> Option<String> {
+            let now = active_runner.fetch_add(1, Ordering::SeqCst) + 1;
+            max_runner.fetch_max(now, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(40));
+            active_runner.fetch_sub(1, Ordering::SeqCst);
+            match (program, args) {
+                ("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"]) => Some("Volume: 0.40".to_owned()),
+                ("nmcli", ["radio", "wifi"]) => Some("enabled".to_owned()),
+                ("bluetoothctl", ["show"]) => Some("Powered: yes".to_owned()),
+                ("bluetoothctl", ["devices", "Connected"]) => Some(String::new()),
+                _ => None,
+            }
+        };
+        let snapshot = collect_status_with_battery_root(&runner, &fixture.path);
+        assert_eq!(snapshot.audio.map(|audio| audio.volume_percent), Some(40));
+        assert_eq!(snapshot.wifi_enabled, Some(true));
+        assert_eq!(snapshot.bluetooth.map(|bt| bt.powered), Some(true));
+        assert!(
+            max_active.load(Ordering::SeqCst) >= 2,
+            "status commands ran serially (max concurrency {})",
+            max_active.load(Ordering::SeqCst)
+        );
+    }
+
+    #[test]
+    fn refresh_system_polls_before_the_regular_interval() {
+        let outputs = fake_outputs();
+        let service =
+            StatusService::start(Duration::from_secs(60), Arc::new(fake_runner(&outputs)));
+        let first = wait_for_snapshot(&service).expect("initial snapshot");
+        assert_eq!(first.bluetooth.map(|bt| bt.powered), Some(true));
+        outputs.lock().unwrap().insert(
+            "bluetoothctl show".to_owned(),
+            Some("Powered: no".to_owned()),
+        );
+        assert!(service.refresh_system());
+        let refreshed = wait_for_snapshot(&service).expect("refreshed snapshot");
+        assert_eq!(refreshed.bluetooth.map(|bt| bt.powered), Some(false));
+    }
+
+    #[test]
     fn service_stops_polling_on_drop() {
         let outputs = fake_outputs();
         let inner = fake_runner(&outputs);
@@ -1871,6 +1515,215 @@ mod tests {
         fs::write(&embedded_file, &tag).unwrap();
         let loaded = load_lyrics(&embedded_file).expect("embedded lyrics load");
         assert_eq!(loaded.lines[0].text, "Embedded line");
+    }
+
+    #[test]
+    fn lyrics_resolution_parses_muse_cache_and_lrclib() {
+        // Muse per-video cache: BetterLyrics lines with word parts.
+        let muse = r#"{"results":{"BetterLyrics":{"lines":[
+            {"start":8.434,"end":12.564,"text":"hung all my clothes","parts":[
+                {"start":8.434,"end":8.799,"text":"hung","space_after":true},
+                {"start":8.799,"end":9.084,"text":"all","space_after":true}]},
+            {"start":12.6,"end":14.0,"text":"next line","parts":[]}
+        ]}}}"#;
+        let parsed = parse_muse_cache(muse).expect("muse cache lyrics");
+        assert!(parsed.synced);
+        assert_eq!(parsed.source.as_deref(), Some("muse-cache"));
+        assert_eq!(parsed.lines.len(), 2);
+        assert_eq!(parsed.lines[0].start_ms, 8434);
+        assert_eq!(parsed.lines[0].end_ms, 12564);
+        assert_eq!(parsed.lines[0].text, "hung all my clothes");
+        assert_eq!(parsed.lines[0].words.len(), 2);
+        assert_eq!(parsed.lines[0].words[1].text, "all");
+        assert_eq!(parsed.lines[0].words[1].start_ms, 8799);
+        assert!(parse_muse_cache("{}").is_none());
+        assert!(parse_muse_cache("not json").is_none());
+
+        // Track-id -> cache path (sanitized video id only).
+        let path = muse_cache_path("/com/pocoguy/Muse/track/Man0LrVY4Wg").expect("cache path");
+        assert!(path.ends_with("muse/lyrics/Man0LrVY4Wg.json"), "{path:?}");
+        assert!(muse_cache_path("/track/..").is_none());
+        assert!(muse_cache_path("/track/a/b.json").is_none());
+        assert!(muse_cache_path("").is_none());
+
+        // LRCLIB reply: synced preferred, plain fallback, instrumental ok.
+        let synced = parse_lrclib_response(
+            br#"{"instrumental":false,"plainLyrics":"plain line","syncedLyrics":"[00:01.50]synced line\n[00:03.00]next\n"}"#,
+        )
+        .expect("lrclib synced");
+        assert!(synced.synced);
+        assert_eq!(synced.lines[0].text, "synced line");
+        assert_eq!(synced.lines[0].start_ms, 1500);
+        assert_eq!(synced.source.as_deref(), Some("lrclib"));
+        let plain =
+            parse_lrclib_response(br#"{"instrumental":false,"plainLyrics":"plain line\n","syncedLyrics":""}"#)
+                .expect("lrclib plain");
+        assert!(!plain.synced);
+        assert_eq!(plain.lines[0].text, "plain line");
+        let instrumental =
+            parse_lrclib_response(br#"{"instrumental":true,"plainLyrics":"","syncedLyrics":""}"#)
+                .expect("lrclib instrumental");
+        assert!(instrumental.instrumental && instrumental.lines.is_empty());
+        assert!(parse_lrclib_response(br#"{"instrumental":false}"#).is_none());
+        assert!(parse_lrclib_response(b"nope").is_none());
+
+        // Query URL encoding + file URL decoding.
+        let query = LyricsQuery {
+            title: "A B/C".to_owned(),
+            artist: "X & Y".to_owned(),
+            album: String::new(),
+            duration_ms: Some(61_500),
+            ..LyricsQuery::default()
+        };
+        let url = lrclib_get_url(&query);
+        assert!(url.contains("track_name=A%20B%2FC"), "{url}");
+        assert!(url.contains("artist_name=X%20%26%20Y"), "{url}");
+        assert!(url.contains("duration=61"), "{url}");
+        assert!(!url.contains("album_name"), "{url}");
+        assert_eq!(
+            file_path_from_url("file:///home/u/My%20Song.mp3"),
+            Some(PathBuf::from("/home/u/My Song.mp3"))
+        );
+        assert_eq!(file_path_from_url("https://example.invalid/x.mp3"), None);
+        assert_eq!(file_path_from_url(""), None);
+    }
+
+    #[test]
+    fn lyric_line_words_layout_tokens_without_timings_and_progress() {
+        // No enhanced timestamps: layout tokens only, zero-width at the
+        // line start. No invented word timings are spread over the line.
+        let line = LyricLine {
+            start_ms: 1_000,
+            end_ms: 3_000,
+            text: "one two three".to_owned(),
+            words: Vec::new(),
+            ..LyricLine::default()
+        };
+        let words = lyric_line_words(&line);
+        assert_eq!(words.len(), 3);
+        assert_eq!(words[0].text, "one");
+        assert!(words.iter().all(|w| w.start_ms == 1_000 && w.end_ms == 1_000));
+        assert!(!line_has_word_timings(&line));
+
+        let short = LyricLine {
+            start_ms: 0,
+            end_ms: 600,
+            text: "one two three".to_owned(),
+            words: Vec::new(),
+            ..LyricLine::default()
+        };
+        let words = lyric_line_words(&short);
+        assert_eq!(words.len(), 3);
+        assert!(words.iter().all(|w| w.start_ms == 0 && w.end_ms == 0));
+
+        let explicit = LyricLine {
+            start_ms: 0,
+            end_ms: 1_000,
+            text: "a b".to_owned(),
+            words: vec![
+                LyricWord { start_ms: 100, end_ms: 400, text: "a".to_owned(), space_after: true },
+                LyricWord { start_ms: 400, end_ms: 900, text: "b".to_owned(), space_after: true },
+            ],
+            ..LyricLine::default()
+        };
+        assert_eq!(lyric_line_words(&explicit), explicit.words);
+        assert!(line_has_word_timings(&explicit));
+        assert!(lyric_line_words(&LyricLine::default()).is_empty());
+
+        let word = LyricWord { start_ms: 1_000, end_ms: 2_000, text: "a".to_owned(), space_after: true };
+        assert_eq!(word_sung_fraction(&word, 500), 0.0);
+        assert_eq!(word_sung_fraction(&word, 1_000), 0.0);
+        assert!((word_sung_fraction(&word, 1_500) - 0.5).abs() < 1e-6);
+        assert_eq!(word_sung_fraction(&word, 2_000), 1.0);
+        assert_eq!(word_sung_fraction(&word, 2_500), 1.0);
+        let instant = LyricWord { start_ms: 1_000, end_ms: 1_000, text: "x".to_owned(), space_after: true };
+        assert_eq!(word_sung_fraction(&instant, 1_000), 0.0);
+        assert_eq!(word_sung_fraction(&instant, 1_001), 1.0);
+    }
+
+    #[test]
+    fn lyrics_groups_interludes_dots_and_long_words_work() {
+        let lines = vec![
+            LyricLine {
+                start_ms: 0,
+                end_ms: 2_000,
+                text: "first".to_owned(),
+                ..LyricLine::default()
+            },
+            LyricLine {
+                start_ms: 2_000,
+                end_ms: 4_000,
+                text: "lead".to_owned(),
+                ..LyricLine::default()
+            },
+            LyricLine {
+                start_ms: 2_000,
+                end_ms: 4_000,
+                text: "answer".to_owned(),
+                opposite_voice: true,
+                ..LyricLine::default()
+            },
+            LyricLine {
+                start_ms: 12_000,
+                end_ms: 14_000,
+                text: "later".to_owned(),
+                ..LyricLine::default()
+            },
+        ];
+        let lyrics = Lyrics {
+            lines,
+            synced: true,
+            instrumental: false,
+            source: None,
+        };
+        assert_eq!(lyrics.line_index_at(2_500), Some(1));
+        assert_eq!(lyrics.line_group(1), 1..3);
+        assert_eq!(lyrics.interludes(), vec![(4_000, 11_750)]);
+        assert_eq!(lyrics.interlude_at(5_000), Some((4_000, 11_750)));
+        assert_eq!(lyrics.interlude_at(3_000), None);
+        let mut state = LyricsState::new(lyrics);
+        state.update(5_000);
+        assert_eq!(state.current_index, Some(1));
+        assert!(state.in_interlude());
+
+        assert_eq!(interlude_dot_fill(0.5, 0), 1.0);
+        assert!((interlude_dot_fill(0.5, 1) - 0.5).abs() < 1e-6);
+        assert_eq!(interlude_dot_fill(0.5, 2), 0.0);
+        assert!(interlude_dot_swell(0.5, 1, 0.0) > 0.0);
+
+        let long = LyricWord {
+            start_ms: 0,
+            end_ms: 1_200,
+            text: "reason".to_owned(),
+            space_after: false,
+        };
+        assert_eq!(word_long_weight(&long), 1.0);
+        assert!((word_glow_pulse(&long, 600) - 1.0).abs() < 1e-6);
+        let short = LyricWord {
+            start_ms: 0,
+            end_ms: 500,
+            text: "short".to_owned(),
+            space_after: false,
+        };
+        assert_eq!(word_glow_pulse(&short, 250), 0.0);
+
+        let cjk = LyricLine {
+            start_ms: 0,
+            end_ms: 1_000,
+            text: "千本桜".to_owned(),
+            ..LyricLine::default()
+        };
+        let words = lyric_line_words(&cjk);
+        assert_eq!(words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["千", "本", "桜"]);
+        assert!(words.iter().all(|w| !w.space_after));
+        let bg = LyricLine {
+            start_ms: 0,
+            end_ms: 1_000,
+            text: "lead".to_owned(),
+            bg_text: Some("ooh ooh".to_owned()),
+            ..LyricLine::default()
+        };
+        assert_eq!(lyric_line_bg_words(&bg).len(), 2);
     }
 
     #[test]

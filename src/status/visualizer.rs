@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -16,6 +16,9 @@ pub const VISUALIZER_MIN_BANDS: usize = 6;
 pub const VISUALIZER_MAX_BANDS: usize = 320;
 pub const VISUALIZER_DEFAULT_BANDS: usize = 64;
 pub const VISUALIZER_SAMPLE_RATE: u32 = 22_050;
+pub const VISUALIZER_CONSUMER_MEDIA: u8 = 1 << 0;
+pub const VISUALIZER_CONSUMER_WIDGET: u8 = 1 << 1;
+pub const VISUALIZER_CONSUMER_AUDIO_CONTROLS: u8 = 1 << 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VisualizerSource {
@@ -207,6 +210,7 @@ struct VisualizerShared {
     bands: usize,
     stop: AtomicBool,
     active: AtomicBool,
+    consumers: AtomicU8,
     frame: Mutex<Arc<VisualizerFrame>>,
     wake_lock: Mutex<u64>,
     wake_cv: Condvar,
@@ -565,6 +569,7 @@ impl SharedVisualizer {
             bands,
             stop: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            consumers: AtomicU8::new(0),
             frame: Mutex::new(Arc::new(VisualizerFrame {
                 levels: Arc::from(vec![0.0f32; bands]),
                 active: false,
@@ -605,6 +610,32 @@ impl SharedVisualizer {
             self.inner.shared.notify();
             self.inner.shared.signal_child(15);
             self.inner.shared.publish_idle();
+        }
+    }
+
+    /// Pauses/resumes sampling for one consumer bit without tearing down
+    /// the shared stream while another consumer is still active.
+    pub fn set_consumer_active(&self, consumer: u8, active: bool) {
+        let prev = if active {
+            self.inner
+                .shared
+                .consumers
+                .fetch_or(consumer, Ordering::AcqRel)
+        } else {
+            self.inner
+                .shared
+                .consumers
+                .fetch_and(!consumer, Ordering::AcqRel)
+        };
+        let next = if active {
+            prev | consumer
+        } else {
+            prev & !consumer
+        };
+        if next != 0 {
+            self.inner.start();
+        } else if prev != 0 {
+            self.set_active(false);
         }
     }
 
