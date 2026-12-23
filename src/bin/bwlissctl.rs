@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use bwliss_shell::ipc::{self, Command};
 
-const USAGE: &str = "usage: bwlissctl settings toggle|open|close|show <page> | bwlissctl launcher toggle|open|close | bwlissctl wallpaper next|prev | bwlissctl screenshot | bwlissctl files open|close | bwlissctl overview toggle|close | bwlissctl session toggle|open|close | bwlissctl switcher next|prev | bwlissctl lock|unlock | bwlissctl clock [today|calendar|timer|stopwatch|world] | bwlissctl notifications toggle|open|close";
+const USAGE: &str = "usage: bwlissctl settings toggle|open|close|show <page> | bwlissctl launcher toggle|open|close|clipboard | bwlissctl emoji toggle|open [emoji|kaomoji|tenor|klipy]|close | bwlissctl wallpaper next|prev | bwlissctl screenshot | bwlissctl files open|close | bwlissctl overview toggle|close | bwlissctl session toggle|open|close | bwlissctl switcher next|prev | bwlissctl lock|unlock | bwlissctl clock [today|calendar|timer|stopwatch|world] | bwlissctl notifications toggle|open|close";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
@@ -65,15 +65,54 @@ where
     match args.first().and_then(|arg| arg.to_str()) {
         Some("launcher") => {
             if args.len() != 2 {
-                return Err("`launcher` takes one action: toggle, open or close".to_owned());
+                return Err(
+                    "`launcher` takes one action: toggle, open, close or clipboard".to_owned(),
+                );
             }
             let command = match args[1].to_str() {
                 Some("toggle") => Command::LauncherToggle,
                 Some("open") => Command::LauncherOpen,
                 Some("close") => Command::LauncherClose,
+                Some("clipboard") => Command::LauncherClipboard,
                 Some(action) => {
                     return Err(format!(
                         "unknown launcher action `{}`",
+                        action.escape_debug()
+                    ))
+                }
+                None => return Err("action must be valid UTF-8".to_owned()),
+            };
+            return Ok(Action::Send(command));
+        }
+        Some("emoji") => {
+            if args.len() == 3 && args[1].to_str() == Some("open") {
+                let tab = args[2]
+                    .to_str()
+                    .ok_or_else(|| "emoji tab must be valid UTF-8".to_owned())?;
+                if !matches!(tab, "emoji" | "kaomoji" | "tenor" | "klipy") {
+                    return Err(format!(
+                        "unknown emoji tab `{}` (expected emoji, kaomoji, tenor or klipy)",
+                        tab.escape_debug()
+                    ));
+                }
+                let command = Command::EmojiOpenTab(tab.to_owned());
+                command
+                    .encode()
+                    .map_err(|_| "invalid emoji tab name".to_owned())?;
+                return Ok(Action::Send(command));
+            }
+            if args.len() != 2 {
+                return Err(
+                    "`emoji` takes toggle, close, or open [emoji|kaomoji|tenor|klipy]".to_owned(),
+                );
+            }
+            let command = match args[1].to_str() {
+                Some("toggle") => Command::EmojiToggle,
+                Some("open") => Command::EmojiOpen,
+                Some("close") => Command::EmojiClose,
+                Some(action) => {
+                    return Err(format!(
+                        "unknown emoji action `{}`",
                         action.escape_debug()
                     ))
                 }
@@ -267,6 +306,7 @@ mod tests {
             ("toggle", Command::LauncherToggle),
             ("open", Command::LauncherOpen),
             ("close", Command::LauncherClose),
+            ("clipboard", Command::LauncherClipboard),
         ] {
             assert_eq!(
                 parse_args(args(&["launcher", action])),
@@ -278,6 +318,35 @@ mod tests {
             vec!["launcher", "open", "extra"],
             vec!["launcher", "unknown"],
             vec!["launcher", "bad\nline"],
+        ] {
+            assert!(parse_args(args(&bad)).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn parses_emoji_commands() {
+        for (action, command) in [
+            ("toggle", Command::EmojiToggle),
+            ("open", Command::EmojiOpen),
+            ("close", Command::EmojiClose),
+        ] {
+            assert_eq!(
+                parse_args(args(&["emoji", action])),
+                Ok(Action::Send(command))
+            );
+        }
+        for tab in ["emoji", "kaomoji", "tenor", "klipy"] {
+            assert_eq!(
+                parse_args(args(&["emoji", "open", tab])),
+                Ok(Action::Send(Command::EmojiOpenTab(tab.to_owned())))
+            );
+        }
+        for bad in [
+            vec!["emoji"],
+            vec!["emoji", "open", "extra"],
+            vec!["emoji", "open", "tenor", "extra"],
+            vec!["emoji", "unknown"],
+            vec!["emoji", "bad\nline"],
         ] {
             assert!(parse_args(args(&bad)).is_err(), "accepted {bad:?}");
         }
