@@ -2,10 +2,10 @@
 //! Translate widget display lists into scenes and pointer targets.
 #![allow(dead_code)]
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -27,7 +27,9 @@ use bwliss_shell::widgets::{
     MAX_GITHUB_BYTES, MAX_GITHUB_DAYS, VISUALISER_MAX_BANDS,
 };
 
-use crate::render::{text_vcenter, FontFamily, RectItem, RectMask, Scene, TextAnchor as SceneTextAnchor};
+use crate::render::{
+    icon_vcenter, FontFamily, RectItem, RectMask, Scene, TextAnchor as SceneTextAnchor,
+};
 
 pub use desktop::{DesktopRow, RouteResult, UiAction};
 pub use input::DesktopKey;
@@ -35,19 +37,30 @@ pub use input::DesktopKey;
 pub use github_fetch::*;
 pub use live_data::*;
 pub use visualiser::*;
+pub use weather_fetch::*;
 
 mod calendar;
 mod cover;
-mod desktop;
+pub(crate) mod desktop;
 mod input;
 mod github_fetch;
+mod weather_fetch;
 mod live_data;
 mod visualiser;
 mod sheet;
+pub mod todo_anim;
 #[cfg(test)]
 mod tests;
 
 pub const WIDGET_LAYER_NAMESPACE: &str = "bwliss-widgets";
+/// Sheets surface (panel/toolbar) on its own Overlay layer so the
+/// compositor frosts the desktop widgets beneath it (same-surface
+/// content can't be backdrop-blurred by the compositor).
+pub const WIDGET_SHEETS_LAYER_NAMESPACE: &str = "bwliss-widgets-sheets";
+/// Popup menu surface (desktop menu, widget menu, inline editor
+/// dropdowns and colour popup) mapped above the sheets surface so the
+/// compositor blurs the sheets and widgets behind every menu.
+pub const WIDGET_POPUP_LAYER_NAMESPACE: &str = "bwliss-widgets-popups";
 pub const WIDGET_WEATHER_INTERVAL: Duration = Duration::from_secs(10);
 pub const WIDGET_SYSTEM_INTERVAL: Duration = Duration::from_secs(2);
 pub const WIDGET_GITHUB_INTERVAL: Duration = Duration::from_secs(30 * 60);
@@ -78,6 +91,8 @@ pub struct WidgetAdapter {
     visualiser: VisualiserSampler,
     loading_t: f32,
     frame_seconds: f32,
+    fallback_ink: Rgba,
+    pub todo_anims: std::collections::HashMap<String, todo_anim::TodoWidgetAnim>,
 }
 
 impl WidgetAdapter {
@@ -94,6 +109,8 @@ impl WidgetAdapter {
             visualiser: VisualiserSampler::default(),
             loading_t: 0.0,
             frame_seconds: 0.0,
+            fallback_ink: [1.0, 1.0, 1.0, 0.65],
+            todo_anims: std::collections::HashMap::new(),
         }
     }
 
@@ -144,6 +161,7 @@ impl WidgetAdapter {
         media_animation: Option<MediaAnimation>,
     ) -> Vec<WidgetDrawList> {
         self.input.sync_look(look);
+        self.fallback_ink = rgba(theme.on_surface_variant, 0.7);
         self.input.edit_state_mut().set_screen_name(screen_name);
         self.input.edit_state_mut().screen_w = screen_w;
         self.input.edit_state_mut().screen_h = screen_h;
@@ -153,7 +171,44 @@ impl WidgetAdapter {
             .iter()
             .map(|(uid, index)| (uid.clone(), *index))
             .collect();
+        let toggle_morphs: Vec<(String, f32)> = data
+            .toggles
+            .iter()
+            .map(|t| {
+                let target = if t.on { 1.0 } else { 0.0 };
+                let value = self
+                    .input
+                    .control_spring(format!("toggle:{}", t.key), target);
+                (t.key.to_owned(), value)
+            })
+            .collect();
+        let reduced = glint::motion::reduced_motion_requested();
+        let mut todo_states = Vec::new();
+        for inst in &board.instances {
+            if inst.kind != WidgetKind::Todo {
+                continue;
+            }
+            let anim = self.todo_anims.entry(inst.uid.clone()).or_default();
+            anim.sync_items(&inst.opts.todo_items, reduced);
+            let hovered_row = if self.input.hovered_widget_uid() == Some(inst.uid.as_str()) {
+                match self.input.hovered_action() {
+                    Some(WidgetAction::TodoToggle(a) | WidgetAction::TodoDelete(a)) => Some(a),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            anim.set_hovered_row(hovered_row);
+            let open_count = inst
+                .opts
+                .todo_items
+                .len()
+                .saturating_sub(bwliss_shell::widgets::TodoItem::done_count(&inst.opts.todo_items));
+            todo_states.push((inst.uid.clone(), anim.paint_state(open_count, (inst.bw * inst.zoom).max(120.0))));
+        }
         let mut ctx = PaintContext::new(theme, data, screen_w, screen_h);
+        ctx.toggle_morphs = toggle_morphs;
+        ctx.todo_states = todo_states;
         ctx.photo_overrides = &photo_overrides;
         ctx.media_animation = media_animation;
         ctx.buttons = &self.input.buttons;
@@ -197,6 +252,8 @@ impl WidgetAdapter {
             .text_edit
             .as_ref()
             .map(|(uid, text)| (uid.as_str(), text.as_str()));
+        ctx.editing_cursor = self.input.text_edit_cursor;
+        ctx.editing_anchor = self.input.text_edit_anchor;
         if self.input.immersive() {
             ctx.edit_active = true;
             ctx.edit_selected = self.input.edit_state().selected.as_deref();
@@ -254,6 +311,54 @@ impl WidgetAdapter {
         scale: f32,
         media_animation: Option<MediaAnimation>,
     ) -> Scene {
+        let (mut base, overlays) = self.build_layers_animated(
+            board,
+            data,
+            theme,
+            look,
+            screen_w,
+            screen_h,
+            screen_name,
+            primary_screen,
+            scale,
+            media_animation,
+        );
+        // Single-scene merge for off-GPU callers: layer order is kept
+        // within each primitive batch (real scissor layering needs
+        // `build_layers_animated` + `render_layers`).
+        for overlay in overlays {
+            base.rects.extend(overlay.rects);
+            base.shapes.extend(overlay.shapes);
+            base.images.extend(overlay.images);
+            base.texts.extend(overlay.texts);
+        }
+        base
+    }
+
+    /// Returns `(base, toolbar_scene, panel_chrome, panel_pages, panel_top)`
+    /// — the panel paints in three scenes so each gets its own hardware
+    /// scissor (see `sheet::paint_panel`).
+    ///
+    /// Backdrop blur is compositor-controlled: widget cards, the widget
+    /// panel and the right-click menus paint translucent glass only, and
+    /// KitWM frosts behind their alpha (layer Glass). The previous
+    /// in-app path cloned the whole desktop scene and ran a clipped
+    /// blur per frame — the drag lag (and occasional blur-pass crash)
+    /// this replaces.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_layers(
+        &mut self,
+        board: &WidgetBoard,
+        data: &WidgetData,
+        theme: &ThemePalette,
+        look: &LookConfig,
+        screen_w: f32,
+        screen_h: f32,
+        screen_name: &str,
+        primary_screen: bool,
+        scale: f32,
+        media_animation: Option<MediaAnimation>,
+    ) -> (Scene, Scene, Scene, Scene, Scene, Scene) {
         let lists = self.paint_draw_lists_animated(
             board,
             data,
@@ -265,10 +370,8 @@ impl WidgetAdapter {
             primary_screen,
             media_animation,
         );
-        let mut scene = self.scene_from_draw_lists(&lists, screen_w, screen_h, scale);
+        let mut base = self.scene_from_draw_lists(&lists, screen_w, screen_h, scale);
         self.input.prune_missing(board);
-        // Shade and panel dim sit under the cards; everything else
-        // (marquee, panel, ghost, toolbar, sheets) paints above them.
         let surface_alpha = if look.glass_alpha.is_finite() {
             look.glass_alpha.clamp(0.0, 1.0)
         } else {
@@ -284,15 +387,28 @@ impl WidgetAdapter {
             screen_w,
             screen_h,
         );
-        scene.rects.splice(0..0, under.rects);
+        base.rects.splice(0..0, under.rects);
+
+        let mut toolbar = Scene::new([0.0, 0.0, 0.0, 0.0]);
         if let Some(marquee) = &self.input.marquee {
             if marquee.dragging {
-                sheet::paint_marquee(&mut scene, theme, marquee.rect());
+                sheet::paint_marquee(&mut toolbar, theme, marquee.rect());
             }
         }
+        sheet::paint_toolbar(self, &mut toolbar, board, theme, screen_w, screen_h, surface_alpha);
+
+        // Panel layers: chrome below, clipped paged content, then the
+        // footer/menus layer. `render_layers` scissors each one; merging
+        // them into a single scene would batch all pane text over the
+        // footer band (the old "footer is not opaque" bug).
+        let mut overlay = Scene::new([0.0, 0.0, 0.0, 0.0]);
+        let mut pages = Scene::new([0.0, 0.0, 0.0, 0.0]);
+        let mut top = Scene::new([0.0, 0.0, 0.0, 0.0]);
         sheet::paint_panel(
             self,
-            &mut scene,
+            &mut overlay,
+            &mut pages,
+            &mut top,
             board,
             data,
             theme,
@@ -302,24 +418,58 @@ impl WidgetAdapter {
             screen_name,
             surface_alpha,
         );
-        sheet::paint_ghost(self, &mut scene, board, data, theme, look, surface_alpha);
-        sheet::paint_toolbar(self, &mut scene, board, theme, screen_w, screen_h, surface_alpha);
+        // The drag ghost belongs with the desktop widgets (same surface),
+        // not the sheets layer above them.
+        sheet::paint_ghost(self, &mut base, board, data, theme, look, surface_alpha);
         let screens = self.screens.clone();
-        sheet::paint_menu(
-            self,
-            &mut scene,
+        let mut popup = Scene::new([0.0, 0.0, 0.0, 0.0]);
+        sheet::paint_menu(self, &mut popup, board, data, theme, look, screen_w, screen_h, &screens, screen_name, surface_alpha);
+        sheet::paint_desktop_menu(self, &mut popup, theme, screen_w, screen_h, surface_alpha);
+        (base, toolbar, overlay, pages, top, popup)
+    }
+
+    /// Returns `(desktop_widgets, sheets_overlay_layers)` — the sheets
+    /// scenes bottom-to-top (toolbar, panel chrome, clipped panel pages,
+    /// footer/menus) for a single `Renderer::render_layers` submission.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_layers_animated(
+        &mut self,
+        board: &WidgetBoard,
+        data: &WidgetData,
+        theme: &ThemePalette,
+        look: &LookConfig,
+        screen_w: f32,
+        screen_h: f32,
+        screen_name: &str,
+        primary_screen: bool,
+        scale: f32,
+        media_animation: Option<MediaAnimation>,
+    ) -> (Scene, Vec<Scene>) {
+        let (base, toolbar, overlay, pages, top, popup) = self.build_layers(
             board,
             data,
             theme,
             look,
             screen_w,
             screen_h,
-            &screens,
             screen_name,
-            surface_alpha,
+            primary_screen,
+            scale,
+            media_animation,
         );
-        sheet::paint_desktop_menu(self, &mut scene, theme, screen_w, screen_h, surface_alpha);
-        scene
+        let is_nonempty = |s: &Scene| {
+            !s.rects.is_empty()
+                || !s.shapes.is_empty()
+                || !s.images.is_empty()
+                || !s.texts.is_empty()
+        };
+        let mut layers = Vec::new();
+        for scene in [toolbar, overlay, pages, top, popup] {
+            if is_nonempty(&scene) {
+                layers.push(scene);
+            }
+        }
+        (base, layers)
     }
 
     /// Converts display lists to a transparent Bwliss scene. Lists are painted
@@ -356,6 +506,9 @@ impl WidgetAdapter {
             1.0
         };
         for list in ordered {
+            // Lucid's only mono widget face: Fetch terminal.
+            let mono_text = list.kind == WidgetKind::Fetch && list.variant == "terminal";
+            let media_fallback = (list.kind == WidgetKind::Media).then_some(self.fallback_ink);
             let mut image_rects: Vec<(f32, f32, f32, f32)> = Vec::new();
             for item in &list.items {
                 match item {
@@ -363,13 +516,17 @@ impl WidgetAdapter {
                         if rect_onscreen(*x, *y, *w, *h, screen_w, screen_h) {
                             image_rects.push((*x, *y, *w, *h));
                         }
-                        self.push_item(&mut scene, item, screen_w, screen_h, 0);
+                        self.push_item(
+                            &mut scene, item, screen_w, screen_h, 0, mono_text, media_fallback,
+                        );
                     }
                     DrawItem::MorphImage { x, y, w, h, .. } => {
                         if rect_onscreen(*x, *y, *w, *h, screen_w, screen_h) {
                             image_rects.push((*x, *y, *w, *h));
                         }
-                        self.push_item(&mut scene, item, screen_w, screen_h, 0);
+                        self.push_item(
+                            &mut scene, item, screen_w, screen_h, 0, mono_text, media_fallback,
+                        );
                     }
                     DrawItem::Polygon { points, fill, .. }
                         if polygon_overlaps_any(points, &image_rects) =>
@@ -377,10 +534,14 @@ impl WidgetAdapter {
                         if !self.push_overlay_polygon(
                             &mut scene, points, *fill, screen_w, screen_h, scale,
                         ) {
-                            self.push_item(&mut scene, item, screen_w, screen_h, 0);
+                            self.push_item(
+                                &mut scene, item, screen_w, screen_h, 0, mono_text, media_fallback,
+                            );
                         }
                     }
-                    _ => self.push_item(&mut scene, item, screen_w, screen_h, 0),
+                    _ => self.push_item(
+                        &mut scene, item, screen_w, screen_h, 0, mono_text, media_fallback,
+                    ),
                 }
             }
         }
@@ -401,6 +562,22 @@ impl WidgetAdapter {
             }
         }
         rects
+    }
+
+    /// Regions for the desktop-widgets (Bottom) surface. This surface
+    /// keeps the full `regions()` semantics: the desktop-field grab
+    /// (bare-desktop presses for the context menu / deselect) and
+    /// edit-mode grabs route here. Sheets have their own Overlay
+    /// surface above it, which wins input while a sheet is open, so
+    /// the overlapping fullscreen conditions on this surface are
+    /// harmless.
+    pub fn widget_input_regions(&self) -> Vec<[i32; 4]> {
+        self.input_regions()
+    }
+
+    /// Regions for the sheets surface (panel/menus/toolbar/drag grab).
+    pub fn sheet_regions(&self) -> Vec<[i32; 4]> {
+        self.input.sheet_regions()
     }
 
     pub fn edit_active(&self) -> bool {
@@ -519,6 +696,15 @@ impl WidgetAdapter {
         self.frame_seconds = (self.frame_seconds + dt.max(0.0)) % 3600.0;
     }
 
+    /// Advances all To-do / Up next spring animations.
+    pub fn advance_todo_anims(&mut self, dt: f32, reduced: bool) -> bool {
+        let mut active = false;
+        for anim in self.todo_anims.values_mut() {
+            active |= anim.advance(dt, reduced);
+        }
+        active
+    }
+
     /// Drains finished GitHub fetches into `data.github`.
     pub fn poll_github(&mut self, data: &mut WidgetData) -> bool {
         let mut changed = false;
@@ -543,6 +729,10 @@ impl WidgetAdapter {
             changed |= data.apply_visualiser(next);
         }
         changed
+    }
+
+    pub fn stop_visualiser(&mut self) {
+        self.visualiser.stop();
     }
 
     pub fn stop_sources(&mut self) {
@@ -575,6 +765,33 @@ impl WidgetAdapter {
         true
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn push_media_placeholder(
+        &self,
+        scene: &mut Scene,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: Rgba,
+        alpha: f32,
+    ) {
+        let size = (w.min(h) * 0.34).max(1.0);
+        scene.text_anchored(
+            x + w * 0.5,
+            icon_vcenter(y + h * 0.5, size),
+            "music_note",
+            size,
+            400,
+            [color[0], color[1], color[2], color[3] * alpha],
+            FontFamily::Icons,
+            SceneTextAnchor::Center,
+        );
+        if let Some(text) = scene.texts.last_mut() {
+            text.symbol_filled = true;
+        }
+    }
+
     fn push_item(
         &mut self,
         scene: &mut Scene,
@@ -582,6 +799,8 @@ impl WidgetAdapter {
         screen_w: f32,
         screen_h: f32,
         depth: u8,
+        mono_text: bool,
+        media_fallback: Option<Rgba>,
     ) {
         if depth > MAX_FALLBACK_DEPTH {
             return;
@@ -590,6 +809,21 @@ impl WidgetAdapter {
             DrawItem::LoadingIndicator { cx, cy, size, t, color, container } => {
                 if *size > 0.0 && rect_onscreen(cx - size * 0.5, cy - size * 0.5, *size, *size, screen_w, screen_h) {
                     scene.loading_indicator(*cx, *cy, *size, *t, *color, *container);
+                }
+            }
+            DrawItem::Checkbox { cx, cy, size, state, accent, on_accent, outline } => {
+                let pad = size * 1.4;
+                if *size > 0.0 && rect_onscreen(cx - pad, cy - pad, pad * 2.0, pad * 2.0, screen_w, screen_h) {
+                    glint::checkbox::paint_expressive_checkbox_state(
+                        scene,
+                        *cx,
+                        *cy,
+                        *size,
+                        *state,
+                        *accent,
+                        *on_accent,
+                        *outline,
+                    );
                 }
             }
             DrawItem::TileFill { bounds, radius, fraction, fill } => {
@@ -629,6 +863,7 @@ impl WidgetAdapter {
                 shadow_text,
                 tabular,
                 tracking_em,
+                glow,
             } => {
                 if text.is_empty()
                     || !(x.is_finite() && y.is_finite() && size.is_finite())
@@ -653,17 +888,17 @@ impl WidgetAdapter {
                 // `fit_text`; scene text items are single-line, so applying it as
                 // a wrap width here would risk an unwanted second line.
                 let _ = max_width;
-                // ShadowText always uses `Theme.fontFamily` in Lucid
-                // (the sans family). Tabular LText does too: Lucid puts
-                // `tnum` on the sans family, it does not switch to a mono
-                // font, so tabular items join the shadow-text rule. The
-                // mono/display heuristics below are only for plain text
-                // with no tabular flag.
-                let family = if *shadow_text || *tabular {
-                    FontFamily::Sans
+                // Lucid LText/ShadowText always use `Theme.fontFamily`
+                // (the configured sans): tabular figures are `tnum` on
+                // that sans, never a mono/display switch. The one mono
+                // exception in Lucid is the Fetch terminal variant
+                // (`font.family: "monospace"` in FetchWidget.qml).
+                let family = if mono_text {
+                    FontFamily::Mono
                 } else {
-                    widget_text_family(text, *size)
+                    FontFamily::Sans
                 };
+                let _ = (*shadow_text, *tabular);
                 scene.text_anchored_styled(
                     *x,
                     *y,
@@ -676,6 +911,15 @@ impl WidgetAdapter {
                     *tabular,
                     *tracking_em,
                 );
+                if let Some(glow) = glow {
+                    if let Some(item) = scene.texts.last_mut() {
+                        item.glow = Some(glint::render::TextGlow {
+                            color: sanitize_color(glow.color),
+                            radius: glow.radius.max(0.0),
+                            intensity: glow.intensity.clamp(0.0, 4.0),
+                        });
+                    }
+                }
             }
             DrawItem::Icon {
                 name,
@@ -702,7 +946,7 @@ impl WidgetAdapter {
                 let color = [base[0], base[1], base[2], alpha.clamp(0.0, 1.0) * base[3]];
                 scene.text(
                     *x,
-                    text_vcenter(*y + *size * 0.5, *size),
+                    icon_vcenter(*y + *size * 0.5, *size),
                     *name,
                     *size,
                     400,
@@ -763,6 +1007,7 @@ impl WidgetAdapter {
                     return;
                 }
                 if rect_onscreen(*x, *y, *w, *h, screen_w, screen_h) {
+                    let mut drawn = false;
                     if let Some(asset) = self.media_art.resolve(source) {
                         if let Some(shape) = shape
                             .as_deref()
@@ -770,15 +1015,38 @@ impl WidgetAdapter {
                         {
                             if let Some(cover) = self.covers.resolve(&asset, shape) {
                                 scene.image(*x, *y, *w, *h, cover, alpha.clamp(0.0, 1.0));
+                                drawn = true;
                             }
-                            return;
-                        }
-                        let radius = if corner.is_finite() && *corner > 0.0 {
-                            (*corner).min(w.min(*h) * 0.5)
                         } else {
-                            0.0
-                        };
-                        scene.image_rounded(*x, *y, *w, *h, radius, asset, alpha.clamp(0.0, 1.0));
+                            let radius = if corner.is_finite() && *corner > 0.0 {
+                                (*corner).min(w.min(*h) * 0.5)
+                            } else {
+                                0.0
+                            };
+                            scene.image_rounded(
+                                *x,
+                                *y,
+                                *w,
+                                *h,
+                                radius,
+                                asset,
+                                alpha.clamp(0.0, 1.0),
+                            );
+                            drawn = true;
+                        }
+                    }
+                    if !drawn {
+                        if let Some(color) = media_fallback {
+                            self.push_media_placeholder(
+                                scene,
+                                *x,
+                                *y,
+                                *w,
+                                *h,
+                                color,
+                                alpha.clamp(0.0, 1.0),
+                            );
+                        }
                     }
                 }
             }
@@ -809,6 +1077,7 @@ impl WidgetAdapter {
                     return;
                 }
                 if rect_onscreen(*x, *y, *w, *h, screen_w, screen_h) {
+                    let mut drawn = false;
                     if let Some(asset) = self.media_art.resolve(source) {
                         let from = MaterialShape::from_id(shape_from);
                         let to = MaterialShape::from_id(shape_to);
@@ -816,7 +1085,21 @@ impl WidgetAdapter {
                             if let Some(cover) = self.covers.resolve_morph(&asset, from, to, *morph)
                             {
                                 scene.image(*x, *y, *w, *h, cover, alpha.clamp(0.0, 1.0));
+                                drawn = true;
                             }
+                        }
+                    }
+                    if !drawn {
+                        if let Some(color) = media_fallback {
+                            self.push_media_placeholder(
+                                scene,
+                                *x,
+                                *y,
+                                *w,
+                                *h,
+                                color,
+                                alpha.clamp(0.0, 1.0),
+                            );
                         }
                     }
                 }
@@ -832,7 +1115,10 @@ impl WidgetAdapter {
                     && push_polygon_shape(scene, points, fill);
                 if !emitted {
                     if let Some(fallback) = fallback {
-                        self.push_item(scene, fallback, screen_w, screen_h, depth + 1);
+                        self.push_item(
+                            scene, fallback, screen_w, screen_h, depth + 1, mono_text,
+                            media_fallback,
+                        );
                     }
                 }
             }
@@ -871,7 +1157,10 @@ impl WidgetAdapter {
                 };
                 if !emitted {
                     if let Some(fallback) = fallback {
-                        self.push_item(scene, fallback, screen_w, screen_h, depth + 1);
+                        self.push_item(
+                            scene, fallback, screen_w, screen_h, depth + 1, mono_text,
+                            media_fallback,
+                        );
                     }
                 }
             }
@@ -951,21 +1240,6 @@ fn push_rect(
                 });
             }
         }
-    }
-}
-
-fn widget_text_family(text: &str, size: f32) -> FontFamily {
-    let trimmed = text.trim();
-    let has_digit = trimmed.chars().any(|ch| ch.is_ascii_digit());
-    let is_compact_stat = has_digit
-        && trimmed.chars().count() <= 12
-        && (trimmed.contains(':') || trimmed.contains('%') || trimmed.contains('°'));
-    if is_compact_stat && size < 26.0 {
-        FontFamily::Mono
-    } else if size >= 20.0 {
-        FontFamily::Display
-    } else {
-        FontFamily::Sans
     }
 }
 
@@ -1064,6 +1338,16 @@ fn push_polyline(
             (a.0 - nx, a.1 - ny),
         ];
         emitted |= push_polygon_shape(scene, &quad, color);
+    }
+    // Round joins and caps: a disc of half-width radius at every vertex
+    // fills the wedge gaps between segment quads and rounds open ends
+    // (Lucid strokes use round line caps/joins).
+    for (index, p) in points.iter().enumerate() {
+        let joint = closed || (index > 0 && index + 1 < points.len());
+        let cap = !closed && (index == 0 || index + 1 == points.len());
+        if (joint || cap) && p.0.is_finite() && p.1.is_finite() {
+            scene.circle(p.0, p.1, half, color);
+        }
     }
     emitted
 }

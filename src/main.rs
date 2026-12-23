@@ -6,6 +6,7 @@ mod clock_dialog;
 mod control_centre;
 #[allow(dead_code)]
 mod idle;
+mod loading;
 use bwliss_shell::render;
 #[allow(dead_code)]
 mod lockscreen;

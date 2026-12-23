@@ -108,6 +108,12 @@ pub fn bar_status_from(status: &SystemStatus) -> BarStatus {
         bluetooth,
         audio,
         audio_percent,
+        mic_percent: status.mic.as_ref().map(|mic| mic.volume_percent),
+        // A capture volume of 0 counts as muted (Lucid shows mic_off).
+        mic_muted: status
+            .mic
+            .as_ref()
+            .is_some_and(|mic| mic.muted || mic.volume_percent == 0),
         battery,
         battery_percent,
     }
@@ -330,26 +336,15 @@ pub fn run_date(format: &str) -> Option<String> {
     }
 }
 
+/// Resolve the small circular app avatar (app icon -> desktop entry -> app
+/// name). Rich `image-data` / `image-path` payloads are deliberately not
+/// resolved here or anywhere else on the card: Lucid has no thumbnail slot,
+/// and showing the same picture large duplicated the avatar. Without an app
+/// icon the card keeps its tonal initial avatar fallback.
 pub fn resolve_notification_icon(
     icons: &mut IconCache,
     notification: &bwliss_shell::notify::Notification,
 ) -> Option<Arc<IconAsset>> {
-    if let Some(img) = notification.image.as_ref().filter(|img| img.is_valid()) {
-        if let Some(asset) = notification_image_asset(img) {
-            return Some(asset);
-        }
-    }
-    if let Some(raw_path) = notification.image_path.as_deref() {
-        let trimmed = raw_path
-            .trim()
-            .strip_prefix("file://")
-            .unwrap_or(raw_path.trim());
-        if !trimmed.is_empty() {
-            if let Some(asset) = icons.load(trimmed, 96) {
-                return Some(asset);
-            }
-        }
-    }
     if let Some(name) = notification
         .app_icon
         .as_deref()
@@ -385,71 +380,6 @@ pub fn resolve_notification_icon(
     None
 }
 
-pub fn resolve_notification_thumbnail(
-    icons: &mut IconCache,
-    notification: &bwliss_shell::notify::Notification,
-) -> Option<Arc<IconAsset>> {
-    if let Some(image) = notification.image.as_ref().filter(|img| img.is_valid()) {
-        if let Some(asset) = notification_image_asset(image) {
-            return Some(asset);
-        }
-    }
-    if let Some(raw_path) = notification.image_path.as_deref() {
-        let trimmed = raw_path
-            .trim()
-            .strip_prefix("file://")
-            .unwrap_or(raw_path.trim());
-        if !trimmed.is_empty() {
-            if let Some(asset) = icons.load(trimmed, 320) {
-                return Some(asset);
-            }
-        }
-    }
-    None
-}
-
-pub fn notification_image_asset(
-    image: &bwliss_shell::notify::NotificationImage,
-) -> Option<Arc<IconAsset>> {
-    if image.bits_per_sample != 8 || (image.channels != 3 && image.channels != 4) {
-        return None;
-    }
-    let (w, h, stride, ch) = (
-        image.width as usize,
-        image.height as usize,
-        image.stride as usize,
-        image.channels as usize,
-    );
-    let mut out = vec![0u8; w.checked_mul(h)?.checked_mul(4)?];
-    for y in 0..h {
-        let row = image.data.get(y.checked_mul(stride)?..)?;
-        for x in 0..w {
-            let src = row.get(x * ch..x * ch + ch)?;
-            let a = if image.has_alpha && ch == 4 {
-                src[3]
-            } else {
-                255
-            };
-            let dst = &mut out[(y * w + x) * 4..(y * w + x) * 4 + 4];
-            if image.premultiplied_rgba && image.has_alpha && ch == 4 {
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = a;
-            } else {
-                let af = f32::from(a) / 255.0;
-                dst[0] = (f32::from(src[0]) * af).round() as u8;
-                dst[1] = (f32::from(src[1]) * af).round() as u8;
-                dst[2] = (f32::from(src[2]) * af).round() as u8;
-                dst[3] = a;
-            }
-        }
-    }
-    IconAsset::from_premultiplied_rgba(image.width, image.height, out)
-        .ok()
-        .map(Arc::new)
-}
-
 pub fn collect_tray_menu_icon_names(entries: &[TrayMenuEntry], out: &mut Vec<String>) {
     for entry in entries {
         if !entry.visible {
@@ -464,52 +394,365 @@ pub fn collect_tray_menu_icon_names(entries: &[TrayMenuEntry], out: &mut Vec<Str
     }
 }
 
-pub fn panel_transition(
-    scene: Scene,
+/// Lucid tooltip durations (`Theme.durShort` enter / `durQuick`
+/// exit, motion-scaled) for the libglint `TooltipTracker`.
+pub fn tooltip_timing(look: &LookConfig) -> (f32, f32) {
+    (look.ms(180.0), look.ms(120.0))
+}
+
+/// Panel enter/exit motion, mirroring the notification shade surface
+/// (`notify_ui/motion.rs`): entry morphs over `bar_ms(320)` on the
+/// emphasized-deceleration curve `(0.05, 0.7, 0.1, 1)` while content
+/// fades in only after a `bar_ms(150)` delay over `bar_ms(220)`
+/// cubic-out, with a linear-decay `dp(26)` blur over `bar_ms(240)`.
+/// Exit is the emphasized-acceleration reverse `(0.3, 0, 0.8, 0.15)`
+/// over `bar_ms(220)` with `(1-e)^1.4` content fade and `dp(26)`
+/// blur-in. Panels scale about the anchor pill's bottom-centre
+/// instead of morphing rects, but timings/easing/fade/blur match.
+/// A close begun mid-entry takes the exit branch immediately (the
+/// same interruption the notification shade allows), and `done`
+/// only fires once the exit timeline has fully elapsed so the
+/// caller can destroy the surface after the last exit frame.
+#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
+pub fn panel_transition_params(
     anchor: Option<Rect>,
     shown: Instant,
     closing: Option<Instant>,
     now: Instant,
     look: &LookConfig,
     reduced: bool,
-) -> (Scene, bool, bool) {
-    if reduced {
-        return (scene, false, closing.is_some());
-    }
+) -> ((f32, f32), f32, f32, f32, f32, bool, bool) {
     let origin = anchor.map_or((0., 0.), |a| (a.cx(), a.bottom()));
-    if let Some(closed) = closing {
-        let duration = (look.bar_ms(190.) / 1000.).max(0.01);
-        let elapsed = now.saturating_duration_since(closed).as_secs_f32();
-        if elapsed >= duration {
-            return (Scene::new([0.; 4]), false, true);
+    if reduced {
+        return (origin, 1.0, 0.0, 1.0, 0.0, false, closing.is_some());
+    }
+    let fraction = |elapsed_ms: f32, duration_ms: f32| -> f32 {
+        if duration_ms <= 0.0 {
+            if elapsed_ms >= 0.0 { 1.0 } else { 0.0 }
+        } else {
+            (elapsed_ms / duration_ms).clamp(0.0, 1.0)
         }
-        let progress =
-            crate::render::paint::cubic_bezier_ease(elapsed / duration, 0.3, 0., 0.8, 0.15);
-        let mut frame = Scene::new([0.; 4]);
-        frame.append_scaled_transformed(
-            &scene,
+    };
+    if let Some(closed) = closing {
+        let duration_ms = look.bar_ms(220.);
+        let elapsed = now.saturating_duration_since(closed).as_secs_f32();
+        if elapsed * 1000.0 >= duration_ms {
+            return (origin, 0.92, -look.dp(8.), 0.0, 0.0, false, true);
+        }
+        let progress = crate::render::paint::cubic_bezier_ease(
+            fraction(elapsed * 1000.0, duration_ms),
+            0.3,
+            0.,
+            0.8,
+            0.15,
+        );
+        return (
             origin,
             1. - 0.08 * progress,
-            (0., -look.dp(8.) * progress),
-            1. - progress,
+            -look.dp(8.) * progress,
+            (1.0 - progress).clamp(0.0, 1.0).powf(1.4),
+            look.dp(26.) * progress,
+            true,
+            false,
         );
-        return (frame.blurred(look.dp(24.) * progress), true, false);
     }
-    let duration = (look.ms(280.) / 1000.).max(0.01);
-    let elapsed = now.saturating_duration_since(shown).as_secs_f32();
-    if elapsed >= duration {
-        return (scene, false, false);
+    let morph_ms = look.bar_ms(320.);
+    let delay_ms = look.bar_ms(150.);
+    let fade_ms = look.bar_ms(220.);
+    let elapsed_ms = now.saturating_duration_since(shown).as_secs_f32() * 1000.0;
+    if elapsed_ms >= morph_ms.max(delay_ms + fade_ms) {
+        return (origin, 1.0, 0.0, 1.0, 0.0, false, false);
     }
-    let progress = crate::render::paint::cubic_bezier_ease(elapsed / duration, 0.05, 0.7, 0.1, 1.);
-    let mut frame = Scene::new([0.; 4]);
-    frame.append_scaled_transformed(
-        &scene,
+    let progress = crate::render::paint::cubic_bezier_ease(
+        fraction(elapsed_ms, morph_ms),
+        0.05,
+        0.7,
+        0.1,
+        1.,
+    );
+    let fade_t = fraction(elapsed_ms - delay_ms, fade_ms);
+    (
         origin,
         0.92 + 0.08 * progress,
-        (0., -look.dp(8.) * (1. - progress)),
-        progress,
+        -look.dp(8.) * (1. - progress),
+        1.0 - (1.0 - fade_t).powi(3),
+        look.dp(26.) * (1.0 - fraction(elapsed_ms, look.bar_ms(240.))),
+        true,
+        false,
+    )
+}
+
+/// Whether panel input is settled: false while closing and during
+/// the entry morph (matching the notification surface's
+/// `input_settled` gate), true once the entry timeline completes.
+/// Reduced motion settles immediately unless closing.
+pub fn panel_pointer_settled(
+    shown: Instant,
+    closing: Option<Instant>,
+    now: Instant,
+    look: &LookConfig,
+    reduced: bool,
+) -> bool {
+    if closing.is_some() {
+        return false;
+    }
+    if reduced {
+        return true;
+    }
+    let total_ms = look.bar_ms(320.).max(look.bar_ms(150.) + look.bar_ms(220.));
+    now.saturating_duration_since(shown).as_secs_f32() * 1000.0 >= total_ms
+}
+
+/// Panel enter/exit transform with the panel face rect itself
+/// morphs at full alpha on entry (as in the notification shade,
+/// where the pill face grows immediately while content fades in
+/// after the delay) instead of fading with the delayed content.
+/// On exit the face fades with the content so the shrink ends
+/// invisible rather than snapping out at partial scale. Falls back
+/// to the whole-scene transform when no rect matches `face`.
+#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
+pub fn panel_transition_faced_content(
+    scene: Scene,
+    face: Rect,
+    anchor: Option<Rect>,
+    shown: Instant,
+    closing: Option<Instant>,
+    now: Instant,
+    look: &LookConfig,
+    reduced: bool,
+) -> (Scene, f32, bool, bool) {
+    let (origin, scale, dy, opacity, blur, animating, done) =
+        panel_transition_params(anchor, shown, closing, now, look, reduced);
+    if done {
+        return (Scene::new([0.; 4]), 0.0, false, true);
+    }
+    if !animating {
+        return (scene, 0.0, false, false);
+    }
+    let mut content = scene;
+    let face_index = content.rects.iter().position(|rect| {
+        (rect.x - face.x).abs() < 1.0
+            && (rect.y - face.y).abs() < 1.0
+            && (rect.w - face.w).abs() < 1.0
+            && (rect.h - face.h).abs() < 1.0
+    });
+    let Some(face_index) = face_index else {
+        let mut frame = Scene::new([0.; 4]);
+        frame.append_scaled_transformed(&content, origin, scale, (0., dy), opacity);
+        return (frame, blur, true, false);
+    };
+    let face_rect = content.rects.remove(face_index);
+    let mut frame = Scene::new([0.; 4]);
+    let face_alpha = if closing.is_some() { opacity } else { 1.0 };
+    let fill = [
+        face_rect.fill[0],
+        face_rect.fill[1],
+        face_rect.fill[2],
+        face_rect.fill[3] * face_alpha,
+    ];
+    let fx = origin.0 + (face_rect.x - origin.0) * scale;
+    let fy = origin.1 + (face_rect.y - origin.1) * scale + dy;
+    let fw = face_rect.w * scale;
+    let fh = face_rect.h * scale;
+    let fr = face_rect.radii[0] * scale;
+    if let Some((width, ink)) = face_rect.border {
+        let ink = [ink[0], ink[1], ink[2], ink[3] * face_alpha];
+        frame.outlined_round_rect(fx, fy, fw, fh, fr, width, fill, ink);
+    } else {
+        frame.round_rect(fx, fy, fw, fh, fr, fill);
+    }
+    frame.append_scaled_transformed(&content, origin, scale, (0., dy), opacity);
+    (frame, blur, true, false)
+}
+
+/// Control-centre-style panel rect morph (see
+/// `control_centre_morph`): the panel rect itself grows/shrinks
+/// between the anchor pill and its settled rect (right edge pinned,
+/// radius morphing), content stays unscaled and fades in behind a
+/// delay, exit is the emphasized-accel reverse. This is the shared
+/// enter/exit motion for tray, media dialog and clock dialog panels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelRectMorph {
+    pub rect: Rect,
+    pub radius: f32,
+    pub content_alpha: f32,
+    pub blur: f32,
+    pub animating: bool,
+    pub done: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn panel_rect_morph(
+    face: Rect,
+    face_radius: f32,
+    anchor: Option<Rect>,
+    shown: Instant,
+    closing: Option<Instant>,
+    now: Instant,
+    look: &LookConfig,
+    reduced: bool,
+    overshoot: bool,
+) -> PanelRectMorph {
+    let fraction = |elapsed_ms: f32, duration_ms: f32| -> f32 {
+        if duration_ms <= 0.0 {
+            if elapsed_ms >= 0.0 { 1.0 } else { 0.0 }
+        } else {
+            (elapsed_ms / duration_ms).clamp(0.0, 1.0)
+        }
+    };
+    let morph_ms = look.bar_ms(360.0);
+    let (duration_ms, elapsed_ms) = if let Some(closed) = closing {
+        (look.bar_ms(200.0), now.saturating_duration_since(closed).as_secs_f32() * 1000.0)
+    } else {
+        (morph_ms, now.saturating_duration_since(shown).as_secs_f32() * 1000.0)
+    };
+    if reduced {
+        let done = closing.is_some();
+        return PanelRectMorph {
+            rect: face,
+            radius: face_radius,
+            content_alpha: if done { 0.0 } else { 1.0 },
+            blur: 0.0,
+            animating: false,
+            done,
+        };
+    }
+    if closing.is_some() && elapsed_ms >= duration_ms {
+        return PanelRectMorph {
+            rect: face,
+            radius: face_radius,
+            content_alpha: 0.0,
+            blur: 0.0,
+            animating: false,
+            done: true,
+        };
+    }
+    if closing.is_none() && elapsed_ms >= morph_ms.max(look.bar_ms(70.0) + look.bar_ms(180.0)) {
+        return PanelRectMorph {
+            rect: face,
+            radius: face_radius,
+            content_alpha: 1.0,
+            blur: 0.0,
+            animating: false,
+            done: false,
+        };
+    }
+    let linear = fraction(elapsed_ms, duration_ms);
+    // Entry may overshoot slightly (y2 > 1) so the panel springs past
+    // its settled size and settles back — the dynamic feel; exit
+    // clamps. Callers whose visible shape is clipped to the settled
+    // panel (media dialog) disable overshoot: the rect would
+    // saturate at the settled size mid-flight, freeze there, then
+    // pop its border in when the animation ends.
+    let p = if closing.is_some() {
+        (1.0 - crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15))
+            .clamp(0.0, 1.0)
+    } else if overshoot {
+        crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.12).max(0.0)
+    } else {
+        crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.0).clamp(0.0, 1.0)
+    };
+    let start = anchor.unwrap_or(Rect {
+        x: face.cx() - face.w * 0.5,
+        y: face.y - look.dp(8.0),
+        w: face.w,
+        h: look.dp(30.0),
+    });
+    let mix = |from: f32, to: f32| from + (to - from) * p;
+    let w = mix(start.w, face.w);
+    let h = mix(start.h, face.h);
+    let rect = Rect {
+        x: mix(start.x + start.w, face.x + face.w) - w,
+        y: mix(start.y, face.y),
+        w,
+        h,
+    };
+    let radius = mix((start.h * 0.5).min(face_radius), face_radius);
+    let content_alpha = if closing.is_some() {
+        p.powf(1.4)
+    } else {
+        let t = fraction(elapsed_ms - look.bar_ms(70.0), look.bar_ms(180.0));
+        1.0 - (1.0 - t).powi(3)
+    };
+    let blur = if closing.is_some() {
+        look.dp(16.0) * (1.0 - p)
+    } else {
+        look.dp(16.0) * (1.0 - fraction(elapsed_ms, look.bar_ms(200.0)))
+    };
+    PanelRectMorph {
+        rect,
+        radius,
+        content_alpha,
+        blur,
+        animating: true,
+        done: false,
+    }
+}
+
+/// Applies [`panel_rect_morph`] to a scene whose panel face rect is
+/// `face`: the face is redrawn at the morphing rect/full alpha, the
+/// remaining content rides unscaled at `content_alpha`, clipped to
+/// the morphing rect. Returns `(frame, blur_radius, animating, done)`.
+#[allow(clippy::too_many_arguments)]
+pub fn panel_rect_morph_content(
+    scene: Scene,
+    face: Rect,
+    face_radius: f32,
+    anchor: Option<Rect>,
+    shown: Instant,
+    closing: Option<Instant>,
+    now: Instant,
+    look: &LookConfig,
+    reduced: bool,
+    overshoot: bool,
+) -> (Scene, f32, bool, bool) {
+    let morph = panel_rect_morph(
+        face, face_radius, anchor, shown, closing, now, look, reduced, overshoot,
     );
-    (frame.blurred(look.dp(28.) * (1. - progress)), true, false)
+    if morph.done {
+        return (Scene::new([0.; 4]), 0.0, false, true);
+    }
+    if !morph.animating {
+        return (scene, 0.0, false, false);
+    }
+    let mut content = scene;
+    let face_index = content.rects.iter().position(|rect| {
+        (rect.x - face.x).abs() < 1.0
+            && (rect.y - face.y).abs() < 1.0
+            && (rect.w - face.w).abs() < 1.0
+            && (rect.h - face.h).abs() < 1.0
+    });
+    let mut frame = Scene::new([0.0; 4]);
+    if let Some(face_index) = face_index {
+        let face_rect = content.rects.remove(face_index);
+        let fill = face_rect.fill;
+        if let Some((width, ink)) = face_rect.border {
+            frame.outlined_round_rect(
+                morph.rect.x,
+                morph.rect.y,
+                morph.rect.w,
+                morph.rect.h,
+                morph.radius,
+                width,
+                fill,
+                ink,
+            );
+        } else {
+            frame.round_rect(
+                morph.rect.x,
+                morph.rect.y,
+                morph.rect.w,
+                morph.rect.h,
+                morph.radius,
+                fill,
+            );
+        }
+    }
+    frame.append_transformed(&content, (0.0, 0.0), morph.content_alpha);
+    frame.clip = Some([morph.rect.x, morph.rect.y, morph.rect.w, morph.rect.h]);
+    (frame, morph.blur, true, false)
 }
 
 pub fn surface_kind(app: &App, surface: &wl_surface::WlSurface) -> SurfaceKind {
@@ -528,6 +771,12 @@ pub fn surface_kind(app: &App, surface: &wl_surface::WlSurface) -> SurfaceKind {
     {
         SurfaceKind::Launcher
     } else if app
+        .emoji_surface
+        .as_ref()
+        .is_some_and(|emoji| surface == emoji.layer.wl_surface())
+    {
+        SurfaceKind::Emoji
+    } else if app
         .dock_surface
         .as_ref()
         .is_some_and(|dock| surface == dock.layer.wl_surface())
@@ -545,6 +794,13 @@ pub fn surface_kind(app: &App, surface: &wl_surface::WlSurface) -> SurfaceKind {
         .is_some_and(|menu| surface == menu.surface.layer.wl_surface())
     {
         SurfaceKind::DockMenu
+    } else if app
+        .dock_preview
+        .surface
+        .as_ref()
+        .is_some_and(|state| surface == state.surface.layer.wl_surface())
+    {
+        SurfaceKind::DockPreview
     } else if app
         .notify_surface
         .as_ref()
@@ -630,12 +886,267 @@ pub fn surface_kind(app: &App, surface: &wl_surface::WlSurface) -> SurfaceKind {
     {
         SurfaceKind::Pins
     } else if app
+        .widget_popup_surface
+        .as_ref()
+        .is_some_and(|popups| surface == popups.layer.wl_surface())
+    {
+        SurfaceKind::WidgetsSheets
+    } else if app
+        .widget_sheets_surface
+        .as_ref()
+        .is_some_and(|sheets| surface == sheets.layer.wl_surface())
+    {
+        SurfaceKind::WidgetsSheets
+    } else if app
         .widget_surface
         .as_ref()
         .is_some_and(|widgets| surface == widgets.layer.wl_surface())
     {
         SurfaceKind::Widgets
+    } else if app
+        .launch_bounce
+        .as_ref()
+        .is_some_and(|bounce| surface == bounce.surface.layer.wl_surface())
+    {
+        SurfaceKind::LaunchBounce
     } else {
         SurfaceKind::Other
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bwliss_shell::notify::{Notification, NotificationImage, Urgency};
+    use std::path::{Path, PathBuf};
+
+    fn encode_png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+        let pixels: Vec<u8> = rgba
+            .iter()
+            .copied()
+            .cycle()
+            .take((width * height * 4) as usize)
+            .collect();
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&pixels).unwrap();
+            writer.finish().unwrap();
+        }
+        out
+    }
+
+    fn temp_png(tag: &str, width: u32, height: u32, rgba: [u8; 4]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "bwliss-notify-icon-{}-{tag}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("icon.png");
+        fs::write(&path, encode_png(width, height, rgba)).unwrap();
+        path
+    }
+
+    fn base_notification() -> Notification {
+        Notification {
+            id: 1,
+            app_name: "Chat".to_owned(),
+            app_icon: None,
+            summary: "Message".to_owned(),
+            body: "Hello".to_owned(),
+            actions: Vec::new(),
+            urgency: Urgency::Normal,
+            timeout_ms: 0,
+            timestamp_ms: 1_000,
+            sequence: 1,
+            popup: true,
+            desktop_entry: None,
+            category: None,
+            transient: false,
+            resident: false,
+            image: None,
+            image_path: None,
+            progress: None,
+        }
+    }
+
+    fn empty_cache() -> IconCache {
+        IconCache::with_search_paths(Vec::new(), Vec::new())
+    }
+
+    #[test]
+    fn panel_transition_matches_notification_shade_timing() {
+        let look = LookConfig::default();
+        let shown = Instant::now();
+        let at = |ms: f32| shown + Duration::from_millis(ms.max(0.0) as u64);
+        let params = |now| panel_transition_params(None, shown, None, now, &look, false);
+        // Entry: scale starts at 0.92, content held at zero opacity
+        // through the 150ms delay, then cubic-out fade.
+        let (_, scale, _, opacity, blur, animating, done) = params(at(0.0));
+        assert!(animating && !done);
+        assert!((scale - 0.92).abs() < 1e-4);
+        assert_eq!(opacity, 0.0);
+        assert!(blur > look.dp(25.0));
+        let (_, _, _, opacity, _, _, _) = params(at(look.bar_ms(140.0)));
+        assert_eq!(opacity, 0.0, "fade must not start before the delay");
+        let (_, _, _, opacity, _, animating, _) = params(at(look.bar_ms(150.0) + look.bar_ms(110.0)));
+        assert!(animating);
+        assert!((opacity - 0.875).abs() < 0.02, "cubic-out midpoint: {opacity}");
+        // The fade (150+220) outlasts the 320ms morph: still
+        // animating at 340ms, settled once both have elapsed.
+        let (_, scale, dy, opacity, blur, animating, _) = params(at(look.bar_ms(340.0)));
+        assert!(animating && opacity > 0.99 && opacity <= 1.0);
+        assert!((scale - 1.0).abs() < 1e-4 && dy.abs() < 1e-4 && blur.abs() < 0.1);
+        let (_, _, _, _, _, animating, done) =
+            params(at(look.bar_ms(150.0) + look.bar_ms(220.0) + 1.0));
+        assert!(!animating && !done);
+        assert!(panel_pointer_settled(shown, None, at(look.bar_ms(200.0)), &look, false) == false);
+        assert!(panel_pointer_settled(
+            shown,
+            None,
+            at(look.bar_ms(150.0) + look.bar_ms(220.0) + 1.0),
+            &look,
+            false
+        ));
+    }
+
+    #[test]
+    fn panel_transition_exit_completes_before_done_and_interrupts_entry() {
+        let look = LookConfig::default();
+        let shown = Instant::now();
+        let closed = shown + Duration::from_millis(5);
+        let at = |ms: f32| closed + Duration::from_millis(ms.max(0.0) as u64);
+        let params = |now| panel_transition_params(None, shown, Some(closed), now, &look, false);
+        // Exit starts from the settled panel even when the entry was
+        // interrupted immediately, and is not done until the full
+        // bar_ms(220) exit timeline has elapsed.
+        let (_, scale, _, opacity, blur, animating, done) = params(at(0.0));
+        assert!(animating && !done);
+        assert!((scale - 1.0).abs() < 1e-4 && (opacity - 1.0).abs() < 1e-4 && blur.abs() < 1e-4);
+        let (_, _, _, opacity, blur, animating, done) = params(at(look.bar_ms(200.0)));
+        assert!(animating && !done, "exit must visibly finish before destroy");
+        assert!(opacity < 0.2 && blur > look.dp(10.0));
+        let (_, _, _, opacity, _, animating, done) = params(at(look.bar_ms(219.0)));
+        assert!(animating && !done && opacity > 0.0);
+        let (_, _, _, opacity, _, animating, done) = params(at(look.bar_ms(221.0)));
+        assert!(!animating && done && opacity == 0.0);
+        assert!(!panel_pointer_settled(shown, Some(closed), at(0.0), &look, false));
+        // Reduced motion: no entry animation, close is done at once.
+        let (_, scale, _, opacity, _, animating, done) =
+            panel_transition_params(None, shown, None, at(0.0), &look, true);
+        assert!(!animating && !done && scale == 1.0 && opacity == 1.0);
+        let (_, _, _, _, _, _, done) =
+            panel_transition_params(None, shown, Some(closed), at(0.0), &look, true);
+        assert!(done);
+        assert!(panel_pointer_settled(shown, None, at(0.0), &look, true));
+    }
+
+    #[test]
+    fn panel_transition_faced_face_morphs_before_content_fades() {
+        let look = LookConfig::default();
+        let shown = Instant::now();
+        let face = Rect {
+            x: 400.0,
+            y: 40.0,
+            w: 300.0,
+            h: 160.0,
+        };
+        let mut settled = Scene::new([0.0; 4]);
+        settled.outlined_round_rect(
+            face.x,
+            face.y,
+            face.w,
+            face.h,
+            24.0,
+            1.0,
+            [0.2, 0.2, 0.2, 0.9],
+            [1.0, 1.0, 1.0, 0.5],
+        );
+        settled.text(
+            420.0,
+            60.0,
+            "Panel",
+            16.0,
+            600,
+            [1.0; 4],
+            crate::render::FontFamily::Sans,
+        );
+        // Entry at t=0: face is already visible at 0.92 scale with its
+        // full fill alpha, while the delayed content is still zero.
+        let (frame, _, animating, done) = panel_transition_faced_content(
+            settled.clone(),
+            face,
+            None,
+            shown,
+            None,
+            shown,
+            &look,
+            false,
+        );
+        assert!(animating && !done);
+        assert!((frame.rects[0].w - face.w * 0.92).abs() < 0.01);
+        assert!((frame.rects[0].fill[3] - 0.9).abs() < 1e-4);
+        assert_eq!(frame.texts.first().map_or(0.0, |t| t.color[3]), 0.0);
+        // On exit the face fades together with the content so the
+        // shrink ends invisible instead of snapping out.
+        let closed = shown;
+        let mid = closed + Duration::from_millis(look.bar_ms(165.0) as u64);
+        let (frame, _, animating, done) = panel_transition_faced_content(
+            settled,
+            face,
+            None,
+            shown,
+            Some(closed),
+            mid,
+            &look,
+            false,
+        );
+        assert!(animating && !done);
+        assert!(frame.rects[0].fill[3] > 0.0 && frame.rects[0].fill[3] < 0.45);
+    }
+
+    #[test]
+    fn avatar_icon_ignores_large_image_path() {
+        let app_icon = temp_png("app", 48, 48, [255, 0, 0, 255]);
+        let large = temp_png("large", 160, 90, [0, 255, 0, 255]);
+        let mut notification = base_notification();
+        notification.app_icon = Some(app_icon.to_string_lossy().into_owned());
+        notification.image_path = Some(format!("file://{}", large.display()));
+
+        let mut icons = empty_cache();
+        let avatar = resolve_notification_icon(&mut icons, &notification)
+            .expect("app icon still resolves for the avatar");
+        assert_eq!(avatar.key.path, app_icon);
+        // The rich image-path is never resolved for the card: the avatar
+        // above is the only picture a notification card shows.
+        assert_ne!(avatar.key.path, large);
+
+        let _ = fs::remove_dir_all(Path::new(&app_icon).parent().unwrap());
+        let _ = fs::remove_dir_all(Path::new(&large).parent().unwrap());
+    }
+
+    #[test]
+    fn avatar_keeps_initial_fallback_when_only_image_data_exists() {
+        let mut notification = base_notification();
+        notification.image = Some(NotificationImage {
+            width: 1,
+            height: 1,
+            stride: 4,
+            has_alpha: true,
+            bits_per_sample: 8,
+            channels: 4,
+            premultiplied_rgba: true,
+            data: vec![255, 0, 0, 255],
+        });
+        let mut icons = empty_cache();
+        // The card must not duplicate inline image-data as a circular avatar;
+        // an empty icon lookup keeps the tonal initial fallback.
+        assert!(resolve_notification_icon(&mut icons, &notification).is_none());
     }
 }

@@ -16,6 +16,7 @@ impl CompositorHandler for App {
             SurfaceKind::Bar => self.set_bar_scale(scale),
             SurfaceKind::Settings => self.set_settings_scale(scale),
             SurfaceKind::Launcher => self.set_launcher_scale(scale),
+            SurfaceKind::Emoji => self.set_emoji_scale(scale),
             SurfaceKind::Dock => self.set_dock_scale(scale),
             SurfaceKind::DockVisualiser => self.set_dock_visualiser_scale(scale),
             SurfaceKind::DockMenu => {
@@ -25,6 +26,7 @@ impl CompositorHandler for App {
                     }
                 }
             }
+            SurfaceKind::DockPreview => self.set_dock_preview_scale(scale),
             SurfaceKind::Notifications => self.set_notifications_scale(scale),
             SurfaceKind::Tray => self.set_tray_scale(scale),
             SurfaceKind::MediaDialog => self.set_media_dialog_scale(scale),
@@ -78,7 +80,8 @@ impl CompositorHandler for App {
             }
             SurfaceKind::Screenshot => self.set_screenshot_scale(scale),
             SurfaceKind::Pins => self.set_pins_scale(scale),
-            SurfaceKind::Widgets => self.set_widgets_scale(scale),
+            SurfaceKind::Widgets | SurfaceKind::WidgetsSheets => self.set_widgets_scale(scale),
+            SurfaceKind::LaunchBounce => self.set_launch_bounce_scale(scale),
             SurfaceKind::Other => {}
         }
     }
@@ -263,6 +266,16 @@ impl LayerShellHandler for App {
             return;
         }
         if self
+            .dock_preview
+            .surface
+            .as_ref()
+            .is_some_and(|state| state.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_dock_preview_now();
+            eprintln!("Bwliss: dock preview closed by compositor");
+            return;
+        }
+        if self
             .session_menu
             .as_ref()
             .is_some_and(|menu| menu.surface.layer.wl_surface() == layer.wl_surface())
@@ -308,10 +321,44 @@ impl LayerShellHandler for App {
             return;
         }
         if self
+            .widget_popup_surface
+            .as_ref()
+            .is_some_and(|popups| popups.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut popups) = self.widget_popup_surface.take() {
+                drop(popups.target.take());
+                drop(popups.layer);
+            }
+            self.dirty_widgets = true;
+            eprintln!("Bwliss: widget popup surface closed by compositor; continuing");
+            return;
+        }
+        if self
+            .widget_sheets_surface
+            .as_ref()
+            .is_some_and(|sheets| sheets.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut sheets) = self.widget_sheets_surface.take() {
+                drop(sheets.target.take());
+                drop(sheets.layer);
+            }
+            self.dirty_widgets = true;
+            eprintln!("Bwliss: widget sheets surface closed by compositor; continuing");
+            return;
+        }
+        if self
             .widget_surface
             .as_ref()
             .is_some_and(|widgets| widgets.layer.wl_surface() == layer.wl_surface())
         {
+            if let Some(mut popups) = self.widget_popup_surface.take() {
+                drop(popups.target.take());
+                drop(popups.layer);
+            }
+            if let Some(mut sheets) = self.widget_sheets_surface.take() {
+                drop(sheets.target.take());
+                drop(sheets.layer);
+            }
             if let Some(mut widgets) = self.widget_surface.take() {
                 drop(widgets.target.take());
                 drop(widgets.layer);
@@ -441,6 +488,19 @@ impl LayerShellHandler for App {
             return;
         }
         if self
+            .emoji_surface
+            .as_ref()
+            .is_some_and(|emoji| emoji.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut emoji) = self.emoji_surface.take() {
+                drop(emoji.target.take());
+                drop(emoji.layer);
+            }
+            self.dirty_emoji = false;
+            eprintln!("Bwliss: emoji surface closed by compositor");
+            return;
+        }
+        if self
             .dock_surface
             .as_ref()
             .is_some_and(|dock| dock.layer.wl_surface() == layer.wl_surface())
@@ -491,6 +551,18 @@ impl LayerShellHandler for App {
             return;
         }
         if self
+            .dock_preview
+            .surface
+            .as_ref()
+            .is_some_and(|state| state.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(state) = self.dock_preview.surface.as_mut() {
+                Self::resize_full_overlay(&mut state.surface, &self.renderer, configure.new_size);
+            }
+            self.dirty_dock_preview = true;
+            return;
+        }
+        if self
             .session_menu
             .as_ref()
             .is_some_and(|menu| menu.surface.layer.wl_surface() == layer.wl_surface())
@@ -521,6 +593,17 @@ impl LayerShellHandler for App {
                 Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
             }
             self.dirty_switcher = true;
+            return;
+        }
+        if self
+            .loading
+            .as_ref()
+            .is_some_and(|overlay| overlay.surface.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(overlay) = self.loading.as_mut() {
+                Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
+            }
+            self.dirty_loading = true;
             return;
         }
         if self
@@ -599,6 +682,35 @@ impl LayerShellHandler for App {
                 self.dirty_dock = true;
             }
             self.dirty_launcher = true;
+            return;
+        }
+        if self
+            .emoji_surface
+            .as_ref()
+            .is_some_and(|emoji| emoji.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(emoji) = self.emoji_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    emoji.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    emoji.logical_h.max(1)
+                };
+                emoji.logical_w = logical_w;
+                emoji.logical_h = logical_h;
+                emoji.configured = true;
+                let scale = emoji.scale;
+                if let Some(target) = emoji.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_emoji = true;
             return;
         }
         if self
@@ -799,10 +911,34 @@ impl LayerShellHandler for App {
                 } else {
                     shot.logical_h.max(1)
                 };
+                let prev_w = shot.logical_w;
+                let prev_h = shot.logical_h;
                 shot.logical_w = logical_w;
                 shot.logical_h = logical_h;
                 shot.state.viewport_width = logical_w as f32;
                 shot.state.viewport_height = logical_h as f32;
+                if shot.state.preview
+                    && shot.state.annotations.is_empty()
+                    && (prev_w != logical_w || prev_h != logical_h)
+                {
+                    let vw = logical_w as f32;
+                    let vh = logical_h as f32;
+                    let avail_w = vw * 0.86;
+                    let avail_h = vh * 0.82;
+                    let aspect =
+                        shot.image.width.max(1) as f32 / shot.image.height.max(1) as f32;
+                    let (w, h) = if avail_w / avail_h > aspect {
+                        (avail_h * aspect, avail_h)
+                    } else {
+                        (avail_w, avail_w / aspect)
+                    };
+                    shot.state.selection = screenshot::Selection {
+                        x: ((vw - w) * 0.5).round(),
+                        y: ((vh - h) * 0.5).round(),
+                        w: w.round(),
+                        h: h.round(),
+                    };
+                }
                 shot.configured = true;
                 let scale = shot.scale;
                 if let Some(target) = shot.target.as_mut() {
@@ -952,10 +1088,81 @@ impl LayerShellHandler for App {
             return;
         }
         if self
+            .widget_popup_surface
+            .as_ref()
+            .is_some_and(|popups| popups.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(popups) = self.widget_popup_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    popups.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    popups.logical_h.max(1)
+                };
+                popups.logical_w = logical_w;
+                popups.logical_h = logical_h;
+                popups.configured = true;
+                let scale = popups.scale;
+                if let Some(target) = popups.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.mark_widgets_dirty();
+            return;
+        }
+        if self
+            .widget_sheets_surface
+            .as_ref()
+            .is_some_and(|sheets| sheets.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(sheets) = self.widget_sheets_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    sheets.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    sheets.logical_h.max(1)
+                };
+                sheets.logical_w = logical_w;
+                sheets.logical_h = logical_h;
+                sheets.configured = true;
+                let scale = sheets.scale;
+                if let Some(target) = sheets.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.mark_widgets_dirty();
+            return;
+        }
+        if self
             .widget_surface
             .as_ref()
             .is_some_and(|widgets| widgets.layer.wl_surface() == layer.wl_surface())
         {
+            if self
+                .widget_surface
+                .as_ref()
+                .is_some_and(|widgets| widgets.focus_nudge)
+            {
+                if let Some(widgets) = self.widget_surface.as_mut() {
+                    widgets.focus_nudge = false;
+                    widgets.layer.set_margin(0, 0, 0, 0);
+                    widgets.layer.commit();
+                }
+                self.mark_widgets_dirty();
+                return;
+            }
             let (new_w, new_h) = configure.new_size;
             let device = self.renderer.device();
             if let Some(widgets) = self.widget_surface.as_mut() {
@@ -1200,7 +1407,9 @@ impl KeyboardHandler for App {
         }
         // Lucid's shade focus grab clears on focus loss (`onCleared` ->
         // `expanded = false`, animated); a popup reply grab clears the
-        // reply only. Mirror both, but never while already closing.
+        // reply only. Screenshot is a temporary modal overlay, so keep the
+        // notification state while it owns focus and let it resume when the
+        // screenshot surface is destroyed.
         let (leaving_notifications, closing, reply_open) = match self.notify_surface.as_ref() {
             Some(surface) => (
                 _surface == surface.layer.wl_surface(),
@@ -1209,7 +1418,13 @@ impl KeyboardHandler for App {
             ),
             None => (false, false, false),
         };
-        if leaving_notifications && !closing {
+        let screenshot_active = self.screenshot.is_some() || self.screenshot_freeze.is_some();
+        if leaving_notifications
+            && super::notifications::should_close_notifications_on_focus_loss(
+                screenshot_active,
+                closing,
+            )
+        {
             if self.notifications_open {
                 self.close_notifications_center();
             } else if reply_open {
@@ -1252,12 +1467,6 @@ impl KeyboardHandler for App {
             self.polkit_key(&event);
             return;
         }
-        if self.shot_card.is_some() {
-            if event.keysym == Keysym::Escape {
-                self.dismiss_shot_card();
-            }
-            return;
-        }
         if self.screenshot.is_some() {
             self.screenshot_key(&event);
             return;
@@ -1290,7 +1499,11 @@ impl KeyboardHandler for App {
             self.launcher_key(&event);
             return;
         }
-        if self.widgets.as_ref().is_some_and(|widgets| {
+        if self.emoji_is_visible() {
+            self.emoji_key(&event);
+            return;
+        }
+        if (self.surface_sheet_open() || self.widgets.as_ref().is_some_and(|widgets| {
             let input = &widgets.adapter.input;
             input.text_editing()
                 || input.menu.is_some()
@@ -1298,7 +1511,7 @@ impl KeyboardHandler for App {
                 || input.panel_up()
                 || input.edit_active()
                 || !input.edit_state().selection.is_empty()
-        }) && self.widget_key(&event)
+        })) && self.widget_key(&event)
         {
             return;
         }
@@ -1320,52 +1533,8 @@ impl KeyboardHandler for App {
                 .settings
                 .as_ref()
                 .is_some_and(|settings| settings.search_focus);
-        if editing_search {
-            match event.keysym {
-                Keysym::Escape => {
-                    let had_query = self
-                        .settings
-                        .as_ref()
-                        .is_some_and(|settings| !settings.search_query.is_empty());
-                    if had_query {
-                        if let Some(settings) = self.settings.as_mut() {
-                            settings.search_query.clear();
-                            settings.scroll = 0.0;
-                            settings.scroll_target = 0.0;
-                        }
-                        self.dirty_settings = true;
-                    } else {
-                        self.close_settings();
-                    }
-                    return;
-                }
-                Keysym::BackSpace => {
-                    if let Some(settings) = self.settings.as_mut() {
-                        if settings.search_query.pop().is_some() {
-                            settings.scroll = 0.0;
-                            settings.scroll_target = 0.0;
-                            self.dirty_settings = true;
-                        }
-                    }
-                    return;
-                }
-                Keysym::Return | Keysym::KP_Enter => return,
-                _ => {
-                    if let Some(text) = event.utf8.as_deref() {
-                        if !text.chars().any(char::is_control) {
-                            if let Some(settings) = self.settings.as_mut() {
-                                if settings.search_query.len() + text.len() <= 128 {
-                                    settings.search_query.push_str(text);
-                                    settings.scroll = 0.0;
-                                    settings.scroll_target = 0.0;
-                                    self.dirty_settings = true;
-                                }
-                            }
-                            return;
-                        }
-                    }
-                }
-            }
+        if editing_search && self.settings_search_key(&event) {
+            return;
         }
         match event.keysym {
             Keysym::Escape
@@ -1430,6 +1599,10 @@ impl KeyboardHandler for App {
             self.launcher_key(&event);
             return;
         }
+        if self.emoji_is_visible() && !matches!(event.keysym, Keysym::Return | Keysym::Escape) {
+            self.emoji_key(&event);
+            return;
+        }
         if self.widgets.as_ref().is_some_and(|widgets| {
             let input = &widgets.adapter.input;
             input.text_editing()
@@ -1440,6 +1613,16 @@ impl KeyboardHandler for App {
         }
         if self.font_dropdown_open_key().is_some() {
             self.font_dropdown_key(&event);
+            return;
+        }
+        if self.settings_is_visible()
+            && (self.page == SettingsPage::Search
+                || self
+                    .settings
+                    .as_ref()
+                    .is_some_and(|settings| settings.search_focus))
+        {
+            self.settings_search_key(&event);
         }
     }
 
@@ -1488,11 +1671,13 @@ impl PointerHandler for App {
                 SurfaceKind::Bar => self.bar_pointer(&event.kind, event.position),
                 SurfaceKind::Settings => self.settings_pointer(&event.kind, event.position),
                 SurfaceKind::Launcher => self.launcher_pointer(&event.kind, event.position),
+                SurfaceKind::Emoji => self.emoji_pointer(&event.kind, event.position),
                 SurfaceKind::Dock => self.dock_pointer(&event.kind, event.position),
                 // Empty input region: pointer never targets the strip; the
                 // arm only keeps the dispatch exhaustive.
                 SurfaceKind::DockVisualiser => {}
                 SurfaceKind::DockMenu => self.dock_menu_pointer(&event.kind, event.position),
+                SurfaceKind::DockPreview => self.dock_preview_pointer(&event.kind, event.position),
                 SurfaceKind::Notifications => {
                     self.notifications_pointer(&event.kind, event.position)
                 }
@@ -1513,10 +1698,21 @@ impl PointerHandler for App {
                 SurfaceKind::Screenshot => self.screenshot_pointer(&event.kind, event.position),
                 SurfaceKind::ShotCard => self.shot_card_pointer(&event.kind, event.position),
                 SurfaceKind::Pins => self.pin_pointer(&event.kind, event.position),
-                SurfaceKind::Widgets => self.widget_pointer(&event.kind, event.position),
+                SurfaceKind::Widgets | SurfaceKind::WidgetsSheets => {
+                    self.widget_pointer(&event.kind, event.position)
+                }
+                // Click-through overlay (empty input region): never
+                // targeted; the arm only keeps dispatch exhaustive.
+                SurfaceKind::LaunchBounce => {}
                 SurfaceKind::Other => {}
             }
         }
+    }
+}
+
+impl ShmHandler for App {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
     }
 }
 

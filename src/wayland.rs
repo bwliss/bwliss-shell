@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use bwliss_shell::apps::AppIndex;
 use bwliss_shell::design::{effects, lerp_theme, reduced_motion_requested};
 use bwliss_shell::dock::{DockAction, DockItem, DockService, DockUpdate, PinnedApp};
+use bwliss_shell::kit::{GenieDone, GenieTarget};
 use bwliss_shell::icons::{IconAsset, IconCache};
 use bwliss_shell::ipc::{Command, Server};
 use bwliss_shell::launcher::{
@@ -49,6 +50,7 @@ use bwliss_shell::workspaces::{
     query_keyboard_layout, select_workspaces, switch_keyboard_layout, DispatchOutcome,
     WorkspaceBar, WorkspaceService, WorkspaceUpdate,
 };
+use glint::widgets::FoldTween;
 use calloop::EventLoop;
 use calloop_wayland_source::WaylandSource;
 use raw_window_handle::{
@@ -70,6 +72,7 @@ use smithay_client_toolkit::{
         pointer::{PointerEvent, PointerEventKind, PointerHandler},
         Capability, SeatHandler, SeatState,
     },
+    shm::{Shm, ShmHandler},
     shell::{
         wlr_layer::{
             Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
@@ -87,13 +90,14 @@ use wayland_client::{
     protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface},
     Connection, Proxy, QueueHandle,
 };
+use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_manager_v1;
 
 use crate::clock_dialog::{
     build_clock_dialog, clock_entrance_frame, ClockDialogState, ClockHit, ClockTab, ClockUi,
 };
 use crate::control_centre::{
     control_centre_layout, control_centre_scene_morph, describe_command,
-    hit_control_centre_target, ripple_rect_for_target, run_control_centre_query,
+    hit_control_centre_target, ripple_rect_candidates,
     spawn_control_centre_command, AudioSink,
     AudioStream, AudioVolumeTarget, BluetoothDevice, ControlCentreAnim, ControlCentreCommand,
     ControlCentreHit, ControlCentreKey, ControlCentreLayout, ControlCentreModel,
@@ -102,12 +106,14 @@ use crate::control_centre::{
 };
 use crate::idle::{IdleAction, IdleCapabilities, IdleConfig, IdleState};
 use crate::lockscreen::{
-    build_lockscreen_ui, LockAction, LockKey, LockMedia, LockMediaAction, LockNotification,
-    LockStatusChips, LockUser, LockWeather, LockscreenState, LockscreenTarget, PamAuth,
+    build_lockscreen_ui, LockAction, LockField, LockKey, LockMedia, LockMediaAction,
+    LockNotification, LockStatusChips, LockUser, LockWeather, LockscreenState,
+    LockscreenTarget, PamAuth,
 };
 use crate::overview::{
-    build_overview_ui, model_from_windows, DragOutcome, OverviewMonitor, OverviewOutcome,
-    OverviewState, OverviewWindow,
+    build_overview_ui_with_snapshots, model_from_windows, DragOutcome,
+    OverviewHit, OverviewMonitor, OverviewOutcome, OverviewSnapshots, OverviewState,
+    OverviewWindow,
 };
 use crate::session::{
     build_session_ui, command_for, pill_actions_from_csv, SessionAction, SessionEnv, SessionEvent,
@@ -117,10 +123,11 @@ use crate::switcher::{
     build_switcher_ui, SwitcherEvent, SwitcherHit, SwitcherKey, SwitcherState, SwitcherWindow,
 };
 use crate::media_dialog::{
-    full_bar_media_play_rect, hit_media_dialog, hit_media_dialog_extras, media_dialog_layout,
+    full_bar_media_play_rect, hit_media_dialog_extras,
+    hit_media_dialog_with_controls, lyrics_scroll_target_for, media_dialog_layout,
     media_dialog_scene_with_slide, MediaDialogAction,
-    MediaDialogAnim, MediaDialogExtraAction,
-    MediaDialogExtras, MediaDialogModel, MediaDialogPage,
+    MediaDialogAnim, MediaDialogExtraAction, MediaRippleHit,
+    MediaDialogExtras, MediaDialogModel, MediaDialogPage, TrackSnapshot,
 };
 use crate::notify_ui::{
     build_notifications_ui_animated, HitBox, LeavingPopup, NotificationsUi, NotifyHit, NotifyUiState,
@@ -131,8 +138,8 @@ use crate::osd::{
 };
 use crate::polkit::{PolkitEvent, PolkitHandle, PolkitSnapshot};
 use crate::polkit_ui::{
-    build_polkit_ui, polkit_entrance_scene, polkit_shake_duration_ms, polkit_shake_offset,
-    PolkitUi, PolkitUiHit,
+    build_polkit_ui_with_field, polkit_entrance_scene, polkit_shake_duration_ms,
+    polkit_shake_offset, PolkitUi, PolkitUiHit,
 };
 #[cfg(test)]
 use crate::render::paint::dock_layout_animated;
@@ -140,18 +147,19 @@ use crate::render::paint::{
     bar_hit_with_look, bar_input_rects_with_anim, bar_scene_animated_with_look,
     bar_surface_metrics, dock_hit, dock_input_rects, dock_layout_animated_rows,
     dock_scene_animated_rows_with_look, docked_launcher_offset, docked_launcher_scene,
-    full_bar_layout, full_workspace_slot_count, launcher_hit_look, launcher_layout_look,
+    full_bar_layout, full_workspace_slot_count, launcher_animated_mode_tabs,
+    launcher_hit_animated_look, launcher_layout_for_model, launcher_layout_look,
     launcher_list_viewport_height, launcher_scene_animated_with_look, settings_hit_scrolled,
-    settings_rail_target_t,
-    settings_scene_scrolled, BarAnim, BarAudio, BarBattery, BarBluetooth, BarClock, BarHit,
-    BarMedia, BarModel, BarMotion, BarStatus, BarTrayItem, DockEntry, DockHit, DockLayout,
+    settings_rail_target_t, settings_scene_layers, BarAnim, BarAudio, BarBattery, BarBluetooth, BarClock, BarHit,
+    BarMedia, BarModel, BarMotion, BarStatus, BarTip, BarTrayItem, DockAnim, DockEntry, DockHit,
+    DockLayout, DockTip,
     DockModel, DockMotion, LauncherHit, LauncherModel, LauncherMotion, LauncherRow,
     Rect, SettingsHit, SettingsModel, SettingsMotion, SettingsPage,
     DOCK_EXCLUSIVE_ZONE, DOCK_SURFACE_HEIGHT, SETTINGS_DEFAULT_H, SETTINGS_DEFAULT_W,
     SETTINGS_MIN_H, SETTINGS_MIN_W,
 };
 use crate::render::{
-    rgb as render_rgb, text_vcenter, FontFamily, MaterialRipple, RenderOutcome, Renderer, Scene,
+    text_vcenter, FontFamily, RenderOutcome, Renderer, Scene,
     SurfaceTarget,
 };
 use crate::screenshot_view::{overlay_scene as screenshot_overlay_scene, shot_items_scene};
@@ -161,11 +169,14 @@ use crate::tray_ui::{
 use crate::widget_layer::{
     battery_from_status, has_visible_draws, load_cached_github_for_board, media_from_status,
     network_from_status, replace_if_changed, shortcuts_from_pinned, toggles_from_status,
-    unix_now_secs, MediaAnimator, WidgetAdapter, WidgetPollState, WidgetWeatherStamp,
-    WIDGET_LAYER_NAMESPACE,
+    unix_now_secs, MediaAnimator, WeatherFetcher, WeatherLocation, WidgetAdapter,
+    WidgetPollState, WidgetWeatherStamp, WIDGET_LAYER_NAMESPACE,
+    WIDGET_POPUP_LAYER_NAMESPACE, WIDGET_SHEETS_LAYER_NAMESPACE,
 };
 
 mod app_helpers;
+mod export_protocol;
+mod dock_preview;
 mod protocols;
 mod state;
 mod util;
@@ -173,9 +184,12 @@ mod util;
 mod core;
 mod capture;
 mod launcher;
+mod emoji;
 mod dock;
 mod widget_ui;
+mod surface_edit;
 mod settings;
+mod text_input;
 mod bar;
 mod tray;
 mod notifications;
@@ -184,6 +198,7 @@ mod media_dialog;
 mod clock_dialog;
 mod control_centre;
 mod osd;
+mod loading;
 mod overlays;
 mod session;
 mod overview;
@@ -195,6 +210,7 @@ pub use app_helpers::*;
 #[allow(unused_imports)]
 pub use protocols::*;
 pub use state::*;
+pub use dock_preview::*;
 pub use util::*;
 
 /// Preference keys that feed the environment font payload.
@@ -236,7 +252,7 @@ fn spawn_env_font_apply(look: &LookConfig, extra: &serde_json::Map<String, serde
 pub fn run() -> Result<(), Box<dyn Error>> {
     let conn =
         Connection::connect_to_env().map_err(|err| format!("cannot connect to Wayland: {err}"))?;
-    let (globals, event_queue) = registry_queue_init(&conn)?;
+    let (globals, mut event_queue) = registry_queue_init(&conn)?;
     let qh = event_queue.handle();
 
     let compositor_state = CompositorState::bind(&globals, &qh)?;
@@ -249,6 +265,22 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let registry_state = RegistryState::new(&globals);
     let activation = ActivationState::bind(&globals, &qh).ok();
     let session_lock_state = SessionLockState::new(&globals, &qh);
+    let shm = Shm::bind(&globals, &qh)
+        .map_err(|err| format!("compositor has no wl_shm support: {err}"))?;
+    let export_manager: Option<
+        export_protocol::export_gen::hyprland_toplevel_export_manager_v1::HyprlandToplevelExportManagerV1,
+    > = globals
+        .bind(&qh, 1..=2, ExportManagerData)
+        .ok();
+    let kit_export_manager: Option<
+        export_protocol::kit_export_gen::kit_window_export_manager_v1::KitWindowExportManagerV1,
+    > = globals
+        .bind(&qh, 1..=1, KitExportManagerData)
+        .ok();
+    let wlr_manager: Option<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1> =
+        globals
+            .bind(&qh, 1..=3, ForeignToplevelManagerData)
+            .ok();
 
     let mut prefs_load_failed = false;
     let mut prefs = match Preferences::load() {
@@ -263,6 +295,14 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     };
     let ipc = Server::bind()?;
     let theme = ThemePalette::load();
+    if !prefs_load_failed {
+        if let Some(home) = env_fonts::home_dir() {
+            // Show the compositor's live values (titlebar/genie/windows/input)
+            // in Configure System instead of schema defaults until Bwliss
+            // overrides them.
+            configure_system::kit_apply::seed_live_defaults(&home, &mut prefs.extra);
+        }
+    }
     let mut look = LookConfig::load_with_extra(&prefs.extra);
     if !prefs_load_failed {
         if env_fonts::is_adopted(&prefs.extra) {
@@ -296,7 +336,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let initial_notify_snapshot = Arc::new(notifications.snapshot());
     let (polkit, polkit_events) = PolkitHandle::spawn();
     let initial_polkit_snapshot = polkit.snapshot();
-    let media_art = MediaArtResolver::new(256);
+    let media_art = MediaArtResolver::new(640);
     let icons = IconCache::new(vec![
         "MacTahoe-dark".to_owned(),
         "MacTahoe".to_owned(),
@@ -347,17 +387,21 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let idle_config = IdleConfig::load(&prefs.extra);
     let idle_caps = probe_idle_capabilities();
     let idle_now_ms = unix_millis_now();
+    let initial_bar_enabled = look.bar.enabled;
     let mut app = App {
         registry_state,
         seat_state,
         output_state,
         compositor_state,
+        shm,
         _layer_shell: layer_shell,
         xdg_shell,
         qh,
         conn: conn.clone(),
         renderer,
         prefs,
+        corner_target: look.corner_scale,
+        corner_reset_dt: false,
         look,
         ipc,
         running: true,
@@ -370,8 +414,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             configured: false,
             hover: None,
             pressed: None,
+            tooltip: glint::widgets::TooltipTracker::new(),
+            tip_motion: None,
             media_play_hover: false,
             media_play_pressed: false,
+            media_position_at: now,
+            media_frame_at: now,
+            media_rotation: 0.0,
             revealed: true,
             hide_progress: 0.0,
             hide_from: 0.0,
@@ -379,6 +428,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             hide_elapsed: 0.0,
             hide_duration: 0.19,
             leave_at: None,
+            enabled_spring: glint::motion::Spring::new(
+                f32::from(initial_bar_enabled),
+                glint::motion::SpringSpec {
+                    stiffness: 520.0,
+                    damping: 0.94,
+                },
+            ),
         },
         settings: None,
         activation,
@@ -390,6 +446,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         dirty_settings: false,
         motion,
         last_tick: now,
+        caret_blink: glint::widgets::CaretBlink::new(),
         clock: ClockState {
             time: "--:--".to_owned(),
             date: String::new(),
@@ -398,6 +455,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         },
         weather,
         weather_checked: now,
+        weather_fetcher: WeatherFetcher::default(),
+        lyrics_fetcher: status::LyricsFetcher::default(),
+        lyrics_resolved: None,
         keyboard_layout: None,
         keyboard_layout_rx: None,
         keyboard_layout_checked: now.checked_sub(KEYBOARD_LAYOUT_INTERVAL).unwrap_or(now),
@@ -425,6 +485,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         wallpaper_checked: now,
         wallpaper_error: None,
         wallpaper_jobs: Vec::new(),
+        wallpaper_candidates: Vec::new(),
+        wallpaper_thumbs: bwliss_shell::wallpaper::new_wallpaper_thumb_cache(),
+        wallpaper_thumb_worker: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        wallpaper_thumb_seen: 0,
         status_service,
         status: SystemStatus::default(),
         status_log: None,
@@ -445,6 +509,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         tray_render_error: None,
         media_art,
         media_art_asset: None,
+        media_accent_rgb: None,
+        media_art_seen_url: None,
+        media_art_seen_track: None,
+        media_art_hold_until: now,
         workspaces,
         workspace_bar: WorkspaceBar::default(),
         workspace_log: None,
@@ -456,16 +524,31 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         launcher_wallpapers_rx: None,
         launcher_clipboard_rx: None,
         launcher_emoji_rx: None,
+        net_prefetch_rx: None,
+        net_prefetch_cache: HashMap::new(),
+        bt_warmup_done: false,
         launcher_seen_mode: LauncherMode::Apps,
         launcher_power_armed_until: None,
         launcher_focus: false,
+        launcher_text_drag: false,
+        launcher_picker_drag: None,
+        launcher_last_click: None,
         dirty_launcher: false,
         launcher_render_error: None,
+        emoji_surface: None,
+        emoji_state: bwliss_shell::emoji::EmojiPickerState::load_default(),
+        dirty_emoji: false,
+        emoji_render_error: None,
         dock,
         icons,
         dock_items: Vec::new(),
+        dock_genie_targets: Vec::new(),
+        dock_genie_published: Vec::new(),
+        dock_genie_published_at: None,
+        dock_restore_pending: None,
         dock_icons: HashMap::new(),
         dock_surface: None,
+        surface_edit: surface_edit::SurfaceEdit::default(),
         dirty_dock: false,
         dock_visualiser_surface: None,
         dirty_dock_visualiser: false,
@@ -476,6 +559,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         dock_menu: None,
         dirty_dock_menu: false,
         dock_menu_error: None,
+        dock_preview: DockPreviewRuntime::new(export_manager, kit_export_manager, wlr_manager),
+        dirty_dock_preview: false,
         notifications,
         notification_prefs,
         notify_events,
@@ -486,15 +571,21 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         notify_error: None,
         notify_tick_checked: Instant::now(),
         notify_time_checked: Instant::now(),
+        notify_expiry_paused: false,
         polkit,
         polkit_events,
         polkit_snapshot: initial_polkit_snapshot,
         polkit_typed: String::new(),
+        polkit_cursor: 0,
+        polkit_anchor: 0,
+        polkit_history: glint::text_input::TextEditHistory::default(),
+        polkit_field: LockField::default(),
         polkit_secret_visible: false,
-        polkit_details_open: false,
+        polkit_details_open: FoldTween::new(false),
         polkit_focus: true,
         polkit_shake_at: None,
         polkit_opened_at: None,
+        polkit_last_frame: None,
         polkit_pressed: None,
         polkit_surface: None,
         dirty_polkit: false,
@@ -516,6 +607,14 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         overview_overlay: None,
         dirty_overview: false,
         overview_error: None,
+        overview_window_captures: HashMap::new(),
+        overview_window_assets: HashMap::new(),
+        overview_ws_composites: HashMap::new(),
+        overview_ws_composite_rx: None,
+        overview_ws_dirty: std::collections::HashSet::new(),
+        overview_ws_gen: 0,
+        overview_last_prefetch_at: None,
+        overview_prefetch_inflight: std::collections::HashSet::new(),
         switcher_overlay: None,
         dirty_switcher: false,
         switcher_error: None,
@@ -527,7 +626,6 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         idle: IdleState::new(idle_config, idle_caps, idle_now_ms),
         idle_checked: now,
         idle_restore_brightness: None,
-        control_sampler: SystemSampler::new(),
         control_system: SystemInfo::default(),
         control_system_at: now,
         clock_dialog: None,
@@ -542,9 +640,15 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         clock_dialog_error: None,
         osd: None,
         osd_tracker: OsdStatusTracker::default(),
+        osd_queue: std::collections::VecDeque::new(),
         osd_locks_checked: now.checked_sub(Duration::from_millis(400)).unwrap_or(now),
         dirty_osd: false,
         osd_error: None,
+        loading: None,
+        dirty_loading: false,
+        bar_presented_once: false,
+        bar_scene_cache: None,
+        dock_scene_cache: None,
         screenshot: None,
         shot_card: None,
         dirty_shot_card: false,
@@ -574,6 +678,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         kbd_backlight: None,
         widgets: None,
         widget_surface: None,
+        widget_sheets_surface: None,
+        widget_popup_surface: None,
         dirty_widgets: false,
         widgets_presented_logged: false,
         widget_render_error: None,
@@ -581,8 +687,46 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         alt_pressed: false,
         workspace_wheel_accum: 0,
         workspace_wheel_at: None,
+        last_workspace_click: None,
+        step_wheel_accum: 0.0,
+        step_wheel_at: None,
+        launcher_wheel_accum: 0.0,
         launched_children: Vec::new(),
     };
+    // Startup loading layer: created before the dock/widgets so its
+    // enter animation plays while the rest of the shell finishes coming
+    // up. Failure is non-fatal (the shell just starts bare).
+    match app.create_full_overlay_surface("bwliss-loading") {
+        Ok(surface) => {
+            surface
+                .layer
+                .set_keyboard_interactivity(KeyboardInteractivity::None);
+            if let Ok(region) = Region::new(&app.compositor_state) {
+                surface
+                    .layer
+                    .wl_surface()
+                    .set_input_region(Some(region.wl_region()));
+            }
+            surface.layer.commit();
+            app.loading = Some(LoadingOverlay {
+                surface,
+                state: crate::loading::LoadingState::new(unix_millis_now()),
+                black_presented: false,
+                reveal_capture: None,
+                reveal_window_rects: Vec::new(),
+                reveal_blur: glint::render::RevealBlurConfig::default(),
+                bake_started_at: None,
+                reveal: None,
+            });
+            app.dirty_loading = true;
+            // Pump one roundtrip and draw the loading layer right away so it
+            // appears on screen before dock, widgets, and caches spin up.
+            if event_queue.roundtrip(&mut app).is_ok() {
+                app.render_loading();
+            }
+        }
+        Err(err) => eprintln!("Bwliss: could not create loading surface: {err}"),
+    }
     // The dock visualiser strip maps before the dock so the dock stacks
     // directly above it in the Top band (Kit layer glass then frosts the
     // bars behind the dock panel).
@@ -592,7 +736,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     if app.look.dock.enabled {
-        if let Err(err) = app.create_dock_surface() {
+        if let Err(err) = app.create_dock_surface(false) {
             eprintln!("Bwliss: could not create dock surface: {err}");
         }
     }
@@ -600,6 +744,24 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         eprintln!("Bwliss: could not pre-create OSD surface: {err}");
     }
     app.init_widgets();
+    // The strip was created above on the pref alone (before the board
+    // loaded); reconcile now that widgets exist so a desktop visualiser
+    // widget suppresses it from the first frame.
+    app.sync_dock_visualiser();
+    // Push saved compositor-sided preferences and palette-derived titlebar
+    // colours into KitWM once at startup.
+    app.apply_kit_preferences(false);
+    // Pre-cache desktop apps and wallpaper picker thumbnails on background
+    // workers right at startup while the loading overlay is visible.
+    app.spawn_app_discovery();
+    app.spawn_wallpaper_thumb_worker();
+    // Pre-cache the lazy first-open data while the loading overlay
+    // is still up: clipboard history + image thumbnails, the
+    // wallpaper candidate list, and the Wi-Fi/Bluetooth device
+    // lists the Control Centre would otherwise query on open.
+    app.spawn_launcher_clipboard();
+    app.spawn_launcher_wallpapers();
+    app.spawn_net_prefetch();
 
     if let Ok(path) = std::env::var("WAYLAND_DISPLAY") {
         eprintln!("Bwliss: Wayland display {path}");
@@ -623,6 +785,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     while app.running {
         let timeout = tick_delay(
             app.motion.is_animating()
+                || !app.bar.enabled_spring.is_settled()
+                || app
+                    .dock_surface
+                    .as_ref()
+                    .is_some_and(|dock| !dock.enabled_spring.is_settled())
+                || app.surface_sheet_animating()
+                || app.look.corner_scale != app.corner_target
                 || app.dirty_bar
                 || app.dirty_settings
                 || app.dirty_launcher
@@ -633,6 +802,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     .as_ref()
                     .is_some_and(|strip| strip.animating())
                 || app.dirty_dock_menu
+                || app.dirty_dock_preview
+                || app.dock_preview_animating()
                 || app.dirty_widgets
                 || app.widgets.as_ref().is_some_and(|widgets| {
                     widgets.animator.is_animating()
@@ -646,8 +817,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     .media_dialog
                     .as_ref()
                     .is_some_and(|dialog| {
-                dialog.anim.is_animating()
-                    || (dialog.page_pos - dialog.page.index() as f32).abs() > 0.001
+                dialog.anim.is_animating() || dialog.page_slides.is_animating()
             })
                 || app.dirty_control_centre
                 || app.dirty_session
@@ -657,6 +827,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 || app.dirty_clock_dialog
                 || app.clock_dialog.is_some() && app.clock_state.is_animating()
                 || app.dirty_osd
+                || app.loading.is_some()
                 || app.osd.as_ref().is_some_and(|osd| osd.active)
                 || app.dirty_screenshot
                 || app.dirty_shot_card
@@ -678,6 +849,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
         app.tick();
     }
+    // Release wgpu presentation targets while the Wayland connection and
+    // surface proxies are still alive. Dropping them after a compositor
+    // disconnect otherwise calls into libwayland with freed proxies.
+    app.release_gpu_surfaces();
     Ok(())
 }
 
@@ -686,13 +861,18 @@ pub struct App {
     seat_state: SeatState,
     output_state: OutputState,
     compositor_state: CompositorState,
+    shm: Shm,
     _layer_shell: LayerShell,
     xdg_shell: XdgShell,
     qh: QueueHandle<App>,
-    conn: Connection,
     renderer: Renderer,
     prefs: Preferences,
     look: LookConfig,
+    /// Preference corner scale; `look.corner_scale` animates toward it.
+    corner_target: f32,
+    /// Set when a settled corner animation is retargeted, so the first
+    /// step does not consume time from before the preference was observed.
+    corner_reset_dt: bool,
     ipc: Server,
     running: bool,
     bar: BarState,
@@ -706,6 +886,7 @@ pub struct App {
     dirty_settings: bool,
     motion: MotionState,
     last_tick: Instant,
+    caret_blink: glint::widgets::CaretBlink,
     clock: ClockState,
     settings_focus: bool,
     shift_pressed: bool,
@@ -718,6 +899,11 @@ pub struct App {
     wallpaper_checked: Instant,
     wallpaper_error: Option<String>,
     wallpaper_jobs: Vec<Box<dyn WallpaperJob>>,
+    /// Picker candidate list (refreshed on poll; worker fills thumbs).
+    wallpaper_candidates: Vec<PathBuf>,
+    wallpaper_thumbs: bwliss_shell::wallpaper::WallpaperThumbCache,
+    wallpaper_thumb_worker: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    wallpaper_thumb_seen: usize,
     status_service: StatusService,
     status: SystemStatus,
     status_log: Option<String>,
@@ -738,8 +924,18 @@ pub struct App {
     tray_render_error: Option<String>,
     media_art: MediaArtResolver,
     media_art_asset: Option<Arc<IconAsset>>,
+    media_accent_rgb: Option<[u8; 3]>,
+    media_art_seen_url: Option<String>,
+    media_art_seen_track: Option<String>,
+    media_art_hold_until: Instant,
     weather: Option<WeatherInfo>,
     weather_checked: Instant,
+    weather_fetcher: WeatherFetcher,
+    /// Async lyrics resolver shared by the media dialog and lyrics widget.
+    lyrics_fetcher: status::LyricsFetcher,
+    /// Last resolved lyrics by track key (`title␟artist`), `None` value
+    /// when the track genuinely has none.
+    lyrics_resolved: Option<(String, Option<status::Lyrics>)>,
     keyboard_layout: Option<String>,
     keyboard_layout_rx: Option<Receiver<Option<String>>>,
     keyboard_layout_checked: Instant,
@@ -754,16 +950,39 @@ pub struct App {
     launcher_wallpapers_rx: Option<Receiver<Vec<PathBuf>>>,
     launcher_clipboard_rx: Option<Receiver<Result<Vec<ClipboardEntry>, String>>>,
     launcher_emoji_rx: Option<Receiver<Result<Vec<EmojiEntry>, String>>>,
+    /// Startup prefetch of Wi-Fi/Bluetooth query results so the
+    /// Control Centre lists are instant on first open.
+    net_prefetch_rx: Option<Receiver<(ControlCentreQuery, Option<String>)>>,
+    net_prefetch_cache: HashMap<ControlCentreQuery, (String, Instant)>,
+    /// Bluetooth paint warmup (shaping + glyph rasterization) ran.
+    bt_warmup_done: bool,
     launcher_seen_mode: LauncherMode,
     launcher_power_armed_until: Option<Instant>,
     launcher_focus: bool,
+    launcher_text_drag: bool,
+    /// `(start_x, moved, scrollbar_mode)` while click-dragging the wallpaper picker.
+    launcher_picker_drag: Option<(f32, bool, bool)>,
+    launcher_last_click: Option<Instant>,
     dirty_launcher: bool,
     launcher_render_error: Option<String>,
+    emoji_surface: Option<emoji::EmojiSurface>,
+    emoji_state: bwliss_shell::emoji::EmojiPickerState,
+    dirty_emoji: bool,
+    emoji_render_error: Option<String>,
     dock: DockService,
     icons: IconCache,
     dock_items: Vec<DockItem>,
+    /// Latest visible icon rects by app id, for targeted genie restores.
+    dock_genie_targets: Vec<GenieTarget>,
+    /// Last batch handed to the dock service for IPC publication.
+    dock_genie_published: Vec<GenieTarget>,
+    dock_genie_published_at: Option<Instant>,
+    /// In-flight dock restore awaiting its genie done event: `(client id,
+    /// requested at)`. Cleared by the done event or the 700 ms fallback.
+    dock_restore_pending: Option<(u64, Instant)>,
     dock_icons: HashMap<String, CachedDockIcon>,
     dock_surface: Option<DockSurface>,
+    surface_edit: surface_edit::SurfaceEdit,
     dirty_dock: bool,
     dock_visualiser_surface: Option<DockVisualiserSurface>,
     dirty_dock_visualiser: bool,
@@ -774,6 +993,8 @@ pub struct App {
     dock_menu: Option<DockMenuSurface>,
     dirty_dock_menu: bool,
     dock_menu_error: Option<String>,
+    dock_preview: DockPreviewRuntime,
+    dirty_dock_preview: bool,
     notifications: NotificationHandle,
     notification_prefs: NotificationPrefs,
     user_display: String,
@@ -788,15 +1009,22 @@ pub struct App {
     notify_error: Option<String>,
     notify_tick_checked: Instant,
     notify_time_checked: Instant,
+    notify_expiry_paused: bool,
     polkit: PolkitHandle,
     polkit_events: Receiver<PolkitEvent>,
     polkit_snapshot: PolkitSnapshot,
     polkit_typed: String,
+    polkit_cursor: usize,
+    polkit_anchor: usize,
+    polkit_history: glint::text_input::TextEditHistory,
+    polkit_field: LockField,
     polkit_secret_visible: bool,
-    polkit_details_open: bool,
+    polkit_details_open: FoldTween,
     polkit_focus: bool,
     polkit_shake_at: Option<Instant>,
     polkit_opened_at: Option<Instant>,
+    /// Last polkit frame instant for advancing FoldTween/animation state.
+    polkit_last_frame: Option<Instant>,
     polkit_pressed: Option<PolkitUiHit>,
     polkit_surface: Option<PolkitSurface>,
     dirty_polkit: bool,
@@ -818,6 +1046,14 @@ pub struct App {
     overview_overlay: Option<OverviewOverlay>,
     dirty_overview: bool,
     overview_error: Option<String>,
+    overview_window_captures: HashMap<u64, OverviewCapturedWindow>,
+    overview_window_assets: HashMap<u64, Arc<IconAsset>>,
+    overview_ws_composites: HashMap<u32, Arc<IconAsset>>,
+    overview_ws_composite_rx: Option<mpsc::Receiver<OverviewCompositeResult>>,
+    overview_ws_dirty: std::collections::HashSet<u32>,
+    overview_ws_gen: u64,
+    overview_last_prefetch_at: Option<Instant>,
+    overview_prefetch_inflight: std::collections::HashSet<u64>,
     switcher_overlay: Option<SwitcherOverlay>,
     dirty_switcher: bool,
     switcher_error: Option<String>,
@@ -829,7 +1065,6 @@ pub struct App {
     idle: IdleState,
     idle_checked: Instant,
     idle_restore_brightness: Option<u8>,
-    control_sampler: SystemSampler,
     control_system: SystemInfo,
     control_system_at: Instant,
     clock_dialog: Option<ClockDialogSurface>,
@@ -838,9 +1073,17 @@ pub struct App {
     clock_dialog_error: Option<String>,
     osd: Option<OsdSurface>,
     osd_tracker: OsdStatusTracker,
+    osd_queue: std::collections::VecDeque<OsdModel>,
     osd_locks_checked: Instant,
     dirty_osd: bool,
     osd_error: Option<String>,
+    loading: Option<LoadingOverlay>,
+    dirty_loading: bool,
+    bar_presented_once: bool,
+    /// Last presented bar/dock scenes, kept for the loading-screen
+    /// desktop bake (see `capture_desktop_bake`).
+    bar_scene_cache: Option<Scene>,
+    dock_scene_cache: Option<Scene>,
     screenshot: Option<ScreenshotSurface>,
     shot_card: Option<ShotCardSurface>,
     dirty_shot_card: bool,
@@ -866,6 +1109,8 @@ pub struct App {
     kbd_backlight: Option<crate::osd::KbdBacklight>,
     widgets: Option<WidgetRuntime>,
     widget_surface: Option<WidgetSurface>,
+    widget_sheets_surface: Option<WidgetSurface>,
+    widget_popup_surface: Option<WidgetSurface>,
     dirty_widgets: bool,
     widgets_presented_logged: bool,
     widget_render_error: Option<String>,
@@ -873,7 +1118,18 @@ pub struct App {
     alt_pressed: bool,
     workspace_wheel_accum: i32,
     workspace_wheel_at: Option<Instant>,
+    last_workspace_click: Option<Instant>,
+    /// Fractional-notch remainder for discrete axis steppers
+    /// (CC sliders, clock calendar/timer), decayed like the
+    /// workspace accumulator.
+    step_wheel_accum: f32,
+    step_wheel_at: Option<Instant>,
+    /// Fractional-notch remainder for launcher list/picker stepping.
+    launcher_wheel_accum: f32,
     launched_children: Vec<Child>,
+    /// Kept last so every Wayland proxy and wgpu surface target is dropped
+    /// before the connection disconnects and frees the proxy objects.
+    conn: Connection,
 }
 
 
@@ -882,9 +1138,11 @@ pub enum SurfaceKind {
     Bar,
     Settings,
     Launcher,
+    Emoji,
     Dock,
     DockVisualiser,
     DockMenu,
+    DockPreview,
     Notifications,
     Tray,
     MediaDialog,
@@ -900,6 +1158,8 @@ pub enum SurfaceKind {
     ShotCard,
     Pins,
     Widgets,
+    WidgetsSheets,
+    LaunchBounce,
     Other,
 }
 
@@ -959,6 +1219,7 @@ mod tests {
             bluetooth: Some(BluetoothStatus {
                 powered: true,
                 connected: 1,
+                devices: Vec::new(),
             }),
             battery: Some(BatteryStatus {
                 percent: 42,
@@ -1054,6 +1315,7 @@ mod tests {
                 pinned: true,
                 running: index == 0,
                 focused: index == 0,
+                window_count: usize::from(index == 0),
                 icon: None,
             })
             .collect();
@@ -1065,6 +1327,7 @@ mod tests {
             entries,
             hover: None,
             pressed: None,
+            tip: None,
             pointer_x: None,
         };
         let mut motion = MotionState::new(false, &theme, false);
@@ -1390,6 +1653,7 @@ mod tests {
         variant.bluetooth = Some(BluetoothStatus {
             powered: true,
             connected: 0,
+            devices: Vec::new(),
         });
         variant.battery = Some(BatteryStatus {
             percent: 10,
@@ -1408,6 +1672,7 @@ mod tests {
         variant.bluetooth = Some(BluetoothStatus {
             powered: false,
             connected: 2,
+            devices: Vec::new(),
         });
         variant.battery = Some(BatteryStatus {
             percent: 100,

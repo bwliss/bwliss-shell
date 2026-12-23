@@ -13,6 +13,9 @@ impl App {
         self.last_tick = now;
 
         self.poll_theme_and_preferences();
+        // After polling so a freshly recorded corner target (or a
+        // just-applied other look change) is reflected this same tick.
+        self.tick_corner_scale(dt);
         self.poll_wallpaper();
         self.poll_status();
         self.poll_tray();
@@ -21,8 +24,11 @@ impl App {
         self.poll_windows();
         self.poll_workspaces();
         self.poll_dock();
+        self.tick_dock_preview(now);
         self.poll_launcher_apps();
         self.poll_launcher_extras();
+        self.poll_net_prefetch();
+        self.tick_emoji_picker(now, dt);
         if let Some(until) = self.launcher_power_armed_until {
             if now >= until {
                 self.launcher_power_armed_until = None;
@@ -93,32 +99,41 @@ impl App {
         let page = self.page;
         let compact = self.prefs.compact_bar;
         let logo_color = self.prefs.logo_color;
-        if self.control_centre.is_some()
-            && now.duration_since(self.control_system_at) >= Duration::from_secs(2)
-        {
-            self.control_system_at = now;
-            let next = self.control_sampler.sample();
-            if next != self.control_system {
-                self.control_system = next;
-                self.dirty_control_centre = true;
-            }
-        }
-        let bar_hover = if self.bar.media_play_hover && self.bar.hover == Some(BarHit::Media) {
-            None
-        } else {
-            self.bar.hover
-        };
-        let bar_pressed = if self.bar.media_play_pressed && self.bar.pressed == Some(BarHit::Media)
-        {
-            None
-        } else {
-            self.bar.pressed
-        };
+        self.tick_control_centre_system(now);
         self.motion
-            .sync_bar_with_look(&self.workspace_bar, bar_hover, bar_pressed, &self.look);
+            .sync_bar_with_look(&self.workspace_bar, self.bar.hover, self.bar.pressed, &self.look);
         self.motion.sync_bar_media_play(
             self.bar.media_play_hover,
             self.bar.media_play_pressed,
+            &self.look,
+        );
+        let bar_media = bar_media_from(&self.status);
+        self.motion.sync_bar_media(bar_media.as_ref(), &self.look);
+        let live_bar_media = self.look.bar.enabled
+            && self.look.bar.show_media
+            && matches!(self.look.bar.media_style.as_str(), "disc" | "progress" | "compact")
+            && bar_media.as_ref().is_some_and(|m| m.status == status::PlaybackState::Playing)
+            && self.bar.hide_progress < 0.999;
+        if live_bar_media {
+            let elapsed = now.saturating_duration_since(self.bar.media_frame_at);
+            let interval = if self.motion.reduced { 250 } else { 34 };
+            if elapsed >= Duration::from_millis(interval) {
+                self.bar.media_frame_at = now;
+                if !self.motion.reduced {
+                    self.bar.media_rotation = (self.bar.media_rotation
+                        + elapsed.as_secs_f32() * std::f32::consts::TAU / 24.0)
+                        .rem_euclid(std::f32::consts::TAU);
+                }
+                self.dirty_bar = true;
+            }
+        } else {
+            self.bar.media_frame_at = now;
+        }
+
+        let bar_status = bar_status_from(&self.status);
+        self.motion.sync_bar_battery(
+            bar_status.battery,
+            bar_status.battery_percent,
             &self.look,
         );
         self.motion.sync_settings(
@@ -132,6 +147,23 @@ impl App {
             rail_target,
             rail_duration,
         );
+        let editing_settings_input = self.settings_is_visible()
+            && self.settings.as_ref().is_some_and(|settings| {
+                settings.search_focus || settings.font_dropdown.is_some()
+            });
+        if editing_settings_input && self.caret_blink.tick(unix_millis_now()) {
+            self.dirty_settings = true;
+        }
+        let editing_launcher_input = self.launcher_is_visible()
+            && self
+                .launcher
+                .as_ref()
+                .is_some_and(|launcher| !launcher.closing);
+        if editing_launcher_input
+            && self.launcher_state.tick_query_blink(unix_millis_now())
+        {
+            self.dirty_launcher = true;
+        }
         if self.settings_is_visible() {
             if let Some(settings) = self.settings.as_mut() {
                 let limit = settings.scroll_limit;
@@ -149,6 +181,25 @@ impl App {
                         next
                     };
                     self.dirty_settings = true;
+                }
+                // Rail wheel scrolling eases toward its pixel target the
+                // same way (Lucid `navFlick`); drags set both directly.
+                if let Some(rail_target) = settings.rail_scroll {
+                    if (settings.rail_scroll_current - rail_target).abs() > 0.05 {
+                        let next = crate::render::paint::smooth_scroll_step(
+                            settings.rail_scroll_current,
+                            rail_target,
+                            dt,
+                        );
+                        settings.rail_scroll_current = if (next - rail_target).abs() < 0.2 {
+                            rail_target
+                        } else {
+                            next
+                        };
+                        self.dirty_settings = true;
+                    } else {
+                        settings.rail_scroll_current = rail_target;
+                    }
                 }
                 // An armed action button stands down after 10s.
                 if settings
@@ -204,6 +255,21 @@ impl App {
         if let Some(model) = self.launcher_model() {
             self.motion.sync_launcher(&model, &self.look);
         }
+        self.sync_dock_tooltip(now);
+        self.sync_bar_tooltip(now);
+        {
+            let (enter_ms, exit_ms) = tooltip_timing(&self.look);
+            if self
+                .dock_surface
+                .as_ref()
+                .is_some_and(|dock| dock.tooltip.is_animating_at(now, enter_ms, exit_ms))
+            {
+                self.dirty_dock = true;
+            }
+            if self.bar.tooltip.is_animating_at(now, enter_ms, exit_ms) {
+                self.dirty_bar = true;
+            }
+        }
         if let Some(model) = self.dock_model() {
             self.motion.sync_dock(&model, &self.look);
         }
@@ -218,7 +284,14 @@ impl App {
         // re-hit-test hover at the animation's current geometry (Lucid's
         // MouseAreas track their moving items the same way). A press in
         // flight keeps its captured hit.
-        if self.motion.settings.rail_animating() && self.settings_is_visible() {
+        if (self.motion.settings.rail_animating()
+            || self.settings.as_ref().is_some_and(|settings| {
+                settings
+                    .rail_scroll
+                    .is_some_and(|target| (settings.rail_scroll_current - target).abs() > 0.05)
+            }))
+            && self.settings_is_visible()
+        {
             let pos = self
                 .settings
                 .as_ref()
@@ -236,6 +309,27 @@ impl App {
         }
         if self.motion.advance_launcher(dt) && self.launcher.is_some() {
             self.dirty_launcher = true;
+        }
+        // While tab pills slide/expand under a stationary pointer, re-hit
+        // hover at the animation's current geometry (Lucid's MouseAreas
+        // track their moving items). A press in flight keeps its hit.
+        if self.motion.launcher.tab_animating() && self.launcher_is_visible() {
+            let pos = self
+                .launcher
+                .as_ref()
+                .filter(|launcher| launcher.pressed.is_none())
+                .and_then(|launcher| launcher.pointer_pos);
+            if let Some((x, y)) = pos {
+                if let Some(model) = self.launcher_model() {
+                    let hit = Self::launcher_hover_target(self.launcher_hit_at(&model, x, y));
+                    if let Some(launcher) = self.launcher.as_mut() {
+                        if launcher.hover != hit {
+                            launcher.hover = hit;
+                            self.dirty_launcher = true;
+                        }
+                    }
+                }
+            }
         }
         if self.launcher_state.loading && self.launcher.is_some() {
             self.dirty_launcher = true;
@@ -277,6 +371,7 @@ impl App {
             false
         };
         let launcher_open = self.launcher.is_some();
+        let surface_edit_active = self.surface_edit_active();
         if let Some(dock) = self.dock_surface.as_mut() {
             if self.look.dock.dynamic_hide && self.look.dock.auto_hide {
                 if dynamic_obstructs != dock.dynamic_wanted {
@@ -301,7 +396,7 @@ impl App {
             }
             let hides =
                 self.look.dock.auto_hide && (!self.look.dock.dynamic_hide || dock.dynamic_hidden);
-            let pointer_hold = dock.revealed
+            let pointer_hold = surface_edit_active || dock.revealed
                 || dock.pointer.hover.is_some()
                 || dock.pointer.pressed.is_some()
                 || dock.leave_at.is_some_and(|at| {
@@ -335,6 +430,30 @@ impl App {
                 }
                 self.dirty_dock = true;
             }
+            if !dock.enabled_spring.is_settled() {
+                if self.motion.reduced {
+                    dock.enabled_spring.snap();
+                } else {
+                    dock.enabled_spring.step(dt);
+                }
+                self.dirty_dock = true;
+                if surface_edit_active {
+                    self.mark_widgets_dirty();
+                }
+            }
+        }
+        if !self.look.dock.enabled
+            && self
+                .dock_surface
+                .as_ref()
+                .is_some_and(|dock| dock.enabled_spring.value <= 0.005)
+        {
+            if let Some(mut dock) = self.dock_surface.take() {
+                drop(dock.target.take());
+                drop(dock.layer);
+                self.dirty_dock = false;
+                eprintln!("Bwliss: dock hidden (dockEnabled is off)");
+            }
         }
         if self.motion.advance_theme(dt) {
             self.dirty_bar = true;
@@ -361,6 +480,19 @@ impl App {
             }
             if self.osd.is_some() {
                 self.dirty_osd = true;
+            }
+        }
+        let meter_active = self.look.bar.audio_meters
+            && self.control_centre.as_ref().is_some_and(|surface| {
+                surface.closing_at.is_none() && surface.state.view == ControlCentreView::Audio
+            });
+        let visualizer = status::shared_visualizer();
+        visualizer.set_consumer_active(status::VISUALIZER_CONSUMER_AUDIO_CONTROLS, meter_active);
+        if let Some(surface) = self.control_centre.as_mut() {
+            let meter = meter_active.then(|| (visualizer.snapshot().max_level() * 100.0).round() as u8);
+            if surface.state.output_meter != meter {
+                surface.state.output_meter = meter;
+                self.dirty_control_centre = true;
             }
         }
         if self.control_centre.is_some() {
@@ -390,6 +522,7 @@ impl App {
         if self.overview_overlay.is_some() {
             self.tick_overview(now_ms);
         }
+        self.tick_overview_prefetch(now);
         if self.switcher_overlay.is_some() {
             self.tick_switcher(now_ms);
         }
@@ -402,17 +535,56 @@ impl App {
         self.tick_clock_dialog(dt);
         self.poll_osd_locks(now);
         self.tick_osd(now, dt);
+        self.tick_screenshot_icon_fills(dt);
+
+        // Settled-track snapshot for track-change transitions (outgoing
+        // state), captured before the dialog borrow below.
+        let incoming_snapshot = if self.media_dialog.is_some() {
+            self.track_snapshot_now(now)
+        } else {
+            None
+        };
 
         if let Some(dialog) = self.media_dialog.as_mut() {
+            if let Some(snapshot) = dialog
+                .controls_worker
+                .as_ref()
+                .and_then(|worker| worker.try_recv())
+            {
+                let vol_scrubbing = dialog.vol_scrub.is_some();
+                let mut next_controls = snapshot.controls;
+                if vol_scrubbing {
+                    if let Some(vol) = dialog.vol_scrub {
+                        next_controls.volume = Some(vol);
+                    }
+                } else if let Some(vol) = next_controls.volume {
+                    if vol > 0.01 {
+                        dialog.unmute_volume = vol;
+                    }
+                }
+                if dialog.controls != next_controls
+                    || dialog.controls_instance != snapshot.instance
+                {
+                    dialog.controls = next_controls;
+                    dialog.controls_instance = snapshot.instance;
+                    self.dirty_media_dialog = true;
+                }
+                if !snapshot.players.is_empty() && dialog.players != snapshot.players {
+                    dialog.players = snapshot.players;
+                    self.dirty_media_dialog = true;
+                }
+            }
             let playing = self
                 .status
                 .media
                 .as_ref()
                 .is_some_and(|media| media.status == status::PlaybackState::Playing);
-            let seek_hot = dialog.hover == Some(MediaDialogAction::Seek)
-                || dialog.pressed == Some(MediaDialogAction::Seek);
-            let play_hover = dialog.hover == Some(MediaDialogAction::PlayPause);
-            let play_pressed = dialog.pressed == Some(MediaDialogAction::PlayPause);
+            let seek_hot = dialog.controls.can_seek_now()
+                && (dialog.hover == Some(MediaDialogAction::Seek)
+                    || dialog.pressed == Some(MediaDialogAction::Seek));
+            let play_able = dialog.controls.can_toggle_playing();
+            let play_hover = play_able && dialog.hover == Some(MediaDialogAction::PlayPause);
+            let play_pressed = play_able && dialog.pressed == Some(MediaDialogAction::PlayPause);
             dialog.anim.sync(
                 playing,
                 seek_hot,
@@ -421,23 +593,80 @@ impl App {
                 &self.look,
                 self.motion.reduced,
             );
+            let track_key = self
+                .status
+                .media
+                .as_ref()
+                .map(|m| {
+                    format!(
+                        "{}\u{1f}{}\u{1f}{}\u{1f}{}",
+                        m.player,
+                        m.title,
+                        m.artist,
+                        m.art_url.as_deref().unwrap_or("")
+                    )
+                })
+                .unwrap_or_default();
+            if track_key != dialog.last_track_key {
+                dialog.last_track_key = track_key;
+                dialog.marquee_start = now;
+                dialog.last_position_ms = None;
+                dialog.seek_glide = false;
+                // Animate out of the settled outgoing track (cover, text,
+                // palette, progress) into the new song/player.
+                if let Some(outgoing) = dialog.track_snapshot.take() {
+                    dialog
+                        .anim
+                        .begin_track_transition(outgoing, &self.look, self.motion.reduced);
+                    dialog.anim.seek_progress_ready = false;
+                    self.dirty_media_dialog = true;
+                }
+            }
+            let target_progress = self.status.media.as_ref().and_then(|item| {
+                let len = item.length_ms.filter(|l| *l > 0)?;
+                let pos = if let Some(t) = dialog.scrub {
+                    (t as f64 * len as f64).round() as u64
+                } else if item.status == status::PlaybackState::Playing {
+                    if let Some(base) = item.position_ms {
+                        let elapsed = now
+                            .checked_duration_since(dialog.position_base_at)
+                            .map_or(0, |d| d.as_millis() as u64);
+                        dialog.position_base_ms.max(base).saturating_add(elapsed).min(len)
+                    } else {
+                        return None;
+                    }
+                } else {
+                    item.position_ms.unwrap_or(0).min(len)
+                };
+                let prev = dialog.last_position_ms;
+                let glide = dialog.seek_glide
+                    || prev.is_some_and(|p| p.abs_diff(pos) >= 1500 && dialog.scrub.is_none());
+                dialog.last_position_ms = Some(pos);
+                dialog.seek_glide = false;
+                Some((pos as f32 / len as f32, glide))
+            });
+            dialog.anim.sync_controls(
+                &dialog.controls,
+                dialog.hover,
+                dialog.pressed,
+                dialog.hover_extra,
+                dialog.pressed_extra,
+                dialog.scrub.is_some(),
+                target_progress,
+                &self.look,
+                self.motion.reduced,
+            );
             if dialog.anim.advance(dt) {
                 self.dirty_media_dialog = true;
             }
-            let target = dialog.page.index() as f32;
-            if (dialog.page_pos - target).abs() > 0.001 {
-                if self.motion.reduced {
-                    dialog.page_pos = target;
-                } else {
-                    let duration = (self.look.bar_ms(320.0) / 1000.0).max(0.05);
-                    dialog.page_slide_elapsed += dt.max(0.0);
-                    let raw = (dialog.page_slide_elapsed / duration).clamp(0.0, 1.0);
-                    let eased = crate::render::paint::cubic_bezier_ease(raw, 0.05, 0.7, 0.1, 1.0);
-                    dialog.page_pos = dialog.page_from + (target - dialog.page_from) * eased;
-                    if raw >= 1.0 {
-                        dialog.page_pos = target;
-                    }
-                }
+            // Once settled (no transition running), the current track
+            // becomes the next transition's outgoing snapshot.
+            if !dialog.anim.track_transition_active() {
+                dialog.track_snapshot = incoming_snapshot.clone();
+            }
+            dialog.page_slides.reduced_motion = self.motion.reduced;
+            dialog.page_slides.duration = (self.look.bar_ms(320.0) / 1000.0).max(0.05);
+            if dialog.page_slides.advance(dt) {
                 self.dirty_media_dialog = true;
             }
         }
@@ -451,14 +680,22 @@ impl App {
                 .media
                 .as_ref()
                 .is_some_and(|media| media.status == status::PlaybackState::Playing);
+            if let Some(dialog) = self.media_dialog.as_mut() {
+                let elapsed = now.saturating_duration_since(dialog.record_tick).as_secs_f32();
+                dialog.record_tick = now;
+                if playing && !self.motion.reduced {
+                    dialog.record_angle = (dialog.record_angle + elapsed * std::f32::consts::TAU / 24.0).rem_euclid(std::f32::consts::TAU);
+                }
+            }
             let visualizer = status::shared_visualizer();
-            visualizer.set_active(playing);
-            let live_progress = self.status.media.as_ref().is_some_and(|media| {
-                media.status == status::PlaybackState::Playing && media.position_ms.is_some()
-            }) || self
+            visualizer.set_consumer_active(status::VISUALIZER_CONSUMER_MEDIA, playing && self.look.bar.audio_meters);
+            let animating = self
                 .media_dialog
                 .as_ref()
-                .is_some_and(|dialog| dialog.anim.wave_amp > 0.05)
+                .is_some_and(|dialog| dialog.anim.is_animating() || dialog.anim.wave_amp > 0.05);
+            let live_progress = self.status.media.as_ref().is_some_and(|media| {
+                media.status == status::PlaybackState::Playing
+            }) || animating
                 || self.media_dialog.as_ref().is_some_and(|dialog| {
                     dialog
                         .volume_percent
@@ -473,6 +710,44 @@ impl App {
             }
         }
 
+        if self.loading.is_some() {
+            if self.bar_presented_once {
+                let now_ms = unix_millis_now();
+                // Dismiss only once the startup prefetch is fully
+                // drained (app discovery, wallpaper candidates +
+                // thumbnails, clipboard history/thumbs, Wi-Fi +
+                // Bluetooth lists), so first-open surfaces never pay
+                // lazy-load costs. The 8s cap is a safety valve so a
+                // wedged worker (hung nmcli/cliphist/external thumb
+                // tool) cannot trap the loading screen forever.
+                let prefetch_done = self.launcher_apps.is_none()
+                    && self.launcher_wallpapers_rx.is_none()
+                    && self.launcher_clipboard_rx.is_none()
+                    && self.net_prefetch_rx.is_none()
+                    && !self.renderer.is_text_warming_up()
+                    && !self
+                        .wallpaper_thumb_worker
+                        .load(std::sync::atomic::Ordering::SeqCst);
+                let capped = self.loading.as_ref().and_then(|overlay| {
+                    overlay
+                        .state
+                        .started_ms
+                        .filter(|started| now_ms.saturating_sub(*started) >= 8_000)
+                });
+                if prefetch_done || capped.is_some() {
+                    if capped.is_some() && !prefetch_done {
+                        eprintln!("Bwliss: loading dismissing at prefetch cap (8s)");
+                    }
+                    if let Some(overlay) = self.loading.as_mut() {
+                        overlay.state.mark_ready(now_ms);
+                    }
+                }
+            }
+            self.dirty_loading = true;
+        }
+        if self.dirty_loading {
+            self.render_loading();
+        }
         if self.dirty_bar {
             self.render_bar();
         }
@@ -482,6 +757,9 @@ impl App {
         if self.dirty_launcher {
             self.render_launcher();
         }
+        if self.dirty_emoji {
+            self.render_emoji_picker();
+        }
         if self.dirty_dock {
             self.render_dock();
         }
@@ -490,6 +768,9 @@ impl App {
         }
         if self.dirty_dock_menu {
             self.render_dock_menu();
+        }
+        if self.dirty_dock_preview {
+            self.render_dock_preview();
         }
         if self.dirty_widgets {
             self.render_widgets();
@@ -593,6 +874,25 @@ impl App {
             }
             Command::LauncherOpen => self.open_launcher(),
             Command::LauncherClose => self.close_launcher(),
+            Command::LauncherClipboard => {
+                self.open_launcher();
+                self.launcher_state.set_query(">clip".to_owned());
+                self.sync_launcher_mode_data();
+                self.dirty_launcher = true;
+            }
+            Command::EmojiToggle => self.toggle_emoji_picker(),
+            Command::EmojiOpen => self.open_emoji_picker(),
+            Command::EmojiOpenTab(tab) => {
+                let target = match tab.as_str() {
+                    "emoji" => Some(bwliss_shell::emoji::EmojiTab::Emoji),
+                    "kaomoji" => Some(bwliss_shell::emoji::EmojiTab::Kaomoji),
+                    "tenor" => Some(bwliss_shell::emoji::EmojiTab::Tenor),
+                    "klipy" => Some(bwliss_shell::emoji::EmojiTab::Klipy),
+                    _ => None,
+                };
+                self.open_emoji_picker_on(target);
+            }
+            Command::EmojiClose => self.close_emoji_picker(),
             Command::WallpaperNext => self.cycle_wallpaper(1),
             Command::WallpaperPrev => self.cycle_wallpaper(-1),
             Command::Screenshot => self.open_screenshot(),
@@ -679,6 +979,9 @@ impl App {
             }
             let previous_status = bar_status_from(&self.status);
             let previous_media = bar_media_from(&self.status);
+            let timing = |s: &SystemStatus| s.media.as_ref().map(|m| (m.position_ms, m.length_ms));
+            let media_timing_changed = timing(&self.status) != timing(&snapshot);
+
             self.status = snapshot;
             if let Some(model) = self
                 .osd_tracker
@@ -688,9 +991,11 @@ impl App {
             }
             let next_status = bar_status_from(&self.status);
             let next_media = bar_media_from(&self.status);
-            if previous_status != next_status
-                || media_display_changed(previous_media.as_ref(), next_media.as_ref())
-            {
+            let track_changed = media_display_changed(previous_media.as_ref(), next_media.as_ref());
+            if track_changed || media_timing_changed {
+                self.bar.media_position_at = now;
+            }
+            if previous_status != next_status || track_changed || media_timing_changed {
                 self.dirty_bar = true;
             }
             if next_media.is_none()
@@ -716,30 +1021,89 @@ impl App {
                 osd_trigger = Some(model);
             }
         }
+        // Bluetooth/Wi-Fi event OSDs (Lucid ToastEvents-style settling):
+        // queued behind any OSD already showing.
+        if updated {
+            self.osd_tracker.toast_bluetooth = self
+                .prefs
+                .extra
+                .get("toastOnBluetooth")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            self.osd_tracker.toast_wifi = self
+                .prefs
+                .extra
+                .get("toastOnWifi")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            let now_ms = unix_millis_now();
+            let mut events = self
+                .osd_tracker
+                .observe_bluetooth(self.status.bluetooth.as_ref(), now_ms);
+            events.extend(
+                self.osd_tracker
+                    .observe_wifi(self.status.network.as_ref(), self.status.wifi_enabled, now_ms),
+            );
+            for model in events {
+                if osd_trigger.is_none() {
+                    osd_trigger = Some(model);
+                } else {
+                    self.show_osd(model);
+                }
+            }
+        }
         if let Some(model) = osd_trigger {
             self.show_osd(model);
         }
+        let media_active = self.status.media.is_some();
         let art_url = self
             .status
             .media
             .as_ref()
             .and_then(|media| media.art_url.clone());
-        let next_art = art_url
+        let track_key = self.status.media.as_ref().map(|media| {
+            format!("{}\u{1f}{}\u{1f}{}", media.player, media.title, media.artist)
+        });
+        if art_url != self.media_art_seen_url || track_key != self.media_art_seen_track {
+            self.media_art_seen_url = art_url.clone();
+            self.media_art_seen_track = track_key;
+            self.media_art_hold_until = Instant::now() + Duration::from_secs(10);
+        }
+        let resolved_art = art_url
             .as_deref()
             .and_then(|url| self.media_art.resolve(url));
+        let next_art = match resolved_art {
+            Some(art) => Some(art),
+            None if media_active
+                && self.media_art_asset.is_some()
+                && Instant::now() < self.media_art_hold_until =>
+            {
+                self.media_art_asset.clone()
+            }
+            other => other,
+        };
         let art_changed = match (&self.media_art_asset, &next_art) {
             (None, None) => false,
             (Some(old), Some(new)) => !Arc::ptr_eq(old, new) && old.key != new.key,
             _ => true,
         };
-        if art_changed {
+        let next_accent = next_art
+            .as_ref()
+            .and_then(|asset| bwliss_shell::media_art::accent_from_asset(asset));
+        let accent_changed = self.media_accent_rgb != next_accent;
+        if art_changed || accent_changed {
             self.media_art_asset = next_art;
+            self.media_accent_rgb = next_accent;
             self.dirty_bar = true;
+            self.dirty_widgets = true;
             if self.media_dialog.is_some() {
                 self.dirty_media_dialog = true;
             }
             if self.control_centre.is_some() {
                 self.dirty_control_centre = true;
+            }
+            if accent_changed {
+                self.sync_widget_status();
             }
         }
         if updated {

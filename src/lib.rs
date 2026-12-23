@@ -5,6 +5,8 @@ pub mod apps;
 pub use glint::design;
 pub mod dock;
 pub mod effects;
+pub mod emoji;
+pub mod gif;
 pub mod env_fonts;
 pub use glint::icons;
 pub use bwliss_core::ipc;
