@@ -198,6 +198,14 @@ impl WidgetInput {
         self.edit.set_screen_name(primary);
     }
 
+    /// Records the surface size for fullscreen input-region geometry
+    /// without routing through a pointer/key event (the glue calls
+    /// this at build time so the desktop-field grab has correct
+    /// dimensions from the first frame).
+    pub fn set_screen_size(&mut self, w: f32, h: f32, primary: &str) {
+        self.sync_edit_screen(w, h, primary);
+    }
+
 
     pub(super) fn edited(board: &mut WidgetBoard) {
         board.preset.clear();
@@ -207,5 +215,6 @@ impl WidgetInput {
     pub(super) fn flash_spot(&mut self, uid: String) {
         self.spot_uid = Some(uid);
         self.spot_timer = 1.1;
+        self.spot_row = None;
     }
 }

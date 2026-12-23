@@ -23,30 +23,32 @@ impl WidgetInput {
         let mut result = RouteResult::default();
         self.sync_edit_screen(w, h, primary);
 
-        // Text field: a press inside keeps focus; anywhere else commits.
+        // Inline field: a press inside keeps focus; anywhere else follows
+        // the field's click-away rule, then the press itself continues.
         if self.text_edit.is_some() {
+            let field_action = self.field_action();
             let inside = self
                 .context_target(x, y)
                 .is_some_and(|(uid, action)| {
-                    action == WidgetAction::GithubEditUser
+                    action == field_action
                         && self
                             .text_edit
                             .as_ref()
                             .is_some_and(|(editing, _)| editing == &uid)
                 });
             if inside {
+                self.place_inline_caret_at(board, w, h, x, y, false);
                 self.text_press = true;
+                self.text_drag = true;
                 result.consumed = true;
                 return result;
             }
-            self.commit_text(board, &mut result);
-            result.consumed = true;
-            return result;
+            self.text_press_outside(board, x, y, w, h, &mut result);
         }
 
         // Options sheet (overlay): inside presses target the sheet,
-        // outside presses dismiss it.
-        if self.menu.is_some() {
+        // outside presses dismiss it. A fading sheet takes no input.
+        if self.menu.as_ref().is_some_and(|menu| menu.open) {
             if let Some(layout) = self.menu_layout_for(board, w, h, screens, primary) {
                 if layout.card.contains(x, y) {
                     let hit = menu_hit(&layout, x, y);
@@ -97,8 +99,16 @@ impl WidgetInput {
                     self.panel.search_focus = false;
                 } else if matches!(hit, Some(PanelHit::Search)) {
                     self.panel.search_focus = true;
+                    self.panel.search_select_all = false;
+                    self.panel_search_drag = true;
+                    self.panel_search_text_click(&layout, self.scale(), x, false);
+                } else if matches!(hit, Some(PanelHit::Scrollbar)) {
+                    self.panel_scrollbar_to(&layout, y);
+                    self.panel.search_focus = false;
+                    self.panel.search_select_all = false;
                 } else {
                     self.panel.search_focus = false;
+                    self.panel.search_select_all = false;
                 }
                 result.consumed = true;
                 return result;
@@ -115,7 +125,7 @@ impl WidgetInput {
         // Immersive toolbar.
         if self.edit.is_active() && self.edit.drag.is_none() {
             let changed = self.changed_now(board);
-            if let Some(tool) = self.toolbar_at(x, y, w, h, self.edit.can_undo(), changed) {
+            if let Some(tool) = self.toolbar_at(x, y, w, h, self.toolbar_can_undo(), changed) {
                 self.toolbar_pressed = Some(tool);
                 result.consumed = true;
                 return result;
@@ -129,14 +139,33 @@ impl WidgetInput {
             return result;
         }
 
-        // GitHub username field takes focus instead of starting a drag.
+        // Inline fields (GitHub user, Notes body, Todo adder) take focus
+        // instead of starting a drag.
         if let Some((uid, action)) = self.context_target(x, y) {
-            if action == WidgetAction::GithubEditUser {
-                let initial = board
-                    .instance(&uid)
-                    .map(|inst| inst.opts.user.clone())
-                    .unwrap_or_default();
-                self.focus_text(uid, initial);
+            let field = match action {
+                WidgetAction::GithubEditUser => Some(TextFieldKind::GithubUser),
+                WidgetAction::NotesEdit => Some(TextFieldKind::Notes),
+                WidgetAction::TodoAdd => Some(TextFieldKind::TodoAdd),
+                _ => None,
+            };
+            if let Some(kind) = field {
+                let initial = match kind {
+                    TextFieldKind::GithubUser => board
+                        .instance(&uid)
+                        .map(|inst| inst.opts.user.clone())
+                        .unwrap_or_default(),
+                    TextFieldKind::Notes => board
+                        .instance(&uid)
+                        .map(|inst| inst.opts.note_text.clone())
+                        .unwrap_or_default(),
+                    TextFieldKind::TodoAdd => String::new(),
+                };
+                self.focus_field(kind, uid, initial);
+                self.place_inline_caret_at(board, w, h, x, y, false);
+                self.text_press = true;
+                self.text_drag = true;
+                // Release must not re-fire the field as a click action.
+                self.cancel();
                 result.consumed = true;
                 return result;
             }
@@ -169,7 +198,6 @@ impl WidgetInput {
                         raised_changed: before_z != Some(inst.z_order),
                     });
                 }
-                result.board_changed = self.press_drag.as_ref().is_some_and(|drag| drag.raised_changed);
                 result.calendar_press = true;
                 result.consumed = true;
             }
@@ -191,7 +219,6 @@ impl WidgetInput {
                         raised_changed: before_z != Some(inst.z_order),
                     });
                 }
-                result.board_changed = self.press_drag.as_ref().is_some_and(|drag| drag.raised_changed);
                 result.calendar_press = true;
                 result.consumed = true;
             }
@@ -206,9 +233,10 @@ impl WidgetInput {
                     result.consumed = true;
                     return result;
                 }
-                if !additive {
-                    self.edit.select(None);
-                }
+                // Any press on bare desktop lets the selected widgets go
+                // (Lucid clears even for an additive marquee).
+                let _ = additive;
+                self.edit.select(None);
                 self.marquee = Some(MarqueeState {
                     ax: x,
                     ay: y,
@@ -238,11 +266,11 @@ impl WidgetInput {
         let mut result = RouteResult::default();
         self.sync_edit_screen(w, h, primary);
         if self.text_edit.is_some() {
-            self.commit_text(board, &mut result);
+            self.text_press_outside(board, x, y, w, h, &mut result);
         }
         // An open sheet's overlay takes the press: right-press carries it
         // to another card, anything else just closes it.
-        if self.menu.is_some() || self.desktop_menu.open {
+        if self.menu.as_ref().is_some_and(|menu| menu.open) || self.desktop_menu.open {
             let target = match self.edit.hit_test(board, x, y, w, h, 1.0) {
                 EditHit::Widget { ref uid, .. } | EditHit::Resize { ref uid, .. } => {
                     Some(uid.clone())
@@ -270,7 +298,7 @@ impl WidgetInput {
         }
         if self.edit.is_active() && self.edit.drag.is_none() {
             if self
-                .toolbar_at(x, y, w, h, self.edit.can_undo(), self.changed_now(board))
+                .toolbar_at(x, y, w, h, self.toolbar_can_undo(), self.changed_now(board))
                 .is_some()
             {
                 result.consumed = true;
@@ -279,6 +307,7 @@ impl WidgetInput {
         }
         match self.edit.hit_test(board, x, y, w, h, 1.0) {
             EditHit::Widget { uid, .. } | EditHit::Resize { uid, .. } => {
+                let board_before = board.clone();
                 let raised = board.raise_widget(&uid);
                 if let Some(inst) = board.instance(&uid).cloned() {
                     self.press_drag = Some(PressDrag {
@@ -292,14 +321,15 @@ impl WidgetInput {
                         home_wy: inst.wy,
                         home_bw: inst.bw,
                         home_bh: inst.bh,
-                        board_before: board.clone(),
+                        board_before,
                         raised_changed: raised,
                     });
                 }
-                result.board_changed = raised;
                 result.consumed = true;
             }
             EditHit::Empty => {
+                // Any press on bare desktop lets the selected widgets go.
+                self.edit.select(None);
                 if self.panel.open {
                     self.close_panel();
                     result.consumed = true;
@@ -330,7 +360,19 @@ impl WidgetInput {
         self.sync_edit_screen(w, h, primary);
         self.motion(x, y);
 
-        if self.menu.is_some() {
+        if self.text_drag && self.text_edit.is_some() {
+            self.place_inline_caret_at(board, w, h, x, y, true);
+            result.consumed = true;
+            return result;
+        }
+        if self.panel_search_drag && self.panel.open {
+            let layout = panel_layout(&self.panel, board, w, h, self.scale(), primary);
+            self.panel_search_text_click(&layout, self.scale(), x, true);
+            result.consumed = true;
+            return result;
+        }
+
+        if self.menu.as_ref().is_some_and(|menu| menu.open) {
             if let Some(layout) = self.menu_layout_for(board, w, h, screens, primary) {
                 let hit = if layout.card.contains(x, y) {
                     menu_hit(&layout, x, y)
@@ -355,8 +397,15 @@ impl WidgetInput {
                     .get(*index)
                     .is_some_and(|row| !row.disabled)
             });
-            if self.desktop_menu.lit != hit {
-                self.desktop_menu.lit = hit;
+            // Keep the last highlight across thin separator gaps inside
+            // the card so moving between sections never blinks.
+            let next = if hit.is_none() && layout.card.contains(x, y) {
+                self.desktop_menu.lit
+            } else {
+                hit
+            };
+            if self.desktop_menu.lit != next {
+                self.desktop_menu.lit = next;
             }
             result.consumed = true;
             return result;
@@ -444,7 +493,7 @@ impl WidgetInput {
         }
 
         // Right-drag candidate becomes a drag past Lucid's 4px threshold.
-        if let Some(drag) = self.press_drag.clone() {
+        if let Some(drag) = self.press_drag.as_ref() {
             if drag.via_right && !drag.started {
                 let travel_x = (x - drag.press.0).abs();
                 let travel_y = (y - drag.press.1).abs();
@@ -452,8 +501,8 @@ impl WidgetInput {
                     .instance(&drag.uid)
                     .is_some_and(|inst| inst.pinned || self.edit.lock_all);
                 if !locked && (travel_x >= 4.0 || travel_y >= 4.0) {
-                    self.edit
-                        .begin_pointer(board, drag.press.0, drag.press.1, w, h, 1.0);
+                    let (press_x, press_y) = drag.press;
+                    self.edit.begin_pointer(board, press_x, press_y, w, h, 1.0);
                     if let Some(active) = self.press_drag.as_mut() {
                         active.started = true;
                     }
@@ -463,21 +512,26 @@ impl WidgetInput {
                 return result;
             }
             if drag.started {
-                if self.edit.pointer_motion(board, x, y) {
-                    result.board_changed = true;
+                // Tap slop (Lucid WidgetTap): a wiggle under 4px still
+                // counts as a tap; past it the card follows the pointer.
+                let slop = !drag.resize
+                    && !drag.via_right
+                    && !self.board_changed_since(board, drag)
+                    && ((x - drag.press.0).abs() < 10.0 && (y - drag.press.1).abs() < 10.0);
+                if !slop {
+                    self.edit.pointer_motion(board, x, y);
                 }
-                let moved_now = self.board_changed_since(board, &drag);
+                // Release persists the final position. Motion only updates the preview.
+                let moved_now = self.board_changed_since(board, drag);
                 if let Some(active) = self.press_drag.as_mut() {
-                    active.moved = moved_now;
+                    active.moved = moved_now || active.moved;
                 }
                 result.consumed = true;
                 return result;
             }
         }
         if self.edit.is_dragging() {
-            if self.edit.pointer_motion(board, x, y) {
-                result.board_changed = true;
-            }
+            self.edit.pointer_motion(board, x, y);
             result.consumed = true;
             return result;
         }
@@ -495,35 +549,55 @@ impl WidgetInput {
             if marquee.dragging {
                 let rect = marquee.rect();
                 self.edit.marquee = Some(rect);
-                if marquee.additive {
-                    let before = self.edit.selection.clone();
-                    self.edit.apply_marquee(board, rect, w, h, 1.0);
-                    let mut merged = before;
-                    for uid in self.edit.selection.clone() {
-                        if !merged.contains(&uid) {
-                            merged.push(uid);
-                        }
-                    }
-                    self.edit.selection = merged;
-                } else {
-                    self.edit.apply_marquee(board, rect, w, h, 1.0);
-                }
+                // The press already let the old selection go; the box
+                // alone decides what is caught now.
+                let _ = marquee.additive;
+                self.edit.apply_marquee(board, rect, w, h, 1.0);
             }
             self.marquee = Some(marquee);
             result.consumed = true;
             return result;
         }
 
-        // Panel hover (sheet rows/tiles) and badge hover.
+        // Panel scrollbar drag follows the pointer 1:1.
+        if self.panel.open && self.panel.pressed == Some(PanelHit::Scrollbar) {
+            let layout = panel_layout(&self.panel, board, w, h, self.scale(), primary);
+            self.panel_scrollbar_to(&layout, y);
+            result.consumed = true;
+            return result;
+        }
+
+        // Panel hover (sheet rows/tiles) and badge hover. Hovering a
+        // Placed row outlines its card on the desktop (Lucid `spotUid`).
         if self.panel.open {
             let layout = panel_layout(&self.panel, board, w, h, self.scale(), primary);
             if layout.sheet.contains(x, y) {
                 let hit = self.panel_hit_at(&layout, x, y);
                 if self.panel.hover != hit {
-                    self.panel.hover = hit;
+                    self.panel.hover = hit.clone();
+                }
+                match &hit {
+                    Some(PanelHit::Row(uid)) => {
+                        self.spot_uid = Some(uid.clone());
+                        self.spot_row = Some(uid.clone());
+                        self.spot_timer = 1.1;
+                    }
+                    _ => {
+                        if self.spot_row.take().is_some()
+                            && self.spot_uid.is_some()
+                        {
+                            self.spot_uid = None;
+                            self.spot_timer = 0.0;
+                        }
+                    }
                 }
                 result.consumed = true;
                 return result;
+            }
+            self.panel.hover = None;
+            if self.spot_row.take().is_some() && self.spot_uid.is_some() {
+                self.spot_uid = None;
+                self.spot_timer = 0.0;
             }
             let badge = self.badge_at(board, x, y, w, h);
             if self.badge_hover != badge {
@@ -533,7 +607,7 @@ impl WidgetInput {
         if self.edit.is_active() {
             let changed = self.changed_now(board);
             self.toolbar_hover =
-                self.toolbar_at(x, y, w, h, self.edit.can_undo(), changed);
+                self.toolbar_at(x, y, w, h, self.toolbar_can_undo(), changed);
         }
         result
     }
@@ -558,11 +632,24 @@ impl WidgetInput {
 
         if self.text_press {
             self.text_press = false;
+            self.text_drag = false;
+            result.consumed = true;
+            return result;
+        }
+        if self.text_drag {
+            self.text_drag = false;
+            result.consumed = true;
+            return result;
+        }
+        if self.panel_search_drag {
+            self.panel_search_drag = false;
+            self.panel.pressed = None;
+            self.panel.tile_press = None;
             result.consumed = true;
             return result;
         }
 
-        if self.menu.is_some() {
+        if self.menu.as_ref().is_some_and(|menu| menu.open) {
             let pressed = self.menu.as_ref().and_then(|menu| menu.pressed.clone());
             if let Some(menu) = self.menu.as_mut() {
                 menu.pressed = None;
@@ -658,7 +745,7 @@ impl WidgetInput {
         if self.toolbar_pressed.is_some() {
             let pressed = self.toolbar_pressed.take();
             let changed = self.changed_now(board);
-            let hit = self.toolbar_at(x, y, w, h, self.edit.can_undo(), changed);
+            let hit = self.toolbar_at(x, y, w, h, self.toolbar_can_undo(), changed);
             if pressed.is_some() && pressed == hit {
                 if let Some(tool) = pressed {
                     let executed = self.execute_toolbar(board, tool, w, h, primary);
@@ -699,7 +786,7 @@ impl WidgetInput {
         // Card drag/resize release.
         if let Some(drag) = self.press_drag.take() {
             self.edit.pointer_release(board);
-            let moved = self.board_changed_since(board, &drag);
+            let moved = drag.moved || self.board_changed_since(board, &drag);
             if moved {
                 self.edit.record_undo(&drag.board_before);
                 result.board_changed = true;
@@ -742,12 +829,41 @@ impl WidgetInput {
             return result;
         }
         let opened = self.open_menu(board, &drag.uid, drag.press);
-        result.board_changed |= opened.board_changed;
+        result.board_changed = drag.raised_changed || opened.board_changed;
         let _ = (x, y);
         result.consumed = true;
         result
     }
 
+
+    /// Jumps the panel scroll to the scrollbar track position `y`
+    /// (press/drag on the thumb, 1:1 like the settings pane bar).
+    pub(super) fn panel_scrollbar_to(
+        &mut self,
+        layout: &super::super::desktop::PanelLayout,
+        y: f32,
+    ) {
+        let max_scroll = (layout.content_h - layout.panes.h).max(0.0);
+        let Some(metrics) = glint::widgets::scrollbar_metrics(
+            layout.scrollbar,
+            layout.panes.h,
+            layout.content_h,
+            self.panel.scroll_target,
+            self.dp(36.0),
+        ) else {
+            return;
+        };
+        let next = glint::widgets::scrollbar_offset_at(metrics, y, max_scroll);
+        self.panel.scroll_target = next;
+        self.panel.scroll = next;
+        let index = match self.panel.tab {
+            PanelTab::Add => 0,
+            PanelTab::Placed => 1,
+            PanelTab::Layouts => 2,
+        };
+        self.panel.scrolls[index] = next;
+        self.panel.scroll_targets[index] = next;
+    }
 
     /// Wheel routing for sheets. Returns true when consumed.
     pub fn route_wheel(
@@ -762,12 +878,13 @@ impl WidgetInput {
         delta_y: f64,
         delta_x: f64,
     ) -> bool {
-        if self.menu.is_some() {
+        if self.menu.as_ref().is_some_and(|menu| menu.open) {
             if let Some(layout) = self.menu_layout_for(board, w, h, screens, primary) {
                 if layout.card.contains(x, y) {
                     let max_scroll = (layout.content_h - layout.visible_h).max(0.0);
+                    let px = glint::scroll::scroll_px(delta_y as f32, layout.visible_h);
                     if let Some(menu) = self.menu.as_mut() {
-                        menu.scroll = (menu.scroll - delta_y as f32 * 90.0).clamp(0.0, max_scroll);
+                        menu.scroll = (menu.scroll - px).clamp(0.0, max_scroll);
                     }
                     return true;
                 }
@@ -788,12 +905,14 @@ impl WidgetInput {
                         && y < layout.panes.y + self.dp(46.0)
                         && self.panel.tab == PanelTab::Add);
                 if chip_hit && delta_x.abs() > 0.01 {
-                    self.panel.chip_scroll =
-                        (self.panel.chip_scroll - delta_x as f32 * 190.0).clamp(0.0, 4000.0);
+                    let px = glint::scroll::scroll_px(delta_x as f32, layout.sheet.w);
+                    self.panel.chip_scroll_target =
+                        (self.panel.chip_scroll_target - px).clamp(0.0, 4000.0);
                 } else {
                     let max_scroll = (layout.content_h - layout.panes.h).max(0.0);
-                    self.panel.scroll =
-                        (self.panel.scroll - delta_y as f32 * 190.0).clamp(0.0, max_scroll);
+                    let px = glint::scroll::scroll_px(delta_y as f32, layout.panes.h);
+                    self.panel.scroll_target =
+                        (self.panel.scroll_target - px).clamp(0.0, max_scroll);
                 }
                 return true;
             }
@@ -817,43 +936,46 @@ impl WidgetInput {
         let mut result = RouteResult::default();
         self.sync_edit_screen(w, h, primary);
 
-        // Inline GitHub username field.
+        // Inline fields (GitHub user, Notes body, Todo adder). Each field
+        // owns the keys while it is up, using the shared edit state for
+        // selection, navigation, clipboard shortcuts and undo/redo.
         if self.text_edit.is_some() {
             match key {
                 DesktopKey::Escape => {
-                    self.text_edit = None;
-                    self.text_press = false;
-                    self.edit.configure(None);
-                    return (true, result);
-                }
-                DesktopKey::Enter => {
-                    self.commit_text(board, &mut result);
-                    return (true, result);
-                }
-                DesktopKey::Backspace => {
-                    if let Some((_, text)) = self.text_edit.as_mut() {
-                        text.pop();
+                    match self.text_kind {
+                        // Notes text is already saved per keystroke; Esc
+                        // just finishes (Lucid commits + ends).
+                        TextFieldKind::Notes => {
+                            self.commit_notes_keystroke(board, &mut result);
+                            self.end_text();
+                        }
+                        // GitHub discards; Todo clears its draft (Lucid).
+                        _ => self.cancel_text(),
                     }
                     return (true, result);
                 }
-                DesktopKey::Char(ch) => {
-                    if let Some((_, text)) = self.text_edit.as_mut() {
-                        if text.chars().count() < 64 {
-                            text.push(ch);
+                DesktopKey::Enter => {
+                    match self.text_kind {
+                        TextFieldKind::GithubUser => self.commit_text(board, &mut result),
+                        TextFieldKind::Notes => {
+                            if self.insert_inline_newline() {
+                                self.commit_notes_keystroke(board, &mut result);
+                            }
+                        }
+                        TextFieldKind::TodoAdd => self.add_todo_draft(board, &mut result),
+                    }
+                    return (true, result);
+                }
+                _ => {
+                    if let Some((_handled, changed)) =
+                        self.apply_inline_text_key(&key, &mut result)
+                    {
+                        if changed && self.text_kind == TextFieldKind::Notes {
+                            self.commit_notes_keystroke(board, &mut result);
                         }
                     }
                     return (true, result);
                 }
-                DesktopKey::Up
-                | DesktopKey::Down
-                | DesktopKey::Left
-                | DesktopKey::Right
-                | DesktopKey::Home
-                | DesktopKey::End
-                | DesktopKey::Delete => {
-                    return (true, result);
-                }
-                _ => return (false, result),
             }
         }
 
@@ -918,23 +1040,62 @@ impl WidgetInput {
             }
         }
 
-        // Options sheet: Escape closes.
-        if self.menu.is_some() {
-            if key == DesktopKey::Escape {
-                self.close_menu();
-                return (true, result);
-            }
-            if key == DesktopKey::CtrlZ {
-                return (false, result);
+        // Options sheet keyboard: Escape closes, arrows/Tab/Home/End move
+        // the lit target, Enter/Space activates it; anything else falls
+        // through (Ctrl+Z still undoes the edit underneath).
+        if self.menu.as_ref().is_some_and(|menu| menu.open) {
+            match key {
+                DesktopKey::Escape => {
+                    self.close_menu();
+                    return (true, result);
+                }
+                DesktopKey::Down | DesktopKey::Tab { back: false } | DesktopKey::Right => {
+                    self.menu_move(board, w, h, screens, primary, 1);
+                    return (true, result);
+                }
+                DesktopKey::Up | DesktopKey::Tab { back: true } | DesktopKey::Left => {
+                    self.menu_move(board, w, h, screens, primary, -1);
+                    return (true, result);
+                }
+                DesktopKey::Home => {
+                    self.menu_home(board, w, h, screens, primary);
+                    return (true, result);
+                }
+                DesktopKey::End => {
+                    self.menu_end(board, w, h, screens, primary);
+                    return (true, result);
+                }
+                DesktopKey::Enter | DesktopKey::Space => {
+                    if let Some(hit) = self.menu.as_ref().and_then(|menu| menu.hover.clone()) {
+                        let executed = self.execute_menu_hit(board, hit, w, h, primary);
+                        result.board_changed |= executed.board_changed;
+                        result.actions.extend(executed.actions);
+                    }
+                    return (true, result);
+                }
+                _ => {}
             }
         }
 
         // Widget panel keys.
         if self.panel.open {
+            if self.panel.search_focus {
+                if let Some((handled, changed)) = self.apply_panel_text_key(&key, &mut result) {
+                    if handled {
+                        if changed {
+                            self.panel.scroll = 0.0;
+                        }
+                        return (true, result);
+                    }
+                }
+            }
             match key {
                 DesktopKey::Escape => {
                     if self.panel.search_focus && !self.panel.query.is_empty() {
-                        self.panel.query.clear();
+                        let mut edit = self.panel_query_edit();
+                        edit.set_text(String::new());
+                        self.store_panel_query_edit(edit);
+                        self.panel.search_select_all = false;
                         return (true, result);
                     }
                     self.close_panel();
@@ -948,31 +1109,22 @@ impl WidgetInput {
                     } else {
                         (index + 1) % tabs.len()
                     };
-                    self.panel.tab = tabs[next];
-                    self.panel.scroll = 0.0;
+                    self.panel.switch_tab(tabs[next]);
                     return (true, result);
                 }
                 DesktopKey::CtrlF => {
                     self.panel.search_focus = true;
+                    let mut edit = self.panel_query_edit();
+                    edit.select_all();
+                    self.store_panel_query_edit(edit);
                     return (true, result);
                 }
                 DesktopKey::CtrlZ => {
-                    if self.edit.undo(board) {
-                        result.board_changed = true;
-                    }
-                    return (true, result);
-                }
-                DesktopKey::Char(ch) if self.panel.search_focus => {
-                    self.panel.query.push(ch.to_ascii_lowercase());
-                    self.panel.scroll = 0.0;
-                    return (true, result);
-                }
-                DesktopKey::Backspace if self.panel.search_focus => {
-                    self.panel.query.pop();
-                    self.panel.scroll = 0.0;
+                    self.undo_desktop_edit(board, &mut result);
                     return (true, result);
                 }
                 DesktopKey::Enter if self.panel.search_focus => {
+                    self.panel.search_select_all = false;
                     if self.panel.tab == PanelTab::Add {
                         let layout =
                             panel_layout(&self.panel, board, w, h, self.scale(), primary);
@@ -998,9 +1150,7 @@ impl WidgetInput {
         if self.edit.is_active() {
             match key {
                 DesktopKey::CtrlZ => {
-                    if self.edit.undo(board) {
-                        result.board_changed = true;
-                    }
+                    self.undo_desktop_edit(board, &mut result);
                     return (true, result);
                 }
                 DesktopKey::Escape => {
@@ -1034,13 +1184,20 @@ impl WidgetInput {
             return None;
         }
         let usable = |index: usize| !rows[index].disabled;
-        let start = from.unwrap_or(if dir < 0 { 0 } else { usize::MAX });
-        for k in 1..=n {
-            let index = if dir < 0 {
-                (start.wrapping_sub(k)) % n
-            } else {
-                (start.wrapping_add(k)) % n
-            };
+        // Signed wrap: From::None + Down is the first row, + Up the last;
+        // Some(at) steps with wrap in the pressed direction.
+        let start: i64 = match from {
+            Some(at) => at as i64,
+            None => {
+                if dir < 0 {
+                    0
+                } else {
+                    n as i64 - 1
+                }
+            }
+        };
+        for k in 1..=n as i64 {
+            let index = (start + dir as i64 * k).rem_euclid(n as i64) as usize;
             if usable(index) {
                 return Some(index);
             }

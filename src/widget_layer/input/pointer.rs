@@ -70,6 +70,33 @@ impl WidgetInput {
     }
 
 
+    /// Input regions for the sheets surface (panel/menus/toolbar/drag):
+    /// fullscreen while any sheet is open (modal grab), empty otherwise
+    /// so pointer falls through to the widgets surface below.
+    pub fn sheet_regions(&self) -> Vec<[i32; 4]> {
+        // NOTE: `desktop_field` must NOT be in this list — it is true in
+        // normal operation, and this surface sits in Overlay above all
+        // windows: a fullscreen region here swallows every pointer
+        // event session-wide.
+        let open = self.edit.is_active()
+            || self.menu.is_some()
+            || self.panel.open
+            || self.desktop_menu.open
+            || self.text_edit.is_some()
+            || self.marquee.is_some()
+            || self.press_drag.is_some();
+        if !open {
+            return Vec::new();
+        }
+        let w = self.edit.screen_w.ceil().max(1.0) as i32;
+        let h = self.edit.screen_h.ceil().max(1.0) as i32;
+        if w > 1 && h > 1 {
+            vec![[0, 0, w, h]]
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn widget_regions(&self) -> Vec<[i32; 4]> {
         self.widget_targets
             .iter()
@@ -86,16 +113,32 @@ impl WidgetInput {
 
 
     pub fn leave(&mut self) {
+        self.text_drag = false;
+        self.panel_search_drag = false;
+        self.text_press = false;
         self.hover = None;
         self.hover_widget = None;
         self.hover_target = 0.0;
         self.badge_hover = None;
         self.toolbar_hover = None;
+        self.panel.tile_press = None;
+        self.panel.pressed = None;
+        self.panel.hover = None;
+        if self.spot_row.take().is_some() && self.spot_uid.is_some() {
+            self.spot_uid = None;
+            self.spot_timer = 0.0;
+        }
         self.cancel();
     }
 
 
     pub fn motion(&mut self, x: f32, y: f32) {
+        if self.panel.open || self.menu.is_some() || self.desktop_menu.open {
+            self.hover = None;
+            self.hover_widget = None;
+            self.hover_target = 0.0;
+            return;
+        }
         self.hover = self
             .targets
             .iter()

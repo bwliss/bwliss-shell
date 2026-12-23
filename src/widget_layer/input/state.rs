@@ -13,8 +13,26 @@ impl WidgetInput {
             || !self.shade.settled()
             || self.menu.as_ref().is_some_and(|menu| !menu.reveal.settled())
             || !self.panel.reveal.settled()
+            || self.panel.slides.is_animating()
+            || !self.panel.chip_pos.is_settled()
+            || !self.panel.cat_enter.is_settled()
             || !self.desktop_menu.reveal.settled()
             || self.panel.ghost.is_some()
+            || (self.panel.scroll - self.panel.scroll_target).abs() > 0.05
+            || (self.panel.chip_scroll - self.panel.chip_scroll_target).abs() > 0.05
+            || self.control_springs.values().any(|s| !s.is_settled())
+    }
+
+    /// Reads the current spring position for a widget-sheet control, seeding
+    /// it at rest on `target` the first time it is seen.
+    pub fn control_spring(&mut self, key: String, target: f32) -> f32 {
+        let spring = self.control_springs.entry(key).or_insert_with(|| {
+            let mut s = glint::design::spatial(target, glint::motion::MotionRole::FastSpatial);
+            s.snap();
+            s
+        });
+        spring.retarget(target);
+        spring.value
     }
 
 
@@ -55,6 +73,8 @@ impl WidgetInput {
             if self.bar_bottom { bar_clear.max(dock_reserve) } else { dock_reserve },
         );
         self.top_clear = if self.bar_bottom { 0.0 } else { bar_clear };
+        self.panel.top_inset = if self.bar_bottom { 0.0 } else { bar_clear };
+        self.panel.bottom_inset = if self.bar_bottom { bar_clear } else { 0.0 };
         self.bottom_clear = if look.dock.enabled {
             dock_reserve + self.dp(30.0)
         } else if self.bar_bottom {
@@ -211,7 +231,7 @@ impl WidgetInput {
         if self.panel.open || self.panel.reveal.value > 0.01 {
             let outward = self.panel.away(
                 self.edit.is_dragging(),
-                self.menu.is_some(),
+                self.menu.as_ref().is_some_and(|menu| menu.open),
                 self.text_edit.is_some(),
             );
             let target = if self.panel.open && !outward { 1.0 } else { 0.0 };
@@ -223,6 +243,45 @@ impl WidgetInput {
                 .step(dt, CURVE_EMPHASIZED_DECEL, CURVE_EMPHASIZED_ACCEL);
             if !self.panel.open && self.panel.reveal.value <= 0.01 {
                 self.panel.reset_transient();
+            }
+        }
+        // Tab pane paging (libglint SlideView): one shared slide position
+        // drives both the sliding tab pill and the content pager below.
+        self.panel.slides.reduced_motion = reduced;
+        self.panel.slides.duration = (spatial_duration_secs(look, 340.0, reduced)).max(0.05);
+        if self.panel.slides.advance(dt) {
+            fired = true;
+        }
+
+        // Panel scrolls ease toward their wheel targets (exponential
+        // follow, snapped under reduced motion) so touchpad
+        // micro-events glide instead of jumping per event.
+        {
+            let follow = |current: &mut f32, target: f32| -> bool {
+                if reduced {
+                    if (*current - target).abs() > 0.05 {
+                        *current = target;
+                        return true;
+                    }
+                    return false;
+                }
+                let gap = target - *current;
+                if gap.abs() <= 0.05 {
+                    if gap != 0.0 {
+                        *current = target;
+                        return true;
+                    }
+                    return false;
+                }
+                let k = 1.0 - (-dt.max(0.0) * 18.0).exp();
+                *current += gap * k;
+                true
+            };
+            if follow(&mut self.panel.scroll, self.panel.scroll_target) {
+                fired = true;
+            }
+            if follow(&mut self.panel.chip_scroll, self.panel.chip_scroll_target) {
+                fired = true;
             }
         }
 
@@ -240,6 +299,34 @@ impl WidgetInput {
             self.desktop_menu.rows.clear();
             self.desktop_menu.lit = None;
             self.desktop_menu.pressed = None;
+        }
+
+        // Spring-animated switch thumbs and sliding button-group pills.
+        let mut springs_active = false;
+        for spring in self.control_springs.values_mut() {
+            if reduced {
+                if !spring.is_settled() {
+                    spring.snap();
+                    springs_active = true;
+                }
+            } else if !spring.is_settled() {
+                spring.step(dt);
+                springs_active = true;
+            }
+        }
+        let _ = springs_active;
+
+        // Category chip pill + gallery enter springs (see PanelState).
+        for spring in [&mut self.panel.chip_pos, &mut self.panel.cat_enter] {
+            if reduced {
+                if !spring.is_settled() {
+                    spring.snap();
+                    fired = true;
+                }
+            } else if !spring.is_settled() {
+                spring.step(dt);
+                fired = true;
+            }
         }
 
         // Ghost lift/drop-out motion.
@@ -263,6 +350,15 @@ impl WidgetInput {
             self.panel.ghost = None;
         }
 
+        // Row-hover spot persists while the Placed row stays hovered.
+        if self.panel.open {
+            if let Some(PanelHit::Row(uid)) = self.panel.hover.clone() {
+                self.spot_uid = Some(uid.clone());
+                self.spot_row = Some(uid);
+                self.spot_timer = 1.1;
+            }
+        }
+
         // Spot flash (1100ms) and remove-all arming (3000ms).
         if self.spot_timer > 0.0 {
             self.spot_timer -= dt.max(0.0);
@@ -282,7 +378,7 @@ impl WidgetInput {
         if let Some((id, left)) = self.pending_desktop.as_mut() {
             *left -= dt.max(0.0) / secs_per_ms.max(1e-6);
             if *left <= 0.0 {
-                self.pending_desktop_ready = Some(std::mem::take(id));
+                self.pending_desktop_ready.push_back(std::mem::take(id));
                 self.pending_desktop = None;
                 fired = true;
             }
@@ -292,15 +388,16 @@ impl WidgetInput {
 
 
     pub fn take_pending_desktop_action(&mut self) -> Option<String> {
-        self.pending_desktop_ready.take()
+        self.pending_desktop_ready.pop_front()
     }
 
 
     pub fn changed_now(&self, board: &WidgetBoard) -> bool {
-        match &self.edit.snapshot {
-            Some(snapshot) => *board != *snapshot,
-            None => false,
-        }
+        self.surface_changed || self.edit.snapshot.as_ref().is_some_and(|snapshot| *board != *snapshot)
+    }
+
+    pub fn toolbar_can_undo(&self) -> bool {
+        self.surface_undo_at.is_some() || self.edit.can_undo()
     }
 
     /// Drops sheet state pointing at cards that no longer exist.
@@ -319,7 +416,12 @@ impl WidgetInput {
             .is_some_and(|(uid, _)| board.instance(uid).is_none())
         {
             self.text_edit = None;
+            self.text_kind = TextFieldKind::GithubUser;
+            self.text_edit_cursor = 0;
+            self.text_edit_anchor = 0;
+            self.text_edit_history = glint::text_input::TextEditHistory::default();
             self.text_press = false;
+            self.text_drag = false;
             self.edit.configure(None);
         }
         if self
@@ -328,6 +430,14 @@ impl WidgetInput {
             .is_some_and(|uid| board.instance(uid).is_none())
         {
             self.spot_uid = None;
+            self.spot_row = None;
+        }
+        if self
+            .spot_row
+            .as_ref()
+            .is_some_and(|uid| board.instance(uid).is_none())
+        {
+            self.spot_row = None;
         }
         if self
             .badge_hover
