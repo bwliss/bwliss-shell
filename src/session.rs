@@ -8,14 +8,15 @@
 
 use std::io;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
-
 use bwliss_shell::look::LookConfig;
-use bwliss_shell::shapes::{Cubic, MaterialShape, ShapeGeometry};
+use bwliss_shell::shapes::MaterialShape;
 use bwliss_shell::theme::ThemePalette;
 
-use crate::render::paint::Rect;
-use crate::render::{line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
+use crate::render::paint::{EaseCurve, EaseTween, Rect};
+use crate::render::{
+    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene,
+    TextAnchor,
+};
 
 /// Delay between hiding the full-screen menu and running the action, so the
 /// compositor can present a clean frame (`runLater` in `Session.qml`).
@@ -136,6 +137,18 @@ impl SessionAction {
             Self::Logout => 'E',
             Self::Reboot => 'R',
             Self::Shutdown => 'P',
+        }
+    }
+
+    /// Index into `SessionState`'s per-action icon fill tweens.
+    const fn fill_slot(self) -> usize {
+        match self {
+            Self::Lock => 0,
+            Self::Suspend => 1,
+            Self::Hibernate => 2,
+            Self::Logout => 3,
+            Self::Reboot => 4,
+            Self::Shutdown => 5,
         }
     }
 
@@ -377,6 +390,9 @@ pub struct SessionState {
     pub confirm_pill: bool,
     pub open_started_ms: u64,
     pub close_started_ms: Option<u64>,
+    /// Material icon fill tween for each action's hot/focused session tile.
+    icon_fills: [EaseTween; 6],
+    fill_last_ms: Option<u64>,
     pending: Option<PendingRun>,
     pub env: SessionEnv,
 }
@@ -404,6 +420,8 @@ impl Default for SessionState {
             confirm_pill: true,
             open_started_ms: 0,
             close_started_ms: None,
+            icon_fills: [EaseTween::new(0.0); 6],
+            fill_last_ms: None,
             pending: None,
             env: SessionEnv::default(),
         };
@@ -433,6 +451,8 @@ impl SessionState {
         self.armed_since_ms = now_ms;
         self.open_started_ms = now_ms;
         self.close_started_ms = None;
+        self.icon_fills = [EaseTween::new(0.0); 6];
+        self.fill_last_ms = None;
         self.pending = None;
         self.validate_focus();
     }
@@ -537,6 +557,54 @@ impl SessionState {
             }
         }
         events
+    }
+
+    /// Advances the hot-tile Material Symbols FILL tweens (emphasized decel,
+    /// `look.ms(200)`). Reduced motion snaps directly to the target.
+    pub fn advance_icon_fills(&mut self, now_ms: u64, look: &LookConfig, reduced: bool) -> bool {
+        let dt = self
+            .fill_last_ms
+            .map_or(0.0, |last| now_ms.saturating_sub(last) as f32 / 1000.0);
+        self.fill_last_ms = Some(now_ms);
+        let duration = if reduced {
+            0.0
+        } else {
+            (look.ms(200.0) / 1000.0).max(0.0)
+        };
+        let mut changed = false;
+        for action in SessionAction::CATALOGUE {
+            let target = if self.mode == SessionMode::Fullscreen {
+                let hot = SessionAction::FULLSCREEN
+                    .iter()
+                    .position(|candidate| *candidate == action)
+                    .is_some_and(|index| {
+                        self.focus == index
+                            || self.hover == Some(index)
+                            || self.armed == Some(action)
+                    });
+                if hot { 1.0 } else { 0.0 }
+            } else {
+                0.0
+            };
+            let tween = &mut self.icon_fills[action.fill_slot()];
+            if reduced {
+                if (tween.value - target).abs() > 1e-5 || tween.is_animating() {
+                    changed = true;
+                }
+                tween.set_value(target);
+            } else {
+                let previous = tween.value;
+                tween.retarget_with_curve(target, duration, EaseCurve::EmphasizedDecel);
+                tween.advance(dt);
+                changed |= (tween.value - previous).abs() > 1e-5 || tween.is_animating();
+            }
+        }
+        changed
+    }
+
+    /// Current Material Symbols FILL value for an action's session tile.
+    pub fn icon_fill(&self, action: SessionAction) -> f32 {
+        self.icon_fills[action.fill_slot()].value.clamp(0.0, 1.0)
     }
 
     /// Moves focus by `delta`, wrapping, and clears any armed action.
@@ -686,6 +754,8 @@ pub struct SessionTile {
     pub cell: Rect,
     pub focused: bool,
     pub armed: bool,
+    /// Animated Material Symbols FILL value in `0..=1` for hot tiles.
+    pub icon_fill: f32,
     /// Staggered entrance factor 0..=1.
     pub enter: f32,
 }
@@ -772,6 +842,7 @@ pub fn session_layout(
                 },
                 focused: state.focus == index || state.hover == Some(index),
                 armed: state.armed == Some(*action),
+                icon_fill: state.icon_fill(*action),
                 enter,
             });
         }
@@ -858,6 +929,7 @@ pub fn session_layout(
             cell,
             focused: state.focus == index || state.hover == Some(index),
             armed: state.armed == Some(*action),
+            icon_fill: state.icon_fill(*action),
             enter,
         });
     }
@@ -911,40 +983,6 @@ impl SessionUi {
     }
 }
 
-fn countdown_arc(progress: f32, thickness: f32) -> Option<Arc<ShapeGeometry>> {
-    let progress = progress.clamp(0.0, 1.0);
-    if progress <= 0.001 {
-        return None;
-    }
-    let sweep = std::f32::consts::TAU * progress;
-    let start = -std::f32::consts::FRAC_PI_2;
-    let steps = ((sweep / (std::f32::consts::TAU / 72.0)).ceil() as usize).clamp(3, 96);
-    let outer_r = 0.5;
-    let inner_r = (outer_r - thickness.clamp(0.02, 0.4)).max(0.05);
-    let mut points = Vec::with_capacity((steps + 1) * 2 + 1);
-    for index in 0..=steps {
-        let angle = start + sweep * index as f32 / steps as f32;
-        points.push([0.5 + outer_r * angle.cos(), 0.5 + outer_r * angle.sin()]);
-    }
-    for index in (0..=steps).rev() {
-        let angle = start + sweep * index as f32 / steps as f32;
-        points.push([0.5 + inner_r * angle.cos(), 0.5 + inner_r * angle.sin()]);
-    }
-    points.push(points[0]);
-    let mut cubics = Vec::with_capacity(points.len());
-    for pair in points.windows(2) {
-        let a = pair[0];
-        let b = pair[1];
-        if (a[0] - b[0]).abs() > 1e-6 || (a[1] - b[1]).abs() > 1e-6 {
-            cubics.push(Cubic::straight_line(a[0], a[1], b[0], b[1]));
-        }
-    }
-    if cubics.is_empty() {
-        None
-    } else {
-        Some(Arc::new(ShapeGeometry::new(cubics, [0.5, 0.5])))
-    }
-}
 
 /// Builds the session/power menu scene for the current state at `now_ms`.
 pub fn build_session_ui(
@@ -966,12 +1004,13 @@ pub fn build_session_ui(
         SessionMode::Fullscreen => {
             let stage_alpha = (reveal * 1.4).clamp(0.0, 1.0);
             let scrim_alpha = if look.blur > 0.0 { 0.42 } else { 0.72 };
-            scene.rect(
+            scene.vignette(
                 0.0,
                 0.0,
                 width,
                 height,
                 color_alpha(rgba(theme.scrim, 1.0), scrim_alpha),
+                0.80,
             );
             if stage_alpha <= 0.001 {
                 return SessionUi {
@@ -1056,17 +1095,20 @@ pub fn build_session_ui(
                         let ring_size = look.dp(156.0).max(h);
                         let rx = x + w * 0.5 - ring_size * 0.5;
                         let ry = y + h * 0.5 - ring_size * 0.5;
-                        let thickness = (look.dp(4.0).max(2.0) / ring_size).clamp(0.02, 0.4);
-                        if let Some(arc) = countdown_arc(progress, thickness) {
-                            scene.shape_outline(
-                                rx,
-                                ry,
-                                ring_size,
-                                ring_size,
-                                arc,
-                                color_alpha(rgba(theme.error, 1.0), enter),
-                            );
-                        }
+                        let thickness = look
+                            .dp(4.0)
+                            .max(2.0)
+                            .clamp(ring_size * 0.02, ring_size * 0.4);
+                        scene.ring_arc(
+                            rx,
+                            ry,
+                            ring_size,
+                            ring_size,
+                            thickness,
+                            -std::f32::consts::FRAC_PI_2,
+                            std::f32::consts::TAU * progress,
+                            color_alpha(rgba(theme.error, 1.0), enter),
+                        );
                     }
                 } else if tile.focused {
                     scene.material_shape_rotated(
@@ -1104,7 +1146,7 @@ pub fn build_session_ui(
                 let icon_size = look.dp(46.0);
                 scene.text_anchored(
                     x + w * 0.5,
-                    text_vcenter(y + h * 0.5, icon_size),
+                    icon_vcenter(y + h * 0.5, icon_size),
                     tile.action.icon(),
                     icon_size,
                     400,
@@ -1112,11 +1154,7 @@ pub fn build_session_ui(
                     FontFamily::Icons,
                     TextAnchor::Center,
                 );
-                if hot {
-                    if let Some(last) = scene.texts.last_mut() {
-                        last.symbol_filled = true;
-                    }
-                }
+                scene.icon_fill(tile.icon_fill);
                 let label_size = look.fs(16.0).max(11.0);
                 let label_y = y + h + look.dp(14.0);
                 scene.text_anchored(
@@ -1164,12 +1202,13 @@ pub fn build_session_ui(
                 };
             };
             let scrim_alpha = if look.blur > 0.0 { 0.24 } else { 0.42 };
-            scene.rect(
+            scene.vignette(
                 0.0,
                 0.0,
                 width,
                 height,
                 color_alpha(rgba(theme.scrim, 1.0), scrim_alpha * reveal),
+                0.80,
             );
             if reveal <= 0.001 {
                 return SessionUi {
@@ -1296,7 +1335,7 @@ pub fn build_session_ui(
                 let icon_size = look.dp(18.0);
                 scene.text_anchored(
                     disc.x + disc.w * 0.5,
-                    text_vcenter(disc.y + y_off + disc.h * 0.5, icon_size),
+                    icon_vcenter(disc.y + y_off + disc.h * 0.5, icon_size),
                     tile.action.icon(),
                     icon_size,
                     400,
@@ -1585,6 +1624,73 @@ mod tests {
         state.actions.clear();
         let ui = build_session_ui(&state, &theme, &look, 1280.0, 720.0, 500);
         assert!(ui.layout.tiles.is_empty());
+    }
+
+    #[test]
+    fn fullscreen_hot_icon_fill_morphs_and_snaps_when_reduced() {
+        let look = look();
+        let theme = ThemePalette::default();
+        let mut state = SessionState::new(SessionMode::Fullscreen);
+        state.open_at(SessionMode::Fullscreen, 0);
+        assert_eq!(state.icon_fill(SessionAction::Lock), 0.0);
+
+        // Target retargets immediately but starts from the outlined value.
+        state.advance_icon_fills(0, &look, false);
+        assert_eq!(state.icon_fill(SessionAction::Lock), 0.0);
+        state.advance_icon_fills(100, &look, false);
+        let mid = state.icon_fill(SessionAction::Lock);
+        assert!(mid > 0.0 && mid < 1.0, "mid fill {mid}");
+        assert_eq!(state.icon_fill(SessionAction::Suspend), 0.0);
+        let ui = build_session_ui(&state, &theme, &look, 1920.0, 1080.0, 1_000);
+        let lock_icon = ui
+            .scene
+            .texts
+            .iter()
+            .find(|text| {
+                text.family == FontFamily::Icons && text.text == SessionAction::Lock.icon()
+            })
+            .unwrap();
+        assert!((lock_icon.icon_fill.unwrap() - mid).abs() < 1e-4);
+        assert!(!lock_icon.symbol_filled);
+
+        // Settle exactly on the filled active tile.
+        state.advance_icon_fills(1_000, &look, false);
+        assert_eq!(state.icon_fill(SessionAction::Lock), 1.0);
+        // Moving focus cross-fades the actual FILL axis between both tiles.
+        state.handle_key(SessionKey::Right, 1_000);
+        state.advance_icon_fills(1_050, &look, false);
+        let old = state.icon_fill(SessionAction::Lock);
+        let new = state.icon_fill(SessionAction::Suspend);
+        assert!(old > 0.0 && old < 1.0, "old focus still filled: {old}");
+        assert!(new > 0.0 && new < 1.0, "new focus filling: {new}");
+
+        // Reduced motion snaps both endpoints.
+        let mut reduced = SessionState::new(SessionMode::Fullscreen);
+        reduced.open_at(SessionMode::Fullscreen, 0);
+        reduced.advance_icon_fills(0, &look, true);
+        assert_eq!(reduced.icon_fill(SessionAction::Lock), 1.0);
+        assert_eq!(reduced.icon_fill(SessionAction::Suspend), 0.0);
+        reduced.handle_key(SessionKey::Right, 100);
+        reduced.advance_icon_fills(100, &look, true);
+        assert_eq!(reduced.icon_fill(SessionAction::Lock), 0.0);
+        assert_eq!(reduced.icon_fill(SessionAction::Suspend), 1.0);
+        let ui = build_session_ui(&reduced, &theme, &look, 1920.0, 1080.0, 1_000);
+        let suspend_icon = ui
+            .scene
+            .texts
+            .iter()
+            .find(|text| {
+                text.family == FontFamily::Icons
+                    && text.text == SessionAction::Suspend.icon()
+            })
+            .unwrap();
+        assert_eq!(suspend_icon.icon_fill, Some(1.0));
+
+        // Pill menu icons do not use the hot full-screen fill.
+        let mut pill = SessionState::new(SessionMode::Pill);
+        pill.open_at(SessionMode::Pill, 0);
+        pill.advance_icon_fills(1_000, &look, false);
+        assert_eq!(pill.icon_fill(SessionAction::Lock), 0.0);
     }
 
     #[test]

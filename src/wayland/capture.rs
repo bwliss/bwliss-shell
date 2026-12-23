@@ -29,14 +29,6 @@ impl App {
             self.log_screenshot_error("capture already in progress".to_owned());
             return;
         }
-        self.close_control_centre();
-        self.close_clock_dialog();
-        self.close_media_dialog();
-        self.close_settings();
-        self.destroy_launcher_surface();
-        self.close_tray_overlay();
-        self.close_notify_surface();
-        self.close_osd();
         self.screenshot_error = None;
 
         let path = screenshot_temp_path();
@@ -180,7 +172,7 @@ impl App {
         }
         if preview {
             state.preview = true;
-            state.markup = true;
+            state.enter_markup();
             state.phase = screenshot::OverlayPhase::Selected;
             let vw = state.viewport_width.max(1.0);
             let vh = state.viewport_height.max(1.0);
@@ -201,6 +193,7 @@ impl App {
         }
         state.set_theme_primary(self.motion.theme().primary);
         state.snap_radius = self.look.dp(10.0);
+        state.snap_icon_fills();
         let mut windows: Vec<screenshot::CaptureWindow> = self
             .kit_windows
             .iter()
@@ -292,7 +285,12 @@ impl App {
             layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
             layer.set_size(0, 0);
             layer.set_exclusive_zone(-1);
-            layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            if let Ok(region) = Region::new(&self.compositor_state) {
+                layer
+                    .wl_surface()
+                    .set_input_region(Some(region.wl_region()));
+            }
             let scale = self.screen_scale();
             layer
                 .wl_surface()
@@ -427,11 +425,26 @@ impl App {
             card.pressed,
         );
         let hits = ui.hits.clone();
+        let card_rect = ui.layout.card;
         let thumb_rect = ui.layout.thumb;
+        if let Ok(region) = Region::new(&self.compositor_state) {
+            let rx = card_rect.x.floor() as i32;
+            let ry = card_rect.y.floor() as i32;
+            let rw = (card_rect.x + card_rect.w).ceil() as i32 - rx;
+            let rh = (card_rect.y + card_rect.h).ceil() as i32 - ry;
+            if rw > 0 && rh > 0 {
+                region.add(rx, ry, rw, rh);
+            }
+            if let Some(card) = self.shot_card.as_ref() {
+                card.layer
+                    .wl_surface()
+                    .set_input_region(Some(region.wl_region()));
+            }
+        }
         let elapsed = now.saturating_duration_since(card.shown_at).as_secs_f32();
         let enter_t = (elapsed / 0.3).clamp(0.0, 1.0);
         let ease = 1.0 - (1.0 - enter_t).powi(3);
-        let base = shot_items_scene(&ui.items);
+        let base = crate::screenshot_view::shot_card_items_scene(&ui.items);
         let scene = if enter_t < 1.0 {
             let mut frame = Scene::new([0.0; 4]);
             frame.append_transformed(&base, (0.0, (1.0 - ease) * self.look.dp(16.0)), ease);
@@ -689,7 +702,34 @@ impl App {
                 }
             }
         }
-        self.icons.load(icon, 128)
+        self.icons.load(icon, 256)
+    }
+
+    /// Supersampled render scale for the launch-bounce overlay:
+    /// never below 2x, so the hopping icon is rasterized at twice
+    /// the logical size and downsampled by the compositor instead
+    /// of being upscaled from a 1x buffer (the pixelated/jaggy
+    /// look during the jump). Native output scale wins when higher.
+    pub(super) fn set_launch_bounce_scale(&mut self, scale: f64) {
+        let effective = scale.max(2.0);
+        if let Some(state) = self.launch_bounce.as_mut() {
+            if (state.surface.scale - effective).abs() < f64::EPSILON {
+                return;
+            }
+            state.surface.scale = effective;
+            let buffer_scale = effective.round().max(1.0) as i32;
+            state
+                .surface
+                .layer
+                .wl_surface()
+                .set_buffer_scale(buffer_scale);
+            let (w, h) = (state.surface.logical_w, state.surface.logical_h);
+            let device = self.renderer.device();
+            if let Some(target) = state.surface.target.as_mut() {
+                target.resize(device, w, h, effective);
+            }
+            self.dirty_launch_bounce = true;
+        }
     }
 
     pub(super) fn start_launch_bounce(&mut self, app_id: &str, icon: &str, name: &str) {
@@ -732,6 +772,8 @@ impl App {
         layer.set_size(0, 0);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        // Supersample from the first frame (see set_launch_bounce_scale).
+        layer.wl_surface().set_buffer_scale(2);
         if let Ok(region) = Region::new(&self.compositor_state) {
             layer.wl_surface().set_input_region(Some(region.wl_region()));
         }
@@ -753,7 +795,7 @@ impl App {
         let (logical_w, logical_h) = self.screen_logical_size().unwrap_or((1920, 1080));
         let Ok(target) = self
             .renderer
-            .create_target(wgpu_surface, true, logical_w, logical_h, 1.0)
+            .create_target(wgpu_surface, true, logical_w, logical_h, 2.0)
         else {
             watch_stop.store(true, Ordering::Relaxed);
             let _ = watch_handle.join();
@@ -766,7 +808,7 @@ impl App {
                 target: Some(target),
                 logical_w,
                 logical_h,
-                scale: 1.0,
+                scale: 2.0,
                 configured: false,
             },
             tokens,
@@ -775,6 +817,7 @@ impl App {
             started_at: Instant::now(),
             bouncing: true,
             fade_started_at: None,
+            frozen_elapsed_ms: None,
             cursor: cursor_pos,
             cursor_known,
             baseline_ids,
@@ -820,18 +863,42 @@ impl App {
                 let tokens = state.tokens.clone();
                 let baseline = state.baseline_ids.clone();
                 let baseline_focused = state.baseline_focused;
+                let elapsed = now.saturating_duration_since(state.started_at);
                 self.kit_windows.iter().any(|client| {
-                    client.app_id.as_deref().is_some_and(|app_id| {
-                        bounce_client_matches(&tokens, app_id)
-                            && (!baseline.contains(&client.id)
-                                || (client.focused && Some(client.id) != baseline_focused))
-                    })
+                    let new_window = !baseline.contains(&client.id);
+                    let matching = client
+                        .app_id
+                        .as_deref()
+                        .is_some_and(|app_id| bounce_client_matches(&tokens, app_id));
+                    // Already-open case: the matching window was the
+                    // focused one at baseline and still is (re-clicking
+                    // its dock icon) — the old new/focused-change test
+                    // never fired and the icon hopped for the full 5s
+                    // hold even though the window was already open.
+                    let already_open = matching
+                        && client.focused
+                        && Some(client.id) == baseline_focused;
+                    let matched_launch = matching
+                        && (new_window
+                            || (client.focused && Some(client.id) != baseline_focused));
+                    // Token-mismatch backstop: after a grace period,
+                    // any freshly focused new window ends the bounce
+                    // instead of hopping until the 5s hold expires.
+                    let grace_launch = elapsed >= Duration::from_millis(1500)
+                        && new_window
+                        && client.focused;
+                    already_open || matched_launch || grace_launch
                 })
             };
             if launched {
                 if let Some(state) = self.launch_bounce.as_mut() {
                     state.bouncing = false;
                     state.fade_started_at = Some(now);
+                    state.frozen_elapsed_ms = Some(
+                        now.saturating_duration_since(state.started_at)
+                            .as_secs_f32()
+                            * 1000.0,
+                    );
                 }
             }
         }
@@ -866,10 +933,11 @@ impl App {
             return;
         }
         let now = Instant::now();
-        let elapsed_ms = now
-            .saturating_duration_since(state.started_at)
-            .as_secs_f32()
-            * 1000.0;
+        let elapsed_ms = state.frozen_elapsed_ms.unwrap_or_else(|| {
+            now.saturating_duration_since(state.started_at)
+                .as_secs_f32()
+                * 1000.0
+        });
         let phase = (elapsed_ms % 500.0) / 500.0;
         let (bounce_y_raw, squeeze) = bounce_phase_shape(phase);
         let cursor_size = self
@@ -910,7 +978,10 @@ impl App {
                         .clamp(0.0, 1.0)
                 })
                 .unwrap_or(1.0);
-            (1.0 - fade_t, 1.0 - 0.22 * fade_t)
+            // Lucid Behaviors: opacity/scale ease OutCubic over fadeMs to
+            // 0 / 0.78 from the frozen hop pose.
+            let eased = 1.0 - (1.0 - fade_t).powi(3);
+            ((1.0 - eased).max(0.0), 1.0 - 0.22 * eased)
         };
 
         let theme = *self.motion.theme();
@@ -1495,13 +1566,11 @@ impl App {
             }
             PointerEventKind::Axis { vertical, .. } => {
                 if let Some(id) = self.pin_board.pin_at(&screen, x, y) {
-                    let steps = if vertical.value120 != 0 {
-                        vertical.value120 as f32 / 120.0
-                    } else if vertical.discrete != 0 {
-                        vertical.discrete as f32
-                    } else {
-                        vertical.absolute as f32 / 32.0
-                    };
+                    let steps = glint::scroll::axis_notches(
+                        vertical.absolute,
+                        vertical.discrete,
+                        vertical.value120,
+                    );
                     let changed = if self.ctrl_pressed {
                         self.pin_board.adjust_opacity(id, steps * 0.1)
                     } else {
@@ -1825,13 +1894,11 @@ impl App {
                 }
             }
             PointerEventKind::Axis { vertical, .. } => {
-                let delta = if vertical.value120 != 0 {
-                    vertical.value120 as f32 / 120.0
-                } else if vertical.discrete != 0 {
-                    vertical.discrete as f32
-                } else {
-                    vertical.absolute as f32 / 32.0
-                };
+                let delta = glint::scroll::axis_notches(
+                    vertical.absolute,
+                    vertical.discrete,
+                    vertical.value120,
+                );
                 if let Some(surface) = self.screenshot.as_mut() {
                     if surface.state.phase == screenshot::OverlayPhase::Selected {
                         let (dx, dy) = if self.shift_pressed {
@@ -1845,6 +1912,17 @@ impl App {
                 self.dirty_screenshot = true;
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn tick_screenshot_icon_fills(&mut self, dt: f32) {
+        let look = self.look.clone();
+        let reduced = self.motion.reduced;
+        let changed = self.screenshot.as_mut().is_some_and(|surface| {
+            !surface.recording_hud && surface.state.advance_icon_fills(dt, &look, reduced)
+        });
+        if changed {
+            self.dirty_screenshot = true;
         }
     }
 
@@ -1901,11 +1979,13 @@ impl App {
                 self.dirty_screenshot = false;
                 return;
             };
-            let overlay = screenshot::build_overlay_scene_with_image(
+            let overlay = screenshot::build_overlay_scene_with_image_and_hover(
                 &surface.state,
                 &surface.image,
                 self.motion.theme(),
                 &self.look,
+                surface.hover,
+                surface.pressed,
             );
             let overlay_layout = overlay.layout.clone();
             let (scene, placement) = screenshot_overlay_scene(&overlay, &surface.state);

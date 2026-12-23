@@ -712,7 +712,9 @@ pub fn build_idle_status_ui(
     width: f32,
     height: f32,
 ) -> IdleStatusUi {
-    use crate::render::{text_vcenter, with_alpha, FontFamily, Rgba, TextAnchor};
+    use crate::render::{
+        icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, TextAnchor,
+    };
 
     fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
         [
@@ -754,7 +756,7 @@ pub fn build_idle_status_ui(
     };
     scene.text(
         rect.x + pad_x,
-        text_vcenter(rect.cy(), text_size),
+        icon_vcenter(rect.cy(), text_size),
         icon,
         look.dp(18.0),
         400,

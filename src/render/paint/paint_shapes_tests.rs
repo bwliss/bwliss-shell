@@ -2,8 +2,6 @@
 //! Expressive shape and typography helper tests.
 
 use super::*;
-use super::paint_test_support::*;
-
 
 #[test]
 fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
@@ -51,12 +49,15 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
         .expect("unselected chip outline missing");
     assert!((unselected_rect.radii[0] - SHAPE_S).abs() < 0.01);
 
+    // The page header is the HeadlineMedium type role (not a hardcoded
+    // 24px/600), sized through the active palette's type scale.
+    let header_size = palette.role_size(TypeRole::HeadlineMedium);
     let header = scene
         .texts
         .iter()
-        .find(|text| text.text == "General" && (text.size - 24.0).abs() < 1e-4)
+        .find(|text| text.text == "General" && (text.size - header_size).abs() < 1e-4)
         .unwrap();
-    assert_eq!(header.weight, 600);
+    assert_eq!(header.weight, TypeRole::HeadlineMedium.weight());
     let active_nav = scene
         .texts
         .iter()
@@ -66,12 +67,13 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
 
     model.page = SettingsPage::About;
     let about = settings_scene(&model);
+    let hero_size = palette.role_size(TypeRole::DisplayMedium);
     let hero = about
         .texts
         .iter()
-        .find(|text| text.text == "Bwliss" && (text.size - 48.0).abs() < 1e-4)
+        .find(|text| text.text == "Bwliss" && (text.size - hero_size).abs() < 1e-4)
         .unwrap();
-    assert_eq!(hero.weight, 700);
+    assert_eq!(hero.weight, TypeRole::DisplayMedium.weight());
 
     model.page = SettingsPage::General;
     model.keyboard_focus = true;
@@ -110,6 +112,7 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
         mode: LauncherMode::Apps,
         rows: vec![LauncherRow {
             icon: None,
+            thumb: None,
             result_index: 0,
             name: "Application".to_owned(),
             comment: String::new(),
@@ -129,6 +132,10 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
         empty_label: None,
         empty_hint: None,
         armed_power: None,
+        wallpaper_picker: None,
+        query_cursor: 0,
+        query_anchor: 0,
+        caret_visible: true,
     };
     rows_model.query = "app".to_owned();
     let launcher = launcher_scene(&rows_model);
@@ -139,17 +146,17 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
     let selected_row = launcher
         .rects
         .iter()
-        .find(|rect| rect.fill == with_alpha(palette.secondary_container, 0.65) && (rect.y - first_row_y).abs() < 0.01)
+        .find(|rect| {
+            rect.fill == with_alpha(palette.secondary_container, 0.65)
+                && (rect.y - first_row_y).abs() < 0.01
+        })
         .expect("selected launcher row missing");
     assert_eq!(selected_row.radii, [selected_row.h / 2.; 4]);
 }
 
-
 #[test]
 fn line_height_helper_is_used_for_text_centering() {
     assert!(
-        (text_vcenter(50.0, 20.0) - (50.0 - crate::render::line_height(20.0) * 0.5)).abs()
-            < 1e-6
+        (text_vcenter(50.0, 20.0) - (50.0 - crate::render::line_height(20.0) * 0.5)).abs() < 1e-6
     );
 }
-

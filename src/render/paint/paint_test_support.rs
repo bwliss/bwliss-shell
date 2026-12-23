@@ -3,7 +3,6 @@
 
 use super::*;
 
-
 pub(super) fn sample_workspaces() -> WorkspaceBar {
     WorkspaceBar {
         workspaces: vec![
@@ -32,7 +31,6 @@ pub(super) fn sample_workspaces() -> WorkspaceBar {
     }
 }
 
-
 pub(super) fn sample_bar(width: f32, compact: bool) -> BarModel {
     BarModel {
         width,
@@ -47,6 +45,10 @@ pub(super) fn sample_bar(width: f32, compact: bool) -> BarModel {
         status: BarStatus::default(),
         media: None,
         media_art: None,
+        media_progress: 0.0,
+        media_rotation: 0.0,
+        media_can_previous: false,
+        media_can_next: false,
         tray: Vec::new(),
         notif_unread: 0,
         notif_critical: false,
@@ -55,9 +57,9 @@ pub(super) fn sample_bar(width: f32, compact: bool) -> BarModel {
         keyboard_layout: None,
         active_window: None,
         privacy_active: false,
+        tip: None,
     }
 }
-
 
 pub(super) fn sample_media() -> BarMedia {
     BarMedia {
@@ -67,7 +69,6 @@ pub(super) fn sample_media() -> BarMedia {
         artist: "Artist".to_owned(),
     }
 }
-
 
 pub(super) fn fixture_dock_icon() -> Arc<IconAsset> {
     let pixels: Arc<[u8]> = vec![255u8; 8 * 8 * 4].into();
@@ -84,7 +85,6 @@ pub(super) fn fixture_dock_icon() -> Arc<IconAsset> {
     })
 }
 
-
 pub(super) const LIVE_PREFS: &[u8] = br#"{
     "uiScale": 0.85, "cornerScale": 1.25, "fontScale": 1.05,
     "dockMagnify": true, "dockMagnifyScale": 1.55, "dockMagnifyWidth": 2.25,
@@ -96,11 +96,9 @@ pub(super) const LIVE_PREFS: &[u8] = br#"{
 
 pub(super) const LIVE_BLUR: &[u8] = br#"{"value": 0.8}"#;
 
-
 pub(super) fn live_look() -> LookConfig {
     LookConfig::from_json(LIVE_PREFS, Some(LIVE_BLUR))
 }
-
 
 pub(super) fn many_dock_entries() -> Vec<DockEntry> {
     let mut entries: Vec<DockEntry> = (0..14)
@@ -110,6 +108,7 @@ pub(super) fn many_dock_entries() -> Vec<DockEntry> {
             pinned: true,
             running: index == 0,
             focused: false,
+            window_count: usize::from(index == 0),
             icon: None,
         })
         .collect();
@@ -119,11 +118,11 @@ pub(super) fn many_dock_entries() -> Vec<DockEntry> {
         pinned: false,
         running: true,
         focused: true,
+        window_count: 1,
         icon: None,
     });
     entries
 }
-
 
 // ---------------------------------------------------------------------
 // Lucid full bar
@@ -178,20 +177,19 @@ pub(super) const LIVE_FULL_PREFS: &[u8] = br##"{
     "units": "metric"
 }"##;
 
-
 pub(super) fn live_full_look() -> LookConfig {
     LookConfig::from_json(LIVE_FULL_PREFS, Some(LIVE_BLUR))
 }
 
-
 /// The live bar prefs with only the style swapped, so island/notch
 /// geometry is checked against the same saved settings as full.
 pub(super) fn live_look_with_style(style: &str) -> LookConfig {
-    let json = String::from_utf8_lossy(LIVE_FULL_PREFS)
-        .replace("\"barStyle\": \"full\"", &format!("\"barStyle\": \"{style}\""));
+    let json = String::from_utf8_lossy(LIVE_FULL_PREFS).replace(
+        "\"barStyle\": \"full\"",
+        &format!("\"barStyle\": \"{style}\""),
+    );
     LookConfig::from_json(json.as_bytes(), Some(LIVE_BLUR))
 }
-
 
 pub(super) fn live_full_model() -> BarModel {
     let mut model = BarModel::new(1920.0, false);
@@ -220,17 +218,18 @@ pub(super) fn live_full_model() -> BarModel {
         date: "12/18/26".to_owned(),
         second_odd: true,
     });
-    model.weather =
-        Some(WeatherInfo::parse_cache(
-            br#"{"report":{"code":0,"tempC":10,"tempF":50,"isDay":true}}"#,
-        )
-        .unwrap());
+    model.weather = Some(
+        WeatherInfo::parse_cache(br#"{"report":{"code":0,"tempC":10,"tempF":50,"isDay":true}}"#)
+            .unwrap(),
+    );
     model.status = BarStatus {
         network_connected: Some(true),
         network_signal: Some(100),
         bluetooth: Some(BarBluetooth::Off),
         audio: Some(BarAudio::Muted),
         audio_percent: Some(70),
+        mic_percent: Some(80),
+        mic_muted: false,
         battery: Some(BarBattery::Full),
         battery_percent: Some(98),
     };
@@ -240,7 +239,6 @@ pub(super) fn live_full_model() -> BarModel {
     model
 }
 
-
 pub(super) fn island_model() -> BarModel {
     let mut model = live_full_model();
     model.active_window = Some("Firefox — Example Window".to_owned());
@@ -248,10 +246,12 @@ pub(super) fn island_model() -> BarModel {
         .map(|index| BarTrayItem {
             key: format!("tray-{index}"),
             title: format!("Tray {index}"),
+            detail: String::new(),
             asset: None,
             attention: false,
+            has_menu: false,
+            menu_open: false,
         })
         .collect();
     model
 }
-

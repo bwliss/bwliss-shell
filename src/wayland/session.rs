@@ -146,8 +146,14 @@ impl App {
     }
 
     pub(super) fn tick_session_menu(&mut self, now_ms: u64) {
+        let look = self.look.clone();
+        let reduced = self.motion.reduced;
         let events = match self.session_menu.as_mut() {
-            Some(menu) => menu.state.tick(now_ms),
+            Some(menu) => {
+                let events = menu.state.tick(now_ms);
+                menu.state.advance_icon_fills(now_ms, &look, reduced);
+                events
+            }
             None => return,
         };
         for event in events {

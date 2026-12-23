@@ -171,6 +171,15 @@ pub fn overlay_scene(overlay: &OverlayScene, state: &OverlayState) -> (Scene, Ba
 /// Maps a bare shot draw list (recording HUD, pin board, indicator) into a
 /// transparent Bwliss scene without touching the frozen backdrop.
 pub fn shot_items_scene(items: &[ShotDrawItem]) -> Scene {
+    shot_items_scene_inner(items, false)
+}
+
+/// Paint a shot card, whose polyline is the lifetime indicator.
+pub fn shot_card_items_scene(items: &[ShotDrawItem]) -> Scene {
+    shot_items_scene_inner(items, true)
+}
+
+fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
     let mut scene = Scene::new([0.0, 0.0, 0.0, 0.0]);
     for item in items {
         match item {
@@ -178,6 +187,10 @@ pub fn shot_items_scene(items: &[ShotDrawItem]) -> Scene {
                 if *w > 0.0 && *h > 0.0 && *alpha > 0.0 {
                     if let Some(asset) = cached_image_asset(source) {
                         scene.image_rounded(*x, *y, *w, *h, *radius, asset, *alpha);
+                        // Lucid's ShotCard still uses PreserveAspectCrop:
+                        // its thumb box height is clamped, so sampling
+                        // the whole asset would stretch the capture.
+                        scene.cover_crop_last_image();
                     }
                 }
             }
@@ -219,7 +232,13 @@ pub fn shot_items_scene(items: &[ShotDrawItem]) -> Scene {
                     }
                 }
             }
-            ShotDrawItem::Icon { name, x, y, size, color, alpha } => {
+            ShotDrawItem::Icon { name, x, y, size, color, alpha, fill } => {
+                // Producers pass the em-box top (centre − size/2); that is
+                // libglint's Icons-family convention too (glyphs are
+                // centred in the em — see render::TextItem), so pass it
+                // through unchanged. Vertical centring of Material
+                // Symbols is owned by libglint's symbol path, shared by
+                // every consumer.
                 scene.text_anchored(
                     *x + *size * 0.5,
                     *y,
@@ -230,13 +249,54 @@ pub fn shot_items_scene(items: &[ShotDrawItem]) -> Scene {
                     FontFamily::Icons,
                     TextAnchor::Center,
                 );
+                scene.icon_fill(*fill);
             }
             ShotDrawItem::Polyline { paths, width, color } => {
-                push_polyline(&mut scene, paths, *width, *color);
+                if !shot_card || paths.len() != 1 || paths[0].len() != 49 || !push_smooth_ring(&mut scene, &paths[0], *width, *color) {
+                    push_polyline(&mut scene, paths, *width, *color);
+                }
             }
         }
     }
     scene
+}
+
+// Shot-card lifetime rings use 48 segments. Draw one continuous outline so
+// translucent, antialiased edges are composited once instead of overlapping
+// dozens of circular stamps.
+fn push_smooth_ring(scene: &mut Scene, path: &[Point], width: f32, color: [f32; 4]) -> bool {
+    use bwliss_shell::shapes::{Cubic, ShapeGeometry};
+    if !width.is_finite() || width <= 0.0 || !color.iter().all(|v| v.is_finite()) || path.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+        return false;
+    }
+    let mut left = Vec::with_capacity(path.len());
+    let mut right = Vec::with_capacity(path.len());
+    for (i, p) in path.iter().enumerate() {
+        let a = path[i.saturating_sub(1)];
+        let b = path[(i + 1).min(path.len() - 1)];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let len = dx.hypot(dy);
+        if len < 0.00001 { return false; }
+        let (nx, ny) = (-dy / len * width * 0.5, dx / len * width * 0.5);
+        left.push([p.x + nx, p.y + ny]);
+        right.push([p.x - nx, p.y - ny]);
+    }
+    right.reverse();
+    left.extend(right);
+    let min_x = left.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+    let min_y = left.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+    let w = left.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max) - min_x;
+    let h = left.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max) - min_y;
+    if w <= 0.0 || h <= 0.0 { return false; }
+    let points: Vec<_> = left.iter().map(|p| [(p[0] - min_x) / w, (p[1] - min_y) / h]).collect();
+    let cubics = (0..points.len()).map(|i| {
+        let a = points[i];
+        let b = points[(i + 1) % points.len()];
+        Cubic::straight_line(a[0], a[1], b[0], b[1])
+    }).collect();
+    scene.shape_outline(min_x, min_y, w, h, Arc::new(ShapeGeometry::new(cubics, [0.5, 0.5])), color);
+    true
 }
 
 fn push_polyline(scene: &mut Scene, paths: &[Vec<Point>], width: f32, color: [f32; 4]) {
@@ -294,6 +354,36 @@ mod tests {
     };
     use bwliss_shell::theme::ThemePalette;
     use std::path::Path;
+
+    #[test]
+    fn shot_card_ring_is_a_single_antialiased_outline() {
+        let path: Vec<_> = (0..=48).map(|i| {
+            let angle = std::f32::consts::TAU * 0.8 * i as f32 / 48.0;
+            Point { x: 20.0 + 12.0 * angle.cos(), y: 20.0 + 12.0 * angle.sin() }
+        }).collect();
+        let scene = shot_card_items_scene(&[ShotDrawItem::Polyline {
+            paths: vec![path], width: 3.0, color: [1.0, 1.0, 1.0, 0.85],
+        }]);
+        assert_eq!(scene.shapes.len(), 1);
+        assert!(scene.rects.is_empty());
+    }
+
+    #[test]
+    fn shot_icon_fill_maps_to_material_fill_axis() {
+        let scene = shot_items_scene(&[ShotDrawItem::Icon {
+            name: "draw".to_owned(),
+            x: 0.0,
+            y: 0.0,
+            size: 24.0,
+            color: [1.0; 4],
+            alpha: 1.0,
+            fill: 0.37,
+        }]);
+        let icon = scene.texts.last().unwrap();
+        assert_eq!(icon.text, "draw");
+        assert!((icon.icon_fill.unwrap() - 0.37).abs() < 1e-5);
+        assert!(!icon.symbol_filled);
+    }
 
     #[test]
     fn frozen_pixels_premultiply_and_overlay_maps_all_items() {

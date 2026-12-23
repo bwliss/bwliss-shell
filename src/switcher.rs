@@ -9,7 +9,10 @@ use bwliss_shell::look::LookConfig;
 use bwliss_shell::theme::ThemePalette;
 
 use crate::render::paint::Rect;
-use crate::render::{line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
+use crate::render::{
+    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene,
+    TextAnchor,
+};
 
 pub const SWITCHER_OPEN_MS: f32 = 180.0;
 pub const SWITCHER_CLOSE_MS: f32 = 90.0;
@@ -880,12 +883,13 @@ pub fn build_switcher_ui(
     let mut scene = Scene::new([0.0; 4]);
 
     let scrim_alpha = if look.blur > 0.0 { 0.28 } else { 0.45 };
-    scene.rect(
+    scene.vignette(
         0.0,
         0.0,
         width,
         height,
         color_alpha(rgba(theme.scrim, 1.0), scrim_alpha * reveal),
+        0.80,
     );
     if reveal <= 0.001 {
         return SwitcherUi {
@@ -996,7 +1000,7 @@ pub fn build_switcher_ui(
         let icon_size = (shot.h * 0.42).min(look.dp(56.0)).max(14.0);
         scene.text_anchored(
             shot.cx(),
-            text_vcenter(shot.cy() - look.dp(6.0), icon_size),
+            icon_vcenter(shot.cy() - look.dp(6.0), icon_size),
             "select_window",
             icon_size,
             400,
@@ -1008,13 +1012,19 @@ pub fn build_switcher_ui(
             TextAnchor::Center,
         );
 
-        // Workspace badge.
-        if let Some(badge) = tile.badge {
+        // Workspace badge (chip). Anchor to the painted shot, not the
+        // layout rect: on the selected tile the shot scales up around its
+        // centre, so a layout-anchored chip floats too high inside it.
+        if let Some(tile_badge) = tile.badge {
             let badge = Rect {
-                x: badge.x,
-                y: badge.y + slide,
-                w: badge.w,
-                h: badge.h,
+                x: if shot.w >= tile_badge.w + look.dp(12.0) {
+                    shot.x + look.dp(6.0)
+                } else {
+                    shot.cx() - tile_badge.w * 0.5
+                },
+                y: shot.y + shot.h - tile_badge.h - look.dp(6.0),
+                w: tile_badge.w,
+                h: tile_badge.h,
             };
             if badge.w > look.dp(20.0) && badge.h > 0.0 {
                 let here = window.workspace.is_some() && window.workspace == state.focused_workspace;
@@ -1058,10 +1068,14 @@ pub fn build_switcher_ui(
         };
         let caption_cy = tile.caption.cy() + slide;
         let icon_box = look.dp(16.0);
-        let icon_x = tile.rect.cx() - look.dp(4.0) - label.chars().count() as f32 * caption_size * 0.28;
+        let gap = look.dp(6.0);
+        let text_w = crate::render::paint::full_text_width(&label, caption_size, 0.0)
+            .min((tile.rect.w - icon_box - gap).max(0.0));
+        let row_x = tile.rect.cx() - (icon_box + gap + text_w) * 0.5;
+        let icon_x = row_x + icon_box * 0.5;
         scene.text_anchored(
             icon_x,
-            text_vcenter(caption_cy, icon_box),
+            icon_vcenter(caption_cy, icon_box),
             "select_window",
             icon_box,
             400,
@@ -1070,7 +1084,7 @@ pub fn build_switcher_ui(
             TextAnchor::Center,
         );
         scene.text_anchored(
-            icon_x + look.dp(12.0),
+            row_x + icon_box + gap,
             text_vcenter(caption_cy, caption_size),
             label,
             caption_size,
@@ -1080,13 +1094,14 @@ pub fn build_switcher_ui(
             TextAnchor::Start,
         );
 
-        // Selected tile shows a close button (top-right of the preview).
-        if let Some(close) = tile.close {
+        // Selected tile shows a close button (top-right of the preview),
+        // anchored to the painted shot like the badge above.
+        if let Some(tile_close) = tile.close {
             let close = Rect {
-                x: close.x,
-                y: close.y + slide,
-                w: close.w,
-                h: close.h,
+                x: shot.x + shot.w - tile_close.w - look.dp(6.0),
+                y: shot.y + look.dp(6.0),
+                w: tile_close.w,
+                h: tile_close.h,
             };
             scene.round_rect(
                 close.x,
@@ -1099,7 +1114,7 @@ pub fn build_switcher_ui(
             let glyph = look.dp(14.0);
             scene.text_anchored(
                 close.cx(),
-                text_vcenter(close.cy(), glyph),
+                icon_vcenter(close.cy(), glyph),
                 "close",
                 glyph,
                 400,
@@ -1118,7 +1133,7 @@ pub fn build_switcher_ui(
         let center_y = card.y + layout.pad + (card.h - layout.pad * 2.0 - layout.foot_h) * 0.5;
         scene.text_anchored(
             center_x,
-            text_vcenter(center_y - look.dp(14.0), icon_size),
+            icon_vcenter(center_y - look.dp(14.0), icon_size),
             "select_window",
             icon_size,
             400,
@@ -1147,11 +1162,11 @@ pub fn build_switcher_ui(
     } else {
         format!("{} windows", layout.tiles.len())
     };
-    let count_cy = footer.cy() + slide - look.dp(2.0);
+    let count_cy = card.y + card.h - (layout.foot_h + layout.pad * 0.5) * 0.5 - layout.pad * 0.25 + slide;
     let foot_icon = look.dp(16.0);
     scene.text(
         footer.x,
-        text_vcenter(count_cy, foot_icon),
+        icon_vcenter(count_cy, foot_icon),
         "select_window",
         foot_icon,
         400,

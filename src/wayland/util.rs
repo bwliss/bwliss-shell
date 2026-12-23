@@ -13,7 +13,7 @@ pub const IDLE_TICK: Duration = Duration::from_millis(100);
 pub const CLOCK_INTERVAL: Duration = Duration::from_secs(1);
 pub const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 pub const WEATHER_INTERVAL: Duration = Duration::from_secs(30);
-pub const KEYBOARD_LAYOUT_INTERVAL: Duration = Duration::from_secs(2);
+pub const KEYBOARD_LAYOUT_INTERVAL: Duration = Duration::from_millis(250);
 pub const BRIGHTNESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
 pub const OSD_DRAG_SEND_INTERVAL: Duration = Duration::from_millis(45);
 pub const DOCK_LAUNCHER_KEY: &str = "__bwliss_launcher__";
@@ -64,9 +64,11 @@ pub fn bounce_add_tokens(out: &mut Vec<String>, value: &str) {
     if let Some(slash) = v.rfind('/') {
         bounce_add_tokens(out, &v[slash + 1..]);
     }
-    if let Some(dot) = v.rfind('.') {
-        if dot + 1 < v.len() {
-            bounce_add_tokens(out, &v[dot + 1..]);
+    // Every dot segment is a match token (e.g. "discordapp" in
+    // "com.discordapp.Discord"), not just the last one.
+    for segment in v.split('.') {
+        if !segment.is_empty() && !out.contains(&segment.to_owned()) {
+            out.push(segment.to_owned());
         }
     }
     if let Some(dash) = v.rfind('-') {
@@ -92,10 +94,9 @@ pub fn bounce_client_matches(tokens: &[String], app_id: &str) -> bool {
     if tokens.contains(&raw) {
         return true;
     }
-    match raw.rfind('.') {
-        Some(dot) => tokens.iter().any(|t| t == &raw[dot + 1..]),
-        None => false,
-    }
+    raw.split('.').any(|segment| {
+        !segment.is_empty() && tokens.iter().any(|t| t == segment)
+    })
 }
 
 /// KDE hop from LaunchBounceLayer: phase 0..1 of the 500ms bounce gives
@@ -187,6 +188,72 @@ pub fn tick_delay(animating: bool) -> Duration {
     } else {
         IDLE_TICK
     }
+}
+
+/// Exponential rate (per second) of the corner-scale animation: fast
+/// enough to settle in a few hundred milliseconds at motion scale 1.
+pub const CORNER_ANIM_RATE: f32 = 12.0;
+
+/// Whether corner animation snaps straight to the preference target:
+/// reduced motion was requested, or the motion scale is near zero.
+pub fn corner_motion_snap(motion_scale: f32, reduced_motion: bool) -> bool {
+    reduced_motion || !motion_scale.is_finite() || motion_scale <= 0.01
+}
+
+/// One exponential step of the animated corner scale toward the
+/// preference target. Motion-scaled like every other tick rate (scale
+/// 1.0 is the identity, no baseline factor); settles exactly on the
+/// target once within 0.0005, and lands there immediately under snap
+/// conditions. Paint paths read `look.corner_scale` via `rad`/`pill`,
+/// so stepping the stored look morphs every radius without touching
+/// paint code.
+pub fn step_corner_scale(
+    current: f32,
+    target: f32,
+    dt: f32,
+    motion_scale: f32,
+    reduced_motion: bool,
+) -> f32 {
+    let target = if target.is_finite() { target } else { current };
+    if !current.is_finite() {
+        return target;
+    }
+    if corner_motion_snap(motion_scale, reduced_motion) {
+        return target;
+    }
+    if (target - current).abs() < 0.0005 {
+        return target;
+    }
+    let dt = if dt.is_finite() && dt > 0.0 {
+        dt / motion_scale
+    } else {
+        0.0
+    };
+    let factor = 1.0 - (-dt * CORNER_ANIM_RATE).exp();
+    current + (target - current) * factor
+}
+
+/// Whether a corner retarget should discard the idle time accumulated
+/// before the new target was observed: only when the previous animation
+/// had settled (`current == previous_target`); a mid-flight retarget keeps
+/// its normal frame dt so continuous drags stay smooth.
+pub fn corner_retarget_resets_dt(
+    current: f32,
+    previous_target: f32,
+    next_target: f32,
+) -> bool {
+    next_target != previous_target && current == previous_target
+}
+
+/// Look equality with `corner_scale` masked out. Preference polling and
+/// save paths compare this way so a corner-only change updates the
+/// animation target instead of resetting (and repainting) the look.
+pub fn looks_equal_except_corner(a: &LookConfig, b: &LookConfig) -> bool {
+    let mut a = a.clone();
+    let mut b = b.clone();
+    a.corner_scale = 0.0;
+    b.corner_scale = 0.0;
+    a == b
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -668,5 +735,113 @@ pub fn raw_handles(
         RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display)),
         RawWindowHandle::Wayland(WaylandWindowHandle::new(window)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn default_look() -> LookConfig {
+        LookConfig::load_with_extra(&serde_json::Map::new())
+    }
+
+    #[test]
+    fn corner_step_is_monotonic_motion_scaled_and_settles_exactly() {
+        // Monotonic approach without overshoot from below.
+        let mut value = 0.0;
+        for _ in 0..30 {
+            let next = step_corner_scale(value, 1.5, 0.0083, 1.0, false);
+            assert!(next >= value && next <= 1.5, "{value} -> {next}");
+            value = next;
+        }
+        assert!(value > 1.3 && value < 1.5, "value={value}");
+        // Settles exactly on the target (no perpetual near-miss).
+        for _ in 0..600 {
+            value = step_corner_scale(value, 1.5, 0.0083, 1.0, false);
+        }
+        assert_eq!(value, 1.5);
+        // And from above.
+        let mut value = 1.5;
+        for _ in 0..600 {
+            let next = step_corner_scale(value, 0.25, 0.0083, 1.0, false);
+            assert!(next <= value && next >= 0.25, "{value} -> {next}");
+            value = next;
+        }
+        assert_eq!(value, 0.25);
+        // Scale 2 is slower than 1.0 over the same dt; 0.5 is faster;
+        // 1.0 matches the unscaled exponential (no baseline factor).
+        let slow = step_corner_scale(0.0, 1.0, 0.016, 2.0, false);
+        let normal = step_corner_scale(0.0, 1.0, 0.016, 1.0, false);
+        let fast = step_corner_scale(0.0, 1.0, 0.016, 0.5, false);
+        assert!(slow < normal && normal < fast, "{slow} {normal} {fast}");
+        let expected = 1.0 - (-0.016 * CORNER_ANIM_RATE).exp();
+        assert!((normal - expected).abs() < 1e-9);
+        // Zero dt never moves (outside snap); settled value stays put.
+        assert_eq!(step_corner_scale(0.4, 1.2, 0.0, 1.0, false), 0.4);
+        assert_eq!(step_corner_scale(1.0, 1.0, 0.016, 2.0, false), 1.0);
+        // Non-finite target keeps current; non-finite current adopts target.
+        assert_eq!(step_corner_scale(0.7, f32::NAN, 0.016, 1.0, false), 0.7);
+        assert_eq!(
+            step_corner_scale(f32::INFINITY, 1.2, 0.016, 1.0, false),
+            1.2
+        );
+    }
+
+    #[test]
+    fn corner_step_snaps_under_reduced_motion_and_zero_scale() {
+        for (scale, reduced) in [
+            (1.0, true),
+            (0.0, false),
+            (0.01, false),
+            (-2.0, false),
+            (f32::NAN, false),
+            (f32::INFINITY, false),
+        ] {
+            assert!(
+                corner_motion_snap(scale, reduced),
+                "scale={scale} reduced={reduced}"
+            );
+            assert_eq!(
+                step_corner_scale(0.2, 1.4, 0.016, scale, reduced),
+                1.4,
+                "scale={scale} reduced={reduced}"
+            );
+        }
+        assert!(!corner_motion_snap(0.5, false));
+        assert!(!corner_motion_snap(1.0, false));
+        assert!(!corner_motion_snap(2.0, false));
+        // Even a zero dt lands on target when snapping.
+        assert_eq!(step_corner_scale(0.2, 1.4, 0.0, 1.0, true), 1.4);
+    }
+
+    #[test]
+    fn corner_retarget_only_resets_dt_when_settled() {
+        assert!(corner_retarget_resets_dt(1.0, 1.0, 0.5));
+        // Mid-flight retarget keeps the normal frame delta.
+        assert!(!corner_retarget_resets_dt(0.8, 1.0, 0.5));
+        // Same target is not a retarget.
+        assert!(!corner_retarget_resets_dt(1.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn masked_look_equality_ignores_only_the_corner() {
+        let base = default_look();
+        assert!(looks_equal_except_corner(&base, &base.clone()));
+        // Corner-only difference is masked (poll must not reset it).
+        let mut cornered = base.clone();
+        cornered.corner_scale = base.corner_scale + 0.75;
+        assert!(looks_equal_except_corner(&base, &cornered));
+        assert!(looks_equal_except_corner(&cornered, &base));
+        // Any other field difference is still a real change.
+        let mut motioned = base.clone();
+        motioned.motion_scale += 0.5;
+        assert!(!looks_equal_except_corner(&base, &motioned));
+        let mut fonted = base.clone();
+        fonted.font_family = "Something Else".to_owned();
+        assert!(!looks_equal_except_corner(&base, &fonted));
+        let mut punched = base.clone();
+        punched.accent_punch += 0.25;
+        assert!(!looks_equal_except_corner(&base, &punched));
+    }
 }
 

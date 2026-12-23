@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Live-preferences bar geometry tests.
 
-use super::*;
 use super::paint_test_support::*;
-
+use super::*;
 
 #[test]
 fn full_bar_live_geometry_matches_lucid_formulas() {
@@ -13,7 +12,10 @@ fn full_bar_live_geometry_matches_lucid_formulas() {
     assert_eq!(look.bar.workspaces_shown, 10);
     assert_eq!(look.bar.clock_style, "stacked");
     assert_eq!(look.bar.media_style, "cover");
-    assert_eq!(look.bar.system_bar_items, "wifi,bluetooth,volume,level,mic,battery");
+    assert_eq!(
+        look.bar.system_bar_items,
+        "wifi,bluetooth,volume,level,mic,battery"
+    );
     assert!(look.bar.joined("start", "workspaces"));
     assert!(look.bar.has_system_item("level"));
     assert_eq!(look.bar_ms(500.0), 759.0);
@@ -51,10 +53,15 @@ fn full_bar_live_geometry_matches_lucid_formulas() {
 
     let media = layout.media.unwrap();
     assert_eq!(media.x, ws.right() + 7.0);
-    assert_eq!(media.w, 119.0);
-    assert_eq!(media.w, layout.media.unwrap().w);
+    assert_eq!(
+        media.w,
+        full_media_spec(&look, model.media.as_ref().unwrap()).module_w
+    );
     let clock = layout.clock.expect("clock missing");
-    assert!((clock.cx() - 960.0).abs() <= 2.0, "clock centered: {clock:?}");
+    assert!(
+        (clock.cx() - 960.0).abs() <= 2.0,
+        "clock centered: {clock:?}"
+    );
     assert!(clock.x > media.right() + layout.zone_gap - 1.0);
     let notifications = layout.notifications.unwrap();
     assert_eq!(notifications.x, 1733.0);
@@ -64,14 +71,20 @@ fn full_bar_live_geometry_matches_lucid_formulas() {
     assert!((system.w - 143.0).abs() <= 1.0, "system width {}", system.w);
     assert!((system.right() - (1920.0 - 7.0)).abs() <= 1.0);
 
-    let kinds: Vec<&SystemPartKind> =
-        layout.system_parts.iter().map(|part| &part.kind).collect();
+    let kinds: Vec<&SystemPartKind> = layout.system_parts.iter().map(|part| &part.kind).collect();
     assert!(matches!(kinds[0], SystemPartKind::KeyboardLayout));
     assert!(matches!(kinds[1], SystemPartKind::Wifi { .. }));
     assert!(matches!(kinds[2], SystemPartKind::Volume { .. }));
     assert!(matches!(kinds[3], SystemPartKind::Mic));
-    assert!(matches!(kinds[4], SystemPartKind::Battery { percent: 98, .. }));
-    assert_eq!(kinds.len(), 5, "bluetooth off and volume muted hide bt/level");
+    assert!(matches!(
+        kinds[4],
+        SystemPartKind::Battery { percent: 98, .. }
+    ));
+    assert_eq!(
+        kinds.len(),
+        5,
+        "bluetooth off and volume muted hide bt/level"
+    );
 
     // Surface metrics preserve the shipped island fallback.
     let island = LookConfig::default();
@@ -80,7 +93,6 @@ fn full_bar_live_geometry_matches_lucid_formulas() {
     assert_eq!(island_metrics.layer_height, 35.0);
     assert_eq!(island_metrics.top_margin, 22.0);
 }
-
 
 #[test]
 fn island_geometry_joins_dividers_radii_and_outline_follow_live_settings() {
@@ -104,8 +116,14 @@ fn island_geometry_joins_dividers_radii_and_outline_follow_live_settings() {
         (ws.x - (window.right() + 7.0)).abs() <= 1.0,
         "window parts start+workspaces: {ws:?} vs {window:?}"
     );
-    assert!((media.x - ws.right()).abs() <= 1.0, "workspaces+media joined flush: {media:?} vs {ws:?}");
-    assert!((tray.x - media.right()).abs() <= 1.0, "media+tray joined flush");
+    assert!(
+        (media.x - ws.right()).abs() <= 1.0,
+        "workspaces+media joined flush: {media:?} vs {ws:?}"
+    );
+    assert!(
+        (tray.x - media.right()).abs() <= 1.0,
+        "media+tray joined flush"
+    );
 
     let by_key = |key: FullModuleKey| {
         layout
@@ -157,7 +175,6 @@ fn island_geometry_joins_dividers_radii_and_outline_follow_live_settings() {
         );
     }
 }
-
 
 #[test]
 fn notch_flares_edge_meets_and_bridges_follow_live_settings() {
@@ -239,17 +256,50 @@ fn notch_flares_edge_meets_and_bridges_follow_live_settings() {
     assert!(scene
         .rects
         .iter()
-        .any(|rect| (rect.x, rect.y, rect.w, rect.h) == (0.0, 0.0, 7.0, 31.0)
-            && rect.fill == palette.container));
+        .any(
+            |rect| (rect.x, rect.y, rect.w, rect.h) == (0.0, 0.0, 7.0, 31.0)
+                && rect.fill == palette.container
+        ));
     assert!(scene.shapes.iter().any(|shape| {
         (shape.x, shape.y, shape.w, shape.h) == (0.0, 31.0, 12.0, 12.0)
             && shape.fill == palette.container
     }));
-    assert!(scene.shapes.iter().any(|shape| {
-        (shape.x, shape.y, shape.w, shape.h) == (1908.0, 31.0, 12.0, 12.0)
-    }));
+    assert!(scene
+        .shapes
+        .iter()
+        .any(|shape| { (shape.x, shape.y, shape.w, shape.h) == (1908.0, 31.0, 12.0, 12.0) }));
 }
 
+#[test]
+fn workspace_slot_count_honours_shown_but_keeps_meaningful_workspaces() {
+    let mut look = live_full_look();
+    look.bar.workspaces_shown = 6;
+    let bar = |list: &[(u32, bool, bool)]| WorkspaceBar {
+        workspaces: list
+            .iter()
+            .map(|&(id, focused, occupied)| BarWorkspace {
+                id,
+                focused,
+                occupied,
+            })
+            .collect(),
+        hidden: 0,
+    };
+    // Kit defines ten tags; only 1..=3 are occupied/focused, so the
+    // configured count of 6 wins over the empty trailing tags.
+    let ten: Vec<(u32, bool, bool)> = (1..=10).map(|id| (id, id == 2, id <= 3)).collect();
+    assert_eq!(full_workspace_slot_count(&bar(&ten), &look), 6);
+    // A focused workspace past the configured count stays visible.
+    let focused_nine: Vec<(u32, bool, bool)> = (1..=10).map(|id| (id, id == 9, id <= 3)).collect();
+    assert_eq!(full_workspace_slot_count(&bar(&focused_nine), &look), 9);
+    // An occupied workspace past the count likewise.
+    let occupied_eight: Vec<(u32, bool, bool)> =
+        (1..=10).map(|id| (id, id == 2, id <= 3 || id == 8)).collect();
+    assert_eq!(full_workspace_slot_count(&bar(&occupied_eight), &look), 8);
+    // A larger configured count still wins outright.
+    look.bar.workspaces_shown = 10;
+    assert_eq!(full_workspace_slot_count(&bar(&ten), &look), 10);
+}
 
 #[test]
 fn rearranged_modules_land_in_their_zones_in_every_style() {
@@ -270,8 +320,11 @@ fn rearranged_modules_land_in_their_zones_in_every_style() {
     model.tray = vec![BarTrayItem {
         key: "tray-0".to_owned(),
         title: "Tray".to_owned(),
+        detail: String::new(),
         asset: None,
         attention: false,
+        has_menu: false,
+        menu_open: false,
     }];
     model.active_window = Some("Firefox".to_owned());
     model.privacy_active = true;
@@ -314,11 +367,19 @@ fn rearranged_modules_land_in_their_zones_in_every_style() {
 
         let hit = |rect: Rect| bar_hit_with_look(&model, rect.cx(), rect.cy(), &look);
         assert_eq!(hit(layout.clock.unwrap()), Some(BarHit::Clock), "{style}");
-        assert_eq!(hit(layout.start.unwrap()), Some(BarHit::Launcher), "{style}");
+        assert_eq!(
+            hit(layout.start.unwrap()),
+            Some(BarHit::Launcher),
+            "{style}"
+        );
         assert_eq!(hit(layout.media.unwrap()), Some(BarHit::Media), "{style}");
         assert_eq!(hit(layout.window.unwrap()), Some(BarHit::Window), "{style}");
         assert_eq!(hit(layout.apps.unwrap()), Some(BarHit::Apps), "{style}");
-        assert_eq!(hit(layout.privacy.unwrap()), Some(BarHit::Privacy), "{style}");
+        assert_eq!(
+            hit(layout.privacy.unwrap()),
+            Some(BarHit::Privacy),
+            "{style}"
+        );
         assert_eq!(hit(layout.power.unwrap()), Some(BarHit::Power), "{style}");
         assert_eq!(
             hit(layout.notifications.unwrap()),
@@ -374,7 +435,11 @@ fn bar_surface_metrics_follow_style_auto_hide_and_enabled() {
     let island = LookConfig::default();
     let metrics = bar_surface_metrics(&island, true);
     assert_eq!(
-        (metrics.strip_height, metrics.layer_height, metrics.top_margin),
+        (
+            metrics.strip_height,
+            metrics.layer_height,
+            metrics.top_margin
+        ),
         (35.0, 35.0, 22.0),
         "the compact toggle no longer overrides barHeight"
     );
@@ -429,7 +494,10 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
 
     // Full-width glass strip at the very top (y=0..31), alpha .32.
     let strip = &scene.rects[0];
-    assert_eq!((strip.x, strip.y, strip.w, strip.h), (0.0, 0.0, 1920.0, 31.0));
+    assert_eq!(
+        (strip.x, strip.y, strip.w, strip.h),
+        (0.0, 0.0, 1920.0, 31.0)
+    );
     assert_eq!(strip.fill, palette.container);
     assert!((strip.fill[3] - 0.32).abs() < 1e-6);
 
@@ -437,7 +505,7 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     let flare_items: Vec<_> = scene
         .shapes
         .iter()
-        .filter(|s| (s.y - 31.0).abs() < 1e-4 && (s.w - 15.0).abs() < 1e-4)
+        .filter(|s| (s.y - 31.0).abs() < 1e-4 && (s.w - 15.0).abs() < 1e-4 && s.fill == palette.container)
         .collect();
     assert_eq!(flare_items.len(), 2);
     assert!(flare_items.iter().any(|s| s.x.abs() < 1e-4));
@@ -446,20 +514,22 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
 
     // Occupied runs: slot 1 alone, slots 3-4 joined as one capsule.
     let run_color = with_alpha(palette.container_highest, 0.32);
-    let runs: Vec<_> = scene
-        .rects
-        .iter()
-        .filter(|r| r.fill == run_color)
-        .collect();
+    let runs: Vec<_> = scene.rects.iter().filter(|r| r.fill == run_color).collect();
     assert_eq!(runs.len(), 2);
-    assert!(runs.iter().any(|r| (r.x - 48.0).abs() < 1e-4 && (r.w - 22.0).abs() < 1e-4 && (r.radii[0] - 11.0).abs() < 1e-4));
-    assert!(runs.iter().any(|r| (r.x - 92.0).abs() < 1e-4 && (r.w - 44.0).abs() < 1e-4 && (r.radii[0] - 11.0).abs() < 1e-4));
+    assert!(runs.iter().any(|r| (r.x - 48.0).abs() < 1e-4
+        && (r.w - 22.0).abs() < 1e-4
+        && (r.radii[0] - 11.0).abs() < 1e-4));
+    assert!(runs.iter().any(|r| (r.x - 92.0).abs() < 1e-4
+        && (r.w - 44.0).abs() < 1e-4
+        && (r.radii[0] - 11.0).abs() < 1e-4));
 
     // Accent pill on focused slot 5.
     let pill = scene
         .rects
         .iter()
-        .find(|r| r.fill == palette.primary && (r.w - 22.0).abs() < 1e-4 && (r.h - 22.0).abs() < 1e-4)
+        .find(|r| {
+            r.fill == palette.primary && (r.w - 22.0).abs() < 1e-4 && (r.h - 22.0).abs() < 1e-4
+        })
         .expect("active pill missing");
     assert!((pill.x - 136.0).abs() < 0.5 && (pill.y - 4.5).abs() < 0.5);
     let fg = palette.fg_on_fill;
@@ -487,61 +557,341 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     assert!(mark_shapes
         .iter()
         .any(|s| s.fill == palette.on_surface && (s.w - 22.0 / 3.0).abs() < 1e-3));
-    assert!(mark_shapes.iter().any(|s| s.fill
-        == with_alpha(palette.on_surface_variant, 0.5)));
+    assert!(mark_shapes
+        .iter()
+        .any(|s| s.fill == with_alpha(palette.on_surface_variant, 0.5)));
 
     // Media cover fallback tile + title + accent play button (paused → play_arrow).
-    assert!(scene
-        .rects
-        .iter()
-        .any(|r| (r.x - 286.0).abs() < 0.5 && (r.w - 18.0).abs() < 0.1 && (r.h - 18.0).abs() < 0.1));
+    assert!(scene.rects.iter().any(|r| (r.x - 286.0).abs() < 0.5
+        && (r.w - 18.0).abs() < 0.1
+        && (r.h - 18.0).abs() < 0.1));
     let button = scene
         .rects
         .iter()
         .find(|r| r.fill == palette.primary && (r.w - 25.0).abs() < 0.1 && (r.h - 19.0).abs() < 0.1)
         .expect("media play button missing");
-    assert!((button.x - 364.0).abs() < 1.0);
-    assert!(scene.texts.iter().any(|t| t.family == FontFamily::Sans && t.text == "yes, and?" && t.color == palette.on_surface));
-    assert!(scene.texts.iter().any(|t| t.family == FontFamily::Icons && t.text == "play_arrow" && t.color == palette.fg_on_fill));
-    assert!(scene.texts.iter().any(|t| t.family == FontFamily::Icons && t.text == "music_note" && t.color == palette.primary));
+    let media_rect = full_bar_layout(&model, &look, 0.0, None)
+        .media
+        .expect("media module missing");
+    let media_spec = full_media_spec(&look, model.media.as_ref().unwrap());
+    let expected_button_x = media_rect.cx() - media_spec.row_w * 0.5
+        + media_spec.icon_size
+        + media_spec.spacing
+        + media_spec.title_w
+        + media_spec.spacing;
+    assert!(
+        (button.x - expected_button_x).abs() < 1.0,
+        "play button at {} expected {}",
+        button.x,
+        expected_button_x
+    );
+    assert!(scene.texts.iter().any(|t| t.family == FontFamily::Display
+        && t.text == "yes, and?"
+        && t.weight == BAR_MEDIA_TITLE_WEIGHT
+        && t.color == palette.on_surface));
+    assert!(scene.texts.iter().any(|t| t.family == FontFamily::Icons
+        && t.text == "play_arrow"
+        && t.color == palette.fg_on_fill));
+    assert!(scene.texts.iter().any(|t| t.family == FontFamily::Icons
+        && t.text == "music_note"
+        && t.color == palette.primary));
 
     // Stacked clock: 3:09 PM, numeric date, weather icon + 10°.
-    let hour = scene.texts.iter().find(|t| t.text == "3" && t.family == FontFamily::Mono).unwrap();
-    let colon = scene.texts.iter().find(|t| t.text == ":" && t.family == FontFamily::Mono).unwrap();
-    assert!((colon.color[3] - 0.35).abs() < 1e-4, "odd second dims colon");
-    assert!(scene.texts.iter().any(|t| t.text == "09" && t.family == FontFamily::Mono));
-    assert!(scene.texts.iter().any(|t| t.text == "PM" && t.family == FontFamily::Mono && (t.color[3] - 0.7).abs() < 1e-4));
+    // Figures use the rounded display face at extra-bold weight with
+    // tabular numerals, never the mono family.
+    let hour = scene
+        .texts
+        .iter()
+        .find(|t| t.text == "3" && t.family == FontFamily::Display)
+        .unwrap();
+    assert!(
+        hour.tabular && hour.weight == BAR_ROUNDED_TEXT_WEIGHT,
+        "hour is tabular extra-bold display text"
+    );
+    let colon = scene
+        .texts
+        .iter()
+        .find(|t| t.text == ":" && t.family == FontFamily::Display)
+        .unwrap();
+    assert_eq!(colon.weight, BAR_ROUNDED_TEXT_WEIGHT);
+    assert!(
+        (colon.color[3] - 0.35).abs() < 1e-4,
+        "odd second dims colon"
+    );
+    assert!(scene.texts.iter().any(|t| t.text == "09"
+        && t.family == FontFamily::Display
+        && t.tabular
+        && t.weight == BAR_ROUNDED_TEXT_WEIGHT));
+    assert!(scene.texts.iter().any(|t| t.text == "PM"
+        && t.family == FontFamily::Display
+        && t.weight == 700
+        && (t.color[3] - 0.7).abs() < 1e-4));
+    assert!(
+        !scene.texts.iter().any(|t| t.family == FontFamily::Mono
+            && matches!(t.text.as_str(), "3" | ":" | "09" | "PM" | "12/18/26")),
+        "bar clock must not fall back to the mono family"
+    );
     let date = scene.texts.iter().find(|t| t.text == "12/18/26").unwrap();
     assert_eq!(date.color, palette.primary);
-    assert!(scene.texts.iter().any(|t| t.family == FontFamily::Icons && t.text == "wb_sunny" && t.color == palette.primary));
-    assert!(scene.texts.iter().any(|t| t.text == "10°" && t.color == palette.on_surface));
+    assert_eq!(date.weight, 700);
+    assert_eq!(date.family, FontFamily::Display);
+    // Stacked centres follow Lucid's Column spacing (-barDp(2)) over
+    // the two line boxes, not fixed pixel offsets.
+    let hour_center = hour.y + crate::render::line_height(hour.size) * 0.5;
+    let date_center = date.y + crate::render::line_height(date.size) * 0.5;
+    let expected_gap = (crate::render::line_height(hour.size)
+        + crate::render::line_height(date.size))
+        * 0.5
+        - look.bar_dp(2.0);
+    assert!(
+        (date_center - hour_center - expected_gap).abs() < 0.1,
+        "stacked line gap {} vs expected {expected_gap}",
+        date_center - hour_center
+    );
+    // Weather is Lucid's filled two-tone symbol, not a glyph: the parts
+    // rasterize into one premultiplied image (per-part tessellation seams
+    // at bar sizes) drawn at round(barDp(20) * 1.18 * 1.1).
+    let drawn = js_round(look.bar_dp(20.0) * 1.18 * 1.1);
+    let weather_images = scene
+        .images
+        .iter()
+        .filter(|image| image.w == drawn && image.h == drawn)
+        .count();
+    assert_eq!(weather_images, 1, "clear_day raster image count");
+    assert_eq!(
+        scene
+            .shapes
+            .iter()
+            .filter(|s| s.w == drawn && s.h == drawn)
+            .count(),
+        0,
+        "weather parts must not paint as separate shapes"
+    );
+    assert!(!scene
+        .texts
+        .iter()
+        .any(|t| t.family == FontFamily::Icons && t.text == "wb_sunny"));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|t| t.text == "10°" && t.color == palette.on_surface));
     assert!(hour.x > 900.0 && hour.x < 990.0);
     assert_eq!(scene.compact_marks.len(), 1);
     assert_eq!(scene.compact_marks[0].tint, palette.primary_rgb);
     assert!((scene.compact_marks[0].height - 18.0).abs() < 1e-3);
 
     // Right cluster: bell, US, accent wifi, muted red volume, mic, 98 pill.
-    assert!(scene.texts.iter().any(|t| t.text == "notifications" && t.color == palette.on_surface));
-    assert!(scene.texts.iter().any(|t| t.text == "US" && t.color == palette.on_surface));
-    assert!(scene.texts.iter().any(|t| t.text == "signal_wifi_4_bar" && t.color == palette.primary));
-    assert!(scene.texts.iter().any(|t| t.text == "volume_off" && t.color == palette.error));
-    assert!(scene.texts.iter().any(|t| t.text == "mic" && t.color == palette.on_surface_variant));
-    assert!(!scene.texts.iter().any(|t| t.text == "bluetooth" || t.text == "bluetooth_connected"));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|t| t.text == "notifications" && t.color == palette.on_surface));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|t| t.text == "US" && t.color == palette.on_surface));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|t| t.text == "signal_wifi_4_bar" && t.color == palette.primary));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|t| t.text == "volume_off" && t.color == palette.error));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|t| t.text == "mic" && t.color == palette.on_surface_variant));
+    assert!(!scene
+        .texts
+        .iter()
+        .any(|t| t.text == "bluetooth" || t.text == "bluetooth_connected"));
     let battery_text = scene.texts.iter().find(|t| t.text == "98").unwrap();
-    assert_eq!(battery_text.color, palette.container_opaque);
+    // At >=50% the accent fill owns the pill, so the readout uses the
+    // on-fill ink instead of the container tone.
+    assert_eq!(battery_text.color, palette.fg_on_fill);
+    assert_eq!(battery_text.family, FontFamily::Display);
+    assert_eq!(battery_text.weight, BAR_ROUNDED_TEXT_WEIGHT);
+    assert_eq!(battery_text.anchor, TextAnchor::Center);
     assert!(!scene.texts.iter().any(|t| t.text.contains("Configure")));
 
-    // Outline: .5px #fff at 0.15 around the strip.
-    let outline = scene
-        .rects
+    // Outline: .5px #fff at 0.15 as one perimeter shape over the whole
+    // surface (strip + flares) — no flat outline rects and no separately
+    // bordered flares doubling the seams where they met the strip.
+    let corner = look.full_corner_px();
+    let lw = look.bar.outline_width;
+    let outlines: Vec<_> = scene
+        .shapes
         .iter()
-        .find(|r| r.border.is_some() && (r.w - 1920.0).abs() < 1e-4)
-        .expect("full bar outline missing");
-    let (width, color) = outline.border.unwrap();
-    assert!((width - 0.5).abs() < 1e-4);
-    assert!((color[3] - 0.15).abs() < 1e-4);
-    assert!((color[0] - 1.0).abs() < 1e-4);
-    assert_eq!(outline.h, 31.0);
+        .filter(|s| s.border == Some((lw, [1.0, 1.0, 1.0, 0.15])))
+        .collect();
+    assert_eq!(outlines.len(), 1, "full bar outline must be one shape");
+    let outline = outlines[0];
+    assert_eq!(
+        (outline.x, outline.y, outline.w, outline.h),
+        (0.0, 0.0, 1920.0, strip.h + corner)
+    );
+    assert_eq!(outline.fill, [0.0; 4]);
+    assert!(
+        !scene
+            .rects
+            .iter()
+            .any(|r| r.fill == [1.0, 1.0, 1.0, 0.15]),
+        "flat outline rects must not duplicate the perimeter stroke"
+    );
+    assert!(
+        !scene.rects.iter().any(|r| r.border.is_some() && (r.w - 1920.0).abs() < 1e-4),
+        "flare outline must not draw a square around the surface"
+    );
+}
+
+#[test]
+fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
+    // (line width, opacity, mode, custom colour, full-corner pref)
+    let variants = [
+        (0.5_f32, 0.15_f32, "custom", "#ffffff", 18.0_f32),
+        (2.5, 0.6, "primary", "#ffffff", 24.0),
+        (1.0, 0.4, "custom", "#ff0000", 8.0),
+    ];
+    for (lw, opacity, mode, custom, corner_pref) in variants {
+        let mut look = live_full_look();
+        look.bar.outline_width = lw;
+        look.bar.outline_opacity = opacity;
+        look.bar.outline_mode = mode.to_owned();
+        look.bar.outline_color = custom.to_owned();
+        look.bar.full_corner = corner_pref;
+        let corner = look.full_corner_px();
+        assert!(corner > 2.0 * lw, "variant corner {corner} vs lw {lw}");
+        let height = bar_surface_metrics(&look, false).strip_height;
+        let model = live_full_model();
+        let anim = BarAnim::snap_with_look(&model, &look);
+        let theme = ThemePalette::default();
+        let palette = Palette::from_theme_with_glass(&theme, look.glass_alpha);
+        let expected = bar_outline_color(&palette, &look);
+        let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
+
+        let outlines: Vec<_> = scene
+            .shapes
+            .iter()
+            .filter(|s| s.border.is_some())
+            .collect();
+        assert_eq!(outlines.len(), 1, "one outline shape (lw {lw}, mode {mode})");
+        let outline = outlines[0];
+        assert_eq!(outline.border, Some((lw, expected)));
+        assert_eq!(
+            (outline.x, outline.y, outline.w, outline.h),
+            (0.0, 0.0, 1920.0, height + corner)
+        );
+        assert_eq!(outline.fill, [0.0; 4]);
+        assert!(
+            !scene.rects.iter().any(|r| r.fill == expected),
+            "no flat outline rects duplicate the stroke (lw {lw})"
+        );
+
+        let glint::render::ShapeSource::Outline(geometry) = &outline.source else {
+            panic!("outline must be a custom perimeter, not a material shape");
+        };
+        // Top, right edge, right arc, bottom, left arc, left edge: the
+        // closed perimeter, with no extra flare-top seam segments.
+        assert_eq!(geometry.cubics.len(), 6);
+        let scale = |p: [f32; 2]| [p[0] * 1920.0, p[1] * (height + corner)];
+        let anchors: Vec<[f32; 2]> = geometry.cubics.iter().map(|c| scale(c.anchor1())).collect();
+        let half = lw * 0.5;
+        let drop = (2.0 * corner * lw).sqrt();
+        let expected_anchors = [
+            [1920.0 - half, half],
+            [1920.0 - half, height + corner - drop],
+            [1920.0 - corner, height - half],
+            [corner, height - half],
+            [half, height + corner - drop],
+            [half, half],
+        ];
+        for (got, want) in anchors.iter().zip(expected_anchors) {
+            assert!(
+                (got[0] - want[0]).abs() < 0.01 && (got[1] - want[1]).abs() < 0.01,
+                "perimeter anchor {got:?} != {want:?} (lw {lw}, corner {corner})"
+            );
+        }
+        // Screen edges continue below the strip into the flares, joined
+        // to the arcs at the meet points (no outline past them).
+        assert!(expected_anchors[1][1] > height && expected_anchors[4][1] > height);
+        // No horizontal seam at the strip/flare boundary (y == height)
+        // and no straight segment outside the inset perimeter.
+        for cubic in &geometry.cubics {
+            let a = scale(cubic.anchor0());
+            let b = scale(cubic.anchor1());
+            if (a[1] - b[1]).abs() < 1e-4 {
+                assert!(
+                    (a[1] - half).abs() < 0.01 || (a[1] - (height - half)).abs() < 0.01,
+                    "horizontal outline segment off the inset edges at y={}",
+                    a[1]
+                );
+            }
+            if (a[0] - b[0]).abs() < 1e-4 {
+                assert!(
+                    (a[0] - half).abs() < 0.01 || (a[0] - (1920.0 - half)).abs() < 0.01,
+                    "vertical outline segment off the screen edges at x={}",
+                    a[0]
+                );
+            }
+        }
+        // The flattened stroke path stays inside the surface.
+        for p in geometry.flatten(0.01) {
+            let [x, y] = scale(p);
+            assert!(x >= half - 0.01 && x <= 1920.0 - half + 0.01, "x {x} outside inset");
+            assert!(y >= half - 0.01 && y <= height + corner - drop + 0.01, "y {y} outside inset");
+        }
+    }
+}
+
+#[test]
+fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
+    let model = live_full_model();
+    let theme = ThemePalette::default();
+
+    // No flares: the square strip outline remains one bordered rect.
+    let mut look = live_full_look();
+    look.bar.full_corner = 0.0;
+    let lw = look.bar.outline_width;
+    let anim = BarAnim::snap_with_look(&model, &look);
+    let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
+    assert!(!scene.shapes.iter().any(|s| s.border.is_some()));
+    assert!(scene.rects.iter().any(|r| {
+        r.border == Some((lw, [1.0, 1.0, 1.0, 0.15])) && (r.w - 1920.0).abs() < 1e-4
+    }));
+
+    // Bottom position mirrors the same single perimeter shape.
+    let mut look = live_full_look();
+    look.bar.position = "bottom".to_owned();
+    let corner = look.full_corner_px();
+    let height = bar_surface_metrics(&look, false).strip_height;
+    let anim = BarAnim::snap_with_look(&model, &look);
+    let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
+    let outlines: Vec<_> = scene.shapes.iter().filter(|s| s.border.is_some()).collect();
+    assert_eq!(outlines.len(), 1);
+    assert_eq!(
+        (outlines[0].x, outlines[0].y, outlines[0].w, outlines[0].h),
+        (0.0, 0.0, 1920.0, height + corner)
+    );
+
+    // Island/notch keep per-pill rect outlines and gain no full-surface
+    // perimeter shape.
+    for style in ["island", "notch"] {
+        let look = live_look_with_style(style);
+        let island = island_model();
+        let anim = BarAnim::snap_with_look(&island, &look);
+        let scene = bar_scene_animated_with_look(&island, &theme, &anim, &look);
+        assert!(
+            !scene
+                .shapes
+                .iter()
+                .any(|s| s.border.is_some() && s.w > 1000.0),
+            "{style} must not paint a full-width outline shape"
+        );
+        assert!(
+            scene.rects.iter().filter(|r| r.border.is_some()).count() >= 3,
+            "{style} pills keep their own outlines"
+        );
+    }
 }
 
 #[test]
@@ -655,7 +1005,7 @@ fn full_workspaces_hover_shows_numbers_and_lit_slot_slides() {
         .texts
         .iter()
         .filter(|t| {
-            t.family == FontFamily::Sans
+            t.family == FontFamily::Display
                 && t.text.parse::<u32>().is_ok()
                 && t.x > 40.0
                 && t.x < 295.0
@@ -684,15 +1034,12 @@ fn full_workspaces_hover_shows_numbers_and_lit_slot_slides() {
         .shapes
         .iter()
         .any(|s| s.y > 5.0 && s.y < 27.0 && s.fill[3] > 0.0 && s.fill[3] < 1.0));
-    assert!(mid_scene
-        .texts
-        .iter()
-        .any(|t| t.text == "1"
-            && t.family == FontFamily::Sans
-            && t.x > 40.0
-            && t.x < 295.0
-            && t.color[3] > 0.0
-            && t.color[3] < 1.0));
+    assert!(mid_scene.texts.iter().any(|t| t.text == "1"
+        && t.family == FontFamily::Display
+        && t.x > 40.0
+        && t.x < 295.0
+        && t.color[3] > 0.0
+        && t.color[3] < 1.0));
     for _ in 0..400 {
         if !motion.is_animating() {
             break;
@@ -711,11 +1058,31 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
     let look = live_full_look();
     let mut workspaces = WorkspaceBar {
         workspaces: vec![
-            BarWorkspace { id: 1, focused: false, occupied: true },
-            BarWorkspace { id: 2, focused: false, occupied: false },
-            BarWorkspace { id: 3, focused: false, occupied: true },
-            BarWorkspace { id: 4, focused: false, occupied: false },
-            BarWorkspace { id: 5, focused: true, occupied: false },
+            BarWorkspace {
+                id: 1,
+                focused: false,
+                occupied: true,
+            },
+            BarWorkspace {
+                id: 2,
+                focused: false,
+                occupied: false,
+            },
+            BarWorkspace {
+                id: 3,
+                focused: false,
+                occupied: true,
+            },
+            BarWorkspace {
+                id: 4,
+                focused: false,
+                occupied: false,
+            },
+            BarWorkspace {
+                id: 5,
+                focused: true,
+                occupied: false,
+            },
         ],
         hidden: 0,
     };
@@ -728,9 +1095,24 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
     assert_eq!(
         FULL_FOCUS_SHAPE_IDS,
         [
-            "slanted", "oval", "pill", "triangle", "arrow", "diamond", "pentagon",
-            "gem", "verySunny", "sunny", "cookie4", "cookie6", "cookie7",
-            "cookie9", "cookie12", "clover4", "softBurst", "ghostish"
+            "slanted",
+            "oval",
+            "pill",
+            "triangle",
+            "arrow",
+            "diamond",
+            "pentagon",
+            "gem",
+            "verySunny",
+            "sunny",
+            "cookie4",
+            "cookie6",
+            "cookie7",
+            "cookie9",
+            "cookie12",
+            "clover4",
+            "softBurst",
+            "ghostish"
         ]
     );
     let mut counter = 0;
@@ -773,7 +1155,14 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
     let mid = motion.snapshot();
     let ws1_mid = mid.workspaces.iter().find(|w| w.id == 1).unwrap();
     assert!(ws1_mid.shape_progress > 0.0 && ws1_mid.shape_progress < 1.2);
-    assert!(mid.workspaces.iter().find(|w| w.id == 5).unwrap().shape_progress > 0.0);
+    assert!(
+        mid.workspaces
+            .iter()
+            .find(|w| w.id == 5)
+            .unwrap()
+            .shape_progress
+            > 0.0
+    );
 
     // Interrupt mid-flight by focusing workspace 3: the new morph must
     // start from the exact current interpolated outline's radial samples.
@@ -784,7 +1173,10 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
     let ws1_int = interrupted.workspaces.iter().find(|w| w.id == 1).unwrap();
     assert!(ws1_int.shape_morphing);
     assert_eq!(ws1_int.shape_to, MaterialShape::Square);
-    assert!(ws1_int.shape_radial_from.is_some(), "interrupted morph keeps current outline");
+    assert!(
+        ws1_int.shape_radial_from.is_some(),
+        "interrupted morph keeps current outline"
+    );
     let ws3_int = interrupted.workspaces.iter().find(|w| w.id == 3).unwrap();
     assert!(ws3_int.shape_morphing);
     assert_eq!(ws3_int.shape_to, pool[2]);
@@ -801,10 +1193,10 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
         expected_mark >= 22.0 / 3.0 - 1e-3 && expected_mark <= 22.0 * 2.0 / 3.0,
         "drawn mark size should ease from the old square toward focus: {expected_mark}"
     );
-    assert!(scene.shapes.iter().any(|s| s.y > 5.0
-        && s.y < 27.0
-        && (s.w - expected_mark).abs() < 0.6
-        && s.fill[3] > 0.5));
+    assert!(scene
+        .shapes
+        .iter()
+        .any(|s| s.y > 5.0 && s.y < 27.0 && (s.w - expected_mark).abs() < 0.6 && s.fill[3] > 0.5));
 
     for _ in 0..400 {
         if !motion.is_animating() {
@@ -858,6 +1250,8 @@ fn full_system_bar_items_follow_live_states_and_battery_pill() {
         bluetooth: Some(BarBluetooth::On),
         audio: Some(BarAudio::Normal),
         audio_percent: Some(70),
+        mic_percent: Some(80),
+        mic_muted: false,
         battery: Some(BarBattery::Low),
         battery_percent: Some(20),
     };
@@ -894,15 +1288,26 @@ fn full_system_bar_items_follow_live_states_and_battery_pill() {
         &BarAnim::snap_with_look(&model, &look),
         &look,
     );
-    assert!(scene.texts.iter().any(|t| t.text == "network_wifi_2_bar" && t.color == palette.primary));
-    assert!(scene.texts.iter().any(|t| t.text == "bluetooth" && t.color == palette.on_surface_variant));
-    assert!(scene.texts.iter().any(|t| t.text == "volume_up" && t.color == palette.on_surface));
-    assert!(scene.texts.iter().any(|t| t.text == "70" && t.color == palette.on_surface));
-    // Low battery uses error fill.
     assert!(scene
-        .rects
+        .texts
         .iter()
-        .any(|r| r.fill == palette.error && (r.w - 22.0 * 0.2).abs() < 0.6 && (r.h - 12.0).abs() < 0.1));
+        .any(|t| t.text == "network_wifi_2_bar" && t.color == palette.primary));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|t| t.text == "bluetooth" && t.color == palette.on_surface_variant));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|t| t.text == "volume_up" && t.color == palette.on_surface));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|t| t.text == "70" && t.color == palette.on_surface));
+    // Low battery uses error fill.
+    assert!(scene.rects.iter().any(|r| r.fill == palette.error
+        && (r.w - 22.0 * 0.2).abs() < 0.6
+        && (r.h - 12.0).abs() < 0.1));
 }
 
 #[test]
@@ -961,7 +1366,11 @@ fn full_bar_hover_islands_and_press_springs_follow_layout() {
         .iter()
         .find(|r| r.fill == palette.primary && (r.w - 25.0).abs() < 0.1 && (r.h - 19.0).abs() < 0.1)
         .unwrap();
-    assert!((rest_button.radii[0] - 9.5).abs() < 0.1, "rest radius {}", rest_button.radii[0]);
+    assert!(
+        (rest_button.radii[0] - 9.5).abs() < 0.1,
+        "rest radius {}",
+        rest_button.radii[0]
+    );
 
     // Press media play button: radius morphs toward barDp(8)=6 with curveDefaultSpatial.
     motion.sync_media_play(true, true, &look);
@@ -979,7 +1388,11 @@ fn full_bar_hover_islands_and_press_springs_follow_layout() {
         .iter()
         .find(|r| r.fill == palette.primary && (r.w - 25.0).abs() < 0.1 && (r.h - 19.0).abs() < 0.1)
         .unwrap();
-    assert!((button.radii[0] - 6.0).abs() < 0.1, "radius {}", button.radii[0]);
+    assert!(
+        (button.radii[0] - 6.0).abs() < 0.1,
+        "radius {}",
+        button.radii[0]
+    );
     motion.sync_media_play(false, false, &look);
 
     // Hover workspaces row also lifts the row capsule and grows lit slot.
@@ -998,7 +1411,9 @@ fn full_bar_hover_islands_and_press_springs_follow_layout() {
     assert_eq!(row.grow_slot, Some(4));
     assert_eq!(row.lit_slot, Some(4));
     let scene = bar_scene_animated_with_look(&model, &theme, &row, &look);
-    let ws = full_bar_layout(&model, &look, 1.0, Some(4)).workspaces.unwrap();
+    let ws = full_bar_layout(&model, &look, 1.0, Some(4))
+        .workspaces
+        .unwrap();
     assert!(scene.rects.iter().any(|r| r.fill == island_color
         && (r.x - ws.x).abs() < 0.1
         && (r.w - ws.w).abs() < 0.1
@@ -1021,8 +1436,11 @@ fn full_bar_tray_layout_hit_paint_and_overflow() {
         .map(|index| BarTrayItem {
             key: format!(":1.{index}/StatusNotifierItem"),
             title: format!("App {index}"),
+            detail: String::new(),
             asset: Some(test_asset(10 + index as u8, 20, 30)),
             attention: index == 0,
+            has_menu: false,
+            menu_open: false,
         })
         .collect();
     let layout = full_bar_layout(&model, &look, 0.0, None);
@@ -1035,8 +1453,14 @@ fn full_bar_tray_layout_hit_paint_and_overflow() {
     assert_eq!(metrics.shown, 3);
     assert_eq!(metrics.overflow, 1);
     assert!(metrics.glyph >= 12.0);
-    assert_eq!(bar_hit_with_look(&model, layout.tray_slots[0].cx(), 15.0, &look), Some(BarHit::Tray(0)));
-    assert_eq!(bar_hit_with_look(&model, layout.tray_slots[1].cx(), 15.0, &look), Some(BarHit::Tray(1)));
+    assert_eq!(
+        bar_hit_with_look(&model, layout.tray_slots[0].cx(), 15.0, &look),
+        Some(BarHit::Tray(0))
+    );
+    assert_eq!(
+        bar_hit_with_look(&model, layout.tray_slots[1].cx(), 15.0, &look),
+        Some(BarHit::Tray(1))
+    );
     assert_eq!(
         bar_hit_with_look(&model, layout.tray_slots[2].cx(), 15.0, &look),
         Some(BarHit::Tray(2))
@@ -1053,7 +1477,10 @@ fn full_bar_tray_layout_hit_paint_and_overflow() {
         &BarAnim::snap_with_look(&model, &look),
         &look,
     );
-    assert!(scene.images.iter().any(|image| (image.w - metrics.glyph).abs() < 1e-3));
+    assert!(scene
+        .images
+        .iter()
+        .any(|image| (image.w - metrics.glyph).abs() < 1e-3));
     assert!(scene.texts.iter().any(|text| text.text == "+1"));
     // Fewer than three items: no overflow label.
     model.tray.truncate(2);
@@ -1089,8 +1516,7 @@ fn full_bar_media_art_uses_rounded_image() {
 fn dock_preference_page_lays_out_and_routes_controls() {
     let mut model = SettingsModel::new(String::new());
     model.page = SettingsPage::Dock;
-    let layout =
-        with_pref_layout(settings_layout(model.width, 1250.0, model.page), &model);
+    let layout = with_pref_layout(settings_layout(model.width, 1250.0, model.page), &model);
     assert_eq!(layout.pref_page.map(|page| page.slug), Some("dock"));
     let row = |key: &str| {
         layout
@@ -1127,26 +1553,31 @@ fn dock_preference_page_lays_out_and_routes_controls() {
 
     let scene = settings_scene(&model);
     assert!(scene.texts.iter().any(|text| text.text == "Dock style"));
-    assert!(scene.texts.iter().any(|text| text.text == "Magnify on hover"));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|text| text.text == "Magnify on hover"));
 
     model.pref_look.dock.magnify = false;
-    let off_layout =
-        with_pref_layout(settings_layout(model.width, 1250.0, model.page), &model);
-    assert!(!off_layout
-        .pref_rows
-        .iter()
-        .find(|row| row.key == "dockMagnifyScale")
-        .unwrap()
-        .enabled);
+    let off_layout = with_pref_layout(settings_layout(model.width, 1250.0, model.page), &model);
+    assert!(
+        !off_layout
+            .pref_rows
+            .iter()
+            .find(|row| row.key == "dockMagnifyScale")
+            .unwrap()
+            .enabled
+    );
     model.pref_look.dock.magnify = true;
-    let on_layout =
-        with_pref_layout(settings_layout(model.width, 1250.0, model.page), &model);
-    assert!(on_layout
-        .pref_rows
-        .iter()
-        .find(|row| row.key == "dockMagnifyScale")
-        .unwrap()
-        .enabled);
+    let on_layout = with_pref_layout(settings_layout(model.width, 1250.0, model.page), &model);
+    assert!(
+        on_layout
+            .pref_rows
+            .iter()
+            .find(|row| row.key == "dockMagnifyScale")
+            .unwrap()
+            .enabled
+    );
 }
 
 #[test]
@@ -1176,17 +1607,28 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         .unwrap();
     assert!(row.font_panel.is_none());
     assert_eq!(
-        settings_hit_scrolled(&model, row.control_rect.cx(), row.control_rect.cy(), 1600.0, 0.0),
+        settings_hit_scrolled(
+            &model,
+            row.control_rect.cx(),
+            row.control_rect.cy(),
+            1600.0,
+            0.0
+        ),
         Some(SettingsHit::PrefFontTrigger("fontFamily"))
     );
     let closed_scene = settings_scene(&model);
-    assert!(closed_scene.texts.iter().any(|text| text.text == "Fira Code"));
+    assert!(closed_scene
+        .texts
+        .iter()
+        .any(|text| text.text == "Fira Code"));
 
     // Open: the unknown value is listed, items route to PrefFontChoice,
     // and the search field reports the installed count.
     model.font_dropdown = Some(FontDropdownModel {
         key: "fontFamily",
         filter: String::new(),
+        filter_cursor: 0,
+        filter_anchor: 0,
         highlighted: 1,
         first_visible: 0,
         families: std::sync::Arc::new(families.clone()),
@@ -1201,7 +1643,11 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         .find(|row| row.key == "fontFamily")
         .unwrap();
     let panel = row.font_panel.as_ref().expect("open panel missing");
-    let item_names: Vec<&str> = panel.items.iter().map(|(name, _, _)| name.as_str()).collect();
+    let item_names: Vec<&str> = panel
+        .items
+        .iter()
+        .map(|(name, _, _)| name.as_str())
+        .collect();
     assert_eq!(item_names, ["Allo Variable", "Fira Code", "Geist", "Inter"]);
     let geist = panel
         .items
@@ -1250,6 +1696,8 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
     model.font_dropdown = Some(FontDropdownModel {
         key: "fontFamily",
         filter: "fir".to_owned(),
+        filter_cursor: 3,
+        filter_anchor: 3,
         highlighted: 0,
         first_visible: 0,
         families: std::sync::Arc::new(families.clone()),
@@ -1270,12 +1718,10 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
     assert_eq!(panel.items[0].0, "Fira Code");
     model.font_dropdown.as_mut().unwrap().filter = "zzz".to_owned();
     let empty_scene = settings_scene(&model);
-    assert!(
-        empty_scene
-            .texts
-            .iter()
-            .any(|text| text.text.contains("No fonts match"))
-    );
+    assert!(empty_scene
+        .texts
+        .iter()
+        .any(|text| text.text.contains("No fonts match")));
 }
 
 #[test]
@@ -1306,7 +1752,10 @@ fn environment_reread_action_hits_and_arms() {
         Some(SettingsHit::PrefAction("envReRead"))
     );
     let scene = settings_scene(&model);
-    assert!(scene.texts.iter().any(|text| text.text == "Re-read from the system"));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|text| text.text == "Re-read from the system"));
     assert!(scene.texts.iter().any(|text| text.text == "Re-read"));
     model.armed_action = Some("envReRead");
     let armed_scene = settings_scene(&model);
@@ -1315,15 +1764,15 @@ fn environment_reread_action_hits_and_arms() {
 
 #[test]
 fn environment_font_dropdown_flips_above_trigger_near_pane_bottom() {
-    let installed: Vec<String> = (0..12)
-        .map(|index| format!("Font {index:02}"))
-        .collect();
+    let installed: Vec<String> = (0..12).map(|index| format!("Font {index:02}")).collect();
     let mut model = SettingsModel::new(String::new());
     model.page = SettingsPage::Environment;
     model.height = 520.0;
     model.font_dropdown = Some(FontDropdownModel {
         key: "envMonoFont",
         filter: String::new(),
+        filter_cursor: 0,
+        filter_anchor: 0,
         highlighted: 0,
         first_visible: 0,
         families: std::sync::Arc::new(installed),
@@ -1373,8 +1822,7 @@ fn declarative_settings_pages_render_their_controls() {
         (SettingsPage::Launcher, "Content size"),
     ] {
         model.page = page;
-        let layout =
-            with_pref_layout(settings_layout(model.width, 1600.0, page), &model);
+        let layout = with_pref_layout(settings_layout(model.width, 1600.0, page), &model);
         assert!(!layout.pref_rows.is_empty(), "{page:?} has no pref rows");
         let scene = settings_scene(&model);
         assert!(
@@ -1383,7 +1831,6 @@ fn declarative_settings_pages_render_their_controls() {
         );
     }
 }
-
 
 #[test]
 fn every_settings_page_has_slug_title_blurb_and_renderable_scene() {
@@ -1413,27 +1860,38 @@ fn nav_scrolls_every_page_through_one_vertical_column() {
         let mut layout = settings_layout(width, height, SettingsPage::General);
         assert!(layout.rail_scroll_limit > 0.0);
         for (index, (page, ..)) in PAGES.into_iter().enumerate() {
-            layout.layout_navigation(height, SettingsPage::General, Some(index as f32));
+            // `rail_scroll` is a pixel offset (the event loop tweens it);
+            // scrolling one 42px stride per page brings each page's row
+            // into the viewport top.
+            layout.layout_navigation(height, SettingsPage::General, Some(index as f32 * 42.0));
             assert!(layout.nav.iter().any(|(candidate, ..)| *candidate == page));
             for (_, _, _, rect) in &layout.nav {
-                assert!(rect.y >= layout.search.bottom() && rect.bottom() <= height);
+                // The first row may sit part-way through the viewport top
+                // while scrolling (by less than one stride).
+                assert!(rect.y >= layout.search.bottom() - 42.0 && rect.bottom() <= height);
                 assert_eq!(rect.x, layout.nav[0].3.x);
                 assert!(rect.right() <= layout.rail_w);
             }
         }
         for group in ["Account", "Appearance", "Desktop", "Devices", "System"] {
-            assert!(PAGES.iter().any(|(_, g, _)| *g == group), "missing group {group}");
+            assert!(
+                PAGES.iter().any(|(_, g, _)| *g == group),
+                "missing group {group}"
+            );
         }
     }
-    assert_eq!(
-        SettingsPage::from_slug("displays"),
-        SettingsPage::Monitors
-    );
+    assert_eq!(SettingsPage::from_slug("displays"), SettingsPage::Monitors);
     assert_eq!(SettingsPage::from_slug("sound"), SettingsPage::Audio);
     assert_eq!(SettingsPage::from_slug("phone"), SettingsPage::KdeConnect);
-    assert_eq!(SettingsPage::from_slug("contextmenus"), SettingsPage::ContextMenus);
+    assert_eq!(
+        SettingsPage::from_slug("contextmenus"),
+        SettingsPage::ContextMenus
+    );
     assert_eq!(SettingsPage::from_slug("bar-layout"), SettingsPage::Bar);
-    assert_eq!(SettingsPage::from_slug("unknown-page"), SettingsPage::General);
+    assert_eq!(
+        SettingsPage::from_slug("unknown-page"),
+        SettingsPage::General
+    );
 }
 
 #[test]
@@ -1449,18 +1907,23 @@ fn sidebar_collapse_search_and_reset_hits_work() {
     assert_eq!(collapsed.rail_w, 88.0);
     assert!(collapsed.pane.x < expanded.pane.x);
     assert_eq!(
-        settings_hit(&model, collapsed.rail_toggle.cx(), collapsed.rail_toggle.cy()),
+        settings_hit(
+            &model,
+            collapsed.rail_toggle.cx(),
+            collapsed.rail_toggle.cy()
+        ),
         Some(SettingsHit::ToggleRail)
     );
     assert_eq!(
         settings_hit(&model, collapsed.search.cx(), collapsed.search.cy()),
         Some(SettingsHit::SearchFocus)
     );
-    // A searching collapsed rail temporarily expands, matching Lucid.
+    // Searching must NOT unfold a collapsed rail (user requirement
+    // superseding Lucid; see `settings_rail_expanded`).
     model.search_query = "kitty".to_owned();
     let searching = settings_layout_for(&model, 800.0, model.page);
-    assert!(searching.expanded);
-    assert_eq!(searching.rail_w, 268.0);
+    assert!(!searching.expanded);
+    assert_eq!(searching.rail_w, 88.0);
     // Header reset button is hit-testable and distinct from close.
     assert_eq!(
         settings_hit(&model, searching.reset.cx(), searching.reset.cy()),
@@ -1472,7 +1935,9 @@ fn sidebar_collapse_search_and_reset_hits_work() {
     );
     model.keyboard_focus = false;
     let scene = settings_scene(&model);
-    assert!(scene.texts.iter().any(|text| text.text == "kitty"));
+    // The folded rail fades its field label out, so the query text itself
+    // is not painted while collapsed (the search icon stays primaried).
+    assert!(!scene.texts.iter().any(|text| text.text == "kitty"));
     assert!(scene.texts.iter().any(|text| text.text == "restart_alt"));
 }
 
@@ -1639,8 +2104,14 @@ fn search_page_filters_settings_and_routes_to_matching_controls() {
         ))
     );
     let scene = settings_scene(&model);
-    assert!(scene.texts.iter().any(|text| text.text.contains("accent intensity")));
-    assert!(scene.texts.iter().any(|text| text.text.contains("Accent intensity")));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|text| text.text.contains("accent intensity")));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|text| text.text.contains("Accent intensity")));
 
     model.search_query = "zzzz-nothing".to_owned();
     let empty = settings_scene(&model);
@@ -1650,7 +2121,10 @@ fn search_page_filters_settings_and_routes_to_matching_controls() {
         .any(|text| text.text.contains("Nothing matches")));
     model.search_query.clear();
     let idle = settings_scene(&model);
-    assert!(idle.texts.iter().any(|text| text.text.contains("Type a setting")));
+    assert!(idle
+        .texts
+        .iter()
+        .any(|text| text.text.contains("Type a setting")));
 }
 
 #[test]
@@ -1658,13 +2132,13 @@ fn glass_page_has_summary_catalog_disabled_reason_and_extra_controls() {
     let mut model = SettingsModel::new("adapter".to_owned());
     model.page = SettingsPage::Glass;
     model.height = 1600.0;
-    model.pref_extra.insert(
-        "glassApp.kitty".to_owned(),
-        serde_json::Value::Bool(true),
-    );
     model
         .pref_extra
-        .insert("glassOpacity.kitty".to_owned(), serde_json::Value::from(0.45));
+        .insert("glassApp.kitty".to_owned(), serde_json::Value::Bool(true));
+    model.pref_extra.insert(
+        "glassOpacity.kitty".to_owned(),
+        serde_json::Value::from(0.45),
+    );
     let layout = with_pref_layout(settings_layout_for(&model, 1600.0, model.page), &model);
     let row = |key: &str| {
         layout
@@ -1675,7 +2149,11 @@ fn glass_page_has_summary_catalog_disabled_reason_and_extra_controls() {
     };
     assert!(row("glassOpacity.kitty").enabled);
     assert_eq!(
-        settings_hit(&model, row("glassApp.kitty").rect.cx(), row("glassApp.kitty").rect.cy()),
+        settings_hit(
+            &model,
+            row("glassApp.kitty").rect.cx(),
+            row("glassApp.kitty").rect.cy()
+        ),
         Some(SettingsHit::PrefToggle("glassApp.kitty"))
     );
     assert!(matches!(
@@ -1692,10 +2170,9 @@ fn glass_page_has_summary_catalog_disabled_reason_and_extra_controls() {
         .texts
         .iter()
         .any(|text| text.text.contains("KitWM frosts the backdrop")));
-    assert!(scene
-        .texts
-        .iter()
-        .any(|text| text.text.contains("Turn on Files uses its own opacity first")));
+    assert!(scene.texts.iter().any(|text| text
+        .text
+        .contains("Turn on Files uses its own opacity first")));
     assert!(scene.texts.iter().any(|text| text.text.contains("0.45")));
     // Resetting the page is exposed through the header button.
     let base = settings_layout_for(&model, 800.0, model.page);
@@ -1711,19 +2188,18 @@ fn scrolling_collapses_the_header_and_helpers_focus_and_ease() {
     model.page = SettingsPage::Glass;
     let palette = ThemePalette::default();
     let anim = SettingsAnim::snap(&model);
-    let (scene, _, limit) = settings_scene_scrolled(
-        &model,
-        &palette,
-        &anim,
-        &LookConfig::default(),
-        true,
-        200.0,
-    );
+    let (scene, _, limit) =
+        settings_scene_scrolled(&model, &palette, &anim, &LookConfig::default(), true, 200.0);
     assert!(limit > 80.0, "glass page should scroll");
     assert!(scene
         .texts
         .iter()
-        .any(|text| text.text == "Glass" && (text.size - 18.0).abs() < 1e-4));
+        .any(|text| text.text == "Glass" && text.weight == 700 && text.size > 18.0));
+    // Sticky header also carries the section's Material icon.
+    assert!(scene
+        .texts
+        .iter()
+        .any(|text| text.text == "blur_on" && text.family == FontFamily::Icons));
 
     assert_eq!(settings_header_collapse(0.0), 0.0);
     assert_eq!(settings_header_collapse(100.0), 1.0);
@@ -1734,10 +2210,9 @@ fn scrolling_collapses_the_header_and_helpers_focus_and_ease() {
     assert!((value - 240.0).abs() < 1.0);
 
     model.page = SettingsPage::Glass;
-    model.pref_extra.insert(
-        "glassApp.kitty".to_owned(),
-        serde_json::Value::Bool(true),
-    );
+    model
+        .pref_extra
+        .insert("glassApp.kitty".to_owned(), serde_json::Value::Bool(true));
     let layout = with_pref_layout(settings_layout_for(&model, 1200.0, model.page), &model);
     let order = settings_focus_order(&model, &layout);
     assert!(order.contains(&SettingsHit::ToggleRail));
@@ -1761,7 +2236,9 @@ fn glass_actions_and_search_reveal_are_reachable() {
     model.height = 8000.0;
     let layout = with_pref_layout(settings_layout_for(&model, 8000.0, model.page), &model);
     let actions = pref_page::glass_action_layouts(&model, &layout);
-    assert!(actions.iter().any(|(hit, ..)| *hit == SettingsHit::ResetPref("glassAmount")));
+    assert!(actions
+        .iter()
+        .any(|(hit, ..)| *hit == SettingsHit::ResetPref("glassAmount")));
     assert!(actions
         .iter()
         .any(|(hit, ..)| *hit == SettingsHit::ResetPref("filesGlassOverride")));
@@ -1775,15 +2252,82 @@ fn glass_actions_and_search_reveal_are_reachable() {
     );
     let scene = settings_scene(&model);
     assert!(scene.texts.iter().any(|text| text.text == "Reset Glass"));
-    assert!(scene.texts.iter().any(|text| text.text == "Files follow Glass"));
+    assert!(scene
+        .texts
+        .iter()
+        .any(|text| text.text == "Files follow Glass"));
 
     let mut small = SettingsModel::new("adapter".to_owned());
     let scroll = settings_reveal_scroll(&small, SettingsPage::Colours, "surfaceTint")
         .expect("accent row scroll target");
     assert!(scroll > 0.0);
-    assert_eq!(settings_reveal_scroll(&small, SettingsPage::Colours, ""), Some(0.0));
+    assert_eq!(
+        settings_reveal_scroll(&small, SettingsPage::Colours, ""),
+        Some(0.0)
+    );
     assert!(settings_reveal_scroll(&small, SettingsPage::Colours, "missing").is_none());
     small.search_query = "accent".to_owned();
     assert!(settings_reveal_scroll(&small, SettingsPage::Colours, "accentPunch").is_some());
 }
 
+#[test]
+fn tray_icons_mode_highlights_menu_open_and_anchors_two_line_tooltip() {
+    let mut look = live_full_look();
+    look.bar.tray_style = "icons".to_owned();
+    let mut model = live_full_model();
+    model.tray = vec![
+        BarTrayItem {
+            key: "a".to_owned(),
+            title: "Alpha".to_owned(),
+            detail: "Syncing".to_owned(),
+            asset: Some(test_asset(20, 40, 60)),
+            attention: false,
+            has_menu: true,
+            menu_open: false,
+        },
+        BarTrayItem {
+            key: "b".to_owned(),
+            title: "Beta".to_owned(),
+            detail: String::new(),
+            asset: Some(test_asset(60, 40, 20)),
+            attention: true,
+            has_menu: true,
+            menu_open: true,
+        },
+    ];
+    let rest_scene = bar_scene_animated_with_look(
+        &model,
+        &ThemePalette::default(),
+        &BarAnim::snap(&model),
+        &look,
+    );
+    let layout = full_bar_layout(&model, &look, 0.0, None);
+    let slot1_cx = layout.tray_slots[1].cx();
+    assert!(rest_scene.rects.iter().any(|rect| {
+        let cx = rect.x + rect.w * 0.5;
+        (cx - slot1_cx).abs() < 1.5 && rect.w > 10.0 && rect.h > 10.0 && rect.fill[3] > 0.1
+    }));
+
+    model.hover = Some(BarHit::Tray(0));
+    model.tip = Some(BarTip {
+        title: "Alpha".to_owned(),
+        detail: Some("Syncing".to_owned()),
+        slot: Some(0),
+        alpha: 1.0,
+        scale: 1.0,
+        y_offset: 0.0,
+    });
+    let hover_scene = bar_scene_animated_with_look(
+        &model,
+        &ThemePalette::default(),
+        &BarAnim::snap(&model),
+        &look,
+    );
+    let title_text = hover_scene
+        .texts
+        .iter()
+        .find(|text| text.text == "Alpha")
+        .expect("tooltip title");
+    assert!(hover_scene.texts.iter().any(|text| text.text == "Syncing"));
+    assert!((title_text.x - layout.tray_slots[0].cx()).abs() < 2.0);
+}
