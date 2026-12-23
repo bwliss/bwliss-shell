@@ -288,18 +288,12 @@ pub fn paint_network_stats(
         .max()
         .unwrap_or(0) as f32;
     let peak = (peak * 1.15).max(65536.0);
-    let sample_at = |history: &[u64], t: f32| -> f32 {
-        if history.is_empty() {
-            return 0.0;
-        }
-        if history.len() == 1 {
-            return history[0] as f32;
-        }
-        let pos = t.clamp(0.0, 1.0) * (history.len() - 1) as f32;
-        let lo = pos.floor() as usize;
-        let hi = (lo + 1).min(history.len() - 1);
-        let frac = pos - lo as f32;
-        history[lo] as f32 * (1.0 - frac) + history[hi] as f32 * frac
+
+    let graph_rect = Rect {
+        x: area.x,
+        y: spark_top,
+        w: area.w,
+        h: spark_h,
     };
     for (history, color, filled) in [
         (recent64(down_history), rgba(theme.primary, 0.9), true),
@@ -316,25 +310,20 @@ pub fn paint_network_stats(
             );
             continue;
         }
-        let step = look.dp(2.0).max(1.5);
-        let mut x = area.x;
-        while x < area.right() {
-            let t = ((x - area.x) / area.w.max(1.0)).clamp(0.0, 1.0);
-            let v = (sample_at(history, t) / peak).clamp(0.0, 1.0);
-            let y = spark_bottom - v * spark_h;
-            if filled && spark_bottom - y > step {
-                scene.round_rect(
-                    x,
-                    y,
-                    step,
-                    spark_bottom - y,
-                    0.0,
-                    color_alpha(color, 0.16),
-                );
-            }
-            scene.round_rect(x, y - step * 0.5, step, step, step * 0.5, color);
-            x += step;
-        }
+        let samples: Vec<f32> = history.iter().map(|value| *value as f32).collect();
+        glint::feedback::paint_sparkline_range(
+            scene,
+            graph_rect,
+            &samples,
+            0.0,
+            peak,
+            &glint::feedback::SparklineStyle {
+                width: look.dp(2.0).max(1.5),
+                color: if filled { color } else { color },
+                fill: filled.then(|| color_alpha(color, 0.16)),
+                baseline: 0.0,
+            },
+        );
     }
     // The interface name rides along in the wide network view only; in a
     // half-width block it would collide with the Up rate.

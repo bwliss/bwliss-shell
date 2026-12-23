@@ -683,27 +683,18 @@ pub fn draw_shape_morph_tile(
     shapes_enabled: bool,
     checked_radius: f32,
 ) {
-    if shapes_enabled {
-        scene.shape_morph_rotated(
-            rect.x,
-            rect.y,
-            rect.w,
-            rect.h,
-            MaterialShape::Circle,
-            lit_shape(key),
-            if checked { 1.0 } else { 0.0 },
-            if checked { 0.0 } else { -60.0 },
-            fill,
-        );
-    } else {
-        let radius = if checked {
-            checked_radius.min(rect.h * 0.5)
-        } else {
-            rect.w * 0.5
-        };
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, fill);
-    }
+    glint::controls::paint_shape_toggle(
+        scene,
+        rect,
+        if checked { 1.0 } else { 0.0 },
+        MaterialShape::Circle,
+        lit_shape(key),
+        fill,
+        checked_radius,
+        shapes_enabled,
+    );
 }
+
 
 pub fn state_layer(model: &ControlCentreModel, hit: ControlCentreHit) -> Option<f32> {
     if model.pressed == Some(hit) {

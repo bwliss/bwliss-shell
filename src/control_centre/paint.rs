@@ -31,30 +31,10 @@ pub fn paint_lucid_horizontal_slider(
     muted: bool,
     icon_slider: Option<ControlCentreSlider>,
 ) {
-    let track_x = track.x;
-    let track_w = track.w.max(1.0);
-    let cy = row.cy();
-    let track_h_base = look.dp(38.0).max(16.0);
-    let handle_h_base = look.dp(50.0).max(32.0);
-    let outer_r = look.dp(12.0).max(4.0);
-    let inner_r = look.dp(2.0).max(1.0);
-    let gap = look.dp(5.0).max(2.0);
-    let hover_grow = look.dp(2.0).max(1.0);
-
     let grow = anim.grow.value();
-    let track_h_now = (track_h_base + grow * hover_grow).max(2.0);
-    let handle_h_now = (handle_h_base + grow * hover_grow * 2.0).max(4.0);
-    let outer_r_now = if outer_r >= track_h_base * 0.5 {
-        track_h_now * 0.5
-    } else {
-        outer_r
-    };
-    let handle_w_now = look.dp(anim.width.value().clamp(1.0, 12.0)).max(1.0);
     let state_alpha = anim.state.value().clamp(0.0, 1.0) * STATE_HOVER;
-    let frac = (anim.value.value() / 100.0).clamp(0.0, 1.0);
-    let handle_rel = handle_w_now * 0.5 + frac * (track_w - handle_w_now);
-    let handle_x = track_x + handle_rel;
-
+    let pct = anim.value.value().clamp(0.0, 100.0);
+    let fraction = pct / 100.0;
     let active = if muted {
         outline_strong(theme)
     } else {
@@ -64,141 +44,72 @@ pub fn paint_lucid_horizontal_slider(
         rgba(theme.surface_container_highest, 1.0),
         glass_alpha(look),
     );
-
-    let left_end = handle_rel - handle_w_now * 0.5 - gap;
-    let right_start = handle_rel + handle_w_now * 0.5 + gap;
-    let y = cy - track_h_now * 0.5;
-    let active_w = left_end.max(0.0);
-    if active_w > 0.5 {
-        scene.round_rect_radii(
-            track_x,
-            y,
-            active_w,
-            track_h_now,
-            [outer_r_now, inner_r, inner_r, outer_r_now],
-            active,
-        );
-    }
-    let inactive_x = track_x + right_start;
-    let inactive_w = (track_x + track_w) - inactive_x;
-    if inactive_w > 0.5 {
-        scene.round_rect_radii(
-            inactive_x,
-            y,
-            inactive_w,
-            track_h_now,
-            [inner_r, outer_r_now, outer_r_now, inner_r],
-            inactive,
-        );
-        if state_alpha > 0.001 {
-            scene.round_rect_radii(
-                inactive_x,
-                y,
-                inactive_w,
-                track_h_now,
-                [inner_r, outer_r_now, outer_r_now, inner_r],
-                color_alpha(rgba(theme.on_surface, 1.0), state_alpha),
+    let bubble_alpha = anim.bubble_opacity.value().clamp(0.0, 1.0);
+    let label = format!("{}%", pct.round().clamp(0.0, 100.0) as i32);
+    let bubble = (bubble_alpha > 0.001).then_some(glint::sliders::LucidBubble {
+        label: &label,
+        opacity: bubble_alpha,
+        scale: anim.bubble_scale.value(),
+        fill: rgba(theme.inverse_surface, 1.0),
+        ink: rgba(theme.inverse_on_surface, 1.0),
+        font_size: look.fs(13.0).max(10.0),
+    });
+    let glyph_active_ink = if muted {
+        rgba(theme.on_surface, 1.0)
+    } else {
+        rgba(theme.on_primary, 1.0)
+    };
+    let spec = glint::sliders::LucidSliderSpec {
+        row,
+        track,
+        fraction,
+        grow,
+        handle_thickness: look.dp(anim.width.value().clamp(1.0, 12.0)).max(1.0),
+        active,
+        inactive,
+        state_alpha,
+        glyph: (!glyph.is_empty()).then_some(glyph),
+        glyph_size: look.dp(20.0).max(12.0),
+        glyph_active_ink,
+        glyph_idle_ink: rgba(theme.on_secondary_container, 1.0),
+        bubble,
+        outer_radius: look.dp(12.0).max(4.0),
+        inner_radius: look.dp(2.0).max(1.0),
+        gap: look.dp(5.0).max(2.0),
+        track_rest: look.dp(38.0).max(16.0),
+        handle_rest: look.dp(50.0).max(32.0),
+        track_grow: look.dp(2.0).max(1.0),
+        handle_grow: look.dp(4.0).max(2.0),
+        stop_dot: true,
+    };
+    glint::sliders::paint_lucid_horizontal_slider(scene, &spec);
+    // Clickable inset icon state layer (CcLyingSlider's 32dp circle)
+    // rendered after the track; the shared icon text still composites last.
+    if let Some(icon_slider) = icon_slider {
+        let target = ControlCentreTarget::SliderIcon(icon_slider);
+        if let Some(alpha) = super::views_paint::target_state(model, &target) {
+            let track_h_base = look.dp(38.0).max(16.0);
+            let track_h_now = (track_h_base + grow * look.dp(2.0).max(1.0)).max(2.0);
+            let handle_w_now = look.dp(anim.width.value().clamp(1.0, 12.0)).max(1.0);
+            let track_w = track.w.max(1.0);
+            let cy = row.cy();
+            let handle_rel = handle_w_now * 0.5 + fraction.clamp(0.0, 1.0) * (track_w - handle_w_now);
+            let gap = look.dp(5.0).max(2.0);
+            let active_w = (handle_rel - handle_w_now * 0.5 - gap).max(0.0);
+            let inactive_x = track.x + handle_rel + handle_w_now * 0.5 + gap;
+            let icon_size = look.dp(20.0).max(12.0);
+            let fits_active = active_w >= track_h_base + look.dp(8.0);
+            let base_x = if fits_active { track.x } else { inactive_x };
+            let icon_x = base_x + ((track_h_base - icon_size) * 0.5).round();
+            let _ = track_h_now;
+            let layer = look.dp(32.0).max(icon_size);
+            scene.circle(
+                icon_x + icon_size * 0.5,
+                cy,
+                layer * 0.5,
+                rgba(theme.on_surface, alpha),
             );
         }
-        if inactive_w > look.dp(14.0) {
-            let dot = look.dp(4.0).max(2.0);
-            let margin = look.dp(3.0).max((track_h_now - dot) * 0.5);
-            let dot_x = track_x + track_w - margin - dot;
-            scene.round_rect(dot_x, cy - dot * 0.5, dot, dot, dot * 0.5, active);
-        }
-    }
-
-    // Handle (thumb): a thin vertical bar that thickens on hover and thins
-    // into a hairline while dragged, like Lucid's `handle`.
-    scene.round_rect(
-        handle_x - handle_w_now * 0.5,
-        cy - handle_h_now * 0.5,
-        handle_w_now,
-        handle_h_now,
-        handle_w_now * 0.5,
-        active,
-    );
-
-    // Inset icon: rides the active fill when it fits, otherwise steps over to
-    // the start of the empty segment.
-    if !glyph.is_empty() && track_h_base >= look.dp(28.0) {
-        let icon_size = look.dp(20.0).max(12.0);
-        let fits_active = active_w >= track_h_base + look.dp(8.0);
-        let nudge = if outer_r >= track_h_base * 0.5 {
-            0.0
-        } else {
-            look.dp(2.0)
-        };
-        let base_x = if fits_active { track_x } else { inactive_x };
-        let icon_x = base_x + ((track_h_base - icon_size) * 0.5).round() + nudge;
-        let icon = Rect {
-            x: icon_x,
-            y: cy - icon_size * 0.5,
-            w: icon_size,
-            h: icon_size,
-        };
-        if let Some(icon_slider) = icon_slider {
-            let target = ControlCentreTarget::SliderIcon(icon_slider);
-            if let Some(alpha) =
-                super::views_paint::target_state(model, &target)
-            {
-                // CcLyingSlider's clickable icon wears a 32dp circle state layer.
-                let layer = look.dp(32.0).max(icon_size);
-                scene.circle(
-                    icon.x + icon.w * 0.5,
-                    cy,
-                    layer * 0.5,
-                    rgba(theme.on_surface, alpha),
-                );
-            }
-        }
-        let ink = if fits_active {
-            if muted {
-                rgba(theme.on_surface, 1.0)
-            } else {
-                rgba(theme.on_primary, 1.0)
-            }
-        } else {
-            rgba(theme.on_secondary_container, 1.0)
-        };
-        draw_icon(scene, icon, glyph, icon_size, ink);
-    }
-
-    // Drag bubble: only while pressed, bottom-anchored above the handle.
-    let bubble_alpha = anim.bubble_opacity.value().clamp(0.0, 1.0);
-    if bubble_alpha > 0.001 {
-        let text = format!(
-            "{}%",
-            anim.value.value().round().clamp(0.0, 100.0) as i32
-        );
-        let label_size = look.fs(13.0).max(10.0);
-        let text_w = text_width(&text, label_size);
-        let full_w = look.dp(36.0).max(text_w + look.dp(20.0));
-        let full_h = look.dp(30.0).max(22.0);
-        let scale = anim.bubble_scale.value().clamp(0.3, 1.4);
-        let bw = full_w * scale;
-        let bh = full_h * scale;
-        let bottom = row.y - look.dp(8.0);
-        let bx = handle_x - bw * 0.5;
-        let by = bottom - bh;
-        scene.round_rect(
-            bx,
-            by,
-            bw,
-            bh,
-            bh * 0.5,
-            color_alpha(rgba(theme.inverse_surface, 1.0), bubble_alpha),
-        );
-        scene.text_anchored(
-            handle_x,
-            text_vcenter(by + bh * 0.5, label_size),
-            text,
-            label_size,
-            500,
-            color_alpha(rgba(theme.inverse_on_surface, 1.0), bubble_alpha),
-            FontFamily::Sans,
-            TextAnchor::Center,
-        );
     }
 }
 
@@ -774,68 +685,25 @@ pub fn paint_gauge(
     look: &LookConfig,
 ) {
     let _ = model;
-    let tone = if reading.error { theme.error } else { theme.primary };
+    let cell = layout.cell;
     let ring = layout.ring;
-    let thickness = look.dp(4.5).max(3.0).min(ring.w * 0.25);
-    let track_color = color_alpha(rgba(theme.surface_container_highest, 1.0), 0.92);
-    scene.outlined_round_rect(
-        ring.x,
-        ring.y,
-        ring.w,
-        ring.h,
-        ring.w * 0.5,
-        thickness,
-        [0.0; 4],
-        track_color,
+    glint::feedback::paint_gauge(
+        scene,
+        &glint::feedback::GaugeSpec {
+            cell,
+            ring,
+            value: reading.value,
+            center: reading.center.as_str(),
+            label: reading.label,
+            detail: reading.detail.as_str(),
+            thickness: look.dp(4.5).max(3.0).min(ring.w * 0.25),
+            center_size: look.fs(13.0).max(10.0).min(ring.w * 0.38),
+            label_size: look.fs(11.5).max(9.0),
+            detail_size: look.fs(9.5).max(8.0),
+            error: reading.error,
+        },
+        theme,
     );
-    if reading.value.is_finite() && reading.value > 0.001 {
-        scene.ring_arc(
-            ring.x,
-            ring.y,
-            ring.w,
-            ring.h,
-            thickness,
-            -PI * 0.5,
-            TAU * reading.value.clamp(0.0, 1.0),
-            rgba(tone, 1.0),
-        );
-    }
-    let center_size = look.fs(13.0).max(10.0).min(ring.w * 0.38);
-    scene.text_anchored(
-        ring.cx(),
-        text_vcenter(ring.cy(), center_size),
-        reading.center.clone(),
-        center_size,
-        700,
-        rgba(theme.on_surface, 1.0),
-        FontFamily::Sans,
-        TextAnchor::Center,
-    );
-    let label_size = look.fs(11.5).max(9.0);
-    let detail_size = look.fs(9.5).max(8.0);
-    let label_y = ring.bottom() + look.dp(3.0).max(2.0);
-    scene.text_anchored(
-        layout.cell.cx(),
-        label_y,
-        capped_text(reading.label, layout.cell.w, label_size),
-        label_size,
-        560,
-        rgba(theme.on_surface, 1.0),
-        FontFamily::Sans,
-        TextAnchor::Center,
-    );
-    if !reading.detail.is_empty() {
-        scene.text_anchored(
-            layout.cell.cx(),
-            label_y + line_height(label_size),
-            capped_text(&reading.detail, layout.cell.w, detail_size),
-            detail_size,
-            450,
-            rgba(theme.on_surface_variant, 1.0),
-            FontFamily::Sans,
-            TextAnchor::Center,
-        );
-    }
 }
 
 /// Paints the complete control centre into a transparent full-output scene.
@@ -1292,17 +1160,17 @@ pub fn paint_power_block(
 }
 
 pub fn paint_panel_shell(scene: &mut Scene, panel: Rect, radius: f32, theme: &ThemePalette, look: &LookConfig) {
-    let panel_fill = color_alpha(rgba(theme.surface_container, 1.0), glass_alpha(look));
-    let panel_border = color_alpha(rgba(theme.outline_variant, 1.0), 0.45);
-    scene.outlined_round_rect(
-        panel.x,
-        panel.y,
-        panel.w,
-        panel.h,
-        radius,
-        1.0,
-        panel_fill,
-        panel_border,
+    glint::views::paint_dialog_surface(
+        scene,
+        panel,
+        theme,
+        &glint::views::DialogStyle {
+            radius,
+            glass_alpha: glass_alpha(look),
+            elevation: glint::widgets::Elevation::Flat,
+            outline_width: 1.0,
+            outline_alpha: 0.45,
+        },
     );
 }
 

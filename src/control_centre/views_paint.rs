@@ -18,7 +18,7 @@ use super::views::{
 use super::{
     color_alpha, draw_icon, draw_media, draw_shape_morph_tile, draw_slider, gauge_readings,
     glass_alpha, mix_rgba, paint_gauge, paint_lucid_horizontal_slider, paint_slider_foot,
-    rgba, text_width, ControlCentreAnim, ControlCentreBlockKind, ControlCentreHit,
+    rgba, ControlCentreAnim, ControlCentreBlockKind, ControlCentreHit,
     ControlCentreLayout, ControlCentreModel, ControlCentreSlider, ControlCentreTarget,
     ControlCentreView, GaugeRole, NightLightSchedule, PowerActionKind, PowerProfile, WeatherReport,
 };
