@@ -126,7 +126,13 @@ defaults.
   Lucid widget types (calendar month, system tiles, media shape, visualiser
   bars, glance line, GitHub year, stacked clock) with live clock, weather,
   battery, system stats, media artwork and read-only response to matugen
-  palette changes.
+  palette changes. Right-click the desktop and choose Edit Desktop to drag
+  bar modules between zones or pull them off, join adjacent modules, and
+  move the dock with its handle. The Bar and Dock toolbar buttons open
+  full sheets on the left with module, appearance, and behaviour settings.
+  Use the outline picker to preview and set a shared bar and dock colour.
+  The desktop Palette widget opens the same picker for mixing and copying
+  colours in Hex, RGB, or HSL.
 - Native `org.kde.StatusNotifierWatcher` host, SNI item client and DBusMenu
   reader: tray panel with ordered apps, attention state, expandable menus
   and submenus; bar pile with attention mark; Activate,

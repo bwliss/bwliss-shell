@@ -270,6 +270,174 @@ PY
   capture_shot 01-media-seek
 fi
 
+# Live widget-edit flows (look fixture only; parity boards differ): drag a
+# card, drive its options sheet by keyboard, open the desktop menu by
+# keyboard, and type into the Notes/Todo inline fields. Persistence is
+# asserted on the saved private board, never the seeded Lucid copy.
+if [ "$HAVE_WIDGETS_FIXTURE" -eq 1 ] && [ "$PARITY_MODE" -eq 0 ]; then
+  widget_board_file="$CONFIG_HOME/bwliss/widgets.json"
+  widget_scaled() {
+    # Scale from the actual captured output size (grim dimensions of the
+    # shell-running frame), not the talkit-reported monitor size: the
+    # nested KitWM window is clamped by the host layout (1146x549 in
+    # practice vs the 1280x800 window request talkit reports), and
+    # pointer coordinates must land in the real output space.
+    local w="$NESTED_W" h="$NESTED_H" dims=""
+    if [ -f "$OUT/screens/01-shell-running.dimensions" ]; then
+      dims=$(tr -d '[:space:]' <"$OUT/screens/01-shell-running.dimensions")
+    fi
+    case "$dims" in
+      *x*)
+        case "${dims%x*}" in *[!0-9]*|'') ;; *) w="${dims%x*}" ;; esac
+        case "${dims##*x}" in *[!0-9]*|'') ;; *) h="${dims##*x}" ;; esac
+        ;;
+    esac
+    python3 - "$w" "$h" "$1" "$2" <<'PY'
+import sys
+w, h, x, y = map(float, sys.argv[1:5])
+scale = min(w / 1920.0, h / 1080.0)
+print(round(x * scale), round(y * scale))
+PY
+  }
+  widget_talkit_at() {
+    local coords sx sy
+    coords=$(widget_scaled "$1" "$2")
+    read -r sx sy <<<"$coords"
+    timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input move "$sx" "$sy" >>"$OUT/talkit.log" 2>&1
+  }
+  widget_wait_board() {
+    # $1 = python predicate over the parsed board dict (exit 0 = present)
+    local n=0
+    while [ "$n" -lt 50 ]; do
+      if [ -f "$widget_board_file" ] && python3 - "$widget_board_file" "$1" <<'PY' 2>/dev/null
+import json, sys
+try:
+    board = json.load(open(sys.argv[1]))
+    expr = sys.argv[2].strip()
+    if len(expr) >= 2 and expr[0] == expr[-1] and expr[0] in "'\"":
+        expr = expr[1:-1]
+    result = eval(expr, {}, {"b": board})
+    ok = bool(result) and not isinstance(result, str)
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+PY
+      then
+        return 0
+      fi
+      sleep 0.05
+      n=$((n + 1))
+    done
+    return 1
+  }
+  widget_inst=$(python3 - "$widget_board_file" <<'PY' 2>/dev/null || echo ""
+import json, sys
+try:
+    board = json.load(open(sys.argv[1]))
+    print(next(i["wx"] for i in board["instances"] if i["uid"] == "w18"))
+except Exception:
+    print("")
+PY
+)
+
+  # Drag the stack clock (w18) by its centre.
+  clock_before=$widget_inst
+  widget_talkit_at 384 329
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input down left >>"$OUT/talkit.log" 2>&1
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input moveby 80 40 >>"$OUT/talkit.log" 2>&1
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input up left >>"$OUT/talkit.log" 2>&1
+  sleep 0.3
+  if widget_wait_board "any(i[\"uid\"]==\"w18\" and i[\"wx\"]>=360 for i in b[\"instances\"])"; then
+    ok "desktop widget drag moved the clock card"
+  else
+    bad "desktop widget drag did not move the clock card (before wx=$clock_before)"
+  fi
+
+  # Right-click the moved clock, then walk its sheet by keyboard to the
+  # first face (digital) and activate it with Return.
+  widget_talkit_at 464 369
+  sleep 0.2
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input click right >>"$OUT/talkit.log" 2>&1
+  sleep 0.5
+  if capture_shot 01-widget-menu "$OUT/screens/01-shell-running.png"; then
+    ok "widget options sheet presented after right-click (grim delta)"
+  else
+    bad "widget options sheet did not present after right-click"
+  fi
+  for _ in 1 2 3; do
+    timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input key Down >>"$OUT/talkit.log" 2>&1
+  done
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input key Return >>"$OUT/talkit.log" 2>&1
+  sleep 0.3
+  if widget_wait_board "any(i[\"uid\"]==\"w18\" and i[\"variant\"]==\"digital\" for i in b[\"instances\"])"; then
+    ok "widget menu keyboard activation changed the clock face"
+  else
+    bad "widget menu keyboard activation did not change the clock face"
+  fi
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input key Escape >>"$OUT/talkit.log" 2>&1
+  sleep 0.3
+
+  # Desktop menu by keyboard: right-click bare desktop, Down to
+  # Change Wallpaper, Return opens the wallpaper launcher. First settle
+  # any launcher an earlier mis-hit may have opened (its keyboard focus
+  # would intercept the menu keys and skew the opened-line count).
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$CTL_BIN" launcher close >>"$OUT/talkit.log" 2>&1 || true
+  sleep 0.5
+  launcher_lines_before=$(grep -c "launcher opened" "$OUT/shell.log" 2>/dev/null || true)
+  widget_talkit_at 900 600
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input click right >>"$OUT/talkit.log" 2>&1
+  sleep 0.5
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input key Down >>"$OUT/talkit.log" 2>&1
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input key Down >>"$OUT/talkit.log" 2>&1
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input key Return >>"$OUT/talkit.log" 2>&1
+  sleep 0.5
+  launcher_lines_after=$(grep -c "launcher opened" "$OUT/shell.log" 2>/dev/null || true)
+  if [ "${launcher_lines_after:-0}" -gt "${launcher_lines_before:-0}" ]; then
+    ok "desktop menu keyboard choice opened the wallpaper launcher"
+  else
+    bad "desktop menu keyboard choice did not open the launcher"
+  fi
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input move 20 15 >>"$OUT/talkit.log" 2>&1
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input click left >>"$OUT/talkit.log" 2>&1
+  # Real settle: wait until the launcher's close animation has finished
+  # (opened/closed log lines balanced) so it cannot race the Notes click
+  # below or steal its keyboard focus.
+  for _ in {1..30}; do
+    opened_now=$(grep -c "launcher opened" "$OUT/shell.log" 2>/dev/null || true)
+    closed_now=$(grep -c "launcher closed" "$OUT/shell.log" 2>/dev/null || true)
+    [ "${closed_now:-0}" -ge "${opened_now:-0}" ] && break
+    sleep 0.1
+  done
+  sleep 0.2
+
+  # Notes inline field: click the sticky, type, Escape finishes.
+  widget_talkit_at 1604 273
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input click left >>"$OUT/talkit.log" 2>&1
+  sleep 0.3
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input type "live note" >>"$OUT/talkit.log" 2>&1
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input key Escape >>"$OUT/talkit.log" 2>&1
+  sleep 0.3
+  if widget_wait_board "any(i[\"uid\"]==\"w19\" and \"live note\" in i[\"opts\"].get(\"text\",\"\") for i in b[\"instances\"])"; then
+    ok "notes inline typing persisted to the saved board"
+  else
+    bad "notes inline typing did not persist to the saved board"
+  fi
+
+  # Todo adder: click the pill, type a task, Return adds it.
+  widget_talkit_at 1604 667
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input click left >>"$OUT/talkit.log" 2>&1
+  sleep 0.3
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input type "live task" >>"$OUT/talkit.log" 2>&1
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input key Return >>"$OUT/talkit.log" 2>&1
+  timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input key Escape >>"$OUT/talkit.log" 2>&1
+  sleep 0.3
+  if widget_wait_board "any(i[\"uid\"]==\"w20\" and \"live task\" in i[\"opts\"].get(\"items\",\"\") for i in b[\"instances\"])"; then
+    ok "todo adder typing persisted a new item"
+  else
+    bad "todo adder typing did not persist a new item"
+  fi
+fi
+
 # Optional idle resource profile: only the harness shell is sampled, and the
 # UI is left untouched while it sleeps. Runs before settings/launcher open.
 if [ "$PROFILE_SECONDS" -gt 0 ]; then

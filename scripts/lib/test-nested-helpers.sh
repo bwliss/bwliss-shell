@@ -103,6 +103,13 @@ cp -- "$REPO/tests/fixtures/look/lucidwidgets/widgets.json" \
   "$HOME_DIR/.config/quickshell/lucidwidgets/widgets.json"
 cp -- "$REPO/tests/fixtures/look/lucidwidgets/widgets.json" \
   "$CONFIG_HOME/quickshell/lucidwidgets/widgets.json"
+# Also seed Bwliss's own board path (its preferred persistence file) so the
+# widget checks can read a baseline before any interaction saves over it.
+mkdir -p "$HOME_DIR/.config/bwliss" "$CONFIG_HOME/bwliss"
+cp -- "$REPO/tests/fixtures/look/lucidwidgets/widgets.json" \
+  "$HOME_DIR/.config/bwliss/widgets.json"
+cp -- "$REPO/tests/fixtures/look/lucidwidgets/widgets.json" \
+  "$CONFIG_HOME/bwliss/widgets.json"
 HAVE_WIDGETS_FIXTURE=1
 cp -- "$REPO/tests/fixtures/look/lucid-weather.json" \
   "$HOME_DIR/.cache/quickshell/lucid-weather.json"

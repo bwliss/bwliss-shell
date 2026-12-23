@@ -35,7 +35,17 @@ source "$REPO/scripts/parity-fixture-common.sh"
 FIXTURE_CONFIG="$REPO/tests/fixtures/kit/config.py"
 
 SHELL_BIN=${BWLISS_SHELL:-$REPO/target/debug/bwliss-shell}
+if [ ! -f "$SHELL_BIN" ] && [ -f "$REPO/../target/debug/bwliss-shell" ]; then
+    SHELL_BIN="$REPO/../target/debug/bwliss-shell"
+fi
 CTL_BIN=${BWLISS_CTL:-$REPO/target/debug/bwlissctl}
+if [ ! -f "$CTL_BIN" ] && [ -f "$REPO/../target/debug/bwlissctl" ]; then
+    CTL_BIN="$REPO/../target/debug/bwlissctl"
+fi
+FILES_BIN=${BWLISS_FILES:-$REPO/target/debug/bwliss-files}
+if [ ! -f "$FILES_BIN" ] && [ -f "$REPO/../target/debug/bwliss-files" ]; then
+    FILES_BIN="$REPO/../target/debug/bwliss-files"
+fi
 KITWM_BIN=${KITWM:-/usr/local/bin/kitwm}
 TALKIT_BIN=${TALKIT:-/usr/local/bin/talkit}
 AWWW_BIN=${BWLISS_AWWW:-/usr/bin/awww}
@@ -44,7 +54,10 @@ GRIM_BIN=$(command -v grim 2>/dev/null || true)
 PAGE=${BWLISS_SETTINGS_PAGE:-bar}
 WINDOW_SIZE=${BWLISS_WINDOW_SIZE:-1280x800}
 HAVE_WIDGETS_FIXTURE=0
-GLINT_LIBRARY=${BWLISS_GLINT_LIBRARY:-$REPO/../libglint/target/debug/libglint.so}
+GLINT_LIBRARY=${BWLISS_GLINT_LIBRARY:-$REPO/../target/debug/libglint.so}
+if [ ! -f "$GLINT_LIBRARY" ] && [ -f "$REPO/../libglint/target/debug/libglint.so" ]; then
+    GLINT_LIBRARY="$REPO/../libglint/target/debug/libglint.so"
+fi
 PROBE=0
 FONT_DROPDOWN=0
 PARITY_FIXTURE=""

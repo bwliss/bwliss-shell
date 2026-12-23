@@ -125,7 +125,7 @@ else
   tail -40 "$OUT/shell.log" >>"$LOG" 2>&1 || true
 fi
 
-if grep -Fq 'Bwliss: shared libglint ABI 1 active' "$OUT/shell.log" \
+if grep -Fq 'shared libglint ABI 1 active' "$OUT/shell.log" \
   && grep -Fq "$GLINT_LIBRARY" "/proc/$SHELL_PID/maps" 2>/dev/null; then
   ok "shell mapped the explicit shared libglint: $GLINT_LIBRARY"
 else

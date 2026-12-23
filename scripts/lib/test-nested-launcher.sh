@@ -48,6 +48,203 @@ else
   bad "grim launcher-loaded missing or lacks central pixel delta from loading state"
 fi
 
+# Pointer tab switching: click the Commands tab with real pointer events.
+# The accent Apps pill is located in the 07b capture, the transition is
+# slowed via motionScale so pressed/mid-animation frames can be captured,
+# and the settled pill position confirms the switch. Ends back on Apps.
+tab_prefs="$CONFIG_HOME/bwliss/preferences.json"
+mkdir -p "$(dirname -- "$tab_prefs")"
+[ ! -f "$tab_prefs" ] || cp -- "$tab_prefs" "$OUT/prefs-before-tab.json"
+cat >"$OUT/locate_tab.py" <<'PY'
+import sys
+from PIL import Image
+from collections import Counter
+
+def locate(path):
+    # The selected mode pill is the largest solid accent-coloured
+    # component in the frame. (The old bottom-right-quadrant row scan
+    # missed it once the mode bar moved above the frame midpoint.)
+    from collections import deque
+    im = Image.open(path).convert("RGB")
+    w, h = im.size
+    px = im.load()
+    def accent(x, y):
+        r, g, b = px[x, y]
+        return r > 230 and 150 < g < 210 and 110 < b < 180 and r - b > 60
+    seen = bytearray(w * h)
+    best = None
+    for y in range(h):
+        for x in range(w):
+            if seen[y * w + x] or not accent(x, y):
+                continue
+            queue = deque([(x, y)])
+            seen[y * w + x] = 1
+            area = 0
+            x0 = x1 = x
+            y0 = y1 = y
+            while queue:
+                cx, cy = queue.popleft()
+                area += 1
+                x0 = min(x0, cx); x1 = max(x1, cx)
+                y0 = min(y0, cy); y1 = max(y1, cy)
+                for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                    if 0 <= nx < w and 0 <= ny < h and not seen[ny * w + nx] and accent(nx, ny):
+                        seen[ny * w + nx] = 1
+                        queue.append((nx, ny))
+            pw = x1 - x0 + 1
+            ph = y1 - y0 + 1
+            if area >= 300 and 25 <= pw <= 220 and 10 <= ph <= 45 and area >= 0.55 * pw * ph:
+                if best is None or area > best[0]:
+                    best = (area, x0, x1, y0, y1)
+    if best is None:
+        return None
+    _, x0, x1, y0, y1 = best
+    return x0, x1, y0, y1
+
+loc = locate(sys.argv[1])
+if loc is None:
+    print("none")
+else:
+    x0, x1, y0, y1 = loc
+    print(x0, x1, y0, y1, (x0 + x1) // 2, (y0 + y1) // 2, x1 - x0 + 1, y1 - y0 + 1)
+PY
+tab_loc=$(python3 "$OUT/locate_tab.py" "$OUT/screens/07b-launcher-loaded.png" 2>>"$OUT/talkit.log" || true)
+info "tab locator on 07b-launcher-loaded: $tab_loc"
+read -r tab_x0 tab_x1 tab_y0 tab_y1 tab_cx tab_cy tab_w tab_h <<<"$tab_loc"
+if [ "${tab_x0:-none}" != "none" ] && [ -n "${tab_y0:-}" ]; then
+  tab_pill_h=$((tab_y1 - tab_y0 + 1))
+  tab_cmd_x=$((tab_x1 + 3 + tab_pill_h / 2))
+  tab_cmd_y=$tab_cy
+  info "tab click target Commands centre=( $tab_cmd_y ) pill_h=$tab_pill_h"
+  python3 - "$tab_prefs" <<'PY'
+import json, os, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+prefs = json.loads(path.read_text()) if path.exists() else {}
+prefs["motionScale"] = 3.0
+temp = path.with_suffix(".fixture")
+temp.write_text(json.dumps(prefs))
+os.replace(temp, path)
+PY
+  sleep 1.5
+  tab_done=0
+  tab_attempt=0
+  for tab_off in 0 -8 8; do
+    [ "$tab_done" -eq 1 ] && break
+    tab_try_x=$((tab_cmd_x + tab_off))
+    info "tab click attempt=$tab_attempt offset=$tab_off at ($tab_try_x,$tab_cmd_y)"
+    timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input move "$tab_try_x" "$tab_cmd_y" >>"$OUT/talkit.log" 2>&1 || continue
+    timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input down left >>"$OUT/talkit.log" 2>&1 || continue
+    if [ "$tab_attempt" -eq 0 ]; then
+      sleep 0.35
+      capture_shot 07f-tab-pressed || true
+      # The grim jiggle moved the pointer; return to the tab before release
+      # so press and release hit the same target.
+      timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input move "$tab_try_x" "$tab_cmd_y" >>"$OUT/talkit.log" 2>&1 || true
+    fi
+    timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input up left >>"$OUT/talkit.log" 2>&1 || continue
+    if [ "$tab_attempt" -eq 0 ]; then
+      # Let the switch present and enter its slowed transition before the
+      # screencopy, otherwise grim returns the pre-release pressed frame.
+      sleep 0.45
+      capture_shot 07g-tab-mid || true
+    fi
+    sleep 1.0
+    capture_shot 07h-tab-settled || true
+    tab_settled_loc=$(python3 "$OUT/locate_tab.py" "$OUT/screens/07h-tab-settled.png" 2>>"$OUT/talkit.log" || true)
+    info "tab settled locator attempt=$tab_attempt: $tab_settled_loc"
+    read -r ts_x0 ts_x1 ts_y0 ts_y1 ts_cx ts_cy ts_w ts_h <<<"$tab_settled_loc"
+    if [ "${ts_x0:-none}" != "none" ] && [ -n "${ts_w:-}" ] && [ "$ts_w" -ge 65 ] && [ "$ts_x0" -gt $((tab_x0 + 10)) ]; then
+      tab_done=1
+      ok "clicking the Commands tab switched modes (settled pill x0=$ts_x0 w=$ts_w)"
+    elif [ "${ts_x0:-none}" != "none" ] && [ -n "${ts_x0:-}" ] && [ "$ts_x0" -lt $((tab_x0 + 10)) ]; then
+      info "tab click missed (pill still at Apps x0=$ts_x0); retrying offset"
+    else
+      info "tab click landed on another tab (settled locator $tab_settled_loc); clicking Home to reset"
+      tab_home_x=$((ts_x0 - 3 - tab_pill_h - 8 - tab_pill_h / 2))
+      tab_home_y=${ts_cy:-$tab_cmd_y}
+      timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input move "$tab_home_x" "$tab_home_y" >>"$OUT/talkit.log" 2>&1 || true
+      timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input click left >>"$OUT/talkit.log" 2>&1 || true
+      sleep 0.8
+    fi
+    tab_attempt=$((tab_attempt + 1))
+  done
+  if [ "$tab_done" -eq 1 ]; then
+    tab_pressed_changed=$(python3 - "$OUT/screens/07b-launcher-loaded.png" "$OUT/screens/07f-tab-pressed.png" "$tab_cmd_x" "$tab_cmd_y" <<'PY' 2>>"$OUT/talkit.log" || true
+import sys
+from PIL import Image, ImageChops
+a = Image.open(sys.argv[1]).convert("RGB"); b = Image.open(sys.argv[2]).convert("RGB")
+cx, cy = int(sys.argv[3]), int(sys.argv[4])
+box = (max(0, cx - 28), max(0, cy - 22), min(a.size[0], cx + 28), min(a.size[1], cy + 22))
+diff = ImageChops.difference(a.crop(box), b.crop(box)).convert("L")
+changed = sum(1 for v in diff.getdata() if v >= 8)
+print(changed)
+PY
+)
+    info "tab pressed frame changed pixels near Commands tab: $tab_pressed_changed"
+    if [ "${tab_pressed_changed:-0}" -ge 20 ] 2>/dev/null; then
+      ok "Commands tab press showed ripple/state-layer feedback"
+    else
+      bad "Commands tab press showed no ripple/state-layer change"
+    fi
+    tab_mid_diffs=$(python3 - "$OUT/screens/07b-launcher-loaded.png" "$OUT/screens/07f-tab-pressed.png" "$OUT/screens/07g-tab-mid.png" "$OUT/screens/07h-tab-settled.png" "$tab_x0" "$tab_x1" "$tab_y0" "$tab_y1" "$ts_x1" <<'PY' 2>>"$OUT/talkit.log" || true
+import sys
+from PIL import Image, ImageChops
+def changed_between(pa, pb, box):
+    a = Image.open(pa).convert("RGB").crop(box)
+    b = Image.open(pb).convert("RGB").crop(box)
+    diff = ImageChops.difference(a, b).convert("L")
+    return sum(1 for v in diff.getdata() if v >= 8)
+base, pressed, mid, settled = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+x0, x1, y0, y1, sx1 = (int(v) for v in sys.argv[5:10])
+head_box = (max(0, x0 - 40), max(0, y0 - 15), sx1 + 40, y1 + 15)
+head_vs_settled = changed_between(settled, mid, head_box)
+head_vs_pressed = changed_between(pressed, mid, head_box)
+body = changed_between(settled, mid, (x0, y1 + 80, sx1, y1 + 320))
+print(head_vs_settled, body, head_vs_pressed)
+PY
+)
+    info "tab mid-animation diffs (vs settled head/body, vs pressed head): $tab_mid_diffs"
+    read -r tab_mid_head tab_mid_body tab_mid_pressed <<<"$tab_mid_diffs"
+    if [ "${tab_mid_head:-0}" -ge 100 ] 2>/dev/null && [ "${tab_mid_body:-0}" -ge 40 ] 2>/dev/null && [ "${tab_mid_pressed:-0}" -ge 50 ] 2>/dev/null; then
+      ok "mid-animation frame shows outgoing+incoming bodies sliding/fading"
+    else
+      bad "mid-animation frame lacked outgoing/incoming transition evidence (head=$tab_mid_head body=$tab_mid_body vs_pressed=$tab_mid_pressed)"
+    fi
+    # Restore motion scale, then click Home (mark left of the tab row) to
+    # return to Apps for the keyboard-query steps that follow.
+    if [ -f "$OUT/prefs-before-tab.json" ]; then
+      mv -- "$OUT/prefs-before-tab.json" "$tab_prefs"
+    else
+      rm -f -- "$tab_prefs"
+    fi
+    sleep 1.5
+    tab_home_x=$((ts_x0 - 3 - tab_pill_h - 8 - tab_pill_h / 2))
+    tab_home_y=${ts_cy:-$tab_cmd_y}
+    timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input move "$tab_home_x" "$tab_home_y" >>"$OUT/talkit.log" 2>&1 || true
+    timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input click left >>"$OUT/talkit.log" 2>&1 || true
+    sleep 0.8
+    capture_shot 07i-tab-back-apps || true
+    tab_back_loc=$(python3 "$OUT/locate_tab.py" "$OUT/screens/07i-tab-back-apps.png" 2>>"$OUT/talkit.log" || true)
+    info "tab back-to-Apps locator: $tab_back_loc"
+    read -r tb_x0 tb_x1 tb_y0 tb_y1 tb_cx tb_cy tb_w tb_h <<<"$tab_back_loc"
+    if [ "${tb_x0:-none}" != "none" ] && [ -n "${tb_x0:-}" ] && [ "$tb_x0" -lt $((tab_x0 + 12)) ] && [ "$tb_x0" -gt $((tab_x0 - 12)) ]; then
+      ok "Home click returned the launcher to Apps"
+    else
+      bad "launcher did not return to Apps after tab test (locator $tab_back_loc)"
+    fi
+  else
+    bad "clicking the Commands tab did not switch modes"
+    if [ -f "$OUT/prefs-before-tab.json" ]; then
+      mv -- "$OUT/prefs-before-tab.json" "$tab_prefs"
+    else
+      rm -f -- "$tab_prefs"
+    fi
+    sleep 1.5
+  fi
+else
+  bad "could not locate the Apps pill for the Commands tab click"
+fi
+
 if timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input type zxqv \
   >>"$OUT/talkit.log" 2>&1; then
   sleep 0.35
