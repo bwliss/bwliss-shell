@@ -2,6 +2,7 @@
 
 //! The Calendar page painter for the clock dialog.
 
+use crate::render::icon_vcenter;
 use super::*;
 
 #[allow(clippy::too_many_arguments)]
@@ -52,13 +53,13 @@ pub fn paint_calendar(
         (next_r, "chevron_right", ClockHit::CalNext),
     ] {
         state_overlay(scene, rect, nav_s * 0.5, theme, &hit, state);
-        scene.text_anchored(rect.cx(), text_vcenter(rect.cy(), look.dp(19.0)), icon, look.dp(19.0), 400, rgba(theme.on_surface_variant, 1.0), FontFamily::Icons, TextAnchor::Center);
+        scene.text_anchored(rect.cx(), icon_vcenter(rect.cy(), look.dp(19.0)), icon, look.dp(19.0), 400, rgba(theme.on_surface_variant, 1.0), FontFamily::Icons, TextAnchor::Center);
         hits.push((rect, hit));
     }
     if (state.view_year, state.view_month) != (now.year, now.month) {
         let hit = ClockHit::CalToday;
         state_overlay(scene, today_r, nav_s * 0.5, theme, &hit, state);
-        scene.text_anchored(today_r.cx(), text_vcenter(today_r.cy(), look.dp(18.0)), "today", look.dp(18.0), 400, rgba(theme.primary, 1.0), FontFamily::Icons, TextAnchor::Center);
+        scene.text_anchored(today_r.cx(), icon_vcenter(today_r.cy(), look.dp(18.0)), "today", look.dp(18.0), 400, rgba(theme.primary, 1.0), FontFamily::Icons, TextAnchor::Center);
         hits.push((today_r, hit));
     }
 
@@ -199,7 +200,7 @@ pub fn paint_calendar(
     if day_items.is_empty() {
         scene.text_anchored(
             right.cx(),
-            text_vcenter(ly + look.dp(44.0), look.dp(30.0)),
+            icon_vcenter(ly + look.dp(44.0), look.dp(30.0)),
             "event_available",
             look.dp(30.0),
             400,
@@ -244,7 +245,7 @@ pub fn paint_calendar(
             let del_r = Rect { x: item_r.right() - look.dp(34.0), y: item_r.cy() - look.dp(14.0), w: look.dp(28.0), h: look.dp(28.0) };
             let del_hit = ClockHit::ReminderDelete(r.id);
             state_overlay(scene, del_r, look.dp(14.0), theme, &del_hit, state);
-            scene.text_anchored(del_r.cx(), text_vcenter(del_r.cy(), look.dp(17.0)), "delete", look.dp(17.0), 400, rgba(theme.on_surface_variant, 1.0), FontFamily::Icons, TextAnchor::Center);
+            scene.text_anchored(del_r.cx(), icon_vcenter(del_r.cy(), look.dp(17.0)), "delete", look.dp(17.0), 400, rgba(theme.on_surface_variant, 1.0), FontFamily::Icons, TextAnchor::Center);
             hits.push((del_r, del_hit));
             ly += item_r.h + look.dp(4.0);
         }
@@ -255,23 +256,22 @@ pub fn paint_calendar(
     let rep_y = add_y - look.dp(38.0);
     let field_y = rep_y - look.dp(52.0);
     scene.round_rect(rx, field_y, rw, look.dp(42.0), look.rad(12.0), rgba(theme.surface_container_highest, 1.0));
-    let field_text = if state.draft_title.is_empty() {
-        "New reminder (type when open)…"
-    } else {
-        &state.draft_title
-    };
-    scene.text(
+    paint_inline_text_edit(
+        scene,
+        &state.draft_title,
+        state.draft_cursor,
+        state.draft_anchor,
         rx + look.dp(14.0),
-        text_vcenter(field_y + look.dp(21.0), look.fs(13.0)),
-        field_text,
+        field_y + look.dp(21.0),
         look.fs(13.0),
         450,
-        if state.draft_title.is_empty() {
-            rgba(theme.on_surface_variant, 0.7)
-        } else {
-            rgba(theme.on_surface, 1.0)
-        },
-        FontFamily::Sans,
+        (rw - look.dp(28.0)).max(20.0),
+        "New reminder (type when open)…",
+        rgba(theme.on_surface, 1.0),
+        rgba(theme.on_surface_variant, 0.7),
+        with_alpha(rgba(theme.primary, 1.0), 0.35),
+        rgba(theme.on_surface, 1.0),
+        state.caret_visible(),
     );
     let repeats = [("", "Once"), ("daily", "Daily"), ("weekdays", "Weekdays"), ("weekly", "Weekly")];
     let seg_w = (rw - look.dp(6.0)) / 4.0;

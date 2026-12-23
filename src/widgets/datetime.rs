@@ -215,6 +215,98 @@ pub fn local_utc_offset_minutes(unix_secs: i64) -> i32 {
     }
 }
 
+fn utc_ts(year: i32, month: u8, day: u8, hour: u8) -> i64 {
+    days_from_civil(year, month, day) * 86_400 + i64::from(hour) * 3600
+}
+
+fn weekday_of(year: i32, month: u8, day: u8) -> u8 {
+    // Monday = 0 .. Sunday = 6 (same convention as DateTime::weekday).
+    (days_from_civil(year, month, day) + 3).rem_euclid(7) as u8
+}
+
+/// Day-of-month of the nth Sunday (1-based) of the given month.
+fn nth_sunday_day(year: i32, month: u8, n: u8) -> u8 {
+    let first_wd = weekday_of(year, month, 1);
+    let to_sunday = (6 + 7 - first_wd) % 7;
+    1 + to_sunday + (n - 1) * 7
+}
+
+/// Day-of-month of the last Sunday of the given month.
+fn last_sunday_day(year: i32, month: u8) -> u8 {
+    let last = days_in_month(year, month);
+    let wd = weekday_of(year, month, last);
+    let back = (wd + 7 - 6) % 7;
+    last - back
+}
+
+/// DST-aware UTC offset (minutes) for the world-clock preset zones at
+/// `unix_secs` (UTC instant). Rules are the current EU / US / NSW
+/// transitions expressed in UTC; zones without DST return their fixed
+/// offset, unknown zones return 0.
+pub fn zone_offset_minutes(tzid: &str, unix_secs: i64) -> i32 {
+    let year = DateTime::from_unix(unix_secs, 0).year;
+    let in_eu_dst = |end_hour: u8| -> bool {
+        let start = utc_ts(year, 3, last_sunday_day(year, 3), 1);
+        let end = utc_ts(year, 10, last_sunday_day(year, 10), end_hour);
+        unix_secs >= start && unix_secs < end
+    };
+    let in_us_dst = |start_hour: u8, end_hour: u8| -> bool {
+        let start = utc_ts(year, 3, nth_sunday_day(year, 3, 2), start_hour);
+        let end = utc_ts(year, 11, nth_sunday_day(year, 11, 1), end_hour);
+        unix_secs >= start && unix_secs < end
+    };
+    match tzid {
+        "Europe/London" => {
+            if in_eu_dst(1) {
+                60
+            } else {
+                0
+            }
+        }
+        "Europe/Paris" => {
+            if in_eu_dst(1) {
+                120
+            } else {
+                60
+            }
+        }
+        "Europe/Moscow" => 180,
+        "America/New_York" => {
+            if in_us_dst(7, 6) {
+                -240
+            } else {
+                -300
+            }
+        }
+        "America/Chicago" => {
+            if in_us_dst(8, 7) {
+                -300
+            } else {
+                -360
+            }
+        }
+        "America/Los_Angeles" => {
+            if in_us_dst(10, 9) {
+                -420
+            } else {
+                -480
+            }
+        }
+        "Asia/Dubai" => 240,
+        "Asia/Tokyo" => 540,
+        "Australia/Sydney" => {
+            let start = utc_ts(year, 10, nth_sunday_day(year, 10, 1), 16);
+            let end = utc_ts(year, 4, nth_sunday_day(year, 4, 1), 16);
+            if unix_secs >= start || unix_secs < end {
+                660
+            } else {
+                600
+            }
+        }
+        _ => 0,
+    }
+}
+
 /// Current local civil time, for [`WidgetData::refresh_now_local`].
 pub fn now_local() -> DateTime {
     let secs = SystemTime::now()
@@ -431,6 +523,103 @@ pub fn clock_use_24h(mode: HourMode, world_24h: bool) -> bool {
         HourMode::TwentyFour => true,
         HourMode::Twelve => false,
         HourMode::Auto => world_24h,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Analog second-hand motion (shared by the clock dialog and clock widgets)
+// ---------------------------------------------------------------------------
+
+/// Lucid `AnalogClock.qml` second-hand `Behavior`: a 260ms rotation
+/// animation with `Easing.OutBack` overshoot 2.2 on each per-second tick.
+pub const SECOND_HAND_TRANSITION_MS: f32 = 260.0;
+pub const SECOND_HAND_OVERSHOOT: f32 = 2.2;
+
+/// Qt `Easing.OutBack` with the given overshoot: `1 + (s+1)(t-1)^3 + s(t-1)^2`
+/// for `t` in `0..=1`. Overshoots past 1 mid-transition (≈1.16 at t≈0.54
+/// with Lucid's 2.2) before settling exactly on 1.
+pub fn ease_out_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let u = t - 1.0;
+    let s = SECOND_HAND_OVERSHOOT;
+    1.0 + (s + 1.0) * u * u * u + s * u * u
+}
+
+/// Eased second-hand angle in degrees (clockwise from 12, may exceed the
+/// rest angle slightly during the overshoot and may be negative just after
+/// the minute wrap — both are correct for sin/cos painters). `second` is
+/// the wall-clock second being entered and `ms_into_second` how far into
+/// it we are: the hand glides from the previous second over
+/// [`SECOND_HAND_TRANSITION_MS`] with [`ease_out_back`], then rests
+/// exactly on the second. With `reduced` motion it snaps straight there.
+pub fn eased_second_angle_deg(second: u8, ms_into_second: u32, reduced: bool) -> f32 {
+    let s = f32::from(second);
+    if reduced {
+        return s * 6.0;
+    }
+    let ms = ms_into_second.min(999) as f32;
+    if ms >= SECOND_HAND_TRANSITION_MS {
+        return s * 6.0;
+    }
+    (s - 1.0 + ease_out_back(ms / SECOND_HAND_TRANSITION_MS)) * 6.0
+}
+
+/// Quad corners of an analog hand from centre `(cx, cy)` to its tip:
+/// base-left, tip-left, tip-right, base-right. `angle_deg` is clockwise
+/// from 12 o'clock. Shared geometry for the clock dialog mini dials and
+/// the desktop clock widgets so both paint Lucid's hand proportions
+/// (hour 0.25d × 0.075d, minute 0.36d × 0.05d of dial diameter) from one
+/// definition; callers add round caps as needed.
+pub fn analog_hand_quad(
+    cx: f32,
+    cy: f32,
+    angle_deg: f32,
+    len: f32,
+    thick: f32,
+) -> [(f32, f32); 4] {
+    let a = angle_deg.to_radians();
+    let dir = (a.sin(), -a.cos());
+    let perp = (-dir.1, dir.0);
+    let half = thick * 0.5;
+    let tip = (cx + dir.0 * len, cy + dir.1 * len);
+    [
+        (cx - perp.0 * half, cy - perp.1 * half),
+        (tip.0 - perp.0 * half, tip.1 - perp.1 * half),
+        (tip.0 + perp.0 * half, tip.1 + perp.1 * half),
+        (cx + perp.0 * half, cy + perp.1 * half),
+    ]
+}
+
+#[cfg(test)]
+mod second_hand_tests {
+    use super::*;
+
+    #[test]
+    fn ease_out_back_overshoots_then_settles() {
+        assert_eq!(ease_out_back(0.0), 0.0);
+        assert_eq!(ease_out_back(1.0), 1.0);
+        let mid = ease_out_back(0.5);
+        assert!(mid > 1.1 && mid < 1.2, "mid-transition overshoot: {mid}");
+        assert!(ease_out_back(0.25) > 0.85, "fast attack: {}", ease_out_back(0.25));
+    }
+
+    #[test]
+    fn eased_second_angle_glides_then_rests_on_the_second() {
+        // Start of the transition: still on the previous second.
+        assert_eq!(eased_second_angle_deg(11, 0, false), 60.0);
+        // Halfway (130ms): past the midpoint, slightly overshot.
+        let mid = eased_second_angle_deg(11, 130, false);
+        assert!(mid > 64.0 && mid < 68.0, "mid-transition angle: {mid}");
+        // At/after 260ms: exactly on the current second, and it stays there.
+        assert_eq!(eased_second_angle_deg(11, 260, false), 66.0);
+        assert_eq!(eased_second_angle_deg(11, 900, false), 66.0);
+        // Minute wrap: the hand crosses 360 smoothly instead of jumping.
+        let wrap = eased_second_angle_deg(0, 130, false);
+        assert!(wrap > -1.0 && wrap < 1.0, "wrap transition: {wrap}");
+        assert_eq!(eased_second_angle_deg(0, 300, false), 0.0);
+        // Reduced motion snaps immediately, even early in the second.
+        assert_eq!(eased_second_angle_deg(11, 0, true), 66.0);
+        assert_eq!(eased_second_angle_deg(11, 130, true), 66.0);
     }
 }
 

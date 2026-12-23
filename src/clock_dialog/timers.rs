@@ -2,6 +2,7 @@
 
 //! Timer and stopwatch page painters for the clock dialog.
 
+use crate::render::icon_vcenter;
 use super::*;
 
 pub fn paint_timers(
@@ -104,7 +105,7 @@ pub fn paint_timers(
     state_overlay(scene, primary, p_rad, theme, &primary_hit, state);
     scene.text_anchored(
         primary.cx(),
-        text_vcenter(primary.cy(), look.dp(28.0)),
+        icon_vcenter(primary.cy(), look.dp(28.0)),
         if focused.is_some_and(|t| t.running) { "pause" } else { "play_arrow" },
         look.dp(28.0),
         400,
@@ -121,7 +122,7 @@ pub fn paint_timers(
     for (br, icon, hit) in [(left_btn, li, lh), (right_btn, "add", rh)] {
         scene.round_rect(br.x, br.y, br.w, br.h, look.dp(18.0), rgba(theme.secondary_container, 1.0));
         state_overlay(scene, br, look.dp(18.0), theme, &hit, state);
-        scene.text_anchored(br.cx(), text_vcenter(br.cy(), look.dp(19.0)), icon, look.dp(19.0), 400, rgba(theme.on_secondary_container, 1.0), FontFamily::Icons, TextAnchor::Center);
+        scene.text_anchored(br.cx(), icon_vcenter(br.cy(), look.dp(19.0)), icon, look.dp(19.0), 400, rgba(theme.on_secondary_container, 1.0), FontFamily::Icons, TextAnchor::Center);
         hits.push((br, hit));
     }
 
@@ -182,12 +183,12 @@ pub fn paint_timers(
     let pp_hit = ClockHit::PomoToggle;
     scene.round_rect(pomo_play.x, pomo_play.y, pomo_play.w, pomo_play.h, look.dp(24.0), rgba(theme.primary, 1.0));
     state_overlay(scene, pomo_play, look.dp(24.0), theme, &pp_hit, state);
-    scene.text_anchored(pomo_play.cx(), text_vcenter(pomo_play.cy(), look.dp(24.0)), if state.pomo_running { "pause" } else { "play_arrow" }, look.dp(24.0), 400, rgba(theme.on_primary, 1.0), FontFamily::Icons, TextAnchor::Center);
+    scene.text_anchored(pomo_play.cx(), icon_vcenter(pomo_play.cy(), look.dp(24.0)), if state.pomo_running { "pause" } else { "play_arrow" }, look.dp(24.0), 400, rgba(theme.on_primary, 1.0), FontFamily::Icons, TextAnchor::Center);
     hits.push((pomo_play, pp_hit));
     for (offset, icon, hit) in [(106.0, "skip_next", ClockHit::PomoSkip), (144.0, "replay", ClockHit::PomoReset)] {
         let br = Rect { x: pomo.right() - look.dp(offset), y: pomo.bottom() - look.dp(56.0), w: look.dp(34.0), h: look.dp(34.0) };
         state_overlay(scene, br, look.dp(17.0), theme, &hit, state);
-        scene.text_anchored(br.cx(), text_vcenter(br.cy(), look.dp(19.0)), icon, look.dp(19.0), 400, rgba(theme.on_surface_variant, 1.0), FontFamily::Icons, TextAnchor::Center);
+        scene.text_anchored(br.cx(), icon_vcenter(br.cy(), look.dp(19.0)), icon, look.dp(19.0), 400, rgba(theme.on_surface_variant, 1.0), FontFamily::Icons, TextAnchor::Center);
         hits.push((br, hit));
     }
 
@@ -234,7 +235,7 @@ pub fn paint_timers(
             (del_r, "close", ClockHit::TimerDelete(t.id)),
         ] {
             state_overlay(scene, br, look.dp(15.0), theme, &hit, state);
-            scene.text_anchored(br.cx(), text_vcenter(br.cy(), look.dp(18.0)), icon, look.dp(18.0), 400, rgba(theme.on_surface_variant, 1.0), FontFamily::Icons, TextAnchor::Center);
+            scene.text_anchored(br.cx(), icon_vcenter(br.cy(), look.dp(18.0)), icon, look.dp(18.0), 400, rgba(theme.on_surface_variant, 1.0), FontFamily::Icons, TextAnchor::Center);
             hits.push((br, hit));
         }
         ty += look.dp(54.0);
@@ -289,7 +290,7 @@ pub fn paint_stopwatch(
     let pr = if state.pressed.as_ref() == Some(&pp_hit) { look.rad(16.0) } else { look.dp(29.0) };
     scene.round_rect(primary.x, primary.y, primary.w, primary.h, pr, if state.sw_running { rgba(theme.secondary_container, 1.0) } else { rgba(theme.primary, 1.0) });
     state_overlay(scene, primary, pr, theme, &pp_hit, state);
-    scene.text_anchored(primary.cx(), text_vcenter(primary.cy(), look.dp(28.0)), if state.sw_running { "pause" } else { "play_arrow" }, look.dp(28.0), 400, if state.sw_running { rgba(theme.on_secondary_container, 1.0) } else { rgba(theme.on_primary, 1.0) }, FontFamily::Icons, TextAnchor::Center);
+    scene.text_anchored(primary.cx(), icon_vcenter(primary.cy(), look.dp(28.0)), if state.sw_running { "pause" } else { "play_arrow" }, look.dp(28.0), 400, if state.sw_running { rgba(theme.on_secondary_container, 1.0) } else { rgba(theme.on_primary, 1.0) }, FontFamily::Icons, TextAnchor::Center);
     hits.push((primary, pp_hit));
 
     let lap_btn = Rect { x: primary.x - look.dp(88.0), y: btn_cy - look.dp(18.0), w: look.dp(76.0), h: look.dp(36.0) };
@@ -314,7 +315,7 @@ pub fn paint_stopwatch(
         FontFamily::Sans,
     );
     if state.sw_laps.is_empty() {
-        scene.text_anchored(laps.cx(), text_vcenter(laps.cy() - look.dp(10.0), look.dp(30.0)), "flag", look.dp(30.0), 400, rgba(theme.on_surface_variant, 0.5), FontFamily::Icons, TextAnchor::Center);
+        scene.text_anchored(laps.cx(), icon_vcenter(laps.cy() - look.dp(10.0), look.dp(30.0)), "flag", look.dp(30.0), 400, rgba(theme.on_surface_variant, 0.5), FontFamily::Icons, TextAnchor::Center);
         scene.text_anchored(laps.cx(), text_vcenter(laps.cy() + look.dp(22.0), look.fs(13.0)), "Laps you take land here", look.fs(13.0), 450, rgba(theme.on_surface_variant, 0.8), FontFamily::Sans, TextAnchor::Center);
     } else {
         let splits: Vec<f64> = state
