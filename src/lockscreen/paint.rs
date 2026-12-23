@@ -33,27 +33,6 @@ pub fn warning_rgb(theme: &ThemePalette) -> [u8; 3] {
     mix_rgb8(theme.tertiary, theme.error, 0.35)
 }
 
-pub fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let count = text.chars().count();
-    if count <= max_chars {
-        return text.to_owned();
-    }
-    if max_chars <= 1 {
-        return "…".into();
-    }
-    let mut out: String = text.chars().take(max_chars - 1).collect();
-    out.push('…');
-    out
-}
-
-pub fn elide_to_width(text: &str, width: f32, size: f32) -> String {
-    let max_chars = ((width.max(0.0)) / (size.max(1.0) * 0.56)).floor() as usize;
-    truncate_chars(text, max_chars)
-}
-
 pub fn transform_rect(rect: Rect, origin: (f32, f32), scale: f32, offset: (f32, f32)) -> Rect {
     Rect {
         x: origin.0 + (rect.x - origin.0) * scale + offset.0,
@@ -61,19 +40,6 @@ pub fn transform_rect(rect: Rect, origin: (f32, f32), scale: f32, offset: (f32, 
         w: rect.w * scale,
         h: rect.h * scale,
     }
-}
-
-pub fn draw_glyph(scene: &mut Scene, cx: f32, cy: f32, glyph: &str, size: f32, color: Rgba) {
-    scene.text_anchored(
-        cx,
-        text_vcenter(cy, size),
-        glyph,
-        size,
-        400,
-        color,
-        FontFamily::Icons,
-        TextAnchor::Center,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -324,6 +290,58 @@ pub fn draw_chips(
     }
 }
 
+fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    ]
+}
+
+/// Paints the password-echo beads (see `LockBead`) for a lockscreen state.
+/// Kept as a thin wrapper so existing lockscreen call sites/tests stay
+/// unchanged; shared input boxes call [`draw_password_beads_for`].
+#[allow(clippy::too_many_arguments)]
+pub fn draw_password_beads(
+    scene: &mut Scene,
+    state: &LockscreenState,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    cy: f32,
+    text_left: f32,
+    text_w: f32,
+    now_ms: u64,
+    accent: Rgba,
+    field_color: Rgba,
+) {
+    let melt_color = if state.granted()
+        || matches!(state.phase, LockPhase::Failed | LockPhase::Error)
+        || state.locked_out(now_ms)
+    {
+        field_color
+    } else {
+        rgba(theme.on_surface, 1.0)
+    };
+    draw_password_beads_for(
+        scene,
+        &state.field,
+        state.busy(),
+        state.focused,
+        state.field.caret_visible_at(now_ms),
+        theme,
+        &auth_field_metrics(look),
+        cy,
+        text_left,
+        text_w,
+        now_ms,
+        accent,
+        melt_color,
+        &|text: &str, size: f32| crate::render::paint::full_text_width(text, size, 0.0),
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_auth_card(
     state: &LockscreenState,
@@ -342,7 +360,6 @@ pub fn draw_auth_card(
     let spacing = look.dp(14.0);
     let name_size = look.fs(20.0).max(14.0);
     let user_size = look.fs(12.0).max(9.0);
-    let field_size = look.fs(15.0).max(11.0);
     let status_size = look.fs(12.0).max(9.0);
     let label_sm = look.fs(11.0).max(8.0);
     let show_user = !state.user.username.is_empty()
@@ -461,7 +478,8 @@ pub fn draw_auth_card(
     cy += spacer + spacing;
     let field_y = cy;
 
-    // Field pill (translated by the wrong-password shake).
+    // Field pill (translated by the wrong-password shake), shared with
+    // polkit so both auth prompts use the same input box.
     let pill_x = x + pad + shake_x;
     let pill_w = width - pad * 2.0;
     let pill = Rect {
@@ -470,32 +488,6 @@ pub fn draw_auth_card(
         w: pill_w,
         h: field_h,
     };
-    let pill_fill = if good {
-        color_alpha(success, 0.16)
-    } else if bad {
-        color_alpha(error, 0.14)
-    } else {
-        surface_highest
-    };
-    let pill_radius = look.pill(field_h);
-    let bordered = state.focused || bad || good;
-    let border_color = if good {
-        success
-    } else if bad {
-        error
-    } else {
-        accent
-    };
-    if bordered {
-        scene.outlined_round_rect(
-            pill.x, pill.y, pill.w, pill.h, pill_radius, 2.0, pill_fill, border_color,
-        );
-    } else {
-        scene.round_rect(pill.x, pill.y, pill.w, pill.h, pill_radius, pill_fill);
-    }
-
-    // Leading glyph.
-    let leading_size = look.dp(20.0);
     let leading_glyph = if good {
         "lock_open"
     } else if state.phase == LockPhase::Prompting {
@@ -503,207 +495,55 @@ pub fn draw_auth_card(
     } else {
         "lock"
     };
-    let leading_color = if good {
-        success
-    } else if bad {
-        error
-    } else if state.focused {
-        accent
+    let placeholder = if state.locked_out(now_ms) {
+        "Locked"
+    } else if state.phase == LockPhase::Prompting && !state.prompt.is_empty() {
+        state.prompt.as_str()
     } else {
-        subtext
-    };
-    let leading_cx = pill.x + look.dp(20.0) + leading_size * 0.5;
-    draw_glyph(
-        &mut scene,
-        leading_cx,
-        pill.cy(),
-        leading_glyph,
-        leading_size,
-        leading_color,
-    );
-
-    // Trailing buttons.
-    let submit_d = look.dp(44.0);
-    let submit = Rect {
-        x: pill.right() - look.dp(6.0) - submit_d,
-        y: pill.cy() - submit_d * 0.5,
-        w: submit_d,
-        h: submit_d,
+        "Password"
     };
     let eye_visible = state.field.secret
         && !state.field.is_empty()
         && !state.busy()
         && state.accepts_input(now_ms);
-    let eye = eye_visible.then(|| {
-        let d = look.dp(40.0);
-        Rect {
-            x: submit.x - look.dp(2.0) - d,
-            y: pill.cy() - d * 0.5,
-            w: d,
-            h: d,
-        }
+    let field_colors = AuthFieldColors {
+        accent,
+        on_accent: rgba(theme.on_primary, 1.0),
+        success,
+        on_success: rgba(theme.on_tertiary, 1.0),
+        error,
+        text: text_color,
+        subtext,
+        surface_highest,
+        outline: rgba(theme.outline, 1.0),
+    };
+    let field_spec = AuthFieldSpec {
+        field: &state.field,
+        now_ms,
+        placeholder,
+        leading_glyph,
+        focused: state.focused,
+        good,
+        bad,
+        busy: state.busy(),
+        show_placeholder: !state.busy(),
+        eye: eye_visible.then_some(state.field.reveal),
+        submit: Some(AuthFieldSubmit {
+            can_submit: !state.field.is_empty() && state.accepts_input(now_ms),
+        }),
+        metrics: auth_field_metrics(look),
+        measure: &|text: &str, size: f32| crate::render::paint::full_text_width(text, size, 0.0),
+        good_since_ms: state.granted_at_ms,
+        success_text: "",
+    };
+    let field_layout = draw_auth_field(&mut scene, pill, &field_spec, &field_colors, theme);
+    let eye = field_layout.eye;
+    let submit = field_layout.submit.unwrap_or(Rect {
+        x: pill.right() - look.dp(6.0) - look.dp(44.0),
+        y: pill.cy() - look.dp(22.0),
+        w: look.dp(44.0),
+        h: look.dp(44.0),
     });
-    let text_left = pill.x + look.dp(20.0) + leading_size + look.dp(14.0);
-    let text_right = (eye.map(|r| r.x).unwrap_or(submit.x)) - look.dp(10.0);
-    let text_w = (text_right - text_left).max(1.0);
-    let field_color = if good {
-        success
-    } else if bad {
-        error
-    } else {
-        text_color
-    };
-
-    if state.field.is_empty() {
-        let placeholder = if state.locked_out(now_ms) {
-            "Locked"
-        } else if state.phase == LockPhase::Prompting && !state.prompt.is_empty() {
-            &state.prompt
-        } else {
-            "Password"
-        };
-        if !state.busy() {
-            let size = field_size.min(field_h * 0.4);
-            scene.text(
-                text_left,
-                text_vcenter(pill.cy(), size),
-                elide_to_width(placeholder, text_w, size),
-                size,
-                420,
-                color_alpha(
-                    if state.focused { subtext } else { subtext },
-                    if state.focused { 0.9 } else { 0.6 },
-                ),
-                FontFamily::Sans,
-            );
-        }
-    } else if state.field.secret && !state.field.reveal {
-        // PasswordEcho beads.
-        let dot_d = look.dp(9.0).max(2.0);
-        let spacing_dot = dot_d + look.dp(5.0);
-        let max_dots = ((text_w + look.dp(5.0)) / spacing_dot).floor().max(1.0) as usize;
-        let count = state.field.char_count();
-        let selection = state.field.selection();
-        let shown = count.min(max_dots);
-        for i in 0..shown {
-            let cx = text_left + dot_d * 0.5 + i as f32 * spacing_dot;
-            if selection.is_some_and(|(a, b)| i >= a && i < b) {
-                scene.round_rect(
-                    cx - dot_d * 0.75,
-                    pill.cy() - dot_d * 0.75,
-                    dot_d * 1.5,
-                    dot_d * 1.5,
-                    dot_d * 0.75,
-                    color_alpha(accent, 0.35),
-                );
-            }
-            let color = if selection.is_some_and(|(a, b)| i >= a && i < b) {
-                accent
-            } else {
-                field_color
-            };
-            scene.circle(cx, pill.cy(), dot_d * 0.5, color);
-        }
-        let busy = state.busy();
-        if busy {
-            // Small trailing ellipsis while PAM owns the turn.
-            let _ = count;
-        }
-    } else {
-        // Normal echo (PAM asked for visible text, or the eye is toggled).
-        let size = field_size;
-        let visible = elide_to_width(state.field.text(), text_w - look.dp(4.0), size);
-        scene.text(
-            text_left,
-            text_vcenter(pill.cy(), size),
-            visible,
-            size,
-            420,
-            field_color,
-            FontFamily::Sans,
-        );
-        if state.focused {
-            let chars_before = state.field.cursor.min(state.field.char_count());
-            let raw_x = text_left + chars_before as f32 * size * 0.56;
-            let cursor_x = raw_x.clamp(text_left, text_right - dp2(look));
-            scene.rect(
-                cursor_x,
-                pill.cy() - line_height(size) * 0.5,
-                look.dp(2.0).max(1.0),
-                line_height(size),
-                color_alpha(accent, if state.busy() { 0.4 } else { 1.0 }),
-            );
-        }
-    }
-
-    if let Some(eye_rect) = eye {
-        let glyph = if state.field.reveal {
-            "visibility_off"
-        } else {
-            "visibility"
-        };
-        draw_glyph(
-            &mut scene,
-            eye_rect.cx(),
-            eye_rect.cy(),
-            glyph,
-            look.dp(19.0),
-            subtext,
-        );
-    }
-
-    // Submit button.
-    let can_submit = !state.field.is_empty() && state.accepts_input(now_ms);
-    let submit_fill = if good {
-        success
-    } else if can_submit || state.busy() {
-        accent
-    } else {
-        color_alpha(rgba(theme.outline, 1.0), 0.35)
-    };
-    scene.round_rect(
-        submit.x,
-        submit.y,
-        submit.w,
-        submit.h,
-        look.pill(submit.w),
-        submit_fill,
-    );
-    if state.busy() {
-        let dots = 8usize;
-        let radius = look.dp(7.0);
-        let phase = (now_ms / 90) % dots as u64;
-        let spinner_color = if can_submit {
-            rgba(theme.on_primary, 1.0)
-        } else {
-            rgba(theme.on_surface_variant, 0.8)
-        };
-        for i in 0..dots {
-            let angle =
-                std::f32::consts::TAU * i as f32 / dots as f32;
-            let cx = submit.cx() + angle.cos() * radius;
-            let cy_s = submit.cy() + angle.sin() * radius;
-            let a = if (i as u64 + phase) % 3 == 0 { 1.0 } else { 0.35 };
-            scene.circle(cx, cy_s, look.dp(1.6).max(1.0), color_alpha(spinner_color, a));
-        }
-    } else {
-        let glyph = if good { "check" } else { "arrow_forward" };
-        let color = if good {
-            rgba(theme.on_tertiary, 1.0)
-        } else if can_submit {
-            rgba(theme.on_primary, 1.0)
-        } else {
-            color_alpha(subtext, 0.6)
-        };
-        draw_glyph(
-            &mut scene,
-            submit.cx(),
-            submit.cy(),
-            glyph,
-            look.dp(20.0),
-            color,
-        );
-    }
 
     // Status line.
     let status_y = field_y + field_h + spacing;
@@ -1185,6 +1025,7 @@ pub fn draw_power_bar(
     look: &LookConfig,
     x: f32,
     bottom_y: f32,
+    now_ms: u64,
 ) -> PowerBarParts {
     let mut scene = Scene::new([0.0; 4]);
     let bar_h = look.dp(60.0);
@@ -1195,100 +1036,192 @@ pub fn draw_power_bar(
     let bar_radius = look.pill(bar_h);
     let y = bottom_y - bar_h;
 
-    if let Some(pending) = state.power_pending {
-        let label_size = look.fs(15.0).max(11.0);
-        let label = format!("{}?", pending.menu_label());
-        let label_w = label_size * 0.56 * label.chars().count() as f32 + look.dp(14.0);
-        let cancel_label = "Cancel";
-        let go_label = pending.menu_label();
-        let cancel_w = label_size * 0.56 * cancel_label.chars().count() as f32 + look.dp(28.0);
-        let go_w = label_size * 0.56 * go_label.chars().count() as f32 + look.dp(32.0);
-        let spacing = look.dp(10.0);
-        let bar_w = label_w + cancel_w + go_w + spacing * 2.0 + look.dp(28.0);
-        let bar = Rect { x, y, w: bar_w, h: bar_h };
-        scene.round_rect(x, y, bar_w, bar_h, bar_radius, surface);
-        let mut cx = x + look.dp(14.0);
-        scene.text(
-            cx + look.dp(4.0),
-            text_vcenter(bar.cy(), label_size),
-            label,
-            label_size,
-            520,
-            text,
-            FontFamily::Sans,
-        );
-        cx += label_w + spacing;
-        let btn_h = look.dp(40.0);
-        let cancel = Rect {
-            x: cx,
-            y: bar.cy() - btn_h * 0.5,
-            w: cancel_w,
-            h: btn_h,
-        };
-        scene.text_anchored(
-            cancel.cx(),
-            text_vcenter(cancel.cy(), label_size),
-            cancel_label,
-            label_size,
-            520,
-            subtext,
-            FontFamily::Sans,
-            TextAnchor::Center,
-        );
-        cx += cancel_w + spacing;
-        let confirm = Rect {
-            x: cx,
-            y: bar.cy() - btn_h * 0.5,
-            w: go_w,
-            h: btn_h,
-        };
-        scene.round_rect(
-            confirm.x,
-            confirm.y,
-            confirm.w,
-            confirm.h,
-            look.pill(btn_h),
-            error,
-        );
-        scene.text_anchored(
-            confirm.cx(),
-            text_vcenter(confirm.cy(), label_size),
-            go_label,
-            label_size,
-            520,
-            rgba(theme.on_error, 1.0),
-            FontFamily::Sans,
-            TextAnchor::Center,
-        );
-        return PowerBarParts {
-            scene,
-            bar,
-            buttons: Vec::new(),
-            cancel: Some(cancel),
-            confirm: Some(confirm),
-        };
-    }
-
     let button_d = look.dp(48.0);
     let gap = look.dp(2.0);
     let pad_x = look.dp(12.0);
     let count = LOCK_POWER_ACTIONS.len();
-    let bar_w = pad_x * 2.0 + count as f32 * button_d + (count.saturating_sub(1)) as f32 * gap;
-    let bar = Rect { x, y, w: bar_w, h: bar_h };
-    scene.round_rect(x, y, bar_w, bar_h, bar_radius, surface);
-    let mut buttons = Vec::with_capacity(count);
-    for (i, action) in LOCK_POWER_ACTIONS.iter().enumerate() {
-        let rect = Rect {
-            x: x + pad_x + i as f32 * (button_d + gap),
-            y: bar.cy() - button_d * 0.5,
-            w: button_d,
-            h: button_d,
-        };
-        let color = if *action == SessionAction::Shutdown {
+    let normal_w = pad_x * 2.0 + count as f32 * button_d + (count.saturating_sub(1)) as f32 * gap;
+    let normal = Rect {
+        x,
+        y,
+        w: normal_w,
+        h: bar_h,
+    };
+    let btn_rect = |index: usize| Rect {
+        x: x + pad_x + index as f32 * (button_d + gap),
+        y: normal.cy() - button_d * 0.5,
+        w: button_d,
+        h: button_d,
+    };
+    let glyph_color = |action: SessionAction| {
+        if action == SessionAction::Shutdown {
             color_alpha(error, 0.85)
         } else {
             subtext
+        }
+    };
+
+    // Confirm-pill morph: pending expands (380ms), a recanted pill
+    // shrinks back (300ms). `t` runs 0 (bar of buttons) -> 1 (pill).
+    let morph: Option<(SessionAction, f32)> = if let Some(action) = state.power_pending {
+        let t = bezier(
+            EASE_EMPHASIZED_DECEL,
+            clamp01(
+                now_ms.saturating_sub(state.power_pending_since_ms) as f32
+                    / look.ms(380.0).max(1.0),
+            ),
+        );
+        Some((action, t))
+    } else if let Some((action, since)) = state.power_dead {
+        let t = 1.0
+            - bezier(
+                EASE_EMPHASIZED_DECEL,
+                clamp01(now_ms.saturating_sub(since) as f32 / look.ms(300.0).max(1.0)),
+            );
+        (t > 0.001).then_some((action, t))
+    } else {
+        None
+    };
+
+    if let Some((action, t)) = morph {
+        let index = LOCK_POWER_ACTIONS
+            .iter()
+            .position(|candidate| *candidate == action)
+            .unwrap_or(0);
+        // Left-of-centre actions expand rightward from their left edge;
+        // right-of-centre actions (Shutdown) expand leftward from their
+        // right edge, the bar following the same anchor.
+        let expand_right = index * 2 < count;
+        let btn = btn_rect(index);
+        let label_size = look.fs(15.0).max(11.0);
+        let label = "Confirm?";
+        let text_w = label.chars().count() as f32 * label_size * 0.56;
+        let pill_target_w = text_w + look.dp(36.0);
+        let pill_w = button_d + (pill_target_w - button_d) * t;
+        let pill_x = if expand_right {
+            btn.x
+        } else {
+            btn.right() - pill_w
         };
+        let pill = Rect {
+            x: pill_x,
+            y: btn.y,
+            w: pill_w,
+            h: button_d,
+        };
+        let bar_w = normal_w + ((pill_w + pad_x * 2.0) - normal_w) * t;
+        let bar_x = if expand_right {
+            normal.x
+        } else {
+            normal.right() - bar_w
+        };
+        let bar = Rect {
+            x: bar_x,
+            y,
+            w: bar_w,
+            h: bar_h,
+        };
+        scene.round_rect(bar_x, y, bar_w, bar_h, bar_radius, surface);
+
+        // Other buttons fade/slide away toward the pill anchor.
+        let other_alpha = (1.0 - t).clamp(0.0, 1.0);
+        if other_alpha > 0.01 {
+            let slide = if expand_right {
+                look.dp(8.0) * t
+            } else {
+                -look.dp(8.0) * t
+            };
+            for (other_index, other) in LOCK_POWER_ACTIONS.iter().enumerate() {
+                if other_index == index {
+                    continue;
+                }
+                let rect = btn_rect(other_index);
+                draw_glyph(
+                    &mut scene,
+                    rect.cx() + slide,
+                    rect.cy(),
+                    other.icon(),
+                    look.dp(21.0),
+                    color_alpha(glyph_color(*other), other_alpha),
+                );
+            }
+        }
+
+        // The clicked glyph fades out as the pill takes its place.
+        let glyph_alpha = (1.0 - t * 1.7).clamp(0.0, 1.0);
+        if glyph_alpha > 0.01 {
+            draw_glyph(
+                &mut scene,
+                btn.cx(),
+                btn.cy(),
+                action.icon(),
+                look.dp(21.0),
+                color_alpha(glyph_color(action), glyph_alpha),
+            );
+        }
+
+        // The red Confirm? pill (black label), hover-brightened.
+        let hover_t = if state.power_pending.is_some() {
+            state.hover_t(LockscreenTarget::PowerConfirm, now_ms, look)
+        } else {
+            0.0
+        };
+        let pill_fill = mix_rgba(error, rgba([255, 255, 255], 1.0), hover_t * 0.18);
+        scene.round_rect(
+            pill.x,
+            pill.y,
+            pill.w,
+            pill.h,
+            look.pill(button_d),
+            pill_fill,
+        );
+        let text_t = bezier(EASE_EMPHASIZED_DECEL, clamp01((t - 0.3) / 0.7));
+        if text_t > 0.01 {
+            let text_off = if expand_right {
+                -(1.0 - text_t) * look.dp(8.0)
+            } else {
+                (1.0 - text_t) * look.dp(8.0)
+            };
+            scene.text_anchored(
+                pill.cx() + text_off,
+                text_vcenter(pill.cy(), label_size),
+                label,
+                label_size,
+                600,
+                rgba([0, 0, 0], text_t),
+                FontFamily::Sans,
+                TextAnchor::Center,
+            );
+        }
+        let pending = state.power_pending.is_some();
+        return PowerBarParts {
+            scene,
+            bar,
+            buttons: Vec::new(),
+            cancel: None,
+            confirm: pending.then_some(pill),
+        };
+    }
+
+    scene.round_rect(x, y, normal_w, bar_h, bar_radius, surface);
+    let mut buttons = Vec::with_capacity(count);
+    for (i, action) in LOCK_POWER_ACTIONS.iter().enumerate() {
+        let rect = btn_rect(i);
+        // Hover highlight: soft disc behind the glyph fading in over
+        // 180ms, glyph brightening toward the ink.
+        let hover_t = state.hover_t(LockscreenTarget::Power(*action), now_ms, look);
+        if hover_t > 0.01 {
+            let inset = look.dp(2.0);
+            scene.round_rect(
+                rect.x + inset,
+                rect.y + inset,
+                rect.w - inset * 2.0,
+                rect.h - inset * 2.0,
+                look.pill(rect.h - inset * 2.0),
+                color_alpha(text, 0.12 * hover_t),
+            );
+        }
+        let color = mix_rgba(glyph_color(*action), text, hover_t * 0.65);
         draw_glyph(
             &mut scene,
             rect.cx(),
@@ -1301,10 +1234,47 @@ pub fn draw_power_bar(
     }
     PowerBarParts {
         scene,
-        bar,
+        bar: normal,
         buttons,
         cancel: None,
         confirm: None,
+    }
+}
+
+/// Shared vertical metrics for the big lock clock: the hour/minute stack
+/// (two 0.82·unit slots) shrinks by `k` under focus, then the date and
+/// greeting rows follow. Paint and every layout (two-column, compact,
+/// secondary) must agree on these numbers or the meta text drifts into
+/// the stack.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClockBlockMetrics {
+    /// Stack scale under focus (`1.0` unfocused, `0.52` focused).
+    pub k: f32,
+    /// Scaled stack height (`1.64·unit·k`).
+    pub stack_h: f32,
+    /// Gap between stack bottom and the date row.
+    pub meta_gap: f32,
+    pub date_size: f32,
+    pub greet_size: f32,
+    /// Stack + gap + date + 4dp + greeting.
+    pub total_h: f32,
+}
+
+pub fn clock_block_metrics(unit: f32, focus_k: f32, look: &LookConfig) -> ClockBlockMetrics {
+    let k = 1.0 - 0.48 * focus_k.clamp(0.0, 1.0);
+    let stack_h = unit * 1.64 * k;
+    let meta_gap = look.dp(18.0);
+    let date_size = look.fs(22.0).max(15.0);
+    let greet_size = look.fs(15.0).max(11.0);
+    let total_h =
+        stack_h + meta_gap + line_height(date_size) + look.dp(4.0) + line_height(greet_size);
+    ClockBlockMetrics {
+        k,
+        stack_h,
+        meta_gap,
+        date_size,
+        greet_size,
+        total_h,
     }
 }
 
@@ -1326,7 +1296,8 @@ pub fn draw_clock_block(
     if alpha <= 0.005 {
         return;
     }
-    let k = 1.0 - 0.48 * focus_k;
+    let metrics = clock_block_metrics(unit, focus_k, look);
+    let k = metrics.k;
     let hour_color = rgba(mix_rgb8(theme.primary, theme.on_surface, 0.45), 1.0);
     let minute_color = rgba(theme.primary, 1.0);
     let mut stack = Scene::new([0.0; 4]);
@@ -1336,9 +1307,12 @@ pub fn draw_clock_block(
         TextAnchor::Start
     };
     let hour_size = unit.round();
+    // Lucid centres each glyph box in its 0.82*unit slot (LockClock.qml);
+    // placing raw line-box tops 0.82*unit apart overlaps the hour/minute
+    // glyphs because the line height is 1.32*unit.
     stack.text_anchored(
         0.0,
-        0.0,
+        text_vcenter(unit * 0.41, hour_size),
         clock.hour.clone(),
         hour_size,
         560,
@@ -1348,7 +1322,7 @@ pub fn draw_clock_block(
     );
     stack.text_anchored(
         0.0,
-        (unit * 0.82).round(),
+        text_vcenter(unit * 1.23, hour_size),
         clock.minute.clone(),
         hour_size,
         560,
@@ -1361,7 +1335,7 @@ pub fn draw_clock_block(
         let ampm_x = if centered { unit * 0.66 } else { unit * 1.18 + look.dp(12.0) };
         stack.text(
             ampm_x,
-            (unit * 1.26).round(),
+            unit * 1.64 - unit * 0.16 - line_height(ampm_size),
             clock.meridiem.clone(),
             ampm_size,
             520,
@@ -1376,10 +1350,9 @@ pub fn draw_clock_block(
         (anchor_x + translate.0, top + translate.1),
         alpha,
     );
-    let stack_h = unit * 1.64 * k;
-    let meta_top = top + translate.1 + stack_h + look.dp(18.0);
-    let date_size = look.fs(22.0).max(15.0);
-    let greet_size = look.fs(15.0).max(11.0);
+    let meta_top = top + translate.1 + metrics.stack_h + metrics.meta_gap;
+    let date_size = metrics.date_size;
+    let greet_size = metrics.greet_size;
     let date_x = anchor_x + translate.0;
     scene.text_anchored(
         date_x,
@@ -1421,6 +1394,21 @@ pub fn build_lockscreen_ui(
     height: f32,
     now: u64,
 ) -> LockscreenUi {
+    build_lockscreen_ui_with_tone(state, theme, look, width, height, now, None)
+}
+
+/// Like [`build_lockscreen_ui`], with the wallpaper's sampled tone so the
+/// scrim can dim bright/vivid wallpapers more than dark ones (the same
+/// content-aware rule used by the media dialog backdrop).
+pub fn build_lockscreen_ui_with_tone(
+    state: &LockscreenState,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    width: f32,
+    height: f32,
+    now: u64,
+    wallpaper_tone: Option<glint::backdrop::ImageTone>,
+) -> LockscreenUi {
     let width = if width.is_finite() && width > 0.0 { width } else { 1920.0 };
     let height = if height.is_finite() && height > 0.0 { height } else { 1080.0 };
     let now_ms = now;
@@ -1447,24 +1435,25 @@ pub fn build_lockscreen_ui(
     let shade = frame.shade.clamp(0.0, 1.0);
     let scrim = rgba(theme.scrim, 1.0);
     let focus_k = frame.focus_k;
-    let top_shade = shade * (0.34 + focus_k * 0.14);
-    let scrim_index = scene.rects.len();
-    scene.rect(
+    let scrim_alpha = match wallpaper_tone {
+        Some(tone) => (tone.dim_alpha() + focus_k * 0.04).min(0.92),
+        None => 0.20 + focus_k * 0.08,
+    };
+    let top_shade = shade * scrim_alpha;
+    scene.vignette(
         0.0,
         0.0,
         width,
         height,
         color_alpha(scrim, top_shade),
+        0.80,
     );
-    if let Some(rect) = scene.rects.get_mut(scrim_index) {
-        rect.mask = crate::render::RectMask::VerticalAlpha([0.75, 0.95, 1.0]);
-    }
     scene.rect(
         0.0,
         0.0,
         width,
         height,
-        color_alpha(rgba(theme.primary, 1.0), shade * 0.07),
+        color_alpha(rgba(theme.primary, 1.0), shade * 0.04),
     );
     let mut layout = LockscreenLayout::empty();
     layout.primary = state.primary;
@@ -1571,11 +1560,7 @@ pub fn build_lockscreen_ui(
 
         // Big clock, left, vertically centred.
         let unit = (height * 0.155).min(look.dp(178.0).max(48.0));
-        let k = 1.0 - 0.48 * focus_k;
-        let date_size = look.fs(22.0).max(15.0);
-        let greet_size = look.fs(15.0).max(11.0);
-        let stack_h = unit * 1.64 * k;
-        let total_h = stack_h + look.dp(18.0) + line_height(date_size) + look.dp(4.0) + line_height(greet_size);
+        let total_h = clock_block_metrics(unit, focus_k, look).total_h;
         let clock_top = (height * 0.5 - total_h * 0.5).max(pad + look.dp(72.0));
         let rv = frame.reveal(0.1);
         draw_clock_block(
@@ -1704,7 +1689,7 @@ pub fn build_lockscreen_ui(
         // Power bar bottom-left.
         let rv_power = frame.reveal(0.5);
         let alpha_power = stages * rv_power.max(0.001) * (1.0 - focus_k * 0.6);
-        let parts = draw_power_bar(state, theme, look, left_x, height - pad);
+        let parts = draw_power_bar(state, theme, look, left_x, height - pad, now_ms);
         let offset = (0.0, (1.0 - rv_power) * look.dp(30.0));
         scene.append_transformed(&parts.scene, offset, alpha_power);
         if alpha_power > 0.05 {
@@ -1747,11 +1732,8 @@ pub fn build_lockscreen_ui(
         let card_x = ((width - card_w) * 0.5).round();
 
         let clock_unit = (height * 0.12).clamp(look.dp(44.0), look.dp(118.0));
-        let k = 1.0 - 0.40 * focus_k;
         let top = pad.max(side);
-        let clock_h = clock_unit * 1.64 * k + look.dp(14.0)
-            + line_height(look.fs(18.0).max(13.0)).min(clock_unit * 0.6)
-            + line_height(look.fs(13.0).max(10.0));
+        let clock_h = clock_block_metrics(clock_unit, focus_k, look).total_h;
         let rv_clock = frame.reveal(0.08);
         draw_clock_block(
             &mut scene,
@@ -1867,7 +1849,7 @@ pub fn build_lockscreen_ui(
         // Power bar bottom-left (compact width).
         let rv_power = frame.reveal(0.4);
         let alpha_power = stages * rv_power.max(0.001) * (1.0 - focus_k * 0.6);
-        let parts = draw_power_bar(state, theme, look, side, height - side);
+        let parts = draw_power_bar(state, theme, look, side, height - side, now_ms);
         let offset = (0.0, (1.0 - rv_power) * look.dp(20.0));
         scene.append_transformed(&parts.scene, offset, alpha_power);
         if alpha_power > 0.05 {

@@ -9,6 +9,36 @@ impl App {
     // Lock screen, PAM and idle daemon
     // -----------------------------------------------------------------
 
+    /// Absolute path of the current wallpaper image for the lock/OSD
+    /// backdrops. The Lucid cache stores bare file names
+    /// (`7822316.jpg`), so relative paths resolve against the
+    /// configured wallpaper folder, then the default folders, then
+    /// the cache dir itself.
+    pub(super) fn current_wallpaper_path(&self) -> Option<String> {
+        let raw = self
+            .wallpaper_snapshot
+            .current
+            .as_ref()
+            .or(self.wallpaper_snapshot.live_frame.as_ref())?;
+        if raw.is_absolute() {
+            return Some(raw.display().to_string());
+        }
+        let mut bases = vec![PathBuf::from(&self.look.wallpaper_folder)];
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            bases.push(home.join("Pictures/Wallpapers"));
+            bases.push(home.join("Pictures/wallpapers"));
+        }
+        bases.push(self.wallpaper.cache().to_path_buf());
+        for base in bases {
+            let candidate = base.join(raw);
+            if candidate.is_file() {
+                return Some(candidate.display().to_string());
+            }
+        }
+        Some(raw.display().to_string())
+    }
+
     pub(super) fn populate_lockscreen_state(&mut self, state: &mut LockscreenState) {
         let show_media = bwliss_shell::prefs_schema::current_bool_with(
             &self.look,
@@ -20,6 +50,12 @@ impl App {
             &self.look,
             &self.prefs.extra,
             "lockNotifications",
+        )
+        .unwrap_or(true);
+        state.blur_enabled = bwliss_shell::prefs_schema::current_bool_with(
+            &self.look,
+            &self.prefs.extra,
+            "lockBlur",
         )
         .unwrap_or(true);
         state.deny_after = bwliss_shell::prefs_schema::current_number_with(
@@ -73,6 +109,18 @@ impl App {
         if notifications.is_empty() {
             notifications.clear();
         }
+        let wifi_hide_name = self
+            .prefs
+            .extra
+            .get("wifiHideName")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        let network = self.status.network.as_ref();
+        let network_connected = network.is_some_and(|network| network.connected);
+        let ethernet = network.is_some_and(|network| {
+            network.connected && network.kind == status::NetworkKind::Ethernet
+        });
+        let network_label = lockscreen_network_label(network, wifi_hide_name);
         let chips = LockStatusChips {
             battery_percent: self
                 .status
@@ -85,21 +133,9 @@ impl App {
                 .battery
                 .as_ref()
                 .is_some_and(|battery| battery.present && battery.charging),
-            network_label: self
-                .status
-                .network
-                .as_ref()
-                .filter(|network| network.connected)
-                .map(|network| network.label.clone())
-                .unwrap_or_else(|| "Offline".to_owned()),
-            network_up: self
-                .status
-                .network
-                .as_ref()
-                .is_some_and(|network| network.connected),
-            ethernet: self.status.network.as_ref().is_some_and(|network| {
-                network.connected && network.kind == status::NetworkKind::Ethernet
-            }),
+            network_label,
+            network_up: network_connected,
+            ethernet,
             bluetooth: self.status.bluetooth.as_ref().map(|bluetooth| {
                 crate::lockscreen::LockBluetooth {
                     enabled: bluetooth.powered,
@@ -109,11 +145,7 @@ impl App {
             dnd: self.notify_snapshot.dnd,
         };
         let weather = self.weather.as_ref().map(lock_weather_from_info);
-        let wallpaper = self
-            .wallpaper_snapshot
-            .current
-            .as_ref()
-            .map(|path| path.display().to_string());
+        let wallpaper = self.current_wallpaper_path();
         let metric = self.look.units_is_metric();
         let _ = metric;
         state.media = media;
@@ -169,11 +201,15 @@ impl App {
             self.populate_lockscreen_state(&mut state);
             let now_ms = unix_millis_now();
             state.lock_now(now_ms);
+            let pam_service = state.pam_service.clone();
             self.lockscreen = Some(LockscreenOverlay {
                 surface,
                 state,
-                pam: PamAuth::detected(),
+                pam: PamAuth::detected_with_service(&pam_service),
                 pressed: None,
+                wallpaper_art: None,
+                wallpaper_path: None,
+                wallpaper_rx: None,
             });
         } else if let Some(screen) = self.lockscreen.as_mut() {
             let now_ms = unix_millis_now();
@@ -253,7 +289,42 @@ impl App {
         }
     }
 
+    /// Starts (or keeps) the async wallpaper decode for the lock
+    /// backdrop and collects a finished decode. Called every tick.
+    pub(super) fn sync_lockscreen_wallpaper(&mut self) {
+        let Some(screen) = self.lockscreen.as_mut() else {
+            return;
+        };
+        let mut arrived = false;
+        if let Some(rx) = &screen.wallpaper_rx {
+            match rx.try_recv() {
+                Ok(Some(art)) => {
+                    screen.wallpaper_art = Some(art);
+                    screen.wallpaper_rx = None;
+                    arrived = true;
+                }
+                Ok(None) => {
+                    screen.wallpaper_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    screen.wallpaper_rx = None;
+                }
+            }
+        }
+        let desired = screen.state.wallpaper.clone();
+        if desired != screen.wallpaper_path {
+            screen.wallpaper_path = desired.clone();
+            screen.wallpaper_art = None;
+            screen.wallpaper_rx = desired.map(spawn_lockscreen_wallpaper);
+        }
+        if arrived {
+            self.dirty_lockscreen = true;
+        }
+    }
+
     pub(super) fn tick_lockscreen(&mut self, now_ms: u64) {
+        self.sync_lockscreen_wallpaper();
         let Some(screen) = self.lockscreen.as_mut() else {
             return;
         };
@@ -262,14 +333,16 @@ impl App {
             screen.state.apply_auth_result(result, now_ms);
             changed = true;
         }
+        let caret_before = screen.state.caret_visible;
         let tick = screen.state.tick(now_ms, &self.look);
+        let caret_changed = screen.state.caret_visible != caret_before;
         changed |= tick.changed;
         if tick.released {
             self.destroy_lockscreen();
             eprintln!("Bwliss: lockscreen released");
             return;
         }
-        if changed {
+        if changed || caret_changed {
             self.dirty_lockscreen = true;
         }
         if let Some(screen) = self.lockscreen.as_mut() {
@@ -279,6 +352,8 @@ impl App {
                     || screen.state.power_pending.is_some()
                     || screen.state.lockout_until_ms.is_some()
                     || screen.state.shake_active(now_ms, &self.look)
+                    || screen.state.focus_animating(now_ms, &self.look)
+                    || screen.state.beads_animating(now_ms, &self.look)
                     || screen.state.frame_at(now_ms, &self.look).enter_t < 1.0);
             if animated {
                 self.dirty_lockscreen = true;
@@ -307,14 +382,64 @@ impl App {
         let (logical_w, logical_h) = screen.surface.logical_size();
         let width = logical_w as f32;
         let height = logical_h as f32;
-        let ui = build_lockscreen_ui(
+        let wallpaper_tone = screen
+            .wallpaper_art
+            .as_ref()
+            .map(|art| glint::backdrop::ImageTone::from_asset(art));
+        let ui = crate::lockscreen::build_lockscreen_ui_with_tone(
             &screen.state,
             self.motion.theme(),
             &self.look,
             width,
             height,
             now_ms,
+            wallpaper_tone,
         );
+        // Backdrop: the session lock hides every other surface, so the
+        // blurred/dimmed wallpaper must be painted into this scene. The
+        // frame already carries the animated blur radius and backdrop
+        // scale; until the decode lands, an opaque scrim base stands in
+        // so no frame is ever transparent-over-black.
+        // The blurred wallpaper is its own base layer (the foreground
+        // blur composite draws last within a scene, so appending the
+        // lock UI into the blurred wrapper would bury it).
+        let backdrop_scene = screen.wallpaper_art.clone().map(|art| {
+            // No alpha fade-in: the wallpaper appears sharp/undimmed
+            // (blur radius and scrim both ramp from zero with the enter
+            // frame) instead of fading up from black through transparent.
+            let mut art_scene = Scene::new([0.0; 4]);
+            art_scene.image_rounded(0.0, 0.0, width, height, 0.0, art, 1.0);
+            art_scene.cover_crop_last_image();
+            let mut scaled = Scene::new([0.0; 4]);
+            scaled.append_scaled_transformed(
+                &art_scene,
+                (width * 0.5, height * 0.5),
+                ui.frame.backdrop_scale,
+                (0.0, 0.0),
+                1.0,
+            );
+            scaled.blurred(ui.frame.blur_radius)
+        });
+        let final_scene = if backdrop_scene.is_some() {
+            ui.scene.clone()
+        } else {
+            let scrim = self.motion.theme().scrim;
+            let mut base = Scene::new([0.0; 4]);
+            base.rect(
+                0.0,
+                0.0,
+                width,
+                height,
+                [
+                    f32::from(scrim[0]) / 255.0,
+                    f32::from(scrim[1]) / 255.0,
+                    f32::from(scrim[2]) / 255.0,
+                    1.0,
+                ],
+            );
+            base.append_transformed(&ui.scene, (0.0, 0.0), 1.0);
+            base
+        };
         let outcome = {
             let Some(screen) = self.lockscreen.as_mut() else {
                 self.dirty_lockscreen = false;
@@ -324,17 +449,27 @@ impl App {
                 self.dirty_lockscreen = false;
                 return;
             };
-            self.renderer.render(target, &ui.scene)
+            match &backdrop_scene {
+                Some(backdrop) => {
+                    self.renderer.render_layers(target, &[backdrop, &final_scene])
+                }
+                None => self.renderer.render(target, &final_scene),
+            }
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
                 self.dirty_lockscreen = self.lockscreen.as_ref().is_some_and(|screen| {
                     screen.state.locked
                         && (screen.state.leaving
+                            || screen.state.phase == crate::lockscreen::LockPhase::Granted
                             || screen.state.phase == crate::lockscreen::LockPhase::Checking
                             || screen.state.power_pending.is_some()
                             || screen.state.lockout_until_ms.is_some()
                             || screen.state.shake_active(now_ms, &self.look)
+                            || screen.state.focus_animating(now_ms, &self.look)
+                            || screen.state.beads_animating(now_ms, &self.look)
+                            || screen.state.hover_animating(now_ms, &self.look)
+                            || screen.state.power_animating(now_ms, &self.look)
                             || screen.state.frame_at(now_ms, &self.look).enter_t < 1.0)
                 });
                 self.lockscreen_error = None;
@@ -392,9 +527,19 @@ impl App {
                     .unwrap_or(LockAction::None);
                 self.handle_lock_action(action, now_ms);
             }
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                if let Some(screen) = self.lockscreen.as_mut() {
+                    if screen.state.set_hover(hit, now_ms) {
+                        self.dirty_lockscreen = true;
+                    }
+                }
+            }
             PointerEventKind::Leave { .. } => {
                 if let Some(screen) = self.lockscreen.as_mut() {
                     screen.pressed = None;
+                    if screen.state.set_hover(None, now_ms) {
+                        self.dirty_lockscreen = true;
+                    }
                 }
             }
             _ => {}
@@ -408,16 +553,33 @@ impl App {
         if !screen.state.locked || screen.state.leaving {
             return;
         }
+        let ctrl = self.ctrl_pressed && !self.alt_pressed;
         let key = match event.keysym {
             Keysym::Escape => LockKey::Escape,
             Keysym::Return | Keysym::KP_Enter => LockKey::Enter,
+            Keysym::BackSpace if ctrl => LockKey::WordBackspace,
             Keysym::BackSpace => LockKey::Backspace,
+            Keysym::Delete if ctrl => LockKey::WordDelete,
             Keysym::Delete => LockKey::Delete,
+            Keysym::Left if ctrl => {
+                if self.shift_pressed {
+                    LockKey::WordLeftShift
+                } else {
+                    LockKey::WordLeft
+                }
+            }
             Keysym::Left => {
                 if self.shift_pressed {
                     LockKey::LeftShift
                 } else {
                     LockKey::Left
+                }
+            }
+            Keysym::Right if ctrl => {
+                if self.shift_pressed {
+                    LockKey::WordRightShift
+                } else {
+                    LockKey::WordRight
                 }
             }
             Keysym::Right => {
@@ -442,23 +604,30 @@ impl App {
                 }
             }
             _ => {
-                let Some(text) = event.utf8.as_deref() else {
-                    return;
-                };
-                if self.ctrl_pressed && text.eq_ignore_ascii_case("a") {
-                    if let Some(screen) = self.lockscreen.as_mut() {
-                        screen.state.field.select_all();
+                if ctrl {
+                    if let Some(glint::text_input::TextInputKey::Insert(shortcut)) =
+                        super::text_input::text_input_key(event, true, false)
+                    {
+                        if shortcut.eq_ignore_ascii_case("a") {
+                            LockKey::SelectAll
+                        } else {
+                            return;
+                        }
+                    } else {
+                        return;
                     }
-                    self.dirty_lockscreen = true;
-                    return;
+                } else {
+                    let Some(text) = event.utf8.as_deref() else {
+                        return;
+                    };
+                    let Some(ch) = text.chars().next() else {
+                        return;
+                    };
+                    if text.chars().count() != 1 || ch.is_control() {
+                        return;
+                    }
+                    LockKey::Char(ch)
                 }
-                let Some(ch) = text.chars().next() else {
-                    return;
-                };
-                if text.chars().count() != 1 || ch.is_control() {
-                    return;
-                }
-                LockKey::Char(ch)
             }
         };
         let now_ms = unix_millis_now();
@@ -578,4 +747,77 @@ impl App {
             self.execute_idle_actions(actions);
         }
     }
+}
+
+/// Label shown in the lockscreen network chip. Mirrors the control centre:
+/// a connected Wi-Fi network is reduced to "Connected" when the hide-name
+/// preference is active, while Ethernet and offline states keep their names.
+pub(super) fn lockscreen_network_label(
+    network: Option<&status::NetworkStatus>,
+    wifi_hide_name: bool,
+) -> String {
+    let Some(network) = network.filter(|network| network.connected) else {
+        return "Offline".to_owned();
+    };
+    if network.kind == status::NetworkKind::Wifi && wifi_hide_name {
+        "Connected".to_owned()
+    } else {
+        network.label.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lockscreen_network_label_respects_wifi_hide_name() {
+        let wifi = status::NetworkStatus {
+            connected: true,
+            label: "Home Wi-Fi".into(),
+            kind: status::NetworkKind::Wifi,
+            signal: 80,
+        };
+        assert_eq!(lockscreen_network_label(Some(&wifi), true), "Connected");
+        assert_eq!(lockscreen_network_label(Some(&wifi), false), "Home Wi-Fi");
+        let ethernet = status::NetworkStatus {
+            connected: true,
+            label: "Ethernet".into(),
+            kind: status::NetworkKind::Ethernet,
+            signal: 100,
+        };
+        assert_eq!(lockscreen_network_label(Some(&ethernet), true), "Ethernet");
+        assert_eq!(lockscreen_network_label(None, true), "Offline");
+        let offline = status::NetworkStatus {
+            connected: false,
+            label: "Home Wi-Fi".into(),
+            kind: status::NetworkKind::Wifi,
+            signal: 0,
+        };
+        assert_eq!(lockscreen_network_label(Some(&offline), false), "Offline");
+    }
+}
+
+/// Decodes the current wallpaper for the lock backdrop on a thread
+/// (downscaled to 1280px: it is only ever seen blurred). Returns `None`
+/// for missing/oversized/undecodable files (video wallpapers resolve to
+/// their extracted frame via the snapshot's `live_frame` upstream).
+pub(super) fn spawn_lockscreen_wallpaper(
+    path: String,
+) -> std::sync::mpsc::Receiver<Option<Arc<IconAsset>>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("bwliss-lock-wallpaper".into())
+        .spawn(move || {
+            let decoded = std::fs::read(&path)
+                .ok()
+                .filter(|bytes| bytes.len() <= 32 * 1024 * 1024)
+                .and_then(|bytes| {
+                    bwliss_shell::icons::decode_backdrop_asset(&bytes, 1280).ok()
+                })
+                .map(Arc::new);
+            let _ = tx.send(decoded);
+        })
+        .ok();
+    rx
 }

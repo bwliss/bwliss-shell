@@ -226,6 +226,13 @@ impl PamHelper {
                 });
             }
         }
+        if let Some(program) = find_on_path("pamtester") {
+            return Some(Self {
+                kind: PamHelperKind::Pamtester,
+                program,
+                service: service.to_owned(),
+            });
+        }
         for candidate in ["/usr/bin/kcheckpass", "/usr/local/bin/kcheckpass"] {
             let path = Path::new(candidate);
             if path.is_file() {
@@ -235,6 +242,13 @@ impl PamHelper {
                     service: service.to_owned(),
                 });
             }
+        }
+        if let Some(program) = find_on_path("kcheckpass") {
+            return Some(Self {
+                kind: PamHelperKind::Kcheckpass,
+                program,
+                service: service.to_owned(),
+            });
         }
         None
     }
@@ -291,6 +305,31 @@ impl PamHelper {
     }
 }
 
+/// Direct libpam backend via libsystematics (shared with KitWM's
+/// emergency lock): talks to PAM in-process, so unlocking never depends
+/// on an external `pamtester`/`kcheckpass` binary existing on the distro
+/// (Arch ships neither in its official repositories).
+pub struct LibPamBackend {
+    pub service: String,
+}
+
+/// Runs one PAM authentication for `service`. Authentication failures map
+/// to [`AuthResult::Failed`] with an empty message (the lockscreen adds
+/// its tries-left copy); every other failure is an [`AuthResult::Error`].
+pub fn libpam_authenticate(service: &str, username: &str, password: &str) -> AuthResult {
+    match systematics::pam::authenticate(service, username, password) {
+        systematics::pam::PamOutcome::Success => AuthResult::Success,
+        systematics::pam::PamOutcome::Failed => AuthResult::Failed(String::new()),
+        systematics::pam::PamOutcome::Error(message) => AuthResult::Error(message),
+    }
+}
+
+impl AuthBackend for LibPamBackend {
+    fn authenticate(&mut self, request: &AuthRequest) -> AuthResult {
+        libpam_authenticate(&self.service, &request.username, request.password())
+    }
+}
+
 /// Maps a helper's output/exit code to an [`AuthResult`]. Exit code 0 is
 /// success; 1 is a failed attempt with the helper's last line as copy; other
 /// codes are treated as an unavailable/broken helper. Output is truncated to
@@ -340,9 +379,23 @@ pub struct MissingBackend;
 impl AuthBackend for MissingBackend {
     fn authenticate(&mut self, _request: &AuthRequest) -> AuthResult {
         AuthResult::Error(
-            "No PAM helper available — install pamtester or set BWLISS_PAM_HELPER".into(),
+            "No PAM backend available — libpam failed to load and no helper was found"
+                .into(),
         )
     }
+}
+
+/// First executable named `name` on `$PATH` (the hardcoded prefixes in
+/// [`PamHelper::detect_with_service`] miss `~/.local/bin` installs).
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 pub struct PamReply {
@@ -383,8 +436,23 @@ impl PamAuth {
         }
     }
 
-    /// Worker using the first available external PAM helper.
+    /// Worker using direct libpam for `service`.
     pub fn detected() -> Self {
+        Self::detected_with_service(PAM_SERVICE_DEFAULT)
+    }
+
+    /// Worker for an explicit PAM service name. Direct libpam is the
+    /// primary backend (no external helper needed); the helper chain is
+    /// kept only for exotic deployments via
+    /// [`Self::detected_with_helper_fallback`].
+    pub fn detected_with_service(service: &str) -> Self {
+        Self::new(Box::new(LibPamBackend {
+            service: service.to_owned(),
+        }))
+    }
+
+    /// Worker using the first available external PAM helper.
+    pub fn detected_with_helper_fallback() -> Self {
         match PamHelper::detect() {
             Some(helper) => Self::new(Box::new(CommandBackend { helper })),
             None => Self::new(Box::new(MissingBackend)),

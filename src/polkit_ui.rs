@@ -5,9 +5,13 @@ use bwliss_shell::look::LookConfig;
 use bwliss_shell::shapes::MaterialShape;
 use bwliss_shell::theme::ThemePalette;
 
+use crate::lockscreen::{
+    draw_auth_field, AuthFieldColors, AuthFieldSpec, LockField,
+};
 use crate::polkit::{glyph_symbol, PolkitIdentity, PolkitSnapshot};
 use crate::render::{
-    line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
+    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rect, Rgba, Scene,
+    TextAnchor,
 };
 
 /// `AuthCard.qml`'s authored width in logical pixels.
@@ -302,17 +306,122 @@ fn ease_in_out_cubic(t: f32) -> f32 {
 /// Build the auth modal scene and its hit regions.
 ///
 /// `error_shake` is the horizontal pill offset in logical pixels (matching
-/// `AuthCard.qml`'s `shakeOffset` keyframes), and `secret_visible` is the
-/// reveal button state for secret prompts.  When `snapshot.open` is false the
-/// returned scene is empty.
+/// `AuthCard.qml`'s `shakeOffset` keyframes), `details_progress` is the
+/// eased fold openness of the Details rows (`0` collapsed … `1` fully open,
+/// from `FoldTween::eased`), and `secret_visible` is the reveal button
+/// state for secret prompts. When `snapshot.open` is false the returned
+/// scene is empty.
 #[allow(clippy::too_many_arguments)]
 pub fn build_polkit_ui(
     snapshot: &PolkitSnapshot,
     typed: &str,
     focus: bool,
     error_shake: f32,
-    details_open: bool,
+    details_progress: f32,
     secret_visible: bool,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    width: f32,
+    height: f32,
+) -> PolkitUi {
+    build_polkit_ui_with_edit(
+        snapshot,
+        typed,
+        typed.len(),
+        typed.len(),
+        focus,
+        error_shake,
+        details_progress,
+        secret_visible,
+        theme,
+        look,
+        width,
+        height,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_polkit_ui_with_edit(
+    snapshot: &PolkitSnapshot,
+    typed: &str,
+    cursor: usize,
+    anchor: usize,
+    focus: bool,
+    error_shake: f32,
+    details_progress: f32,
+    secret_visible: bool,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    width: f32,
+    height: f32,
+) -> PolkitUi {
+    let mut field = LockField::default();
+    field.text = typed.to_owned();
+    let byte_to_char = |byte: usize| {
+        let mut byte = byte.min(typed.len());
+        while byte > 0 && !typed.is_char_boundary(byte) {
+            byte -= 1;
+        }
+        typed[..byte].chars().count()
+    };
+    let cursor_char = byte_to_char(cursor);
+    let anchor_char = byte_to_char(anchor);
+    field.cursor = cursor_char;
+    field.selection_anchor = (anchor_char != cursor_char).then_some(anchor_char);
+    field.secret = snapshot.secret;
+    field.reveal = secret_visible;
+    field.sync_beads(0);
+    build_polkit_ui_inner(
+        snapshot,
+        &field,
+        10_000,
+        focus,
+        error_shake,
+        details_progress,
+        theme,
+        look,
+        width,
+        height,
+    )
+}
+
+/// Builds the polkit dialog using a persistent [`LockField`] so password-echo
+/// beads animate across frames, matching the lockscreen input box.
+#[allow(clippy::too_many_arguments)]
+pub fn build_polkit_ui_with_field(
+    snapshot: &PolkitSnapshot,
+    field: &LockField,
+    now_ms: u64,
+    focus: bool,
+    error_shake: f32,
+    details_progress: f32,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    width: f32,
+    height: f32,
+) -> PolkitUi {
+    build_polkit_ui_inner(
+        snapshot,
+        field,
+        now_ms,
+        focus,
+        error_shake,
+        details_progress,
+        theme,
+        look,
+        width,
+        height,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_polkit_ui_inner(
+    snapshot: &PolkitSnapshot,
+    field: &LockField,
+    now_ms: u64,
+    focus: bool,
+    error_shake: f32,
+    details_progress: f32,
     theme: &ThemePalette,
     look: &LookConfig,
     width: f32,
@@ -340,6 +449,11 @@ pub fn build_polkit_ui(
     } else {
         0.0
     };
+    let details_progress = if details_progress.is_finite() {
+        details_progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
 
     // --- Typography and fixed metrics -------------------------------------
     let pad = look.dp(28.0);
@@ -347,8 +461,6 @@ pub fn build_polkit_ui(
     let inner_gap_small = look.dp(8.0);
     let label_md = fs(look, 12.0);
     let title_lg = fs(look, 19.0);
-    let title_md = fs(look, 16.0);
-    let body_lg = fs(look, 15.0);
     let body_md = fs(look, 13.0);
     let body_sm = fs(look, 12.0);
     let label_lg = fs(look, 13.0);
@@ -456,7 +568,7 @@ pub fn build_polkit_ui(
         0.0
     };
 
-    let pill_h = look.dp(50.0);
+    let pill_h = look.dp(56.0);
     let btn_h = look.dp(40.0);
     let status_text = if !snapshot.error_text.is_empty() {
         snapshot.error_text.clone()
@@ -477,18 +589,17 @@ pub fn build_polkit_ui(
     let detail_line_h = line_height(detail_size);
     let detail_spacing = look.dp(4.0);
     let mut detail_rows: Vec<(String, bool)> = Vec::new(); // (text, middle_elide)
-    if details_open {
-        detail_rows.push((format!("Action  {}", snapshot.action_id), true));
-        if !snapshot.vendor.is_empty() {
-            detail_rows.push((format!("Vendor  {}", snapshot.vendor), false));
-        }
+    detail_rows.push((format!("Action  {}", snapshot.action_id), true));
+    if !snapshot.vendor.is_empty() {
+        detail_rows.push((format!("Vendor  {}", snapshot.vendor), false));
     }
-    let details_h = if details_open && !detail_rows.is_empty() {
+    let full_details_h = if detail_rows.is_empty() {
+        0.0
+    } else {
         detail_rows.len() as f32 * detail_line_h
             + (detail_rows.len().saturating_sub(1)) as f32 * detail_spacing
-    } else {
-        0.0
     };
+    let details_h = full_details_h * details_progress;
 
     // Vertical layout — mirrors the QML Column's spacing, including the
     // zero-height status and details items when empty/collapsed.
@@ -553,44 +664,8 @@ pub fn build_polkit_ui(
     hits.push((card_bounds, PolkitUiHit::Noop));
 
     // --- Granted check state ---------------------------------------------
-    if snapshot.granted {
-        let circle = look.dp(60.0);
-        let title_size = title_md;
-        let col_h = circle + gap + line_height(title_size);
-        let top = card_y + (card_h - col_h) * 0.5;
-        let cx = card_x + card_w * 0.5;
-        let cy = top + circle * 0.5;
-        scene.circle(cx, cy, circle * 0.5, with_alpha(colors.success, 0.18));
-        let symbol_size = (look.dp(30.0) * 1.1).round().max(1.0);
-        scene.text_anchored(
-            cx,
-            text_vcenter(cy, symbol_size),
-            "check",
-            symbol_size,
-            400,
-            colors.success,
-            FontFamily::Icons,
-            TextAnchor::Center,
-        );
-        if let Some(last) = scene.texts.last_mut() {
-            last.symbol_filled = true;
-        }
-        scene.text_anchored(
-            cx,
-            top + circle + gap,
-            "Authorised",
-            title_size,
-            520,
-            colors.text,
-            FontFamily::Sans,
-            TextAnchor::Center,
-        );
-        return PolkitUi {
-            scene,
-            hits,
-            card_bounds,
-        };
-    }
+    // Keep the card intact on grant and simply outline the password pill in
+    // green instead of replacing the dialog with a full "Authorised" popup.
 
     // --- Header -----------------------------------------------------------
     let badge_x = body_x;
@@ -610,7 +685,7 @@ pub fn build_polkit_ui(
     let glyph_y = badge_y + badge_size * 0.5;
     scene.text_anchored(
         glyph_x,
-        text_vcenter(glyph_y, glyph_size),
+        icon_vcenter(glyph_y, glyph_size),
         glyph_symbol(snapshot.glyph),
         glyph_size,
         400,
@@ -787,199 +862,58 @@ pub fn build_polkit_ui(
     }
 
     // --- Password pill ----------------------------------------------------
+    // Shared with the lockscreen: same pill, leading glyph, PasswordEcho
+    // beads, eye button and caret behaviour.
     let pill_scale = if focus { 1.015 } else { 1.0 };
-    let pill_opacity = if snapshot.busy && typed.is_empty() {
-        0.6
-    } else {
-        1.0
-    };
     let pill_w = inner_w * pill_scale;
     let pill_h_scaled = pill_h * pill_scale;
     let pill_y_abs = body_top + pill_y;
     let pill_x = body_x + (inner_w - pill_w) * 0.5 + error_shake;
     let pill_top = pill_y_abs + (pill_h - pill_h_scaled) * 0.5;
-    let pill_radius = look.dp(25.0);
-    let pill_cy = pill_top + pill_h_scaled * 0.5;
+    let pill_rect = Rect {
+        x: pill_x,
+        y: pill_top,
+        w: pill_w,
+        h: pill_h_scaled,
+    };
     let has_error = !snapshot.error_text.is_empty();
-    let pill_fill = if has_error {
-        rgba(theme.error, 0.14)
-    } else if focus {
-        colors.bg_high
-    } else {
-        colors.bg_low
+    let placeholder = prompt_label(&snapshot.prompt);
+    let field_colors = AuthFieldColors {
+        accent: colors.accent,
+        on_accent: colors.on_accent,
+        success: colors.success,
+        on_success: rgba(theme.on_tertiary, 1.0),
+        error: colors.error,
+        text: colors.text,
+        subtext: colors.subtext,
+        surface_highest: colors.bg_high,
+        outline: colors.outline,
     };
-    scene.round_rect(
-        pill_x,
-        pill_top,
-        pill_w,
-        pill_h_scaled,
-        pill_radius,
-        dim(pill_fill, pill_opacity),
-    );
-    let ring_opacity = if has_error {
-        0.55
-    } else if focus {
-        0.55
-    } else {
-        0.0
+    let field_spec = AuthFieldSpec {
+        field,
+        now_ms,
+        placeholder: &placeholder,
+        leading_glyph: "key",
+        focused: focus,
+        good: snapshot.granted,
+        bad: has_error,
+        busy: snapshot.busy,
+        show_placeholder: true,
+        eye: snapshot.secret.then_some(field.reveal),
+        submit: None,
+        metrics: crate::lockscreen::auth_field_metrics(look),
+        measure: &|text: &str, size: f32| crate::render::paint::full_text_width(text, size, 0.0),
+        good_since_ms: snapshot.granted_at_ms,
+        success_text: "Authenticated",
     };
-    if ring_opacity > 0.0 {
-        let ring_color = if has_error {
-            colors.error
-        } else {
-            colors.accent
-        };
-        let expand = look.dp(3.0);
-        scene.outlined_round_rect(
-            pill_x - expand,
-            pill_top - expand,
-            pill_w + expand * 2.0,
-            pill_h_scaled + expand * 2.0,
-            pill_radius + expand,
-            1.5,
-            [0.0; 4],
-            dim(ring_color, ring_opacity * pill_opacity),
-        );
-    }
-
-    let key_margin = look.dp(18.0) * pill_scale;
-    let key_size = look.dp(19.0) * pill_scale;
-    let key_symbol = (key_size * 1.1).round().max(1.0);
-    let key_cx = pill_x + key_margin + key_size * 0.5;
-    let key_color = if has_error {
-        colors.error
-    } else {
-        colors.subtext_dim
-    };
-    scene.text_anchored(
-        key_cx,
-        text_vcenter(pill_cy, key_symbol),
-        "key",
-        key_symbol,
-        400,
-        dim(key_color, pill_opacity),
-        FontFamily::Icons,
-        TextAnchor::Center,
-    );
-    if let Some(last) = scene.texts.last_mut() {
-        last.symbol_filled = true;
-    }
-    let key_right = pill_x + key_margin + key_size;
-    let text_x = key_right + look.dp(12.0) * pill_scale;
-    let right_margin = (if snapshot.secret {
-        look.dp(48.0)
-    } else {
-        look.dp(18.0)
-    }) * pill_scale;
-    let input_right = pill_x + pill_w - right_margin;
-    let input_w = (input_right - text_x).max(1.0);
-
-    if typed.is_empty() {
-        let label = prompt_label(&snapshot.prompt);
-        let label = elide_right(&label, input_w, body_lg);
-        let color = if focus {
-            colors.subtext
-        } else {
-            colors.subtext_dim
-        };
-        scene.text(
-            text_x,
-            text_vcenter(pill_cy, body_lg),
-            label,
-            body_lg,
-            420,
-            dim(color, pill_opacity),
-            FontFamily::Sans,
-        );
-    } else {
-        let secret_mode = snapshot.secret && !secret_visible;
-        let text_color = if has_error {
-            colors.error
-        } else {
-            colors.text
-        };
-        if secret_mode {
-            let count = typed.chars().count();
-            let pitch = look.dp(16.0) * pill_scale;
-            let dot_r = (look.dp(6.0) * pill_scale).max(1.5);
-            let echo_right = pill_x + pill_w - look.dp(46.0) * pill_scale;
-            let available = (echo_right - text_x).max(0.0);
-            if count > 0 && available >= pitch {
-                let max_dots = ((available / pitch).floor() as usize).max(1);
-                let shown = count.min(max_dots);
-                let start_x = if count > max_dots {
-                    echo_right - shown as f32 * pitch
-                } else {
-                    text_x
-                };
-                let color = dim(text_color, pill_opacity);
-                for i in 0..shown {
-                    let cx = start_x + pitch * (i as f32) + pitch * 0.5;
-                    scene.circle(cx, pill_cy, dot_r, color);
-                }
-            }
-        } else {
-            let char_w = (body_lg * 0.56).max(1.0);
-            let count = typed.chars().count();
-            let max_chars = ((input_w / char_w).floor() as usize).max(1);
-            let shown: String = if count > max_chars {
-                typed.chars().skip(count - max_chars).collect()
-            } else {
-                typed.to_owned()
-            };
-            let shown_count = shown.chars().count();
-            scene.text(
-                text_x,
-                text_vcenter(pill_cy, body_lg),
-                shown,
-                body_lg,
-                420,
-                dim(text_color, pill_opacity),
-                FontFamily::Sans,
-            );
-            if focus && !snapshot.secret && !snapshot.busy {
-                let cursor_x =
-                    text_x + (shown_count as f32 * char_w).min(input_w) + look.dp(1.0);
-                let cursor_h = body_lg * 1.25;
-                let cursor_w = look.dp(2.0).max(1.5);
-                scene.round_rect(
-                    cursor_x,
-                    pill_cy - cursor_h * 0.5,
-                    cursor_w,
-                    cursor_h,
-                    1.0,
-                    dim(colors.accent, pill_opacity),
-                );
-            }
-        }
-    }
-
-    if snapshot.secret {
-        let btn_size = look.dp(36.0) * pill_scale;
-        let btn_x = pill_x + pill_w - look.dp(7.0) * pill_scale - btn_size;
-        let btn_y = pill_top + (pill_h_scaled - btn_size) * 0.5;
-        let icon_name = if secret_visible {
-            "visibility"
-        } else {
-            "visibility_off"
-        };
-        let icon_size = (look.dp(19.0) * 1.08 * pill_scale).round().max(1.0);
-        scene.text_anchored(
-            btn_x + btn_size * 0.5,
-            text_vcenter(pill_cy, icon_size),
-            icon_name,
-            icon_size,
-            400,
-            dim(colors.subtext, pill_opacity),
-            FontFamily::Icons,
-            TextAnchor::Center,
-        );
+    let field_layout = draw_auth_field(&mut scene, pill_rect, &field_spec, &field_colors, theme);
+    if let Some(eye) = field_layout.eye {
         hits.push((
             PolkitHitBox {
-                x: btn_x,
-                y: btn_y,
-                w: btn_size,
-                h: btn_size,
+                x: eye.x,
+                y: eye.y,
+                w: eye.w,
+                h: eye.h,
             },
             PolkitUiHit::ToggleSecret,
         ));
@@ -1020,20 +954,33 @@ pub fn build_polkit_ui(
         FontFamily::Sans,
     );
     let chevron_x = body_x + details_text_w + look.dp(4.0);
-    scene.text_anchored(
-        chevron_x + chevron_size * 0.5,
-        text_vcenter(row_cy, chevron_size),
-        if details_open {
-            "expand_more"
-        } else {
-            "chevron_right"
-        },
-        chevron_size,
-        400,
-        colors.subtext_dim,
-        FontFamily::Icons,
-        TextAnchor::Center,
-    );
+    let chevron_y = icon_vcenter(row_cy, chevron_size);
+    // Cross-fade the two glyphs through the fold progress (glint text has
+    // no rotation axis, so this is the authored chevron transition).
+    if details_progress < 0.999 {
+        scene.text_anchored(
+            chevron_x + chevron_size * 0.5,
+            chevron_y,
+            "chevron_right",
+            chevron_size,
+            400,
+            with_alpha(colors.subtext_dim, 1.0 - details_progress),
+            FontFamily::Icons,
+            TextAnchor::Center,
+        );
+    }
+    if details_progress > 0.001 {
+        scene.text_anchored(
+            chevron_x + chevron_size * 0.5,
+            chevron_y,
+            "expand_more",
+            chevron_size,
+            400,
+            with_alpha(colors.subtext_dim, details_progress),
+            FontFamily::Icons,
+            TextAnchor::Center,
+        );
+    }
     let details_hit_w = details_text_w + look.dp(4.0) + chevron_size + look.dp(14.0);
     hits.push((
         PolkitHitBox {
@@ -1076,7 +1023,7 @@ pub fn build_polkit_ui(
     ));
 
     // Authenticate: filled button.
-    let can_submit = !snapshot.busy && !typed.is_empty();
+    let can_submit = !snapshot.busy && !field.is_empty();
     let auth_opacity = if can_submit { 1.0 } else { 0.38 };
     let auth_x = actions_x + cancel_w + action_spacing;
     scene.round_rect(
@@ -1110,7 +1057,9 @@ pub fn build_polkit_ui(
     }
 
     // --- Details rows -----------------------------------------------------
-    if details_open && !detail_rows.is_empty() {
+    // Only paint rows once the card has fully grown; the scene clip is not
+    // per-card, so partially revealed rows would spill outside the card.
+    if details_progress >= 1.0 && !detail_rows.is_empty() {
         let mut row_y = body_top + details_y;
         for (text, middle) in &detail_rows {
             let label = if *middle {
@@ -1240,6 +1189,7 @@ mod tests {
             registered: true,
             open: true,
             granted: false,
+            granted_at_ms: None,
             busy: false,
             prompting: true,
             prompt: "Password:".to_owned(),
@@ -1268,7 +1218,7 @@ mod tests {
         let theme = ThemePalette::default();
         let snap = snapshot();
         let ui = build_polkit_ui(
-            &snap, "hunter2", true, 0.0, true, false, &theme, &look, 900.0, 700.0,
+            &snap, "hunter2", true, 0.0, 1.0, false, &theme, &look, 900.0, 700.0,
         );
         assert_eq!(ui.hit(1.0, 1.0), Some(PolkitUiHit::Cancel));
         let card = ui.card_bounds();
@@ -1328,7 +1278,7 @@ mod tests {
             identity(0, "root", "Root User"),
         ];
         let ui = build_polkit_ui(
-            &snap, "", true, 0.0, false, false, &theme, &look, 900.0, 700.0,
+            &snap, "", true, 0.0, 0.0, false, &theme, &look, 900.0, 700.0,
         );
         assert!(!ui
             .hit_boxes()
@@ -1354,7 +1304,7 @@ mod tests {
 
         // Typing enables the submit hit.
         let typed = build_polkit_ui(
-            &snap, "pw", true, 0.0, false, false, &theme, &look, 900.0, 700.0,
+            &snap, "pw", true, 0.0, 0.0, false, &theme, &look, 900.0, 700.0,
         );
         assert!(typed
             .hit_boxes()
@@ -1362,24 +1312,46 @@ mod tests {
     }
 
     #[test]
-    fn granted_state_shows_check_and_hides_body_controls() {
+    fn granted_state_outlines_pill_green_with_check_icon() {
         let look = LookConfig::default();
         let theme = ThemePalette::default();
         let mut snap = snapshot();
         snap.granted = true;
-        snap.prompting = false;
+        snap.prompting = true;
         snap.busy = false;
         let ui = build_polkit_ui(
-            &snap, "", false, 0.0, false, false, &theme, &look, 900.0, 700.0,
+            &snap, "secret", false, 0.0, 0.0, false, &theme, &look, 900.0, 700.0,
         );
-        assert!(ui.scene.texts.iter().any(|text| text.text == "Authorised"));
+        assert!(!ui.scene.texts.iter().any(|text| text.text == "Authorised"));
+        // Settled success state: leading lock morphs to the check and
+        // "Authenticated" slides into the pill.
         assert!(ui.scene.texts.iter().any(|text| text.text == "check"));
-        assert!(!ui
-            .hit_boxes()
-            .any(|(_, hit)| matches!(hit, PolkitUiHit::Submit)));
-        assert!(!ui
-            .hit_boxes()
-            .any(|(_, hit)| matches!(hit, PolkitUiHit::ToggleSecret)));
+        assert!(ui.scene.texts.iter().any(|text| text.text == "Authenticated"));
+    }
+
+    #[test]
+    fn granted_morph_mid_animation_shows_both_glyphs() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let mut snap = snapshot();
+        snap.granted = true;
+        snap.busy = false;
+        snap.granted_at_ms = Some(1_000);
+        let field = LockField::default();
+        // 100ms into the 420ms morph: both glyphs on screen, success
+        // text still mostly transparent.
+        let ui = build_polkit_ui_with_field(
+            &snap, &field, 1_100, true, 0.0, 0.0, &theme, &look, 900.0, 700.0,
+        );
+        assert!(ui.scene.texts.iter().any(|text| text.text == "key"));
+        assert!(ui.scene.texts.iter().any(|text| text.text == "check"));
+        let auth = ui
+            .scene
+            .texts
+            .iter()
+            .find(|text| text.text == "Authenticated")
+            .expect("success text present mid-morph");
+        assert!(auth.color[3] < 0.9, "still fading in: {}", auth.color[3]);
     }
 
     #[test]
@@ -1388,21 +1360,23 @@ mod tests {
         let theme = ThemePalette::default();
         let snap = snapshot();
         let hidden = build_polkit_ui(
-            &snap, "abc", true, 0.0, false, false, &theme, &look, 900.0, 700.0,
+            &snap, "abc", true, 0.0, 0.0, false, &theme, &look, 900.0, 700.0,
         );
         assert!(!hidden.scene.texts.iter().any(|text| text.text == "abc"));
         // Three dots are drawn on top of the pill rectangles.
         assert!(hidden.scene.rects.len() > 2);
 
         let revealed = build_polkit_ui(
-            &snap, "abc", true, 0.0, false, true, &theme, &look, 900.0, 700.0,
+            &snap, "abc", true, 0.0, 0.0, true, &theme, &look, 900.0, 700.0,
         );
-        assert!(revealed.scene.texts.iter().any(|text| text.text == "abc"));
+        assert!(["a", "b", "c"]
+            .iter()
+            .all(|ch| revealed.scene.texts.iter().any(|text| text.text == *ch)));
         assert!(revealed
             .scene
             .texts
             .iter()
-            .any(|text| text.text == "visibility"));
+            .any(|text| text.text == "visibility_off"));
     }
 
     #[test]
@@ -1412,7 +1386,7 @@ mod tests {
         let mut snap = snapshot();
         snap.error_text = "That password was not accepted.".to_owned();
         let ui = build_polkit_ui(
-            &snap, "bad", false, -6.0, false, false, &theme, &look, 900.0, 700.0,
+            &snap, "bad", false, -6.0, 0.0, false, &theme, &look, 900.0, 700.0,
         );
         assert!(ui
             .scene
@@ -1433,7 +1407,7 @@ mod tests {
         let theme = ThemePalette::default();
         let snap = snapshot();
         let ui = build_polkit_ui(
-            &snap, "pw", true, 0.0, false, false, &theme, &look, 900.0, 700.0,
+            &snap, "pw", true, 0.0, 0.0, false, &theme, &look, 900.0, 700.0,
         );
         let settled = polkit_entrance_scene(&ui, 1.0, &look);
         assert_eq!(settled.rects.len(), ui.scene.rects.len());
@@ -1449,16 +1423,173 @@ mod tests {
     }
 
     #[test]
+    fn details_progress_grows_centered_card_crossfades_and_reveals_rows() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let snap = snapshot();
+        let build = |details_progress: f32| {
+            build_polkit_ui(
+                &snap,
+                "pw",
+                true,
+                0.0,
+                details_progress,
+                false,
+                &theme,
+                &look,
+                900.0,
+                700.0,
+            )
+        };
+        let closed = build(0.0);
+        let mid = build(0.5);
+        let open = build(1.0);
+        assert!(open.card_bounds().h > mid.card_bounds().h);
+        assert!(mid.card_bounds().h > closed.card_bounds().h);
+        // The card grows/shrinks around its centre.
+        for ui in [&closed, &mid, &open] {
+            let card = ui.card_bounds();
+            assert!(
+                ((card.y + card.h * 0.5) - 350.0).abs() <= 0.51,
+                "card not centred: {card:?}"
+            );
+        }
+        // Rows appear only once fully inside the grown card.
+        let has_rows =
+            |ui: &PolkitUi| ui.scene.texts.iter().any(|t| t.text.starts_with("Action  "));
+        assert!(!has_rows(&closed));
+        assert!(!has_rows(&mid));
+        assert!(has_rows(&open));
+        // Chevron glyphs cross-fade through the progress.
+        let alpha = |ui: &PolkitUi, glyph: &str| {
+            ui.scene
+                .texts
+                .iter()
+                .find(|t| t.text == glyph)
+                .map(|t| t.color[3])
+                .unwrap_or(0.0)
+        };
+        assert_eq!(alpha(&closed, "chevron_right"), 1.0);
+        assert_eq!(alpha(&closed, "expand_more"), 0.0);
+        assert!((alpha(&mid, "chevron_right") - 0.5).abs() < 1e-5);
+        assert!((alpha(&mid, "expand_more") - 0.5).abs() < 1e-5);
+        assert_eq!(alpha(&open, "chevron_right"), 0.0);
+        assert_eq!(alpha(&open, "expand_more"), 1.0);
+        // Non-finite progress collapses safely.
+        let nan = build(f32::NAN);
+        assert_eq!(nan.card_bounds().h, closed.card_bounds().h);
+    }
+
+    #[test]
+    fn fold_tween_details_reversal_preserves_card_height_and_snaps_when_reduced() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let snap = snapshot();
+        let build = |progress: f32| {
+            build_polkit_ui(
+                &snap, "pw", true, 0.0, progress, false, &theme, &look, 900.0, 700.0,
+            )
+        };
+        let closed_h = build(0.0).card_bounds().h;
+        let open_h = build(1.0).card_bounds().h;
+        let mut tween = glint::widgets::FoldTween::new(false);
+        tween.set_open(true);
+        tween.advance(0.14);
+        let mid_h = build(tween.eased()).card_bounds().h;
+        assert!(mid_h > closed_h && mid_h < open_h, "{closed_h} {mid_h} {open_h}");
+        // Reversing mid-flight leaves the painted card height unchanged on
+        // the toggle frame, then shrinks monotonically.
+        tween.toggle();
+        assert_eq!(build(tween.eased()).card_bounds().h, mid_h);
+        tween.advance(0.05);
+        assert!(build(tween.eased()).card_bounds().h < mid_h);
+
+        let mut reduced = glint::widgets::FoldTween::new(false);
+        reduced.reduced_motion = true;
+        reduced.toggle();
+        assert_eq!(build(reduced.eased()).card_bounds().h, open_h);
+        assert!(!reduced.is_animating());
+    }
+
+    #[test]
+    fn shared_lock_field_animates_polkit_password_echo() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let snap = snapshot();
+        let mut field = LockField::default();
+        field.text = "a".to_owned();
+        field.cursor = 1;
+        field.secret = true;
+        field.sync_beads(1_000);
+        let early = build_polkit_ui_with_field(
+            &snap, &field, 1_050, true, 0.0, 0.0, &theme, &look, 900.0, 700.0,
+        );
+        let late = build_polkit_ui_with_field(
+            &snap, &field, 5_000, true, 0.0, 0.0, &theme, &look, 900.0, 700.0,
+        );
+        assert!(!early.scene.shapes.is_empty(), "bead paints as a morph shape");
+        assert!(
+            early.scene.shapes.len() >= late.scene.shapes.len(),
+            "shared field uses PasswordEcho shapes"
+        );
+    }
+
+    #[test]
     fn closed_snapshot_is_empty() {
         let look = LookConfig::default();
         let theme = ThemePalette::default();
         let mut snap = snapshot();
         snap.open = false;
         let ui = build_polkit_ui(
-            &snap, "", false, 0.0, false, false, &theme, &look, 900.0, 700.0,
+            &snap, "", false, 0.0, 0.0, false, &theme, &look, 900.0, 700.0,
         );
         assert!(ui.scene.texts.is_empty());
         assert!(ui.scene.rects.is_empty());
         assert_eq!(ui.hit(10.0, 10.0), None);
     }
+    #[test]
+    fn password_caret_follows_edit_cursor_and_blinks() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let snap = snapshot();
+        let mut field = LockField::default();
+        field.text = "abc".to_owned();
+        field.cursor = 1;
+        field.selection_anchor = Some(3);
+        field.secret = true;
+        field.reveal = true;
+        field.sync_beads(0);
+        // Blink epoch at now: caret solid. Epoch 600ms ago: hidden phase.
+        field.reset_caret_blink(10_000);
+        let with_caret = build_polkit_ui_with_field(
+            &snap, &field, 10_000, true, 0.0, 0.0, &theme, &look, 900.0, 700.0,
+        );
+        field.caret_blink.reset(9_400);
+        let without_caret = build_polkit_ui_with_field(
+            &snap, &field, 10_000, true, 0.0, 0.0, &theme, &look, 900.0, 700.0,
+        );
+        assert!(["a", "b", "c"]
+            .iter()
+            .all(|ch| with_caret.scene.texts.iter().any(|t| t.text == *ch)));
+        // Selection adds a highlight rounded rect; the caret adds a small
+        // rounded rect only when visible.
+        assert!(with_caret.scene.rects.len() > without_caret.scene.rects.len());
+        assert!(!without_caret
+            .scene
+            .texts
+            .iter()
+            .any(|t| t.text == "ABC"));
+        // Empty secret field still shows the caret when focused.
+        let mut empty = LockField::default();
+        empty.secret = true;
+        empty.reset_caret_blink(10_000);
+        let empty_hidden = build_polkit_ui_with_field(
+            &snap, &empty, 10_000, true, 0.0, 0.0, &theme, &look, 900.0, 700.0,
+        );
+        let empty_no_focus = build_polkit_ui_with_field(
+            &snap, &empty, 10_000, false, 0.0, 0.0, &theme, &look, 900.0, 700.0,
+        );
+        assert!(empty_hidden.scene.rects.len() > empty_no_focus.scene.rects.len());
+    }
+
 }

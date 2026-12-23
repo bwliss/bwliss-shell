@@ -117,13 +117,31 @@ impl LockscreenState {
         };
         let enter = ease_out_quint(enter_t);
         let out = 1.0 - bezier(EASE_EMPHASIZED_ACCEL, clamp01(exit_u / 0.55));
-        let focus_k = if self.focused { 1.0 } else { 0.0 };
+        // Focus ramps over 520ms (Lucid LockClock `Behavior on k`), driven
+        // by the engage/disengage stamps so blur and the clock shrink
+        // glide instead of popping.
+        let focus_dur = look.ms(520.0).max(1.0);
+        let focus_k = if self.focused {
+            bezier(
+                EASE_EMPHASIZED_DECEL,
+                clamp01(now_ms.saturating_sub(self.last_engage_ms) as f32 / focus_dur),
+            )
+        } else if let Some(since) = self.last_disengage_ms {
+            1.0 - bezier(
+                EASE_EMPHASIZED_DECEL,
+                clamp01(now_ms.saturating_sub(since) as f32 / focus_dur),
+            )
+        } else {
+            0.0
+        };
         let shade = enter * out;
         let backdrop_scale =
             1.07 - 0.07 * enter + focus_k * 0.02 + (1.0 - out) * 0.06;
-        let blur_radius = 64.0
-            * look.blur
-            * (enter * out * (0.5 + focus_k * 0.32)).clamp(0.0, 1.0);
+        let blur_radius = if self.blur_enabled {
+            64.0 * look.blur * (enter * out * (0.5 + focus_k * 0.32)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         LockFrame {
             enter_t,
             exit_u,

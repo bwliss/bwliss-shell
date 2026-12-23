@@ -25,7 +25,7 @@ use std::task::{Context, Poll, Waker};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 /// Object path exported by Bwliss on the system bus.
 pub const AGENT_PATH: &str = "/org/bwliss/PolicyKit1/AuthenticationAgent";
@@ -37,6 +37,12 @@ pub const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
 pub const AUTHORITY_INTERFACE: &str = "org.freedesktop.PolicyKit1.Authority";
 /// Interface implemented by authentication agents.
 pub const AGENT_INTERFACE: &str = "org.freedesktop.PolicyKit1.AuthenticationAgent";
+/// systemd-logind manager used to resolve the shell process's login session.
+const LOGIN1_BUS_NAME: &str = "org.freedesktop.login1";
+const LOGIN1_MANAGER_PATH: &str = "/org/freedesktop/login1";
+const LOGIN1_MANAGER_INTERFACE: &str = "org.freedesktop.login1.Manager";
+const LOGIN1_SESSION_INTERFACE: &str = "org.freedesktop.login1.Session";
+const LOGIN1_USER_INTERFACE: &str = "org.freedesktop.login1.User";
 
 /// Socket-activated helper endpoint used by modern polkit installations.
 pub const HELPER_SOCKET_PATH: &str = "/run/polkit/agent-helper.socket";
@@ -46,9 +52,14 @@ const HELPER_PATHS: [&str; 2] = [
     "/usr/libexec/polkit-agent-helper-1",
 ];
 
-/// Default Lucid hold time for the "Authorised" tick (`Theme.ms(520)` at the
-/// default motion scale), in milliseconds.
-pub const GRANT_HOLD_MS: u64 = 585;
+/// Brief hold time for the green authenticated outline before closing.
+pub const GRANT_HOLD_MS: u64 = 700;
+
+fn unix_ms_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
 const MAX_TEXT_CHARS: usize = 1024;
 const MAX_STDERR_CHARS: usize = 200;
 
@@ -90,6 +101,8 @@ pub struct PolkitSnapshot {
     pub open: bool,
     /// Authentication succeeded (shown briefly before the dialog closes).
     pub granted: bool,
+    /// Wall-clock ms when `granted` was set; drives the success morph.
+    pub granted_at_ms: Option<u64>,
     /// Waiting for the helper or the verdict of a submitted response.
     pub busy: bool,
     /// PAM is currently asking for a response.
@@ -127,6 +140,7 @@ impl Default for PolkitSnapshot {
             registered: false,
             open: false,
             granted: false,
+            granted_at_ms: None,
             busy: false,
             prompting: false,
             prompt: "Password".to_owned(),
@@ -378,13 +392,6 @@ pub fn parse_stat_start_time(stat: &str) -> Option<u64> {
     fields.nth(18)?.parse::<u64>().ok()
 }
 
-fn process_start_time(pid: u32) -> u64 {
-    fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|stat| parse_stat_start_time(&stat))
-        .unwrap_or(0)
-}
-
 fn current_locale() -> String {
     for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(value) = env::var(key) {
@@ -629,22 +636,115 @@ fn preview_identities() -> Vec<PolkitIdentity> {
     ids
 }
 
-fn subject_tuple() -> (&'static str, HashMap<String, OwnedValue>) {
-    let pid = std::process::id();
-    let mut details = HashMap::new();
-    details.insert("pid".to_owned(), OwnedValue::from(pid));
-    details.insert("uid".to_owned(), OwnedValue::from(current_uid()));
-    details.insert(
-        "start-time".to_owned(),
-        OwnedValue::from(process_start_time(pid)),
-    );
-    ("unix-process", details)
+type PolkitSubject = (String, HashMap<String, OwnedValue>);
+
+fn valid_session_id(session_id: &str) -> bool {
+    !session_id.is_empty()
+        && session_id.len() <= 128
+        && session_id
+            .chars()
+            .all(|ch| !ch.is_control() && ch != '\0')
 }
 
-async fn register_agent(conn: &zbus::Connection) -> zbus::Result<()> {
-    let subject = subject_tuple();
+fn env_session_id() -> Option<String> {
+    let value = env::var("XDG_SESSION_ID").ok()?;
+    let trimmed = value.trim();
+    valid_session_id(trimmed).then(|| trimmed.to_owned())
+}
+
+/// polkitd matches session-wide challenges by resolving the challenged process
+/// to its `unix-session`; a `unix-process` subject only matches the agent's
+/// own PID, so `pkexec` and other callers never find it.
+fn session_subject(session_id: &str) -> PolkitSubject {
+    let mut details = HashMap::new();
+    details.insert(
+        "session-id".to_owned(),
+        OwnedValue::try_from(Value::from(session_id.to_owned()))
+            .expect("session id string is a valid D-Bus value"),
+    );
+    ("unix-session".to_owned(), details)
+}
+
+fn registration_body(session_id: &str, locale: String) -> (PolkitSubject, String, &'static str) {
+    (session_subject(session_id), locale, AGENT_PATH)
+}
+
+async fn fetch_session_id(conn: &zbus::Connection, session_path: &str) -> Result<String, String> {
+    let session = zbus::Proxy::new(conn, LOGIN1_BUS_NAME, session_path, LOGIN1_SESSION_INTERFACE)
+        .await
+        .map_err(|error| format!("logind session proxy: {error}"))?;
+    session
+        .get_property::<String>("Id")
+        .await
+        .map_err(|error| format!("logind session Id: {error}"))
+}
+
+async fn fetch_display_session_id(
+    conn: &zbus::Connection,
+    user_path: &str,
+) -> Result<String, String> {
+    let user = zbus::Proxy::new(conn, LOGIN1_BUS_NAME, user_path, LOGIN1_USER_INTERFACE)
+        .await
+        .map_err(|error| format!("logind user proxy: {error}"))?;
+    let (session_id, _session_path): (String, OwnedObjectPath) = user
+        .get_property("Display")
+        .await
+        .map_err(|error| format!("logind user Display: {error}"))?;
+    Ok(session_id)
+}
+
+/// Mirrors `polkit_unix_session_new_for_process(getpid())` as used by
+/// Quickshell: resolve the process's own login session, then fall back to the
+/// user's graphical session (and finally `XDG_SESSION_ID`) for processes that
+/// live outside a logind session scope.
+async fn resolve_session_id(conn: &zbus::Connection, pid: u32) -> Result<String, String> {
+    let manager = zbus::Proxy::new(
+        conn,
+        LOGIN1_BUS_NAME,
+        LOGIN1_MANAGER_PATH,
+        LOGIN1_MANAGER_INTERFACE,
+    )
+    .await
+    .map_err(|error| format!("logind manager proxy: {error}"))?;
+
+    let mut errors = Vec::new();
+    match manager
+        .call::<_, _, OwnedObjectPath>("GetSessionByPID", &(pid,))
+        .await
+    {
+        Ok(path) => match fetch_session_id(conn, path.as_str()).await {
+            Ok(id) if valid_session_id(&id) => return Ok(id),
+            Ok(_) => errors.push("GetSessionByPID returned an invalid session id".to_owned()),
+            Err(error) => errors.push(error),
+        },
+        Err(error) => errors.push(format!("GetSessionByPID failed: {error}")),
+    }
+
+    if let Ok(uid) = u32::try_from(current_uid()) {
+        match manager
+            .call::<_, _, OwnedObjectPath>("GetUser", &(uid,))
+            .await
+        {
+            Ok(path) => match fetch_display_session_id(conn, path.as_str()).await {
+                Ok(id) if valid_session_id(&id) => return Ok(id),
+                Ok(_) => {
+                    errors.push("logind user Display returned an invalid session id".to_owned())
+                }
+                Err(error) => errors.push(error),
+            },
+            Err(error) => errors.push(format!("GetUser failed: {error}")),
+        }
+    }
+
+    if let Some(id) = env_session_id() {
+        return Ok(id);
+    }
+    Err(errors.join("; "))
+}
+
+async fn register_agent(conn: &zbus::Connection, session_id: &str) -> zbus::Result<()> {
     let locale = current_locale();
-    let body = (subject, locale, AGENT_PATH);
+    let body = registration_body(session_id, locale);
     conn.call_method(
         Some(AUTHORITY_BUS_NAME),
         AUTHORITY_PATH,
@@ -656,9 +756,8 @@ async fn register_agent(conn: &zbus::Connection) -> zbus::Result<()> {
     Ok(())
 }
 
-async fn unregister_agent(conn: &zbus::Connection) -> zbus::Result<()> {
-    let subject = subject_tuple();
-    let body = (subject, AGENT_PATH);
+async fn unregister_agent(conn: &zbus::Connection, session_id: &str) -> zbus::Result<()> {
+    let body = (session_subject(session_id), AGENT_PATH);
     conn.call_method(
         Some(AUTHORITY_BUS_NAME),
         AUTHORITY_PATH,
@@ -1197,6 +1296,7 @@ impl AuthWorker {
             state.submitted = false;
             state.restarting = false;
             state.snapshot.granted = true;
+            state.snapshot.granted_at_ms = Some(unix_ms_now());
             state.snapshot.open = true;
             state.snapshot.prompting = false;
             state.snapshot.prompt = "Password".to_owned();
@@ -1215,6 +1315,7 @@ impl AuthWorker {
                 thread::sleep(Duration::from_millis(GRANT_HOLD_MS));
                 let mut state = lock(&shared);
                 if state.generation == generation && state.snapshot.open && state.snapshot.granted {
+                    state.snapshot.granted_at_ms = None;
                     state.snapshot.open = false;
                     state.snapshot.prompting = false;
                     state.checking = false;
@@ -1562,6 +1663,7 @@ impl AgentInterface {
                 registered,
                 open: true,
                 granted: false,
+                granted_at_ms: None,
                 busy: true,
                 prompting: false,
                 prompt: "Password".to_owned(),
@@ -1739,15 +1841,26 @@ async fn runtime_main(
             return;
         }
     };
+    let session_id = match resolve_session_id(&connection, std::process::id()).await {
+        Ok(session_id) => session_id,
+        Err(error) => {
+            eprintln!(
+                "Bwliss: polkit agent unavailable: could not determine login session: {error}"
+            );
+            let _ = connection.clone().close().await;
+            return;
+        }
+    };
     let mut registered = false;
-    match register_agent(&connection).await {
+    match register_agent(&connection, &session_id).await {
         Ok(()) => {
             registered = true;
             set_registered(&shared, &events, true);
+            eprintln!("Bwliss: polkit agent registered for unix-session:{session_id}");
         }
         Err(error) => {
             eprintln!(
-                "Bwliss: polkit agent registration failed (another authentication agent may already be registered): {error}"
+                "Bwliss: polkit agent registration failed for unix-session:{session_id} (another authentication agent may already be registered): {error}"
             );
         }
     }
@@ -1759,7 +1872,7 @@ async fn runtime_main(
         }
     }
     if registered {
-        if let Err(error) = unregister_agent(&connection).await {
+        if let Err(error) = unregister_agent(&connection, &session_id).await {
             eprintln!("Bwliss: polkit agent unregister failed: {error}");
         }
     }
@@ -2003,6 +2116,7 @@ impl PolkitHandle {
                 registered,
                 open: true,
                 granted: false,
+                granted_at_ms: None,
                 busy: false,
                 prompting: false,
                 prompt: "Password".to_owned(),
@@ -2035,6 +2149,7 @@ impl PolkitHandle {
             let mut state = lock(&self.inner.shared);
             if state.preview && !state.snapshot.granted {
                 state.snapshot.granted = true;
+                state.snapshot.granted_at_ms = Some(unix_ms_now());
                 state.checking = false;
                 state.submitted = false;
                 state.snapshot.prompting = false;
@@ -2227,6 +2342,66 @@ mod tests {
         let stat = "1234 (my weird ) proc) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 1432853 20 21";
         assert_eq!(parse_stat_start_time(stat), Some(1432853));
         assert_eq!(parse_stat_start_time("bad"), None);
+    }
+
+    #[test]
+    fn session_subject_uses_polkit_unix_session_details() {
+        let (kind, details) = session_subject("2");
+        assert_eq!(kind, "unix-session");
+        assert_eq!(details.len(), 1);
+        let value = details.get("session-id").expect("session-id detail");
+        assert_eq!(<&str>::try_from(value).unwrap(), "2");
+        assert!(!details.contains_key("pid"));
+        assert!(!details.contains_key("start-time"));
+    }
+
+    #[test]
+    fn registration_body_matches_polkit_authority_signature() {
+        let body = registration_body("2", "en_US.UTF-8".to_owned());
+        let message = zbus::Message::method_call(AUTHORITY_PATH, "RegisterAuthenticationAgent")
+            .unwrap()
+            .destination(AUTHORITY_BUS_NAME)
+            .unwrap()
+            .interface(AUTHORITY_INTERFACE)
+            .unwrap()
+            .build(&body)
+            .unwrap();
+        assert_eq!(
+            message.body().signature().to_string_no_parens(),
+            "(sa{sv})ss"
+        );
+        let (subject, locale, path): ((String, HashMap<String, OwnedValue>), String, String) =
+            message.body().deserialize().unwrap();
+        assert_eq!(subject.0, "unix-session");
+        assert_eq!(
+            <&str>::try_from(subject.1.get("session-id").unwrap()).unwrap(),
+            "2"
+        );
+        assert_eq!(locale, "en_US.UTF-8");
+        assert_eq!(path, AGENT_PATH);
+
+        let unregister = zbus::Message::method_call(AUTHORITY_PATH, "UnregisterAuthenticationAgent")
+            .unwrap()
+            .destination(AUTHORITY_BUS_NAME)
+            .unwrap()
+            .interface(AUTHORITY_INTERFACE)
+            .unwrap()
+            .build(&(session_subject("2"), AGENT_PATH))
+            .unwrap();
+        assert_eq!(
+            unregister.body().signature().to_string_no_parens(),
+            "(sa{sv})s"
+        );
+    }
+
+    #[test]
+    fn validates_login_session_ids() {
+        assert!(valid_session_id("2"));
+        assert!(valid_session_id("c1"));
+        assert!(!valid_session_id(""));
+        assert!(!valid_session_id("2\n"));
+        assert!(!valid_session_id("2\0"));
+        assert!(!valid_session_id(&"x".repeat(129)));
     }
 
     #[test]

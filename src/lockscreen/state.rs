@@ -296,199 +296,15 @@ pub enum LockKey {
     RightShift,
     HomeShift,
     EndShift,
+    WordLeft,
+    WordRight,
+    WordLeftShift,
+    WordRightShift,
+    WordBackspace,
+    WordDelete,
+    SelectAll,
     Enter,
     Escape,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct LockField {
-    pub text: String,
-    pub cursor: usize,
-    pub selection_anchor: Option<usize>,
-    /// Hidden echo mode (PasswordEcho beads) when true.
-    pub secret: bool,
-    pub reveal: bool,
-}
-
-impl Default for LockField {
-    fn default() -> Self {
-        Self {
-            text: String::new(),
-            cursor: 0,
-            selection_anchor: None,
-            secret: true,
-            reveal: false,
-        }
-    }
-}
-
-impl fmt::Debug for LockField {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LockField")
-            .field("chars", &self.char_count())
-            .field("cursor", &self.cursor)
-            .field("secret", &self.secret)
-            .field("reveal", &self.reveal)
-            .field("selection_anchor", &self.selection_anchor)
-            .finish()
-    }
-}
-
-impl LockField {
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub fn char_count(&self) -> usize {
-        self.text.chars().count()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.text.is_empty()
-    }
-
-    pub fn byte_at(&self, char_idx: usize) -> usize {
-        self.text
-            .char_indices()
-            .nth(char_idx)
-            .map(|(byte, _)| byte)
-            .unwrap_or(self.text.len())
-    }
-
-    pub fn selection(&self) -> Option<(usize, usize)> {
-        let anchor = self.selection_anchor?;
-        if anchor == self.cursor {
-            None
-        } else {
-            Some((anchor.min(self.cursor), anchor.max(self.cursor)))
-        }
-    }
-
-    pub fn selected_text(&self) -> String {
-        match self.selection() {
-            Some((start, end)) => self
-                .text
-                .chars()
-                .skip(start)
-                .take(end - start)
-                .collect(),
-            None => String::new(),
-        }
-    }
-
-    pub fn delete_selection(&mut self) -> bool {
-        let Some((start, end)) = self.selection() else {
-            self.selection_anchor = None;
-            return false;
-        };
-        let a = self.byte_at(start);
-        let b = self.byte_at(end);
-        self.text.replace_range(a..b, "");
-        self.cursor = start;
-        self.selection_anchor = None;
-        true
-    }
-
-    pub fn insert_char(&mut self, ch: char) -> bool {
-        if ch.is_control() {
-            return false;
-        }
-        self.delete_selection();
-        if self.char_count() >= MAX_PASSWORD_CHARS {
-            return false;
-        }
-        let byte = self.byte_at(self.cursor);
-        self.text.insert(byte, ch);
-        self.cursor += 1;
-        self.selection_anchor = None;
-        true
-    }
-
-    pub fn insert_text(&mut self, text: &str) -> bool {
-        let mut changed = false;
-        for ch in text.chars() {
-            changed |= self.insert_char(ch);
-        }
-        changed
-    }
-
-    pub fn backspace(&mut self) -> bool {
-        if self.delete_selection() {
-            return true;
-        }
-        if self.cursor == 0 {
-            return false;
-        }
-        let start = self.cursor - 1;
-        let a = self.byte_at(start);
-        let b = self.byte_at(self.cursor);
-        self.text.replace_range(a..b, "");
-        self.cursor = start;
-        self.selection_anchor = None;
-        true
-    }
-
-    pub fn delete(&mut self) -> bool {
-        if self.delete_selection() {
-            return true;
-        }
-        if self.cursor >= self.char_count() {
-            return false;
-        }
-        let a = self.byte_at(self.cursor);
-        let b = self.byte_at(self.cursor + 1);
-        self.text.replace_range(a..b, "");
-        self.selection_anchor = None;
-        true
-    }
-
-    pub fn move_cursor(&mut self, target: usize, shift: bool) -> bool {
-        let target = target.min(self.char_count());
-        let before = self.cursor;
-        if shift {
-            if self.selection_anchor.is_none() {
-                self.selection_anchor = Some(self.cursor);
-            }
-            self.cursor = target;
-            if self.selection_anchor == Some(self.cursor) {
-                self.selection_anchor = None;
-            }
-        } else {
-            self.selection_anchor = None;
-            self.cursor = target;
-        }
-        before != self.cursor || self.selection_anchor.is_some()
-    }
-
-    pub fn move_left(&mut self, shift: bool) -> bool {
-        let target = self.cursor.saturating_sub(1);
-        self.move_cursor(target, shift)
-    }
-
-    pub fn move_right(&mut self, shift: bool) -> bool {
-        let target = (self.cursor + 1).min(self.char_count());
-        self.move_cursor(target, shift)
-    }
-
-    pub fn move_home(&mut self, shift: bool) -> bool {
-        self.move_cursor(0, shift)
-    }
-
-    pub fn move_end(&mut self, shift: bool) -> bool {
-        let len = self.char_count();
-        self.move_cursor(len, shift)
-    }
-
-    pub fn select_all(&mut self) {
-        self.selection_anchor = Some(0);
-        self.cursor = self.char_count();
-    }
-
-    pub fn clear(&mut self) {
-        self.text.clear();
-        self.cursor = 0;
-        self.selection_anchor = None;
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -550,6 +366,8 @@ pub struct LockscreenState {
     // Keyboard
     pub caps_lock: bool,
     pub layout: String,
+    /// Caret blink phase for the focused password field.
+    pub caret_visible: bool,
     // Display content
     pub user: LockUser,
     pub media: Option<LockMedia>,
@@ -563,10 +381,19 @@ pub struct LockscreenState {
     pub granted_at_ms: Option<u64>,
     pub checking_since_ms: Option<u64>,
     pub last_engage_ms: u64,
+    pub last_disengage_ms: Option<u64>,
     pub shake_started_ms: Option<u64>,
     pub pending_request: Option<AuthRequest>,
     pub power_pending: Option<SessionAction>,
     pub power_pending_since_ms: u64,
+    /// Reverse-animation source after a confirm pill is recanted
+    /// (action, recant time): the pill shrinks back into the bar.
+    pub power_dead: Option<(SessionAction, u64)>,
+    /// Pointer hover target for highlight fades.
+    pub hover: Option<LockscreenTarget>,
+    pub hover_since_ms: u64,
+    /// `lockBlur` preference: blur the wallpaper behind the card.
+    pub blur_enabled: bool,
 }
 
 impl Default for LockscreenState {
@@ -590,6 +417,7 @@ impl Default for LockscreenState {
             field: LockField::default(),
             caps_lock: false,
             layout: String::new(),
+            caret_visible: true,
             user: LockUser::default(),
             media: None,
             notifications: Vec::new(),
@@ -601,10 +429,15 @@ impl Default for LockscreenState {
             granted_at_ms: None,
             checking_since_ms: None,
             last_engage_ms: 0,
+            last_disengage_ms: None,
             shake_started_ms: None,
             pending_request: None,
             power_pending: None,
             power_pending_since_ms: 0,
+            power_dead: None,
+            hover: None,
+            hover_since_ms: 0,
+            blur_enabled: true,
         }
     }
 }
@@ -724,12 +557,22 @@ impl LockscreenState {
     }
 
     pub fn engage(&mut self, now_ms: u64) {
-        self.focused = true;
-        self.last_engage_ms = now_ms;
+        if !self.focused {
+            self.focused = true;
+            self.last_engage_ms = now_ms;
+        }
+        self.field.reset_caret_blink(now_ms);
+        self.caret_visible = true;
     }
 
-    pub fn disengage(&mut self) {
+    pub fn reset_caret_blink(&mut self, now_ms: u64) {
+        self.field.reset_caret_blink(now_ms);
+        self.caret_visible = true;
+    }
+
+    pub fn disengage(&mut self, now_ms: u64) {
         self.focused = false;
+        self.last_disengage_ms = Some(now_ms);
         if matches!(self.phase, LockPhase::Failed | LockPhase::Error) {
             self.phase = LockPhase::Idle;
         }
@@ -762,10 +605,12 @@ impl LockscreenState {
         self.locked = true;
         self.leaving = false;
         self.focused = false;
+        self.last_disengage_ms = None;
         self.lock_started_ms = now_ms;
         self.leave_started_ms = None;
         self.last_engage_ms = now_ms;
         self.power_pending = None;
+        self.power_dead = None;
         self.power_pending_since_ms = 0;
     }
 
@@ -782,8 +627,10 @@ impl LockscreenState {
         self.leaving = true;
         self.leave_started_ms = Some(now_ms);
         self.focused = false;
+        self.last_disengage_ms = Some(now_ms);
         self.pending_request = None;
         self.checking_since_ms = None;
+        self.power_dead = None;
         self.power_pending = None;
         if self.phase == LockPhase::Checking {
             self.phase = LockPhase::Idle;
@@ -794,7 +641,9 @@ impl LockscreenState {
         self.locked = false;
         self.leaving = false;
         self.focused = false;
+        self.last_disengage_ms = None;
         self.leave_started_ms = None;
+        self.power_dead = None;
         self.granted_at_ms = None;
         self.power_pending = None;
         self.reset_auth();
@@ -851,8 +700,10 @@ impl LockscreenState {
         self.field.secret = secret;
         self.phase = LockPhase::Prompting;
         self.checking_since_ms = None;
-        self.focused = true;
-        self.last_engage_ms = now_ms;
+        if !self.focused {
+            self.focused = true;
+            self.last_engage_ms = now_ms;
+        }
     }
 
     /// Applies the background worker's result.
@@ -877,8 +728,10 @@ impl LockscreenState {
         self.pam_text = text;
         self.phase = LockPhase::Failed;
         self.checking_since_ms = None;
-        self.focused = true;
-        self.last_engage_ms = now_ms;
+        if !self.focused {
+            self.focused = true;
+            self.last_engage_ms = now_ms;
+        }
         self.field.clear();
         self.field.reveal = false;
         self.field.cursor = 0;
@@ -892,8 +745,10 @@ impl LockscreenState {
         self.pam_text = text.into();
         self.phase = LockPhase::Error;
         self.checking_since_ms = None;
-        self.focused = true;
-        self.last_engage_ms = now_ms;
+        if !self.focused {
+            self.focused = true;
+            self.last_engage_ms = now_ms;
+        }
         self.field.clear();
         self.field.reveal = false;
         self.field.cursor = 0;
@@ -916,6 +771,7 @@ impl LockscreenState {
         if !self.locked {
             return out;
         }
+        self.field.sync_beads(now_ms);
         if self.phase == LockPhase::Checking {
             if let Some(started) = self.checking_since_ms {
                 let timeout = look.ms(PAM_TIMEOUT_MS as f32).max(1.0) as u64;
@@ -932,6 +788,7 @@ impl LockscreenState {
                     self.leaving = true;
                     self.leave_started_ms = Some(now_ms);
                     self.focused = false;
+                    self.last_disengage_ms = Some(now_ms);
                     out.changed = true;
                 }
             }
@@ -960,14 +817,31 @@ impl LockscreenState {
             let idle_back = look.ms(GLANCE_BACK_MS).max(1.0) as u64;
             if now_ms.saturating_sub(self.last_engage_ms) >= idle_back {
                 self.focused = false;
+                self.last_disengage_ms = Some(now_ms);
                 out.changed = true;
             }
         }
         if let Some(_action) = self.power_pending {
             if now_ms.saturating_sub(self.power_pending_since_ms) >= POWER_RECANT_MS {
-                self.power_pending = None;
+                self.recant_power(now_ms);
                 out.changed = true;
             }
+        }
+        if self
+            .power_dead
+            .is_some_and(|(_, since)| now_ms.saturating_sub(since) >= look.ms(300.0) as u64)
+        {
+            self.power_dead = None;
+            out.changed = true;
+        }
+        let caret_active = self.focused && !self.busy() && !self.leaving;
+        if caret_active {
+            if self.field.tick_caret(now_ms) {
+                out.changed = true;
+            }
+            self.caret_visible = self.field.caret_blink.visible();
+        } else {
+            self.caret_visible = true;
         }
         out
     }
@@ -1002,6 +876,24 @@ impl LockscreenState {
         self.shake_started_ms.is_some() && self.shake_offset(now_ms, look) != 0.0
     }
 
+    /// True while the focus ramp (520ms) is still in flight.
+    pub fn focus_animating(&self, now_ms: u64, look: &LookConfig) -> bool {
+        let dur = look.ms(520.0) as u64;
+        if self.focused {
+            now_ms.saturating_sub(self.last_engage_ms) < dur
+        } else if let Some(since) = self.last_disengage_ms {
+            now_ms.saturating_sub(since) < dur
+        } else {
+            false
+        }
+    }
+
+    /// True while any bead is popping, holding its shape, melting,
+    /// dying, or the reveal/pick crossfades are running.
+    pub fn beads_animating(&self, now_ms: u64, look: &LookConfig) -> bool {
+        self.field.animating(now_ms, &auth_field_metrics(look))
+    }
+
     pub fn clear_shake(&mut self) {
         self.shake_started_ms = None;
     }
@@ -1016,11 +908,13 @@ impl LockscreenState {
             let changed = !self.field.is_empty() || self.field.reveal;
             self.field.clear();
             self.field.reveal = false;
+            self.reset_caret_blink(now_ms);
             return if changed { LockAction::Changed } else { LockAction::None };
         }
         if !self.accepts_input(now_ms) {
             return LockAction::None;
         }
+        self.reset_caret_blink(now_ms);
         match key {
             LockKey::Escape => LockAction::None,
             LockKey::Enter => {
@@ -1110,6 +1004,51 @@ impl LockscreenState {
                 self.field.move_end(true);
                 LockAction::Changed
             }
+            LockKey::WordLeft => {
+                self.engage(now_ms);
+                self.field.move_word_left(false);
+                LockAction::Changed
+            }
+            LockKey::WordRight => {
+                self.engage(now_ms);
+                self.field.move_word_right(false);
+                LockAction::Changed
+            }
+            LockKey::WordLeftShift => {
+                self.engage(now_ms);
+                self.field.move_word_left(true);
+                LockAction::Changed
+            }
+            LockKey::WordRightShift => {
+                self.engage(now_ms);
+                self.field.move_word_right(true);
+                LockAction::Changed
+            }
+            LockKey::WordBackspace => {
+                self.engage(now_ms);
+                if self.field.delete_word_left() {
+                    if matches!(self.phase, LockPhase::Failed | LockPhase::Error) {
+                        self.phase = LockPhase::Idle;
+                        self.clear_shake();
+                    }
+                }
+                LockAction::Changed
+            }
+            LockKey::WordDelete => {
+                self.engage(now_ms);
+                if self.field.delete_word_right() {
+                    if matches!(self.phase, LockPhase::Failed | LockPhase::Error) {
+                        self.phase = LockPhase::Idle;
+                        self.clear_shake();
+                    }
+                }
+                LockAction::Changed
+            }
+            LockKey::SelectAll => {
+                self.engage(now_ms);
+                self.field.select_all();
+                LockAction::Changed
+            }
         }
     }
 
@@ -1117,13 +1056,63 @@ impl LockscreenState {
         if !LOCK_POWER_ACTIONS.contains(&action) {
             return None;
         }
-        if action.asks() && self.power_pending != Some(action) {
-            self.power_pending = Some(action);
-            self.power_pending_since_ms = now_ms;
-            return None;
+        // Every power action confirms first: the first press arms the
+        // expanding Confirm? pill, a second press on it executes.
+        if self.power_pending == Some(action) {
+            self.power_pending = None;
+            self.power_pending_since_ms = 0;
+            self.power_dead = None;
+            return Some(action);
         }
-        self.power_pending = None;
-        Some(action)
+        self.power_pending = Some(action);
+        self.power_pending_since_ms = now_ms;
+        self.power_dead = None;
+        None
+    }
+
+    /// Records a recanted confirm pill so it can shrink back animated.
+    fn recant_power(&mut self, now_ms: u64) {
+        if let Some(action) = self.power_pending.take() {
+            self.power_dead = Some((action, now_ms));
+        }
+        self.power_pending_since_ms = 0;
+    }
+
+    pub fn set_hover(&mut self, target: Option<LockscreenTarget>, now_ms: u64) -> bool {
+        if self.hover == target {
+            return false;
+        }
+        self.hover = target;
+        self.hover_since_ms = now_ms;
+        true
+    }
+
+    /// Eased 0..1 hover fade for `target` (180ms emphasized decel).
+    pub fn hover_t(&self, target: LockscreenTarget, now_ms: u64, look: &LookConfig) -> f32 {
+        if self.hover != Some(target) {
+            return 0.0;
+        }
+        let u = clamp01(
+            now_ms.saturating_sub(self.hover_since_ms) as f32 / look.ms(180.0).max(1.0),
+        );
+        bezier(EASE_EMPHASIZED_DECEL, u)
+    }
+
+    pub fn hover_animating(&self, now_ms: u64, look: &LookConfig) -> bool {
+        self.hover.is_some()
+            && now_ms.saturating_sub(self.hover_since_ms) < look.ms(180.0) as u64 + 16
+    }
+
+    /// Confirm-pill expansion (or recant shrink) still in flight.
+    pub fn power_animating(&self, now_ms: u64, look: &LookConfig) -> bool {
+        if self
+            .power_pending
+            .is_some_and(|_| now_ms.saturating_sub(self.power_pending_since_ms) < look.ms(380.0) as u64)
+        {
+            return true;
+        }
+        self.power_dead
+            .is_some_and(|(_, since)| now_ms.saturating_sub(since) < look.ms(300.0) as u64)
     }
 
     /// Handles a pointer click on a lock-screen hit target.
@@ -1131,11 +1120,19 @@ impl LockscreenState {
         if !self.locked || self.leaving {
             return LockAction::None;
         }
+        // A click anywhere but the Confirm? pill recants it (animated
+        // shrink-back) and then falls through to its normal handling.
+        if self.power_pending.is_some() && target != LockscreenTarget::PowerConfirm {
+            self.recant_power(now_ms);
+            if target == LockscreenTarget::PowerCancel {
+                return LockAction::Changed;
+            }
+        }
         match target {
             LockscreenTarget::Backdrop => {
                 self.field.reveal = false;
                 self.field.clear();
-                self.disengage();
+                self.disengage(now_ms);
                 LockAction::Disengaged
             }
             LockscreenTarget::Card | LockscreenTarget::Field => {
@@ -1188,18 +1185,14 @@ impl LockscreenState {
             }
             LockscreenTarget::PowerConfirm => {
                 if let Some(action) = self.power_pending.take() {
+                    self.power_pending_since_ms = 0;
+                    self.power_dead = None;
                     LockAction::Power(action)
                 } else {
                     LockAction::None
                 }
             }
-            LockscreenTarget::PowerCancel => {
-                if self.power_pending.take().is_some() {
-                    LockAction::Changed
-                } else {
-                    LockAction::None
-                }
-            }
+            LockscreenTarget::PowerCancel => LockAction::None,
         }
     }
 }
