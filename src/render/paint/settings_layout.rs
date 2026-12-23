@@ -655,6 +655,9 @@ pub struct SettingsModel {
     pub wallpaper_scroll: f32,
     /// True while the keyboard focus is on the Configure System window.
     pub keyboard_focus: bool,
+    /// Whether the window shows Bwliss's own close button. Hidden while
+    /// KitWM draws compositor titlebars (which already carry a close control).
+    pub show_close: bool,
     pub hyprland_tab: bool,
     pub workspaces_shown: usize,
     pub notification_settings: bwliss_shell::notify::NotificationPrefs,
@@ -733,6 +736,7 @@ impl SettingsModel {
             wallpaper_current: None,
             wallpaper_scroll: 0.0,
             keyboard_focus: false,
+            show_close: true,
             hyprland_tab: false,
             workspaces_shown: 0,
             notification_settings: Default::default(),
@@ -1131,6 +1135,10 @@ pub fn settings_layout_for(
         |t| t.clamp(0.0, 1.0),
     );
     let mut layout = settings_layout_with_rail_t(model.width, height, page, rail_t);
+    if !model.show_close {
+        layout.reset.x = layout.close.x;
+        layout.close = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+    }
     layout.layout_navigation(model.height, page, model.rail_scroll);
     layout
 }
@@ -1470,15 +1478,10 @@ pub fn settings_slider(
     label: &str,
     enabled: bool,
 ) {
-    use crate::render::slider::Slider;
     let hot_t = anim.slider_hot(key).unwrap_or_else(|| {
         let dragging = model.pressed.as_ref().and_then(settings_slider_key) == Some(key);
         let hot = dragging || model.hover.as_ref().and_then(settings_slider_key) == Some(key);
-        if hot {
-            1.0
-        } else {
-            0.0
-        }
+        if hot { 1.0 } else { 0.0 }
     });
     let drag_t = anim.slider_drag(key).unwrap_or_else(|| {
         if model.pressed.as_ref().and_then(settings_slider_key) == Some(key) {
@@ -1492,65 +1495,22 @@ pub fn settings_slider(
     } else {
         palette.outline_variant
     };
-    let base_w = 4.0 + (5.5 - 4.0) * hot_t.clamp(0.0, 1.2);
-    let handle_w = (base_w + (2.5 - base_w) * drag_t.clamp(0.0, 1.0)).max(2.0);
-    let handle_h = 44.0 + (49.28 - 44.0) * hot_t.clamp(0.0, 1.2);
-    let slider = Slider {
-        track: Rect {
-            y: bounds.cy() - 8.,
-            h: 16.,
-            ..bounds
+    glint::sliders::paint_number_slider(
+        scene,
+        &glint::sliders::NumberSliderSpec {
+            bounds,
+            fraction,
+            hot_t,
+            drag_t,
+            intervals,
+            label,
+            accent: ink,
+            inactive_base: palette.container_highest,
+            inactive_hot: palette.secondary_container,
+            on_accent: palette.on_primary,
+            bubble_idle: palette.container_highest,
+            bubble_idle_ink: palette.on_surface_variant,
         },
-        handle_w,
-        handle_h,
-        gap: 6.,
-        active: ink,
-        inactive: lerp_color(
-            palette.container_highest,
-            palette.secondary_container,
-            hot_t.clamp(0.0, 1.0),
-        ),
-    };
-    slider.paint(scene, fraction, None);
-    let center = slider.center(fraction);
-    if (1..=10).contains(&intervals) && bounds.w >= 12. {
-        for i in 0..=intervals {
-            let x = slider
-                .center(i as f32 / intervals as f32)
-                .clamp(bounds.x + 6., bounds.right() - 6.);
-            if (x - center).abs() >= 10. {
-                scene.circle(
-                    x,
-                    bounds.cy(),
-                    2.,
-                    if x < center {
-                        palette.on_primary
-                    } else {
-                        palette.outline
-                    },
-                );
-            }
-        }
-    }
-    let w = (full_text_width(label, 12., 0.) + 18.).min(bounds.w);
-    let x = (center - w * 0.5).clamp(bounds.x, (bounds.right() - w).max(bounds.x));
-    let y = bounds.cy() - 46. - 2.0 * hot_t.clamp(0.0, 1.2);
-    let bubble_bg = lerp_color(palette.container_highest, ink, drag_t.clamp(0.0, 1.0));
-    let bubble_fg = lerp_color(
-        palette.on_surface_variant,
-        palette.on_primary,
-        drag_t.clamp(0.0, 1.0),
-    );
-    scene.round_rect(x, y, w, 22., 11., bubble_bg);
-    scene.text_anchored(
-        x + w * 0.5,
-        text_vcenter(y + 11., 12.),
-        label,
-        12.,
-        600,
-        bubble_fg,
-        FontFamily::Mono,
-        TextAnchor::Center,
     );
 }
 

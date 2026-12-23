@@ -7,6 +7,8 @@ use bwliss_shell::prefs_schema::{
     PrefPage, PrefRow,
 };
 
+use bwliss_shell::theme::ThemePalette;
+use crate::render::Rgba;
 use super::{
     capped_text, overlay_for, paint_hit_ripple, paint_switch, text_vcenter, with_alpha, FontFamily,
     Palette, Rect, RippleSurface, Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel,
@@ -390,7 +392,7 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
                     None
                 }
             }
-            PrefControl::Number { key, .. } => {
+        PrefControl::Number { key, .. } => {
                 if row_layout.control_rect.contains(x, y) {
                     row_layout
                         .slider_value(x)
@@ -454,19 +456,16 @@ fn paint_row(
     radii: [f32; 4],
 ) {
     let rect = row.rect;
-    scene.round_rect_radii(
-        rect.x,
-        rect.y,
-        rect.w,
-        rect.h,
-        radii,
-        palette.with_blur(palette.container_high),
-    );
-    if let Some(hit) = row_state_hit(model, row.key) {
-        if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
-            scene.round_rect_radii(rect.x, rect.y, rect.w, rect.h, radii, overlay);
-        }
-    }
+    let control_w = match row.control {
+        PrefControl::Toggle { .. } => 76.0,
+        PrefControl::Action { .. } => 176.0,
+        PrefControl::Choice { .. } | PrefControl::FontChoice { .. } => 0.0,
+        PrefControl::Number { .. } => 0.0,
+    };
+    let description = match &row.disabled_reason {
+        Some(reason) => format!("{} — {reason}", meta.description),
+        None => meta.description.to_owned(),
+    };
     let title_ink = if row.enabled {
         palette.on_surface
     } else {
@@ -476,39 +475,32 @@ fn paint_row(
         palette.on_surface_variant,
         if row.enabled { 1.0 } else { 0.55 },
     );
-    scene.text(
-        rect.x + ROW_PAD,
-        rect.y + 14.0,
-        meta.title,
-        palette.role_size(TypeRole::BodyLarge),
-        TypeRole::BodyLarge.weight(),
-        title_ink,
-        FontFamily::Sans,
-    );
-
-    let control_w = match row.control {
-        PrefControl::Toggle { .. } => 76.0,
-        PrefControl::Action { .. } => 176.0,
-        PrefControl::Choice { .. } | PrefControl::FontChoice { .. } => 0.0,
-        PrefControl::Number { .. } => 0.0,
+    let overlay = row_state_hit(model, row.key)
+        .and_then(|hit| overlay_for(model, anim, &hit, palette));
+    let tile_style = glint::views::ListTileStyle {
+        pad_x: ROW_PAD,
+        pad_y: 14.0,
+        title_size: palette.role_size(TypeRole::BodyLarge),
+        title_weight: TypeRole::BodyLarge.weight(),
+        desc_size: palette.role_size(TypeRole::BodyMedium),
+        desc_weight: TypeRole::BodyMedium.weight(),
+        gap: 6.0,
     };
-    let desc_w = if control_w > 0.0 {
-        (rect.w - ROW_PAD * 2.0 - control_w).max(40.0)
-    } else {
-        (rect.w - ROW_PAD * 2.0).max(40.0)
-    };
-    let description = match &row.disabled_reason {
-        Some(reason) => format!("{} — {reason}", meta.description),
-        None => meta.description.to_owned(),
-    };
-    scene.paragraph(
-        rect.x + ROW_PAD,
-        rect.y + 14.0 + palette.role_size(TypeRole::BodyLarge) + 6.0,
-        &description,
-        palette.role_size(TypeRole::BodyMedium),
-        TypeRole::BodyMedium.weight(),
-        desc_ink,
-        desc_w,
+    glint::views::paint_list_tile(
+        scene,
+        &glint::views::ListTileSpec {
+            rect,
+            radii,
+            fill: palette.with_blur(palette.container_high),
+            overlay,
+            title: meta.title,
+            description: &description,
+            trailing_width: control_w,
+            enabled: row.enabled,
+            title_ink,
+            desc_ink,
+        },
+        &tile_style,
     );
 
     match row.control {
@@ -534,6 +526,37 @@ fn paint_row(
         }
         PrefControl::Choice { key, .. } => {
             let current = displayed_value(model, key, row.control).as_choice();
+            let style = glint::controls::SegmentedStyle {
+                gap: 2.0,
+                radius: 20.0,
+                inner_radius: 8.0,
+                font_size: palette.role_size(TypeRole::LabelLarge),
+                weight: TypeRole::LabelLarge.weight(),
+                check_size: 18.0,
+                enabled: row.enabled,
+            };
+            let mut colors = glint::controls::SegmentedColors::from_theme(&ThemePalette::default());
+            colors.idle_bg = if row.enabled {
+                palette.container_highest
+            } else {
+                with_alpha(palette.container_low, 0.5)
+            };
+            colors.selected_bg = if row.enabled {
+                palette.primary
+            } else {
+                palette.outline_variant
+            };
+            colors.idle_ink = if row.enabled {
+                palette.on_surface
+            } else {
+                palette.on_surface_variant
+            };
+            colors.selected_ink = if row.enabled {
+                palette.on_primary
+            } else {
+                palette.on_surface_variant
+            };
+            colors.state_tint = palette.on_surface;
             for (index, (choice, option)) in row.choices.iter().enumerate() {
                 let selected = current == choice.value;
                 let sel_t = anim
@@ -541,107 +564,64 @@ fn paint_row(
                     .unwrap_or(if selected { 1.0 } else { 0.0 })
                     .clamp(0.0, 1.0);
                 let hit = SettingsHit::PrefChoice(row.key, choice.value);
-                let base_bg = if row.enabled {
-                    palette.container_highest
+                let state_alpha = if row.enabled {
+                    overlay_for(model, anim, &hit, palette).map_or(0.0, |c| c[3])
                 } else {
-                    with_alpha(palette.container_low, 0.5)
+                    0.0
                 };
-                let sel_bg = if row.enabled {
-                    palette.primary
-                } else {
-                    palette.outline_variant
-                };
-                let bg = super::lerp_color(base_bg, sel_bg, sel_t);
-                let edge = 8.0 + 12.0 * sel_t;
-                let left = if index == 0 { 20.0 } else { edge };
-                let right = if index + 1 == row.choices.len() {
-                    20.0
-                } else {
-                    edge
-                };
-                let radii = [left, right, right, left];
-                scene.round_rect_radii(option.x, option.y, option.w, option.h, radii, bg);
-                if row.enabled {
-                    if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
-                        scene.round_rect_radii(
-                            option.x, option.y, option.w, option.h, radii, overlay,
-                        );
-                    }
-                }
-                paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, *option, radii);
-                let base_ink = if row.enabled {
-                    palette.on_surface
-                } else {
-                    palette.on_surface_variant
-                };
-                let sel_ink = if row.enabled {
-                    palette.on_primary
-                } else {
-                    palette.on_surface_variant
-                };
-                let ink = super::lerp_color(base_ink, sel_ink, sel_t);
-                let label_size = palette.role_size(TypeRole::LabelLarge);
-                let label_w = super::full_text_width(choice.label, label_size, 0.);
-                let check = sel_t > 0.25 && label_w + 32. <= option.w;
-                if check {
-                    scene.text_anchored(
-                        option.cx() - label_w * 0.5 - 3.,
-                        icon_vcenter(option.cy(), 18.),
-                        "check",
-                        18. * sel_t.clamp(0.5, 1.0),
-                        500,
-                        with_alpha(ink, sel_t),
-                        FontFamily::Icons,
-                        TextAnchor::Center,
-                    );
-                }
-                scene.text_anchored(
-                    option.cx() + if check { 12. * sel_t } else { 0. },
-                    text_vcenter(option.cy(), label_size),
+                glint::controls::paint_segment(
+                    scene,
+                    *option,
                     choice.label,
-                    label_size,
-                    TypeRole::LabelLarge.weight(),
-                    ink,
-                    FontFamily::Sans,
-                    TextAnchor::Center,
+                    None,
+                    sel_t,
+                    selected,
+                    index,
+                    row.choices.len(),
+                    state_alpha,
+                    &style,
+                    &colors,
                 );
             }
         }
         PrefControl::FontChoice { key } => {
             let current = displayed_value(model, key, row.control).as_choice();
             let unset = current.trim().is_empty();
-            let label = if unset {
-                "Not set".to_owned()
-            } else {
-                capped_text(&current, (row.control_rect.w - 72.0).max(40.0), 14.0)
-            };
             let open = model
                 .font_dropdown
                 .as_ref()
                 .is_some_and(|dropdown| dropdown.key == key);
             let focused = model.font_focus_key == Some(key);
             let rect = row.control_rect;
-            let bg = if row.enabled {
-                palette.container_highest
-            } else {
-                with_alpha(palette.container_low, 0.5)
+            let to_rgb = |c: Rgba| -> [u8; 3] {
+                [
+                    (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                ]
             };
-            let (border_w, border) = if row.enabled && (open || focused) {
-                (2.0, palette.primary)
-            } else if row.enabled {
-                (1.0, palette.outline_variant)
-            } else {
-                (1.0, with_alpha(palette.outline_variant, 0.5))
+            let theme = ThemePalette {
+                primary: palette.primary_rgb,
+                on_primary: to_rgb(palette.on_primary),
+                surface_container_highest: to_rgb(palette.container_highest),
+                surface_container_low: to_rgb(palette.container_low),
+                on_surface: palette.on_surface_rgb,
+                on_surface_variant: to_rgb(palette.on_surface_variant),
+                outline_variant: to_rgb(palette.outline_variant),
+                ..Default::default()
             };
-            scene.outlined_round_rect(
-                rect.x,
-                rect.y,
-                rect.w,
-                rect.h,
+            glint::dropdown::paint_select_field(
+                scene,
+                rect,
+                if unset { "" } else { &current },
+                "Not set",
+                &theme,
                 rect.h * 0.5,
-                border_w,
-                bg,
-                border,
+                14.0,
+                18.0,
+                focused,
+                open,
+                row.enabled,
             );
             let hit = SettingsHit::PrefFontTrigger(key);
             if row.enabled {
@@ -650,39 +630,6 @@ fn paint_row(
                 }
             }
             paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [rect.h * 0.5; 4]);
-            let ink = if !row.enabled || unset {
-                palette.on_surface_variant
-            } else {
-                palette.on_surface
-            };
-            scene.text_anchored(
-                rect.x + 18.0,
-                text_vcenter(rect.cy(), 14.0),
-                &label,
-                14.0,
-                500,
-                ink,
-                FontFamily::Sans,
-                TextAnchor::Start,
-            );
-            scene.text_anchored(
-                rect.right() - 14.0,
-                icon_vcenter(rect.cy(), 20.0),
-                if open {
-                    "arrow_drop_up"
-                } else {
-                    "arrow_drop_down"
-                },
-                20.0,
-                400,
-                if row.enabled {
-                    palette.on_surface_variant
-                } else {
-                    with_alpha(palette.on_surface_variant, 0.55)
-                },
-                FontFamily::Icons,
-                TextAnchor::End,
-            );
         }
         PrefControl::Number {
             key,
@@ -718,51 +665,43 @@ fn paint_row(
         PrefControl::Action { key, label } => {
             let armed = model.armed_action == Some(key);
             let rect = row.control_rect;
-            let bg = if armed {
-                palette.primary
-            } else if row.enabled {
-                palette.container_highest
-            } else {
-                with_alpha(palette.container_low, 0.5)
-            };
-            let border = if row.enabled && !armed {
-                palette.outline_variant
-            } else {
-                with_alpha(palette.outline_variant, 0.5)
-            };
-            scene.outlined_round_rect(
-                rect.x,
-                rect.y,
-                rect.w,
-                rect.h,
-                rect.h * 0.5,
-                1.0,
-                bg,
-                border,
-            );
             let hit = SettingsHit::PrefAction(key);
-            if row.enabled {
-                if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
-                    scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
-                }
-            }
-            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [rect.h * 0.5; 4]);
-            let ink = if armed {
-                palette.on_primary
-            } else if row.enabled {
-                palette.on_surface
-            } else {
-                palette.on_surface_variant
+            let to_rgb = |c: Rgba| -> [u8; 3] {
+                [
+                    (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                ]
             };
-            scene.text_anchored(
-                rect.cx(),
-                text_vcenter(rect.cy(), 14.0),
+            let theme = ThemePalette {
+                primary: palette.primary_rgb,
+                on_primary: to_rgb(palette.on_primary),
+                surface: to_rgb(palette.surface),
+                on_surface: palette.on_surface_rgb,
+                secondary_container: to_rgb(palette.secondary_container),
+                on_secondary_container: to_rgb(palette.on_secondary_container),
+                outline: to_rgb(palette.outline),
+                ..Default::default()
+            };
+            let state = glint::widgets::ControlState {
+                hovered: model.hover.as_ref() == Some(&hit),
+                pressed: model.pressed.as_ref() == Some(&hit),
+                focused: false,
+                disabled: !row.enabled,
+            };
+            let variant = if armed {
+                glint::widgets::ButtonVariant::Filled
+            } else {
+                glint::widgets::ButtonVariant::Tonal
+            };
+            glint::widgets::button(
+                scene,
+                rect,
                 if armed { "Confirm" } else { label },
-                14.0,
-                600,
-                ink,
-                FontFamily::Sans,
-                TextAnchor::Center,
+                &theme,
+                variant,
+                state,
+                1.0,
             );
         }
     }

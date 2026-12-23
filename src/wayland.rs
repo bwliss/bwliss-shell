@@ -79,8 +79,9 @@ use smithay_client_toolkit::{
             LayerSurfaceConfigure,
         },
         xdg::{
+            popup::{Popup, PopupConfigure, PopupHandler},
             window::{Window, WindowConfigure, WindowDecorations, WindowHandler},
-            XdgShell,
+            XdgPositioner, XdgShell, XdgSurface as _,
         },
         WaylandSurface,
     },
@@ -190,6 +191,7 @@ mod dock;
 mod widget_ui;
 mod surface_edit;
 mod settings;
+mod settings_popup;
 mod text_input;
 mod bar;
 mod tray;
@@ -438,6 +440,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             ),
         },
         settings: None,
+        settings_popup: None,
         activation,
         page: SettingsPage::General,
         seat: None,
@@ -878,6 +881,7 @@ pub struct App {
     running: bool,
     bar: BarState,
     settings: Option<SettingsState>,
+    settings_popup: Option<SettingsPopupSurface>,
     activation: Option<ActivationState>,
     page: SettingsPage,
     seat: Option<wl_seat::WlSeat>,

@@ -10,7 +10,17 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
     model.page = SettingsPage::General;
     let layout = settings_layout(model.width, model.height, model.page);
     let scene = settings_scene(&model);
-    assert_eq!(scene.rects[0].radii, [PANE_RADIUS; 4]);
+    let pane_rect = scene
+        .rects
+        .iter()
+        .find(|rect| {
+            (rect.x - layout.pane.x).abs() < 1e-4
+                && (rect.y - layout.pane.y).abs() < 1e-4
+                && (rect.w - layout.pane.w).abs() < 1e-4
+                && (rect.h - layout.pane.h).abs() < 1e-4
+        })
+        .expect("pane surface missing");
+    assert_eq!(pane_rect.radii, [PANE_RADIUS; 4]);
     let card = layout.logo_card.unwrap();
     let card_rect = scene
         .rects

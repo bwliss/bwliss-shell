@@ -5,7 +5,28 @@ use super::*;
 
 impl App {
 
-    pub(super) fn settings_is_visible(&self) -> bool {
+    /// Whether KitWM currently draws compositor titlebars (which already
+    /// provide the window close button). KitWM publishes this flag live in
+    /// the runtime directory so toggling titlebars updates existing windows;
+    /// fall back to the saved Bwliss preference when no runtime file exists.
+    pub(super) fn kit_titlebars_enabled(&self) -> bool {
+        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+            let path = PathBuf::from(runtime).join("kit-titlebars.enabled");
+            if let Ok(contents) = fs::read_to_string(path) {
+                let trimmed = contents.trim();
+                if !trimmed.is_empty() {
+                    return trimmed == "1" || trimmed.eq_ignore_ascii_case("true");
+                }
+            }
+        }
+        self.prefs
+            .extra
+            .get("titlebarEnabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
+
+        pub(super) fn settings_is_visible(&self) -> bool {
         self.settings.as_ref().is_some_and(|s| s.visible)
     }
 
@@ -207,6 +228,7 @@ impl App {
     }
 
     pub(super) fn close_settings(&mut self) {
+        self.settings_popup = None;
         if let Some(mut settings) = self.settings.take() {
             if settings.visible {
                 // Destroy the Vulkan surface before the xdg_toplevel, the
@@ -251,6 +273,7 @@ impl App {
             wallpaper_current: self.wallpaper_snapshot.current.clone(),
             wallpaper_scroll: self.motion.settings.wallpaper_scroll.value,
             keyboard_focus: self.settings_focus,
+            show_close: !self.kit_titlebars_enabled(),
             hyprland_tab: settings.hyprland_tab,
             workspaces_shown: full_workspace_slot_count(&self.workspace_bar, &self.look),
             notification_settings: self.notification_prefs.clone(),
@@ -2211,6 +2234,7 @@ impl App {
             Some(Ok(RenderOutcome::Deferred)) | None => {}
             Some(Err(err)) => self.log_settings_render_error(err.to_string()),
         }
+        self.render_settings_popup();
     }
 
     pub(super) fn set_settings_scale(&mut self, scale: f64) {

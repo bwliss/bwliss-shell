@@ -1665,6 +1665,14 @@ impl PointerHandler for App {
     ) {
         for event in events {
             self.note_idle_activity();
+            if self
+                .settings_popup
+                .as_ref()
+                .is_some_and(|popup| popup.popup.wl_surface() == &event.surface)
+            {
+                self.settings_popup_pointer(&event.kind, event.position);
+                continue;
+            }
             let surface_kind = surface_kind(self, &event.surface);
             self.note_pointer_position(surface_kind, &event.kind, event.position);
             match surface_kind {
@@ -1705,6 +1713,40 @@ impl PointerHandler for App {
                 // targeted; the arm only keeps dispatch exhaustive.
                 SurfaceKind::LaunchBounce => {}
                 SurfaceKind::Other => {}
+            }
+        }
+    }
+}
+
+impl PopupHandler for App {
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        popup: &Popup,
+        config: PopupConfigure,
+    ) {
+        if let Some(surface) = self.settings_popup.as_mut() {
+            if &surface.popup != popup {
+                return;
+            }
+            // SCTK's popup dispatch already acks this serial; acking again is a
+            // fatal wrong-configure-serial protocol error.
+            if config.width > 0 && config.height > 0 {
+                surface.logical_w = config.width as u32;
+                surface.logical_h = config.height as u32;
+            }
+            surface.configured = true;
+            surface.dirty = true;
+            self.dirty_settings = true;
+        }
+    }
+
+    fn done(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, popup: &Popup) {
+        if let Some(surface) = self.settings_popup.as_mut() {
+            if &surface.popup == popup {
+                surface.done = true;
+                self.dirty_settings = true;
             }
         }
     }

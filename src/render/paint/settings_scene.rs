@@ -788,6 +788,7 @@ pub fn settings_scene_scrolled(
 /// the pane edges, and an overlay carrying the gradient fade, collapsed
 /// sticky bar and scrollbars above the content.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 fn pane_corner_spandrel(corner: usize) -> Arc<ShapeGeometry> {
     static TL: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
     static TR: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
@@ -866,13 +867,6 @@ pub fn settings_scene_layers(
     if bottom_h > 0.0 && pane_span_w > 0.0 {
         scene.round_rect(layout.pane.x, layout.pane.bottom(), pane_span_w, bottom_h, 0.0, palette.container_low);
     }
-    let spandrel_r = PANE_RADIUS.min(layout.pane.w.min(layout.pane.h) * 0.5);
-    if spandrel_r > 0.5 {
-        scene.shape_outline(layout.pane.x, layout.pane.y, spandrel_r, spandrel_r, pane_corner_spandrel(0), palette.container_low);
-        scene.shape_outline(layout.pane.right() - spandrel_r, layout.pane.y, spandrel_r, spandrel_r, pane_corner_spandrel(1), palette.container_low);
-        scene.shape_outline(layout.pane.right() - spandrel_r, layout.pane.bottom() - spandrel_r, spandrel_r, spandrel_r, pane_corner_spandrel(2), palette.container_low);
-        scene.shape_outline(layout.pane.x, layout.pane.bottom() - spandrel_r, spandrel_r, spandrel_r, pane_corner_spandrel(3), palette.container_low);
-    }
     scene.outlined_round_rect(
         layout.pane.x,
         layout.pane.y,
@@ -885,7 +879,6 @@ pub fn settings_scene_layers(
     );
 
     paint_rail(&mut scene, &palette, model, &layout, anim);
-    paint_header_close(&mut scene, &palette, model, &layout, anim);
 
     // Page title, blurb and body share one slide + fade transition while the
     // rail and close control stay fixed.
@@ -919,7 +912,16 @@ pub fn settings_scene_layers(
         }
         SettingsPage::Search => paint_search_page(&mut content, &palette, model, layout, anim),
         SettingsPage::About => paint_about_page(&mut content, &palette, model, &layout, anim),
-        _ => pref_page::paint(&mut content, &palette, model, layout, anim),
+        _ => {
+            if allow_scroll {
+                // Live windows render the open pick list on its own
+                // xdg_popup surface (glint ComboBox/Menu core); only
+                // snapshot/test scenes paint it inline.
+                pref_page::paint_body(&mut content, &palette, model, layout, anim);
+            } else {
+                pref_page::paint(&mut content, &palette, model, layout, anim);
+            }
+        }
     }
     let viewport = settings_layout_for(model, model.height, model.page).pane;
     let content_bottom = content
@@ -1027,6 +1029,9 @@ pub fn settings_scene_layers(
             8.0,
         );
     }
+    // Header action buttons live in the overlay layer so scrolled page
+    // cards/text can never cover them; they stay fixed over the sticky bar.
+    paint_header_close(&mut overlay, &palette, model, &base_layout, anim);
     paint_text_menu(&mut overlay, &palette, model, anim, &tip_theme);
 
     (scene, clipped, overlay, content_height, scroll_limit)
@@ -1125,63 +1130,33 @@ pub fn paint_search_page(
     );
     let query = model.search_query.trim();
     let raw_query = model.search_query.clone();
-    let text = if query.is_empty() {
-        "Search settings".to_owned()
-    } else {
-        raw_query.clone()
-    };
-    let shown = capped_text(&text, (field.w - 56.0).max(30.0), field_size);
-    // Selection highlight + caret follow the shared edit state.
     let text_x = field.x + 42.0;
-    let max_text_x = (field.x + field.w - 14.0).max(text_x);
-    let clamp_idx = |idx: usize| {
-        let mut i = idx.min(raw_query.len());
-        while i > 0 && !raw_query.is_char_boundary(i) {
-            i -= 1;
-        }
-        i
+    let max_w = (field.w - 56.0).max(30.0);
+    let spec = glint::field::TextFieldSpec {
+        text: &raw_query,
+        cursor: model.search_cursor,
+        anchor: model.search_anchor,
+        placeholder: "Search settings",
+        caret_visible: model.search_focus && model.caret_visible,
     };
-    let sel_start = clamp_idx(model.search_anchor.min(model.search_cursor));
-    let sel_end = clamp_idx(model.search_anchor.max(model.search_cursor));
-    if sel_end > sel_start && !raw_query.is_empty() {
-        let sx = (text_x + full_text_width(&raw_query[..sel_start], field_size, 0.0))
-            .clamp(text_x, max_text_x);
-        let ex = (text_x + full_text_width(&raw_query[..sel_end], field_size, 0.0))
-            .clamp(text_x, max_text_x);
-        if ex - sx > 0.5 {
-            scene.round_rect(sx, field.cy() - 10.0, ex - sx, 20.0, 4.0, with_alpha(palette.primary, 0.35));
-        }
-    }
-    scene.text(
+    let colors = glint::field::TextFieldColors {
+        text: palette.on_surface,
+        placeholder: palette.on_surface_variant,
+        selection: with_alpha(palette.primary, 0.35),
+        caret: palette.on_surface,
+        leading: palette.on_surface_variant,
+        trailing: palette.on_surface_variant,
+    };
+    glint::field::paint_inline_edit(
+        scene,
         text_x,
-        text_vcenter(field.cy(), field_size),
-        &shown,
+        field.cy(),
         field_size,
         TypeRole::BodyLarge.weight(),
-        if query.is_empty() {
-            palette.on_surface_variant
-        } else {
-            palette.on_surface
-        },
-        FontFamily::Sans,
+        max_w,
+        &spec,
+        &colors,
     );
-    if model.search_focus {
-        let caret_x = if raw_query.is_empty() {
-            text_x
-        } else {
-            (text_x + full_text_width(&raw_query[..clamp_idx(model.search_cursor)], field_size, 0.0) + 1.0)
-                .clamp(text_x, max_text_x)
-        };
-        glint::widgets::text_caret(
-            scene,
-            caret_x,
-            field.cy(),
-            18.0,
-            1.5,
-            palette.on_surface,
-            model.caret_visible,
-        );
-    }
     if query.is_empty() {
         scene.paragraph(
             layout.content_x + 4.0,
@@ -1554,37 +1529,17 @@ pub fn paint_rail(
             w: avatar_size,
             h: avatar_size,
         };
-        if let Some(avatar) = model.user_avatar.as_ref() {
-            scene.image_rounded(
-                avatar_rect.x,
-                avatar_rect.y,
-                avatar_rect.w,
-                avatar_rect.h,
-                avatar_size * 0.5,
-                std::sync::Arc::clone(avatar),
-                1.0,
-            );
-        } else {
-            scene.circle(
-                avatar_rect.cx(),
-                avatar_rect.cy(),
-                avatar_size * 0.5,
-                palette.secondary_container,
-            );
-            if !model.user_initials.is_empty() {
-                let initials_size = palette.role_size(TypeRole::LabelLarge);
-                scene.text_anchored(
-                    avatar_rect.cx(),
-                    text_vcenter(avatar_rect.cy(), initials_size),
-                    model.user_initials.clone(),
-                    initials_size,
-                    TypeRole::LabelLarge.weight(),
-                    palette.on_secondary_container,
-                    FontFamily::Sans,
-                    TextAnchor::Center,
-                );
-            }
-        }
+        glint::feedback::paint_avatar(
+            scene,
+            &glint::feedback::AvatarSpec {
+                rect: avatar_rect,
+                initials: &model.user_initials,
+                image: model.user_avatar.as_ref().map(std::sync::Arc::clone),
+                background: palette.secondary_container,
+                ink: palette.on_secondary_container,
+                font_size: palette.role_size(TypeRole::LabelLarge),
+            },
+        );
         if label_fade > 0.01 {
             let text_x = avatar_x + 52.0;
             let text_w = (card.right() - 34.0 - text_x).max(20.0);
@@ -1672,77 +1627,43 @@ pub fn paint_rail(
             TextAnchor::Center,
         );
         if label_fade > 0.01 {
-            let query = model.search_query.trim();
-            let rail_field_size = palette.role_size(TypeRole::BodyMedium);
-            let label = if query.is_empty() {
-                "Search settings".to_owned()
-            } else {
-                capped_text(&model.search_query, (rect.w - 48.0).max(20.0), rail_field_size)
-            };
             let raw = &model.search_query;
-            let clamp_idx = |idx: usize| {
-                let mut i = idx.min(raw.len());
-                while i > 0 && !raw.is_char_boundary(i) {
-                    i -= 1;
-                }
-                i
+            let rail_field_size = palette.role_size(TypeRole::BodyMedium);
+            let max_w = (rect.w - 48.0).max(20.0);
+            let spec = glint::field::TextFieldSpec {
+                text: raw,
+                cursor: model.search_cursor,
+                anchor: model.search_anchor,
+                placeholder: "Search settings",
+                // Only the focused surface draws a caret: on the Search page
+                // the large field owns it.
+                caret_visible: model.search_focus
+                    && model.page != SettingsPage::Search
+                    && model.caret_visible,
             };
-            let text_x = rect.x + 38.0;
-            let max_text_x = (rect.x + rect.w - 10.0).max(text_x);
-            let sel_start = clamp_idx(model.search_anchor.min(model.search_cursor));
-            let sel_end = clamp_idx(model.search_anchor.max(model.search_cursor));
-            if sel_end > sel_start {
-                let sx = (text_x + full_text_width(&raw[..sel_start], rail_field_size, 0.0))
-                    .clamp(text_x, max_text_x);
-                let ex = (text_x + full_text_width(&raw[..sel_end], rail_field_size, 0.0))
-                    .clamp(text_x, max_text_x);
-                if ex - sx > 0.5 {
-                    scene.round_rect(
-                        sx,
-                        rect.cy() - 9.0,
-                        ex - sx,
-                        18.0,
-                        4.0,
-                        faded(with_alpha(palette.primary, 0.35), label_fade),
-                    );
-                }
-            }
-            scene.text(
+            let fade = |c: Rgba| with_alpha(c, c[3] * label_fade);
+            let colors = glint::field::TextFieldColors {
+                text: fade(if raw.trim().is_empty() {
+                    palette.on_surface_variant
+                } else {
+                    palette.on_surface
+                }),
+                placeholder: fade(palette.on_surface_variant),
+                selection: fade(with_alpha(palette.primary, 0.35)),
+                caret: fade(palette.on_surface),
+                leading: fade(palette.on_surface_variant),
+                trailing: fade(palette.on_surface_variant),
+            };
+            glint::field::paint_inline_edit(
+                scene,
                 rect.x + 38.0,
-                text_vcenter(rect.cy(), rail_field_size),
-                &label,
+                rect.cy(),
                 rail_field_size,
                 TypeRole::BodyMedium.weight(),
-                faded(
-                    if query.is_empty() {
-                        palette.on_surface_variant
-                    } else {
-                        palette.on_surface
-                    },
-                    label_fade,
-                ),
-                FontFamily::Sans,
+                max_w,
+                &spec,
+                &colors,
             );
-            // Only the focused surface draws a caret: on the Search page
-            // the large field owns it, so the rail field stays caret-free
-            // even though both fields show the same query.
-            if model.search_focus && model.page != SettingsPage::Search {
-                let caret_x = if raw.is_empty() {
-                    text_x
-                } else {
-                    (text_x + full_text_width(&raw[..clamp_idx(model.search_cursor)], rail_field_size, 0.0) + 1.0)
-                        .clamp(text_x, max_text_x)
-                };
-                glint::widgets::text_caret(
-                    scene,
-                    caret_x,
-                    rect.cy(),
-                    16.0,
-                    1.5,
-                    faded(palette.on_surface, label_fade),
-                    model.caret_visible,
-                );
-            }
         }
     }
 
@@ -1800,14 +1721,15 @@ pub fn paint_rail(
             continue;
         }
 
-        let fg = if active {
+        let hot = is_hot(model, &hit);
+        let icon_ink = if active {
             palette.on_secondary_container
-        } else if is_hot(model, &hit) {
+        } else if hot {
             palette.on_surface
         } else {
             palette.on_surface_variant
         };
-        let label_fg = if active { palette.secondary } else { fg };
+        let label_ink = if active { palette.secondary } else { icon_ink };
 
         // Group heading: printed while unfolded, a short rule once folded
         // (Lucid's heading item shrinks to the rule).
@@ -1840,39 +1762,45 @@ pub fn paint_rail(
                 );
             }
         }
-        // Icon: centred in the folded row, at its unfolded offset once open
-        // (Lucid `iconX` interpolates the same two anchors).
+        // Icon + label painted by the shared navigation-rail row widget;
+        // the animated selection pill above supplies the active fill.
         let tight = rect.w < 100.0;
         let open_size = if tight { 17.0 } else { 20.0 };
-        let open_cx = rect.x + if tight { 14.0 } else { 22.0 };
         let folded_size = (rect.h * 0.56).clamp(14.0, 22.0);
-        let icon_cx = rect.cx() + (open_cx - rect.cx()) * rail_t;
         let icon_size = folded_size + (open_size - folded_size) * rail_t;
-        scene.text_anchored(
-            icon_cx,
-            icon_vcenter(rect.cy(), icon_size),
-            *icon,
+        let style = glint::navigation::NavRailStyle {
+            row_h: rect.h,
+            radius,
             icon_size,
-            400,
-            fg,
-            FontFamily::Icons,
-            TextAnchor::Center,
+            font_size: palette.role_size(TypeRole::BodyLarge),
+            weight: TypeRole::BodyLarge.weight() as f32,
+            selected_weight: 600.0,
+            selected_fill: [0.0; 4],
+            selected_ink: label_ink,
+            idle_ink: icon_ink,
+            state_tint: palette.on_surface,
+            icon_inset: if tight { 14.0 } else { 22.0 } - icon_size * 0.5,
+            icon_gap: 5.0,
+        };
+        let item = glint::navigation::NavItem {
+            label: page.title(),
+            icon,
+            badge: None,
+            selected: active,
+        };
+        // The animated state layer above already paints hover/press for this
+        // row; hand the widget zero progress so it only draws the shared
+        // icon/label geometry and never snaps a duplicate hover fill on top.
+        glint::navigation::paint_nav_item_progress(
+            scene,
+            *rect,
+            &item,
+            label_fade,
+            0.0,
+            0.0,
+            &style,
         );
-        if label_fade > 0.01 {
-            let label_x = open_cx + open_size * 0.5 + 5.0;
-            let label_w = (rect.right() - 8.0 - label_x).max(12.0);
-            let label_size = palette.role_size(TypeRole::BodyLarge);
-            let label = capped_text(page.title(), label_w, label_size);
-            scene.text(
-                label_x,
-                text_vcenter(rect.cy(), label_size),
-                &label,
-                label_size,
-                if active { 600 } else { TypeRole::BodyLarge.weight() },
-                faded(label_fg, label_fade),
-                FontFamily::Sans,
-            );
-        }
+
     }
 }
 
@@ -1883,24 +1811,22 @@ pub fn paint_header_text(
     layout: &SettingsLayout,
 ) {
     let title_size = palette.role_size(TypeRole::HeadlineMedium);
-    scene.text(
-        layout.content_x,
-        text_vcenter(layout.pane.y + 36.0, title_size),
-        model.page.title(),
-        title_size,
-        TypeRole::HeadlineMedium.weight(),
-        palette.on_surface,
-        FontFamily::Sans,
-    );
     let blurb_size = palette.role_size(TypeRole::BodyMedium);
-    scene.text(
-        layout.content_x,
-        text_vcenter(layout.pane.y + 68.0, blurb_size),
+    let style = glint::navigation::AppBarStyle {
+        title_size,
+        title_weight: TypeRole::HeadlineMedium.weight(),
+        subtitle_size: blurb_size,
+        subtitle_weight: TypeRole::BodyMedium.weight(),
+        title_ink: palette.on_surface,
+        subtitle_ink: palette.on_surface_variant,
+    };
+    glint::navigation::paint_app_bar_title(
+        scene,
+        Rect::new(layout.content_x, layout.pane.y + 22.0, layout.content_w, 72.0),
+        None,
+        model.page.title(),
         model.page.blurb(),
-        blurb_size,
-        TypeRole::BodyMedium.weight(),
-        palette.on_surface_variant,
-        FontFamily::Sans,
+        &style,
     );
 }
 
@@ -1940,6 +1866,9 @@ pub fn paint_header_close(
         TextAnchor::Center,
     );
 
+    if !model.show_close || layout.close.w <= 0.0 {
+        return;
+    }
     let hit = SettingsHit::Close;
     let full = layout.close.h * 0.5;
     let radius = pressed_radius(full, press_progress(anim, model, &hit));
@@ -1973,31 +1902,34 @@ pub fn settings_header_collapse(scroll: f32) -> f32 {
 
 /// Frame-rate independent smooth scroll easing toward a target.
 pub fn smooth_scroll_step(current: f32, target: f32, dt: f32) -> f32 {
-    let dt = dt.clamp(0.0, 0.25);
-    let t = 1.0 - (-dt * 18.0).exp();
-    current + (target - current) * t
+    glint::views::smooth_scroll_step(current, target, dt)
 }
 
 pub fn paint_switch(scene: &mut Scene, palette: &Palette, switch: Rect, pos: f32, color: f32) {
-    let pos = pos.clamp(0.0, 1.0);
-    let color = color.clamp(0.0, 1.0);
-    let track = mix_rgb(palette.container_highest, palette.primary, color);
-    let border = mix_rgb(palette.outline, palette.primary, color);
-    let border_w = 2.0 * (1.0 - color);
-    scene.outlined_round_rect(
-        switch.x,
-        switch.y,
-        switch.w,
-        switch.h,
-        switch.h * 0.5,
-        border_w,
-        track,
-        border,
+    let to_rgb = |c: Rgba| -> [u8; 3] {
+        [
+            (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        ]
+    };
+    let theme = bwliss_shell::theme::ThemePalette {
+        primary: palette.primary_rgb,
+        on_primary: to_rgb(palette.on_primary),
+        surface_container_highest: to_rgb(palette.container_highest),
+        on_surface: palette.on_surface_rgb,
+        outline: to_rgb(palette.outline),
+        ..Default::default()
+    };
+    glint::widgets::switch_styled(
+        scene,
+        switch,
+        color >= 0.5,
+        pos,
+        &theme,
+        glint::widgets::ControlState::default(),
+        &glint::widgets::SwitchStyle::default(),
     );
-    let cx = switch.x + 16.0 + 20.0 * pos;
-    let radius = 8.0 + 4.0 * color;
-    let thumb = mix_rgb(palette.outline, palette.on_primary, color);
-    scene.circle(cx, switch.cy(), radius, thumb);
 }
 
 pub fn preview_workspaces() -> WorkspaceBar {

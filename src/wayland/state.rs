@@ -30,6 +30,20 @@ pub struct BarState {
     pub enabled_spring: glint::motion::Spring,
 }
 
+/// Native `xdg_popup` carrying the open Configure System pick list.
+pub struct SettingsPopupSurface {
+    pub popup: Popup,
+    pub target: Option<SurfaceTarget>,
+    pub configured: bool,
+    pub done: bool,
+    pub failed: bool,
+    pub dirty: bool,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    /// Translation from popup-local coordinates to settings-window coords.
+    pub origin: (f32, f32),
+}
+
 pub struct SettingsState {
     pub window: Window,
     pub target: Option<SurfaceTarget>,
@@ -1306,6 +1320,9 @@ impl App {
     /// overlap between a target and its owning `LayerSurface`/`Window`.
     pub(super) fn release_gpu_surfaces(&mut self) {
         self.bar.target = None;
+        if let Some(popup) = self.settings_popup.as_mut() {
+            popup.target = None;
+        }
         if let Some(surface) = self.settings.as_mut() {
             surface.target = None;
         }

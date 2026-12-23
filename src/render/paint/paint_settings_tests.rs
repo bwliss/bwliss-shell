@@ -759,12 +759,15 @@ fn settings_scene_fills_pane_gutters_and_corner_spandrels() {
         model.width - layout.pane.x,
         model.height - layout.pane.bottom()
     ));
+    // Corner spandrels used to be painted as rounded shape fills, but their
+    // anti-aliased edges left dark square outlines at every pane corner.
+    // The gutters now meet the rounded pane outline cleanly with no dark
+    // corner braces on the transparent base layer.
     let r = PANE_RADIUS.min(layout.pane.w.min(layout.pane.h) * 0.5);
     assert!(
-        base.shapes
+        !base
+            .shapes
             .iter()
-            .filter(|s| (s.w - r).abs() < 0.5 && (s.h - r).abs() < 0.5 && (s.fill[3] - expected[3]).abs() < 0.01)
-            .count()
-            >= 4
+            .any(|s| (s.w - r).abs() < 0.5 && (s.h - r).abs() < 0.5)
     );
 }
