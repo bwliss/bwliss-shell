@@ -1355,30 +1355,31 @@ pub fn paint_full_bar(
                 // slot with soft edges. BarMotion only activates this
                 // while playing.
                 let offset = anim.media_marquee_offset.rem_euclid(segment);
-                let edge = look.bar_dp(2.0);
-                for k in 0..2 {
-                    let tx = x - offset + segment * k as f32;
-                    if tx >= x + spec.title_w {
-                        continue;
-                    }
-                    scene.text(
-                        tx,
-                        text_vcenter(cy, spec.title_size),
-                        format!("{}     \u{2022}     ", spec.title),
-                        spec.title_size,
-                        BAR_MEDIA_TITLE_WEIGHT,
-                        palette.on_surface,
-                        FontFamily::Display,
-                    );
-                    if let Some(text) = scene.texts.last_mut() {
-                        let left = offset - segment * k as f32;
-                        text.fade_left = Some((left, left + edge));
-                        text.fade_right = Some((
-                            x + spec.title_w - tx - edge,
-                            x + spec.title_w - tx,
-                        ));
-                    }
-                }
+                let loop_text = format!("{}     \u{2022}     ", spec.title);
+                glint::marquee::paint_marquee_at_offset(
+                    scene,
+                    Rect {
+                        x,
+                        y: cy - spec.title_size * 0.75,
+                        w: spec.title_w,
+                        h: spec.title_size * 1.5,
+                    },
+                    &loop_text,
+                    offset,
+                    segment,
+                    &glint::marquee::MarqueeStyle {
+                        font_size: spec.title_size,
+                        weight: BAR_MEDIA_TITLE_WEIGHT,
+                        color: palette.on_surface,
+                        family: FontFamily::Display,
+                        anchor: TextAnchor::Start,
+                        gap: look.bar_dp(2.0),
+                        hold: 0.0,
+                        speed: 0.0,
+                        fade_edge: look.bar_dp(2.0),
+                        reduced_motion: false,
+                    },
+                );
             } else {
                 scene.text(
                     x,
@@ -1645,11 +1646,19 @@ pub fn paint_full_bar(
             };
             if look.bar.notifications_style == "dot" {
                 let dot = look.bar_dp(8.0).max(6.0);
-                scene.circle(
-                    rect.cx() + look.bar_dp(5.0),
-                    rect.cy() - look.bar_dp(5.0),
-                    dot * 0.5,
-                    fill,
+                let badge_rect = Rect::new(rect.cx() + look.bar_dp(5.0) - dot * 0.5, rect.cy() - look.bar_dp(5.0) - dot * 0.5, dot, dot);
+                glint::feedback::paint_badge(
+                    scene,
+                    badge_rect,
+                    &glint::feedback::BadgeSpec {
+                        kind: glint::feedback::BadgeKind::Dot,
+                        label: "",
+                        fill,
+                        ink: fill,
+                        font_size: dot * 0.7,
+                        size: dot,
+                        pad_x: 0.0,
+                    },
                 );
             } else {
                 let label = if model.notif_unread > 9 {
@@ -1659,25 +1668,32 @@ pub fn paint_full_bar(
                 };
                 let text_size = look.bar_fs(9.0).max(8.0);
                 let badge_h = look.bar_dp(13.0).max(11.0);
-                let text_w = full_text_width(&label, text_size, 0.0);
-                let badge_w = (text_w + look.bar_dp(6.0)).max(badge_h);
-                let badge_x = rect.cx() + look.bar_dp(4.0);
-                let badge_y = rect.y + look.bar_dp(3.0);
                 let fg = if model.notif_critical {
                     palette.fg_on_fill
                 } else {
                     palette.on_primary
                 };
-                scene.round_rect(badge_x, badge_y, badge_w, badge_h, badge_h * 0.5, fill);
-                scene.text_anchored(
-                    badge_x + badge_w * 0.5,
-                    badge_y + (badge_h - text_size * 1.22) * 0.5,
-                    label,
+                let anchor = (rect.cx() + look.bar_dp(4.0), rect.y + look.bar_dp(3.0));
+                let badge_rect = glint::feedback::badge_rect(
+                    anchor,
+                    &label,
+                    badge_h,
                     text_size,
-                    650,
-                    fg,
-                    FontFamily::Sans,
-                    TextAnchor::Center,
+                    look.bar_dp(3.0),
+                    glint::feedback::BadgeKind::Count,
+                );
+                glint::feedback::paint_badge(
+                    scene,
+                    badge_rect,
+                    &glint::feedback::BadgeSpec {
+                        kind: glint::feedback::BadgeKind::Count,
+                        label: &label,
+                        fill,
+                        ink: fg,
+                        font_size: text_size,
+                        size: badge_h,
+                        pad_x: look.bar_dp(3.0),
+                    },
                 );
             }
         }

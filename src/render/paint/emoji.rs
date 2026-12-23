@@ -986,57 +986,48 @@ fn paint_emoji_or_kaomoji_tab(
             },
             opacity,
         );
-        if idx == 0 {
-            scene.icon_fill(if selected { 1.0 } else { 0.0 });
-            scene.text_anchored(
-                rect.cx(),
-                icon_vcenter(rect.cy() - 2.0, 19.0),
-                "schedule",
-                19.0,
-                if selected { 600 } else { 400 },
-                color,
-                FontFamily::Icons,
-                TextAnchor::Center,
-            );
-            scene.icon_fill(0.0);
+        let icon_name = if idx == 0 {
+            Some("schedule")
         } else if idx == 1 {
-            scene.icon_fill(if selected { 1.0 } else { 0.0 });
-            scene.text_anchored(
-                rect.cx(),
-                icon_vcenter(rect.cy() - 2.0, 19.0),
-                "star",
-                19.0,
-                if selected { 600 } else { 400 },
-                color,
-                FontFamily::Icons,
-                TextAnchor::Center,
-            );
-            scene.icon_fill(0.0);
+            Some("star")
         } else if model.tab == EmojiTab::Emoji {
-            let icon = EMOJI_GROUP_ICONS.get(idx - 2).copied().unwrap_or("category");
-            scene.icon_fill(if selected { 1.0 } else { 0.0 });
-            scene.text_anchored(
+            Some(EMOJI_GROUP_ICONS.get(idx - 2).copied().unwrap_or("category"))
+        } else {
+            None
+        };
+        if let Some(icon_name) = icon_name {
+            glint::navigation::paint_tab_glyph_label(
+                scene,
+                Some(rect.cx()),
                 rect.cx(),
-                icon_vcenter(rect.cy() - 2.0, 19.0),
-                icon,
+                rect.cy() - 2.0,
+                Some(icon_name),
+                "",
                 19.0,
                 if selected { 600 } else { 400 },
-                color,
-                FontFamily::Icons,
-                TextAnchor::Center,
-            );
-            scene.icon_fill(0.0);
-        } else {
-            let label = KAOMOJI_GROUP_ICONS.get(idx - 2).copied().unwrap_or("•");
-            scene.text_anchored(
-                rect.cx(),
-                text_vcenter(rect.cy() - 2.0, 11.0),
-                label,
                 11.0,
                 700,
                 color,
-                FontFamily::Sans,
-                TextAnchor::Center,
+                [0.0; 4],
+            );
+            if let Some(item) = scene.texts.last_mut() {
+                item.icon_fill = Some(if selected { 1.0 } else { 0.0 });
+            }
+        } else {
+            let label = KAOMOJI_GROUP_ICONS.get(idx - 2).copied().unwrap_or("•");
+            glint::navigation::paint_tab_glyph_label(
+                scene,
+                None,
+                rect.cx(),
+                rect.cy() - 2.0,
+                None,
+                label,
+                11.0,
+                700,
+                11.0,
+                700,
+                [0.0; 4],
+                color,
             );
         }
     }

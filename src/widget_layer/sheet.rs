@@ -21,7 +21,7 @@ use bwliss_shell::render::{
 };
 use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widget_paint::{
-    fit_text, lucid_tone_of, paint_preview_with_layout, DrawItem, PaintContext, Rgba,
+    fit_text, paint_preview_with_layout, DrawItem, PaintContext, Rgba,
 };
 use bwliss_shell::widgets::{
     OptionValue, Tone, WidgetBoard, WidgetData, WidgetInstance, WidgetKind, WidgetLayout,
@@ -95,37 +95,19 @@ fn mix_rgb(a: [u8; 3], b: [u8; 3], t: f32, alpha: f32) -> Rgba {
 }
 
 fn paint_switch(scene: &mut Scene, rect: Rect, progress: f32, alpha: f32, theme: &ThemePalette) {
-    let t = progress.clamp(0.0, 1.0);
-    let radius = rect.h * 0.5;
-    let track = mix_rgb(theme.surface_container_highest, theme.primary, t, alpha);
-    let outline_a = alpha * (1.0 - t);
-    if outline_a > 0.01 {
-        scene.outlined_round_rect(
-            rect.x,
-            rect.y,
-            rect.w,
-            rect.h,
-            radius,
-            1.0,
-            track,
-            rgba(theme.outline, outline_a),
-        );
-    } else {
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, track);
-    }
-    let d_off = rect.h * 0.5;
-    let d_on = rect.h * 0.72;
-    // The control spring overshoots both ends; clamp for geometry so the
-    // thumb's travel and size can never push it out of the track (the
-    // color mix above already clamps). Belt-and-braces clamp on cx too.
-    let p = progress.clamp(0.0, 1.0);
-    let d = d_off + (d_on - d_off) * p;
-    let cx_off = rect.x + rect.h * 0.25 + d_off * 0.5;
-    let cx_on = rect.right() - rect.h * 0.14 - d_on * 0.5;
-    let thumb_r = (d * 0.5).max(1.0);
-    let cx = (cx_off + (cx_on - cx_off) * p).clamp(rect.x + thumb_r, rect.right() - thumb_r);
-    let thumb = mix_rgb(theme.on_surface_variant, theme.on_primary, t, alpha);
-    scene.circle(cx, rect.cy(), thumb_r, thumb);
+    glint::widgets::switch_styled(
+        scene,
+        rect,
+        progress >= 0.5,
+        progress,
+        theme,
+        glint::widgets::ControlState::default(),
+        &glint::widgets::SwitchStyle {
+            alpha,
+            on_thumb_scale: 1.2,
+            ..Default::default()
+        },
+    );
 }
 
 fn paint_button_group(
@@ -136,71 +118,10 @@ fn paint_button_group(
     theme: &ThemePalette,
     scale: f32,
 ) {
-    let Some((first, _, _)) = rects.first() else {
-        return;
-    };
-    let last_rect = rects.last().map(|(rect, _, _)| *rect).unwrap_or(*first);
-    let group = Rect {
-        x: first.x,
-        y: first.y,
-        w: last_rect.right() - first.x,
-        h: first.h,
-    };
-    let radius = group.h * 0.5;
-    scene.round_rect(
-        group.x,
-        group.y,
-        group.w,
-        group.h,
-        radius,
-        rgba(theme.surface_container_highest, alpha),
+    let size = dp(scale, 12.0).max(9.0);
+    glint::controls::paint_sliding_segment_group(
+        scene, rects, selected_pos, alpha, theme, size, size,
     );
-    if rects.len() > 1 {
-        let max_idx = (rects.len() - 1) as f32;
-        let clamped = selected_pos.clamp(0.0, max_idx);
-        let lo = clamped.floor() as usize;
-        let hi = (lo + 1).min(rects.len() - 1);
-        let frac = clamped - lo as f32;
-        let a = rects[lo].0;
-        let b = rects[hi].0;
-        let px = a.x + (b.x - a.x) * frac;
-        let pw = a.w + (b.w - a.w) * frac;
-        scene.round_rect(
-            px + 2.0,
-            a.y + 2.0,
-            (pw - 4.0).max(1.0),
-            (a.h - 4.0).max(1.0),
-            (radius - 2.0).max(1.0),
-            rgba(theme.primary_container, alpha),
-        );
-    } else if rects[0].2 {
-        let r = rects[0].0;
-        scene.round_rect(
-            r.x + 2.0,
-            r.y + 2.0,
-            (r.w - 4.0).max(1.0),
-            (r.h - 4.0).max(1.0),
-            (radius - 2.0).max(1.0),
-            rgba(theme.primary_container, alpha),
-        );
-    }
-    for (rect, label, selected) in rects {
-        let ink = if *selected {
-            rgba(theme.on_primary_container, alpha)
-        } else {
-            rgba(theme.on_surface_variant, alpha)
-        };
-        text(
-            scene,
-            rect.cx(),
-            rect.cy(),
-            label,
-            dp(scale, 12.0).max(9.0),
-            if *selected { 600 } else { 500 },
-            ink,
-            SceneTextAnchor::Center,
-        );
-    }
 }
 
 fn paint_tonal_button(
@@ -215,26 +136,29 @@ fn paint_tonal_button(
     scale: f32,
 ) {
     let fade = if disabled { 0.38 } else { 1.0 };
-    let fill = if danger {
-        rgba(theme.error_container, alpha * fade)
+    let (fill, ink) = if danger {
+        (
+            rgba(theme.error_container, alpha * fade),
+            rgba(theme.on_error_container, alpha * fade),
+        )
     } else {
-        rgba(theme.secondary_container, alpha * fade)
+        (
+            rgba(theme.secondary_container, alpha * fade),
+            rgba(theme.on_secondary_container, alpha * fade),
+        )
     };
-    let ink = if danger {
-        rgba(theme.on_error_container, alpha * fade)
-    } else {
-        rgba(theme.on_secondary_container, alpha * fade)
-    };
-    scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, fill);
-    let size = dp(scale, 13.0).max(9.0);
-    let text_w = label.chars().count() as f32 * size * 0.58;
-    let icon_w = if glyph.is_some() { dp(scale, 18.0) + dp(scale, 6.0) } else { 0.0 };
-    let mut cursor = rect.cx() - (icon_w + text_w) * 0.5;
-    if let Some(glyph) = glyph {
-        icon(scene, cursor + dp(scale, 18.0) * 0.5, rect.cy(), dp(scale, 18.0).max(10.0), glyph, ink, false);
-        cursor += icon_w;
-    }
-    text(scene, cursor, rect.cy(), label, size, 600, ink, SceneTextAnchor::Start);
+    glint::widgets::label_button(
+        scene,
+        rect,
+        glyph,
+        label,
+        fill,
+        ink,
+        dp(scale, 13.0).max(9.0),
+        600,
+        dp(scale, 18.0).max(10.0),
+        1.0,
+    );
 }
 
 fn paint_icon_button(
@@ -246,18 +170,18 @@ fn paint_icon_button(
     theme: &ThemePalette,
     scale: f32,
 ) {
-    let fill = if checked {
-        rgba(theme.primary_container, alpha)
-    } else {
-        rgba(theme.surface_container_highest, alpha)
-    };
-    scene.circle(rect.cx(), rect.cy(), rect.w.min(rect.h) * 0.5, fill);
-    let ink = if checked {
-        rgba(theme.on_primary_container, alpha)
-    } else {
-        rgba(theme.on_surface_variant, alpha)
-    };
-    icon(scene, rect.cx(), rect.cy(), dp(scale, 18.0).max(10.0), glyph, ink, checked);
+    glint::widgets::icon_tile_button(
+        scene,
+        rect,
+        glyph,
+        checked,
+        alpha,
+        rgba(theme.primary_container, 1.0),
+        rgba(theme.surface_container_highest, 1.0),
+        rgba(theme.on_primary_container, 1.0),
+        rgba(theme.on_surface_variant, 1.0),
+        dp(scale, 18.0).max(10.0),
+    );
 }
 
 fn mark(scene: &mut Scene, rect: Rect, glyph: &str, pinned: bool, alpha: f32, theme: &ThemePalette, scale: f32) {
@@ -522,12 +446,14 @@ fn preview_instance(
 /// Full-screen edit shade (Lucid Desktop shade): scrim at 34% on light
 /// schemes, 50% on dark, eased by the input shade reveal.
 pub fn paint_shade(scene: &mut Scene, theme: &ThemePalette, shade_value: f32, w: f32, h: f32) {
-    if shade_value <= 0.01 {
-        return;
-    }
-    let light = lucid_tone_of(theme.surface) > 50.0;
-    let alpha = shade_value.clamp(0.0, 1.0) * if light { 0.34 } else { 0.5 };
-    scene.vignette(0.0, 0.0, w, h, rgba(theme.scrim, alpha), 0.80);
+    let alpha = shade_value.clamp(0.0, 1.0) * 0.5;
+    glint::views::paint_scrim(
+        scene,
+        Rect::new(0.0, 0.0, w, h),
+        theme,
+        alpha,
+        0.80,
+    );
 }
 
 /// Dim behind the widget panel sheet while it is up.
@@ -543,26 +469,21 @@ pub fn paint_panel_dim(
         return;
     }
     let alpha = reveal.clamp(0.0, 1.0) * if blurred { 0.3 } else { 0.5 };
-    scene.vignette(0.0, 0.0, w, h, rgba(theme.scrim, alpha), 0.80);
+    glint::views::paint_scrim(
+        scene,
+        Rect::new(0.0, 0.0, w, h),
+        theme,
+        alpha,
+        0.80,
+    );
 }
 
 /// Live marquee box: translucent accent fill, solid square edge.
 pub fn paint_marquee(scene: &mut Scene, theme: &ThemePalette, rect: (f32, f32, f32, f32)) {
     let (x, y, w, h) = rect;
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    scene.outlined_round_rect(
-        x.round(),
-        y.round(),
-        w.round(),
-        h.round(),
-        0.0,
-        1.0,
-        rgba(theme.primary, 0.28),
-        rgba(theme.primary, 1.0),
-    );
+    glint::views::paint_selection_band(scene, Rect::new(x, y, w, h), theme);
 }
+
 
 /// The options sheet for the card whose menu is open (Lucid WidgetMenu).
 #[allow(clippy::too_many_arguments)]
@@ -1194,71 +1115,35 @@ fn paint_search_bar(
         PanelTab::Layouts => "Search layouts",
         PanelTab::Add => "Search widgets",
     };
-    let (shown, ink) = if panel.query.is_empty() {
-        (placeholder.to_string(), rgba(theme.on_surface_variant, a(0.75)))
-    } else {
-        (panel.query.clone(), rgba(theme.on_surface, a(1.0)))
-    };
     let text_x = rect.x + dp(scale, 46.0);
     let text_size = dp(scale, 14.0).max(10.0);
     let max_w = (rect.w - dp(scale, 64.0)).max(1.0);
-    let clamp_idx = |idx: usize| {
-        let mut i = idx.min(panel.query.len());
-        while i > 0 && !panel.query.is_char_boundary(i) {
-            i -= 1;
-        }
-        i
+    let spec = glint::field::TextFieldSpec {
+        text: &panel.query,
+        cursor: panel.query_cursor,
+        anchor: panel.query_anchor,
+        placeholder,
+        caret_visible: panel.search_focus,
     };
-    let sel_start = clamp_idx(panel.query_cursor.min(panel.query_anchor));
-    let sel_end = clamp_idx(panel.query_cursor.max(panel.query_anchor));
-    if panel.search_focus && sel_end > sel_start && !panel.query.is_empty() {
-        let sx = text_x
-            + bwliss_shell::widget_paint::text_width(&panel.query[..sel_start], text_size, 400);
-        let ex = (text_x
-            + bwliss_shell::widget_paint::text_width(&panel.query[..sel_end], text_size, 400))
-            .min(text_x + max_w);
-        if ex - sx > 0.5 {
-            scene.round_rect(
-                sx,
-                rect.cy() - dp(scale, 10.0),
-                ex - sx,
-                dp(scale, 20.0),
-                4.0,
-                rgba(theme.primary, a(0.25)),
-            );
-        }
-    }
-    text(
+    let fade = a(1.0);
+    let colors = glint::field::TextFieldColors {
+        text: rgba(theme.on_surface, fade),
+        placeholder: rgba(theme.on_surface_variant, fade * 0.75),
+        selection: rgba(theme.primary, fade * 0.25),
+        caret: rgba(theme.primary, fade),
+        leading: rgba(theme.on_surface_variant, fade),
+        trailing: rgba(theme.on_surface_variant, fade),
+    };
+    glint::field::paint_inline_edit(
         scene,
         text_x,
         rect.cy(),
-        &fit_text(&shown, text_size, 400, max_w),
         text_size,
         400,
-        ink,
-        SceneTextAnchor::Start,
+        max_w,
+        &spec,
+        &colors,
     );
-    if panel.search_focus {
-        let cx = if panel.query.is_empty() {
-            text_x
-        } else {
-            text_x
-                + bwliss_shell::widget_paint::text_width(
-                    &panel.query[..clamp_idx(panel.query_cursor)],
-                    text_size,
-                    400,
-                )
-        };
-        let cx = cx.clamp(text_x, text_x + max_w);
-        scene.round_rect(
-            cx,
-            rect.cy() - dp(scale, 9.0),
-            dp(scale, 1.5).max(1.0),
-            dp(scale, 18.0),
-            1.0,
-            rgba(theme.primary, a(1.0)),
-        );
-    }
 }
 
 fn paint_panel_tabs(
@@ -1304,6 +1189,19 @@ fn paint_panel_tabs(
             rgba(theme.primary_container, a(1.0)),
         );
     }
+    let tab_style = glint::navigation::TabStyle {
+        font_size: dp(scale, 13.0).max(9.0),
+        weight: 500.0,
+        selected_weight: 600.0,
+        icon_size: dp(scale, 18.0).max(10.0),
+        icon_gap: dp(scale, 6.0),
+        leading_pad: dp(scale, 12.0),
+        trailing_pad: dp(scale, 12.0),
+        idle_ink: rgba(theme.on_surface_variant, a(1.0)),
+        selected_ink: rgba(theme.on_primary_container, a(1.0)),
+        active_fill: [0.0; 4],
+        state_tint: rgba(theme.on_surface, a(1.0)),
+    };
     for (index, (tab, rect)) in layout.tabs.iter().enumerate() {
         let (glyph, label) = match tab {
             PanelTab::Add => ("add", "Add"),
@@ -1311,20 +1209,22 @@ fn paint_panel_tabs(
             PanelTab::Layouts => ("dashboard", "Layouts"),
         };
         let t = (1.0 - (position - index as f32).abs()).clamp(0.0, 1.0);
-        let ink = mix_rgb(
-            theme.on_surface_variant,
-            theme.on_primary_container,
-            t,
-            a(1.0),
-        );
-        let size = dp(scale, 13.0).max(9.0);
-        let text_w = label.chars().count() as f32 * size * 0.58;
-        let total = dp(scale, 18.0) + dp(scale, 6.0) + text_w;
-        let start_x = rect.cx() - total * 0.5;
         let selected_now = index == selected;
-        icon(scene, start_x + dp(scale, 9.0), rect.cy(), dp(scale, 18.0).max(10.0), glyph, ink, selected_now);
-        let weight = if selected_now { 600 } else { 500 };
-        text(scene, start_x + dp(scale, 18.0) + dp(scale, 6.0), rect.cy(), label, size, weight, ink, SceneTextAnchor::Start);
+        let item = glint::navigation::TabItem {
+            label,
+            icon: Some(glyph),
+        };
+        glint::navigation::paint_tab_item(
+            scene,
+            *rect,
+            &item,
+            t,
+            selected_now,
+            false,
+            false,
+            a(1.0),
+            &tab_style,
+        );
     }
     // Close button lives in the header computed by panel_layout.
     paint_icon_button(scene, layout.close_btn, "close", false, a(1.0), theme, scale);

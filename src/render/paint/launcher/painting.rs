@@ -171,28 +171,21 @@ pub(super) fn paint_launcher_mode_bar(
         let leading_cx = rect.x + leading_pad + glyph * 0.5;
         let icon_cx = rect.cx() + (leading_cx - rect.cx()) * expansion;
         let icon_weight = (400.0 + 100.0 * alpha).round() as u16;
-        scene.text_anchored(
-            icon_cx,
-            icon_vcenter(rect.cy(), glyph),
-            mode.icon(),
+        let label_weight = (500.0 + 60.0 * alpha).round() as u16;
+        glint::navigation::paint_tab_glyph_label(
+            scene,
+            Some(icon_cx),
+            icon_cx + glyph * 0.5 + label_gap,
+            rect.cy(),
+            Some(mode.icon()),
+            mode.label(),
             glyph,
             icon_weight,
+            label_size,
+            label_weight,
             with_alpha(content, entrance_alpha),
-            FontFamily::Icons,
-            TextAnchor::Center,
+            with_alpha(content, alpha * entrance_alpha),
         );
-        if alpha > 0.01 {
-            let label_weight = (500.0 + 60.0 * alpha).round() as u16;
-            scene.text(
-                icon_cx + glyph * 0.5 + label_gap,
-                text_vcenter(rect.cy(), label_size),
-                mode.label(),
-                label_size,
-                label_weight,
-                with_alpha(content, alpha * entrance_alpha),
-                FontFamily::Sans,
-            );
-        }
     }
 
     if model.total_matches > 0 && model.wallpaper_picker.is_none() {
@@ -1038,71 +1031,35 @@ pub(super) fn paint_launcher_body(
 
     let (text_x, text_w, query_size) = launcher_search_text_metrics(layout, look);
     let placeholder = model.mode.placeholder();
-    let (shown, is_placeholder) = if model.query.is_empty() {
-        (placeholder.to_owned(), true)
-    } else {
-        (
-            capped_text(&model.query, text_w - px(12.0), query_size),
-            false,
-        )
+    let max_w = (text_w - px(12.0)).max(1.0);
+    let spec = glint::field::TextFieldSpec {
+        text: &model.query,
+        cursor: model.query_cursor,
+        anchor: model.query_anchor,
+        placeholder,
+        caret_visible: model.focused && model.caret_visible,
     };
-    let max_text_x = (text_x + text_w - px(12.0)).max(text_x);
-    let clamp_idx = |idx: usize| {
-        let mut i = idx.min(model.query.len());
-        while i > 0 && !model.query.is_char_boundary(i) {
-            i -= 1;
-        }
-        i
+    let colors = glint::field::TextFieldColors {
+        text: palette.on_surface,
+        placeholder: with_alpha(palette.on_surface_variant, 0.68),
+        selection: with_alpha(palette.primary, 0.35),
+        caret: palette.primary,
+        leading: palette.primary,
+        trailing: palette.on_surface_variant,
     };
-    let sel_start = clamp_idx(model.query_anchor.min(model.query_cursor));
-    let sel_end = clamp_idx(model.query_anchor.max(model.query_cursor));
-    if model.focused && !is_placeholder && sel_end > sel_start {
-        let sx = (text_x + full_text_width(&model.query[..sel_start], query_size, 0.0))
-            .clamp(text_x, max_text_x);
-        let ex = (text_x + full_text_width(&model.query[..sel_end], query_size, 0.0))
-            .clamp(text_x, max_text_x);
-        if ex - sx > 0.5 {
-            scene.round_rect(
-                sx,
-                layout.search.cy() - scaled(10.0),
-                ex - sx,
-                scaled(20.0),
-                scaled(4.0),
-                with_alpha(palette.primary, 0.35),
-            );
-        }
-    }
-    scene.text(
+    glint::field::paint_inline_edit_with_caret(
+        scene,
         text_x,
-        text_vcenter(layout.search.cy(), query_size),
-        &shown,
+        layout.search.cy(),
         query_size,
         420,
-        if is_placeholder {
-            with_alpha(palette.on_surface_variant, 0.68)
-        } else {
-            palette.on_surface
-        },
-        FontFamily::Sans,
+        max_w,
+        &spec,
+        &colors,
+        scaled(18.0),
+        scaled(1.5),
+        scaled(20.0),
     );
-    if model.focused {
-        let caret_x = if is_placeholder {
-            text_x
-        } else {
-            (text_x
-                + full_text_width(&model.query[..clamp_idx(model.query_cursor)], query_size, 0.0))
-                .clamp(text_x, max_text_x)
-        };
-        glint::widgets::text_caret(
-            scene,
-            caret_x + scaled(1.0),
-            layout.search.cy(),
-            scaled(18.0),
-            scaled(1.5),
-            palette.primary,
-            model.caret_visible,
-        );
-    }
 
     if model.rows.is_empty() {
         paint_launcher_empty_state(

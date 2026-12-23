@@ -217,12 +217,9 @@ pub struct BarAnim {
 /// scroll wrapping over the segment. Speed is in px/s (callers stamp
 /// 1dp/35ms through `look.bar_dp`), hold in seconds.
 pub fn marquee_offset(elapsed: f32, segment_w: f32, speed: f32, hold: f32) -> f32 {
-    if segment_w <= 0.0 || speed <= 0.0 || !elapsed.is_finite() {
-        return 0.0;
-    }
-    let scrolled = (elapsed - hold.max(0.0)).max(0.0) * speed;
-    scrolled % segment_w
+    glint::marquee::marquee_offset(elapsed, segment_w, speed, hold)
 }
+
 
 pub fn state_layer_target(hovered: bool, pressed: bool) -> f32 {
     if pressed {

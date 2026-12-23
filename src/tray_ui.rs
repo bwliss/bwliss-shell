@@ -592,226 +592,128 @@ fn draw_menu_page(
         );
     }
 
-    let inner_x = x + page.pad;
-    let inner_w = (width - 2.0 * page.pad).max(1.0);
-    let mut cursor_y = y + page.pad - scroll;
-    let label_size = look.fs(12.5).max(10.0);
-    let lead_size = look.dp(18.0).max(12.0);
-
-    if let Some(back_label) = page.back_label.as_deref() {
-        let hit = if standalone {
-            TrayHit::MenuBack
-        } else {
-            TrayHit::RowMenuBack
-        };
-        let lit = hover == Some(&hit);
-        let down = pressed == Some(&hit);
-        let row_y = cursor_y;
-        let fill = state_fill(theme, lit || down, down);
-        if fill[3] > 0.0 {
-            scene.round_rect(
-                inner_x,
-                row_y + 2.0,
-                inner_w,
-                (page.row_h - 4.0).max(1.0),
-                look.dp(if lit { 10.0 } else { 6.0 }),
-                fill,
-            );
-        }
-        let cy = row_y + page.row_h * 0.5;
-        scene.text_anchored(
-            inner_x + look.dp(10.0) + look.dp(10.0),
-            icon_vcenter(cy, lead_size),
-            "arrow_back",
-            lead_size,
-            400,
-            text_secondary(theme),
-            FontFamily::Icons,
-            TextAnchor::Center,
-        );
-        let text_x = inner_x + look.dp(10.0) + look.dp(20.0) + look.dp(12.0);
-        let text_w = (inner_x + inner_w - text_x - look.dp(10.0)).max(10.0);
-        scene.text(
-            text_x,
-            text_vcenter(cy, label_size),
-            fit_text(back_label, text_w, label_size),
-            label_size,
-            600,
-            text_secondary(theme),
-            FontFamily::Sans,
-        );
-        push_hit(
-            hits,
-            TrayBox::new(inner_x, row_y, inner_w, page.row_h),
-            row_clip,
-            hit,
-        );
-        cursor_y += page.row_h;
-        scene.rect(
-            inner_x + look.dp(6.0),
-            cursor_y + ((page.divider_h - 1.0) * 0.5).floor(),
-            (inner_w - look.dp(12.0)).max(1.0),
-            1.0,
-            color_alpha(text_primary(theme), 0.1),
-        );
-        cursor_y += page.divider_h;
-    }
-
-    for entry in page.entries.iter().copied() {
-        if is_separator(entry) {
-            scene.rect(
-                inner_x + look.dp(6.0),
-                cursor_y + ((page.divider_h - 1.0) * 0.5).floor(),
-                (inner_w - look.dp(12.0)).max(1.0),
-                1.0,
-                color_alpha(text_primary(theme), 0.1),
-            );
-            cursor_y += page.divider_h;
-            continue;
-        }
-        let has_children = entry.has_children();
-        let hit = if standalone {
+    let labels: Vec<String> = page
+        .entries
+        .iter()
+        .map(|entry| {
+            if is_separator(entry) {
+                String::new()
+            } else {
+                tray_menu_label(&entry.label)
+            }
+        })
+        .collect();
+    let images: Vec<Option<Arc<IconAsset>>> = page
+        .entries
+        .iter()
+        .map(|entry| {
+            if is_separator(entry) {
+                None
+            } else {
+                entry_icon_asset(entry, icons)
+            }
+        })
+        .collect();
+    let glint_entries: Vec<glint::menu::SubmenuEntry<'_>> = page
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| glint::menu::SubmenuEntry {
+            id: index as u64,
+            label: labels[index].as_str(),
+            enabled: entry.enabled,
+            checked: entry.is_checked(),
+            submenu: entry.has_children(),
+            separator: is_separator(entry),
+            image: images[index].clone(),
+        })
+        .collect();
+    let entry_hit = |entry: &bwliss_shell::tray::TrayMenuEntry| {
+        if standalone {
             TrayHit::MenuEntry {
                 item_key: item_key.to_owned(),
                 entry_id: entry.id,
-                has_children,
+                has_children: entry.has_children(),
             }
         } else {
             TrayHit::RowMenuEntry {
                 item_key: item_key.to_owned(),
                 entry_id: entry.id,
-                has_children,
+                has_children: entry.has_children(),
             }
-        };
-        let off = !entry.enabled;
-        let checked = entry.is_checked();
-        let row_y = cursor_y;
-        let lit = !off && (hover == Some(&hit) || pressed == Some(&hit));
-        let down = !off && pressed == Some(&hit);
-        let highlight = TrayBox::new(inner_x, row_y + 2.0, inner_w, (page.row_h - 4.0).max(1.0));
-        let radius = look.dp(if lit || checked {
-            look.context_menu.pill_radius
-        } else {
-            6.0
-        });
-        if checked {
-            scene.round_rect(
-                highlight.x,
-                highlight.y,
-                highlight.w,
-                highlight.h,
-                radius,
-                secondary_container(theme),
-            );
         }
-        let state_base = if checked {
-            on_secondary_container(theme)
-        } else {
-            text_primary(theme)
-        };
-        let state = glint::widgets::state_layer_color(state_base, lit, down);
-        if state[3] > 0.0 {
-            scene.round_rect(
-                highlight.x,
-                highlight.y,
-                highlight.w,
-                highlight.h,
-                radius,
-                state,
-            );
-        }
-        let cy = row_y + page.row_h * 0.5;
-        let label = tray_menu_label(&entry.label);
-        let mut text_x = inner_x + look.dp(14.0);
-        if page.leads {
-            let lead_x = inner_x + look.dp(10.0);
-            let lead_box_x = lead_x;
-            let lead_box_w = look.dp(20.0);
-            let icon_center_x = lead_box_x + lead_box_w * 0.5;
-            let faded = |color: Rgba| {
-                if off {
-                    color_alpha(color, DISABLED_ALPHA)
-                } else {
-                    color
-                }
-            };
-            if checked {
-                scene.text_anchored(
-                    icon_center_x,
-                    icon_vcenter(cy, lead_size),
-                    "check",
-                    lead_size,
-                    400,
-                    faded(on_secondary_container(theme)),
-                    FontFamily::Icons,
-                    TextAnchor::Center,
-                );
-            } else if let Some(asset) = entry_icon_asset(entry, icons) {
-                scene.image(
-                    icon_center_x - lead_size * 0.5,
-                    cy - lead_size * 0.5,
-                    lead_size,
-                    lead_size,
-                    asset,
-                    if off { DISABLED_ALPHA } else { 1.0 },
-                );
-            }
-            text_x = lead_x + lead_box_w + look.dp(12.0);
-        }
-        let chevron_w = if has_children { look.dp(24.0) } else { 0.0 };
-        let right_pad = if has_children {
-            look.dp(4.0)
-        } else {
-            look.dp(10.0)
-        };
-        let text_w =
-            (inner_x + inner_w - right_pad - chevron_w - text_x).max(10.0);
-        let text_color = if checked {
-            on_secondary_container(theme)
-        } else {
-            text_primary(theme)
-        };
-        let text_color = if off {
-            color_alpha(text_color, DISABLED_ALPHA)
-        } else {
-            text_color
-        };
-        if !label.is_empty() {
-            scene.text(
-                text_x,
-                text_vcenter(cy, label_size),
-                fit_text(&label, text_w, label_size),
-                label_size,
-                if checked { 600 } else { 520 },
-                text_color,
-                FontFamily::Sans,
-            );
-        }
-        if has_children {
-            scene.text_anchored(
-                inner_x + inner_w - look.dp(6.0) - look.dp(9.0),
-                icon_vcenter(cy, lead_size),
-                "chevron_right",
-                lead_size,
-                400,
-                if off {
-                    color_alpha(text_secondary(theme), DISABLED_ALPHA)
-                } else {
-                    text_secondary(theme)
-                },
-                FontFamily::Icons,
-                TextAnchor::Center,
-            );
-        }
+    };
+    let hovered_entry = page
+        .entries
+        .iter()
+        .position(|entry| hover == Some(&entry_hit(entry)))
+        .map(|index| index as u64);
+    let pressed_entry = page
+        .entries
+        .iter()
+        .position(|entry| pressed == Some(&entry_hit(entry)))
+        .map(|index| index as u64);
+    let back_hit = if standalone {
+        TrayHit::MenuBack
+    } else {
+        TrayHit::RowMenuBack
+    };
+    let glint_page = glint::menu::SubmenuPage {
+        back_label: page.back_label.as_deref(),
+        entries: &glint_entries,
+        leads: page.leads,
+    };
+    let metrics = glint::menu::SubmenuMetrics {
+        row_h: page.row_h,
+        divider_h: page.divider_h,
+        pad: page.pad,
+        label_size: look.fs(12.5).max(10.0),
+        lead_size: look.dp(18.0).max(12.0),
+        pill_radius: look.dp(look.context_menu.pill_radius),
+        disabled_alpha: DISABLED_ALPHA,
+    };
+    let painted = glint::menu::paint_submenu_page(
+        scene,
+        x,
+        y,
+        width,
+        scroll,
+        &glint_page,
+        hovered_entry,
+        pressed_entry,
+        hover == Some(&back_hit),
+        pressed == Some(&back_hit),
+        theme,
+        &metrics,
+    );
+    if let Some(rect) = painted.back {
         push_hit(
             hits,
-            TrayBox::new(highlight.x, row_y, highlight.w, page.row_h),
+            TrayBox::new(rect.x, rect.y, rect.w, rect.h),
             row_clip,
-            if off { TrayHit::Noop } else { hit },
+            back_hit,
         );
-        cursor_y += page.row_h;
     }
-    page.height
+    for (id, rect) in painted.rows {
+        let Some(entry) = page.entries.get(id as usize) else {
+            continue;
+        };
+        if is_separator(entry) {
+            continue;
+        }
+        let hit = if !entry.enabled {
+            TrayHit::Noop
+        } else {
+            entry_hit(entry)
+        };
+        push_hit(
+            hits,
+            TrayBox::new(rect.x, rect.y, rect.w, rect.h),
+            row_clip,
+            hit,
+        );
+    }
+    painted.height
 }
 
 fn row_menu_box_height(

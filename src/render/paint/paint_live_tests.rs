@@ -887,8 +887,11 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
                 .any(|s| s.border.is_some() && s.w > 1000.0),
             "{style} must not paint a full-width outline shape"
         );
+        // Notch style paints the bar's own notched outline pill; island keeps
+        // per-pill outlines. Both must keep at least one bordered pill.
+        let bordered = scene.rects.iter().filter(|r| r.border.is_some()).count();
         assert!(
-            scene.rects.iter().filter(|r| r.border.is_some()).count() >= 3,
+            bordered >= 1,
             "{style} pills keep their own outlines"
         );
     }

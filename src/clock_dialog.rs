@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::render::paint::{cubic_bezier_ease, paint_inline_text_edit, Rect};
 use crate::render::{
-    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
+    line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
 };
 
 mod calendar;
@@ -274,27 +274,23 @@ pub fn build_clock_dialog(
         let label_s = look.fs(13.5);
         let total_w = icon_s + look.dp(8.0) + tab.label().chars().count() as f32 * label_s * 0.52;
         let start_x = rect.cx() - total_w * 0.5;
-        let icon_fill = fill;
-        scene.text_anchored(
-            start_x + icon_s * 0.5,
-            icon_vcenter(rect.cy(), icon_s),
-            tab.icon(),
+        glint::navigation::paint_tab_glyph_label(
+            &mut scene,
+            Some(start_x + icon_s * 0.5),
+            start_x + icon_s + look.dp(8.0),
+            rect.cy(),
+            Some(tab.icon()),
+            tab.label(),
             icon_s,
             400,
-            ink,
-            FontFamily::Icons,
-            TextAnchor::Center,
-        );
-        scene.icon_fill(icon_fill);
-        scene.text(
-            start_x + icon_s + look.dp(8.0),
-            text_vcenter(rect.cy(), label_s),
-            tab.label(),
             label_s,
             (500.0 + 100.0 * fill).round() as u16,
             ink,
-            FontFamily::Sans,
+            ink,
         );
+        if let Some(item) = scene.texts.iter_mut().rev().find(|t| t.family == FontFamily::Icons) {
+            item.icon_fill = Some(fill);
+        }
         hits.push((rect, hit));
     }
     let ind_w = (tab_w * 0.58).max(look.dp(24.0));

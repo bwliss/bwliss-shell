@@ -568,30 +568,55 @@ pub fn draw_card(
                 text_primary(theme),
                 if theme.is_light() { 0.08 } else { 0.14 },
             );
+            let bar_li = if frac <= 0.001 {
+                glint::feedback::LinearProgressStyle {
+                    height: progress_h,
+                    radius: progress_h * 0.5,
+                    track: track_color,
+                    active: track_color,
+                    min_active: 0.0,
+                }
+            } else {
+                glint::feedback::LinearProgressStyle {
+                    height: progress_h,
+                    radius: progress_h * 0.5,
+                    track: track_color,
+                    active: tint,
+                    min_active: progress_h,
+                }
+            };
             if frac <= 0.001 {
                 if usable > 1.0 {
-                    scene.round_rect(text_x, cursor_y, usable, progress_h, progress_h * 0.5, track_color);
+                    glint::feedback::paint_linear_progress(
+                        scene,
+                        glint::render::Rect::new(text_x, cursor_y, usable, progress_h),
+                        1.0,
+                        &bar_li,
+                    );
                 }
             } else {
                 let active_w = (frac * usable).max(progress_h).min(usable);
-                scene.round_rect(
-                    text_x,
-                    cursor_y,
-                    active_w,
-                    progress_h,
-                    progress_h * 0.5,
-                    tint,
+                glint::feedback::paint_linear_progress(
+                    scene,
+                    glint::render::Rect::new(text_x, cursor_y, active_w, progress_h),
+                    1.0,
+                    &bar_li,
                 );
                 let track_x = text_x + active_w + seg_gap;
                 let track_w = (usable - active_w - seg_gap).max(0.0);
                 if track_w > 1.0 {
-                    scene.round_rect(
-                        track_x,
-                        cursor_y,
-                        track_w,
-                        progress_h,
-                        progress_h * 0.5,
-                        track_color,
+                    let track_style = glint::feedback::LinearProgressStyle {
+                        height: progress_h,
+                        radius: progress_h * 0.5,
+                        track: track_color,
+                        active: track_color,
+                        min_active: 0.0,
+                    };
+                    glint::feedback::paint_linear_progress(
+                        scene,
+                        glint::render::Rect::new(track_x, cursor_y, track_w, progress_h),
+                        1.0,
+                        &track_style,
                     );
                 }
             }
