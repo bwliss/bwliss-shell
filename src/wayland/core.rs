@@ -73,27 +73,35 @@ impl App {
             self.refresh_clock();
         }
 
-        let (settings_w, settings_h, settings_hover, settings_pressed, rail_target) =
-            match self.settings.as_ref() {
-                Some(settings) => (
+        let (
+            settings_w,
+            settings_h,
+            settings_hover,
+            settings_pressed,
+            rail_target,
+            settings_rail_scroll,
+        ) = match self.settings.as_ref() {
+            Some(settings) => (
+                settings.logical_w as f32,
+                settings.logical_h as f32,
+                settings.hover.clone(),
+                settings.pressed.clone(),
+                settings_rail_target_t(
                     settings.logical_w as f32,
-                    settings.logical_h as f32,
-                    settings.hover.clone(),
-                    settings.pressed.clone(),
-                    settings_rail_target_t(
-                        settings.logical_w as f32,
-                        settings.sidebar_collapsed,
-                        !settings.search_query.trim().is_empty(),
-                    ),
+                    settings.sidebar_collapsed,
+                    !settings.search_query.trim().is_empty(),
                 ),
-                None => (
-                    SETTINGS_DEFAULT_W as f32,
-                    SETTINGS_DEFAULT_H as f32,
-                    None,
-                    None,
-                    1.0,
-                ),
-            };
+                settings.rail_scroll.map(|_| settings.rail_scroll_current),
+            ),
+            None => (
+                SETTINGS_DEFAULT_W as f32,
+                SETTINGS_DEFAULT_H as f32,
+                None,
+                None,
+                1.0,
+                None,
+            ),
+        };
         // Lucid folds the rail over durLong (400ms through motionScale).
         let rail_duration = self.look.ms(400.0) / 1000.0;
         let page = self.page;
@@ -146,6 +154,7 @@ impl App {
             logo_color,
             rail_target,
             rail_duration,
+            settings_rail_scroll,
         );
         let editing_settings_input = self.settings_is_visible()
             && self.settings.as_ref().is_some_and(|settings| {

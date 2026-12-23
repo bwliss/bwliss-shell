@@ -619,6 +619,115 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
 }
 
 #[test]
+fn settings_nav_pill_animates_on_scrolled_rail_to_desktop_page() {
+    let mut motion = SettingsMotion::new(false);
+    let mut model = SettingsModel::new("adapter".to_owned());
+    motion.sync(
+        model.width,
+        model.height,
+        SettingsPage::General,
+        None,
+        None,
+        false,
+        model.logo_color,
+    );
+    assert!(!motion.is_animating());
+    let general_nav = motion.snapshot().nav;
+
+    // The scroll offset that brings the Desktop group into the rail/centres
+    // Dock there. Once the user has scrolled, rail_scroll stays Some.
+    let auto = settings_layout(model.width, model.height, SettingsPage::Dock);
+    let scroll = auto.rail_scroll;
+    assert!(scroll > 0.0, "Dock should need rail scrolling at this height");
+    let mut scrolled =
+        settings_layout_with_rail_t(model.width, model.height, SettingsPage::Dock, 1.0);
+    scrolled.layout_navigation(model.height, SettingsPage::Dock, Some(scroll));
+    let dock_nav = *scrolled
+        .nav
+        .iter()
+        .find(|(page, ..)| *page == SettingsPage::Dock)
+        .map(|(.., rect)| rect)
+        .expect("Dock missing from scrolled rail slice");
+    assert!(
+        scrolled
+            .nav
+            .iter()
+            .all(|(page, ..)| *page != SettingsPage::General),
+        "General should be scrolled out of the slice at this offset"
+    );
+
+    motion.change_page(SettingsPage::General, SettingsPage::Dock);
+    motion.sync_with_rail_scroll(
+        model.width,
+        model.height,
+        SettingsPage::Dock,
+        None,
+        None,
+        false,
+        model.logo_color,
+        Some(scroll),
+    );
+    assert!(!motion.nav_y.is_settled(), "nav pill springs must move on a scrolled rail");
+    assert_eq!(motion.snapshot().nav.y, general_nav.y);
+
+    for _ in 0..8 {
+        motion.advance(1.0 / 120.0);
+    }
+    let mid = motion.snapshot();
+    assert!(
+        mid.nav.y > general_nav.y && mid.nav.y < dock_nav.y,
+        "nav pill should be travelling: {} -> {} -> {}",
+        general_nav.y,
+        mid.nav.y,
+        dock_nav.y
+    );
+
+    // Paint must use the animated pill even though rail_scroll is Some.
+    model.page = SettingsPage::Dock;
+    model.rail_scroll = Some(scroll);
+    let pill_color = Palette::from_theme(&ThemePalette::default()).secondary_container;
+    let scene = settings_scene_animated(&model, &ThemePalette::default(), &mid);
+    assert!(
+        scene.rects.iter().any(|rect| {
+            rect.fill.iter().zip(pill_color).all(|(a, b)| (a - b).abs() < 1e-4)
+                && (rect.x - mid.nav.x).abs() < 0.5
+                && (rect.y - mid.nav.y.max(196.0)).abs() < 1.5
+        }),
+        "animated nav pill not painted at mid-flight {:?}",
+        mid.nav
+    );
+
+    for _ in 0..1200 {
+        if !motion.is_animating() {
+            break;
+        }
+        motion.advance(1.0 / 120.0);
+    }
+    let settled = motion.snapshot();
+    assert!(
+        (settled.nav.y - dock_nav.y).abs() < 0.3,
+        "nav pill should settle on the scrolled Dock row: {} vs {}",
+        settled.nav.y,
+        dock_nav.y
+    );
+
+    // A page outside the scrolled slice holds the springs instead of
+    // collapsing the pill to a zero rect.
+    motion.sync_with_rail_scroll(
+        model.width,
+        model.height,
+        SettingsPage::General,
+        None,
+        None,
+        false,
+        model.logo_color,
+        Some(scroll),
+    );
+    let held = motion.snapshot().nav;
+    assert!(held.w > 0.0 && held.h > 0.0, "nav pill collapsed: {held:?}");
+}
+
+#[test]
 fn settings_scene_fills_pane_gutters_and_corner_spandrels() {
     let model = SettingsModel::new("adapter".to_owned());
     let anim = SettingsAnim::snap(&model);

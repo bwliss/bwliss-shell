@@ -1138,10 +1138,19 @@ impl MotionState {
         logo_color: LogoColor,
         rail_target: f32,
         rail_duration: f32,
+        rail_scroll: Option<f32>,
     ) {
         self.settings.sync_rail(rail_target, rail_duration);
-        self.settings
-            .sync(width, height, page, hover, pressed, compact, logo_color);
+        self.settings.sync_with_rail_scroll(
+            width,
+            height,
+            page,
+            hover,
+            pressed,
+            compact,
+            logo_color,
+            rail_scroll,
+        );
         if self.reduced {
             self.settings.snap();
         }

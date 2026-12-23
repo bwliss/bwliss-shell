@@ -111,6 +111,33 @@ fn dock_layout_fits_many_items_at_supported_output_widths() {
 }
 
 #[test]
+fn dock_surface_height_covers_peak_magnified_tooltip() {
+    let look = LookConfig::default();
+    let height = dock_surface_height(&look);
+    assert!(height > DOCK_SURFACE_HEIGHT, "{height}");
+
+    let entries = many_dock_entries();
+    let rest = dock_layout_look(1280.0, height, &entries, &look);
+    let pointer_x = rest.slots[1].icon.cx();
+    let layout = dock_layout_animated(1280.0, height, &entries, &look, Some(pointer_x), 1.0);
+    let slot = &layout.slots[1];
+
+    let tip = glint::widgets::TooltipStyle::lucid(look.dp(1.0), look.fs(1.0));
+    let tip_h = tip.pad_y * 2.0 + tip.label_size * 1.22 + tip.line_gap + tip.detail_size * 1.22;
+    let tooltip_top = slot.icon.y
+        - look.dock_hover_lift(true).max(0.0)
+        - look.dp(6.0)
+        - tip_h
+        - look.dp(4.0);
+    assert!(
+        tooltip_top >= -0.01,
+        "two-line tooltip at peak magnify crops by {}px (slot {:?}, tip_h {tip_h})",
+        -tooltip_top,
+        slot.icon
+    );
+}
+
+#[test]
 fn dock_live_layout_matches_lucid_geometry_and_notch_shell() {
     let look = live_look();
     assert_eq!(look.dock_slot_size(), 42.0);

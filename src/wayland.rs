@@ -146,7 +146,8 @@ use crate::render::paint::dock_layout_animated;
 use crate::render::paint::{
     bar_hit_with_look, bar_input_rects_with_anim, bar_scene_animated_with_look,
     bar_surface_metrics, dock_hit, dock_input_rects, dock_layout_animated_rows,
-    dock_scene_animated_rows_with_look, docked_launcher_offset, docked_launcher_scene,
+    dock_scene_animated_rows_with_look, dock_surface_height, docked_launcher_offset,
+    docked_launcher_scene,
     full_bar_layout, full_workspace_slot_count, launcher_animated_mode_tabs,
     launcher_hit_animated_look, launcher_layout_for_model, launcher_layout_look,
     launcher_list_viewport_height, launcher_scene_animated_with_look, settings_hit_scrolled,
@@ -1401,6 +1402,7 @@ mod tests {
             LogoColor::Accent,
             1.0,
             0.45,
+            None,
         );
         assert!(!motion.is_animating());
         assert_eq!(
@@ -1432,6 +1434,7 @@ mod tests {
             LogoColor::Accent,
             1.0,
             0.45,
+            None,
         );
         assert!(motion.settings.is_animating());
         assert_eq!(tick_delay(motion.is_animating()), ANIM_TICK);
@@ -1510,6 +1513,7 @@ mod tests {
             LogoColor::Accent,
             0.0,
             0.45,
+            None,
         );
         assert!(!motion.is_animating());
         assert_eq!(motion.settings.snapshot().switch_pos, 1.0);

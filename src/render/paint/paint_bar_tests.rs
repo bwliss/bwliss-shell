@@ -580,6 +580,141 @@ fn bar_battery_clock_and_media_title_use_rounded_bold_face() {
 }
 
 #[test]
+fn workspace_wheel_focus_moves_lit_pill_under_stationary_hover() {
+    let look = live_full_look();
+    let focused = |id: u32| WorkspaceBar {
+        workspaces: (1..=3)
+            .map(|i| BarWorkspace {
+                id: i,
+                focused: i == id,
+                occupied: true,
+            })
+            .collect(),
+        hidden: 0,
+    };
+    let mut motion = BarMotion::new();
+    motion.sync_with_look(&focused(1), Some(BarHit::Workspace(1)), None, &look);
+    for _ in 0..600 {
+        if !motion.is_animating() {
+            break;
+        }
+        motion.advance(1.0 / 120.0);
+    }
+    let metrics = full_workspace_metrics(&look);
+    assert_eq!(motion.snapshot().lit_slot, Some(0));
+
+    // Wheel step with the pointer parked on slot 1: focus moves to slot 2
+    // and the lit pill must follow focus, not stay under the pointer.
+    motion.sync_with_look(&focused(2), Some(BarHit::Workspace(1)), None, &look);
+    assert!(motion.is_animating());
+    let started = motion.snapshot();
+    assert_eq!(started.lit_slot, Some(1), "wheel switch pins lit to the focused slot");
+    assert_eq!(started.grow_slot, Some(1));
+
+    for _ in 0..10 {
+        motion.sync_with_look(&focused(2), Some(BarHit::Workspace(1)), None, &look);
+        motion.advance(1.0 / 120.0);
+    }
+    let pill = motion.snapshot().pill.expect("pill missing mid-switch");
+    assert!(pill.x > 1.0, "pill should be stretching toward slot 2: {pill:?}");
+    assert!(
+        pill.w > metrics.cell_size,
+        "pill should span between slots mid-switch: {pill:?}"
+    );
+
+    for _ in 0..600 {
+        motion.sync_with_look(&focused(2), Some(BarHit::Workspace(1)), None, &look);
+        if !motion.is_animating() {
+            break;
+        }
+        motion.advance(1.0 / 120.0);
+    }
+    let settled = motion.snapshot();
+    assert_eq!(settled.lit_slot, Some(1));
+    let pill = settled.pill.expect("pill missing after switch");
+    assert!(
+        (pill.x - metrics.cell_size).abs() < 0.5,
+        "pill should settle on slot 2: {pill:?}"
+    );
+
+    // Moving the pointer to another slot hands lit back to hover.
+    motion.sync_with_look(&focused(2), Some(BarHit::Workspace(3)), None, &look);
+    assert_eq!(motion.snapshot().lit_slot, Some(2));
+
+    // Wheel back under the parked pointer pins lit to focus again.
+    motion.sync_with_look(&focused(1), Some(BarHit::Workspace(3)), None, &look);
+    assert_eq!(motion.snapshot().lit_slot, Some(0));
+}
+
+#[test]
+fn clock_weekday_and_date_keep_their_gap_in_all_formats() {
+    let mut look = live_full_look();
+    look.bar.clock_style = "inline".to_owned();
+    look.bar.clock_show_date = true;
+    look.bar.clock_24h = false;
+    let size = look.bar_fs(12.5);
+
+    for (day, date) in [
+        ("Wed", "23"),
+        ("Wed", "23 Dec"),
+        ("Wed,", "12/23"),
+        ("", "12/23/26"),
+    ] {
+        let mut model = live_full_model();
+        model.clock = Some(BarClock {
+            hour: "1".to_owned(),
+            minute: "48".to_owned(),
+            ampm: "PM".to_owned(),
+            day: day.to_owned(),
+            date: date.to_owned(),
+            ..BarClock::default()
+        });
+        let clock = model.clock.as_ref().unwrap();
+        if day.is_empty() {
+            assert_eq!(clock_day_advance(&look, clock, size), 0.0);
+            continue;
+        }
+        let advance = clock_day_advance(&look, clock, size);
+        let measured = glint::desktop_widgets::text_width(day, size, 700)
+            + 0.2 * day.chars().count() as f32;
+        assert!(
+            advance >= measured + look.bar_dp(3.0) - 0.01,
+            "{day}: advance {advance} leaves less than the 3dp gap over measured width {measured}"
+        );
+        assert!(
+            advance >= full_text_width(day, size, 0.2) + look.bar_dp(3.0) - 0.01,
+            "{day}: advance {advance} regressed below the old estimate"
+        );
+        assert!(
+            (clock_date_width(&look, clock)
+                - (advance + full_text_width(date, size, 0.2))
+                - 0.0)
+                .abs()
+                < 0.01,
+            "{day} {date}: layout width and paint advance diverge"
+        );
+
+        let anim = BarAnim::snap_with_look(&model, &look);
+        let scene = bar_scene_animated_with_look(&model, &ThemePalette::default(), &anim, &look);
+        let day_text = scene
+            .texts
+            .iter()
+            .find(|t| t.text == day && t.family == FontFamily::Display)
+            .unwrap_or_else(|| panic!("weekday text {day} missing"));
+        let date_text = scene
+            .texts
+            .iter()
+            .find(|t| t.text == date && t.family == FontFamily::Display)
+            .unwrap_or_else(|| panic!("date text {date} missing"));
+        assert!(
+            ((date_text.x - day_text.x) - advance).abs() < 0.01,
+            "{day} {date}: painted gap {} != helper advance {advance}",
+            date_text.x - day_text.x
+        );
+    }
+}
+
+#[test]
 fn media_marquee_title_uses_rounded_bold_face() {
     let look = live_full_look();
     let mut model = live_full_model();

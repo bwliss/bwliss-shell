@@ -315,6 +315,21 @@ impl SettingsMotion {
         compact: bool,
         logo_color: LogoColor,
     ) {
+        self.sync_with_rail_scroll(width, height, page, hover, pressed, compact, logo_color, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_with_rail_scroll(
+        &mut self,
+        width: f32,
+        height: f32,
+        page: SettingsPage,
+        hover: Option<&SettingsHit>,
+        pressed: Option<&SettingsHit>,
+        compact: bool,
+        logo_color: LogoColor,
+        rail_scroll: Option<f32>,
+    ) {
         let target = if compact { 1.0 } else { 0.0 };
         self.switch_pos.retarget(target * PROGRESS_SPRING_SCALE);
         self.switch_color.retarget(target);
@@ -338,30 +353,26 @@ impl SettingsMotion {
         );
 
         // The pill targets the row as drawn at the current fold progress, so
-        // it rides the rail while headings shrink and rows reflow.
-        let layout = settings_layout_with_rail_t(width, height, page, self.rail_t());
-        let rect = layout
-            .nav
-            .iter()
-            .find(|(candidate, ..)| *candidate == page)
-            .map(|(.., rect)| *rect)
-            .unwrap_or(Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 0.0,
-                h: 0.0,
-            });
-        if self.nav_initialized {
-            self.nav_x.retarget(rect.x);
-            self.nav_y.retarget(rect.y);
-            self.nav_w.retarget(rect.w);
-            self.nav_h.retarget(rect.h);
-        } else {
-            snap_spring(&mut self.nav_x, rect.x);
-            snap_spring(&mut self.nav_y, rect.y);
-            snap_spring(&mut self.nav_w, rect.w);
-            snap_spring(&mut self.nav_h, rect.h);
-            self.nav_initialized = true;
+        // it rides the rail while headings shrink and rows reflow. A scrolled
+        // rail lays its rows out at the scroll offset, and so must the pill.
+        let mut layout = settings_layout_with_rail_t(width, height, page, self.rail_t());
+        if rail_scroll.is_some() {
+            layout.layout_navigation(height, page, rail_scroll);
+        }
+        if let Some((_, _, _, rect)) = layout.nav.iter().find(|(candidate, ..)| *candidate == page) {
+            let rect = *rect;
+            if self.nav_initialized {
+                self.nav_x.retarget(rect.x);
+                self.nav_y.retarget(rect.y);
+                self.nav_w.retarget(rect.w);
+                self.nav_h.retarget(rect.h);
+            } else {
+                snap_spring(&mut self.nav_x, rect.x);
+                snap_spring(&mut self.nav_y, rect.y);
+                snap_spring(&mut self.nav_w, rect.w);
+                snap_spring(&mut self.nav_h, rect.h);
+                self.nav_initialized = true;
+            }
         }
 
         for (hit, spring) in &mut self.layers {
@@ -1736,12 +1747,7 @@ pub fn paint_rail(
     }
 
     if let Some((_, _, _, rect)) = layout.nav.iter().find(|(page, ..)| *page == model.page) {
-        let mut nav = if model.rail_scroll.is_none()
-            && anim.nav.w > 0.0
-            && anim.nav.h > 0.0
-            && anim.nav.y >= layout.search.bottom()
-            && anim.nav.bottom() <= layout.pane.bottom() + 8.0
-        {
+        let mut nav = if anim.nav.w > 0.0 && anim.nav.h > 0.0 {
             anim.nav
         } else {
             *rect

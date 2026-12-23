@@ -399,7 +399,7 @@ pub fn paint_full_clock(
                 day_color,
                 FontFamily::Display,
             );
-            x += full_text_width(&clock.day, size, 0.2) + look.bar_dp(3.0);
+            x += clock_day_advance(look, clock, size);
         }
         if !clock.date.trim().is_empty() {
             scene.text(

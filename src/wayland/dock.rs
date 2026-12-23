@@ -149,8 +149,9 @@ impl App {
             Some("bwliss-dock"),
             None,
         );
+        let surface_h = dock_surface_height(&self.look) as u32;
         layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-        layer.set_size(0, DOCK_SURFACE_HEIGHT as u32);
+        layer.set_size(0, surface_h);
         layer.set_margin(0, 0, 0, 0);
         layer.set_exclusive_zone(if self.look.dock.auto_hide {
             0
@@ -181,7 +182,7 @@ impl App {
                 wgpu_surface,
                 true,
                 logical_w,
-                DOCK_SURFACE_HEIGHT as u32,
+                surface_h,
                 1.0,
             )
             .map_err(|err| err.to_string())?;
@@ -189,7 +190,7 @@ impl App {
             layer,
             target: Some(target),
             logical_w,
-            logical_h: DOCK_SURFACE_HEIGHT as u32,
+            logical_h: surface_h,
             scale: 1.0,
             configured: false,
             pointer: DockPointerState::default(),
@@ -2679,6 +2680,17 @@ impl App {
                 dock.enabled_spring.retarget(1.0);
                 if self.motion.reduced {
                     dock.enabled_spring.snap();
+                }
+                let want_h = dock_surface_height(&self.look) as u32;
+                if dock.logical_h != want_h {
+                    dock.logical_h = want_h;
+                    dock.layer.set_size(0, want_h);
+                    let device = self.renderer.device();
+                    let (w, h, scale) = (dock.logical_w, dock.logical_h, dock.scale);
+                    if let Some(target) = dock.target.as_mut() {
+                        target.resize(device, w, h, scale);
+                    }
+                    self.dirty_dock = true;
                 }
                 dock.layer.set_exclusive_zone(if self.look.dock.auto_hide {
                     0

@@ -798,6 +798,12 @@ pub struct BarMotion {
     pub slot_growth: Vec<EaseTween>,
     pub grow_slot: Option<usize>,
     pub lit_slot: Option<usize>,
+    /// Slot the lit pill is pinned to after focus changed under a
+    /// stationary pointer (wheel switching); cleared when the pointer
+    /// actually moves to another slot.
+    pub focus_pin: Option<usize>,
+    pub prev_active_slot: Option<usize>,
+    pub prev_hovered_slot: Option<usize>,
     pub pill_target: Option<Rect>,
     pub pill_off_l: EaseTween,
     pub pill_off_r: EaseTween,
@@ -839,6 +845,9 @@ impl Default for BarMotion {
             slot_growth: Vec::new(),
             grow_slot: None,
             lit_slot: None,
+            focus_pin: None,
+            prev_active_slot: None,
+            prev_hovered_slot: None,
             pill_target: None,
             pill_off_l: EaseTween::new(0.0),
             pill_off_r: EaseTween::new(0.0),
@@ -949,8 +958,22 @@ impl BarMotion {
             _ => None,
         };
         let row_hovered = matches!(hover, Some(BarHit::Workspaces | BarHit::Workspace(_)));
+        if row_hovered {
+            if hovered_slot != self.prev_hovered_slot {
+                self.focus_pin = None;
+            } else if self.prev_active_slot.is_some()
+                && active_slot != self.prev_active_slot
+                && active_slot.is_some()
+            {
+                self.focus_pin = active_slot;
+            }
+        } else {
+            self.focus_pin = None;
+        }
+        self.prev_active_slot = active_slot;
+        self.prev_hovered_slot = hovered_slot;
         let new_lit = if row_hovered {
-            hovered_slot.or(active_slot)
+            self.focus_pin.or(hovered_slot).or(active_slot)
         } else {
             active_slot
         };
@@ -1017,13 +1040,14 @@ impl BarMotion {
                     self.pill_off_h.set_value(current_height - target.h);
                     // Hover follows the pointer on the short curve; a
                     // workspace switch stretches the leading edge first.
-                    let lead = look.bar_ms(if row_hovered { 160.0 } else { 400.0 }) / 1000.0;
+                    let switch_curve = !row_hovered || self.focus_pin.is_some();
+                    let lead = look.bar_ms(if switch_curve { 400.0 } else { 160.0 }) / 1000.0;
                     let trail = lead * 1.5;
                     let forward = target.x >= current_left;
-                    let spatial_curve = if row_hovered {
-                        EaseCurve::Standard
-                    } else {
+                    let spatial_curve = if switch_curve {
                         EaseCurve::DefaultSpatial
+                    } else {
+                        EaseCurve::Standard
                     };
                     let left_duration = if forward { trail } else { lead };
                     let right_duration = if forward { lead } else { trail };

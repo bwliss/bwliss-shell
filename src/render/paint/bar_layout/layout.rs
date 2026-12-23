@@ -61,6 +61,18 @@ pub fn clock_date_visible(look: &LookConfig) -> bool {
     look.bar.clock_show_date
 }
 
+/// Advance past the weekday token, including the gap before the date.
+/// Uses the measured Display-face advance rather than `full_text_width`,
+/// whose estimate let the date start under the weekday's last glyph.
+pub fn clock_day_advance(look: &LookConfig, clock: &BarClock, size: f32) -> f32 {
+    if clock.day.trim().is_empty() {
+        return 0.0;
+    }
+    glint::desktop_widgets::text_width(&clock.day, size, 700)
+        + 0.2 * clock.day.chars().count() as f32
+        + look.bar_dp(3.0)
+}
+
 pub fn clock_date_width(look: &LookConfig, clock: &BarClock) -> f32 {
     if !clock_date_visible(look) {
         return 0.0;
@@ -71,17 +83,8 @@ pub fn clock_date_width(look: &LookConfig, clock: &BarClock) -> f32 {
     } else {
         look.bar_fs(12.5)
     };
-    let day_w = if clock.day.trim().is_empty() {
-        0.0
-    } else {
-        full_text_width(&clock.day, size, 0.2)
-    };
     let date_w = full_text_width(&clock.date, size, 0.2);
-    if day_w > 0.0 {
-        day_w + look.bar_dp(3.0) + date_w
-    } else {
-        date_w
-    }
+    clock_day_advance(look, clock, size) + date_w
 }
 
 pub fn clock_weather_width(look: &LookConfig, weather: Option<&WeatherInfo>) -> Option<f32> {

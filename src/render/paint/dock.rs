@@ -10,6 +10,27 @@ use super::*;
 /// Logical height of the transparent bottom dock layer surface (includes
 /// headroom above the pill for magnified icons).
 pub const DOCK_SURFACE_HEIGHT: f32 = 112.0;
+
+/// Surface height that leaves room above a peak-magnified, lifted icon for
+/// the two-line tooltip (gap + rest lift offset), on top of the bottom
+/// margin and the resting icon floor offset inside the shell.
+pub fn dock_surface_height(look: &LookConfig) -> f32 {
+    let peak = if look.dock.magnify {
+        look.dock.magnify_scale.max(1.0)
+    } else {
+        1.0
+    };
+    let tip = glint::widgets::TooltipStyle::lucid(look.dp(1.0), look.fs(1.0));
+    let tip_h = tip.pad_y * 2.0 + tip.label_size * 1.22 + tip.line_gap + tip.detail_size * 1.22;
+    let needed = look.dock_bottom_margin_px()
+        + (look.dock_shell_height() - look.dock_slot_size()) * 0.5
+        + look.dock_slot_size() * peak
+        + look.dock_hover_lift(true).max(0.0)
+        + look.dp(6.0)
+        + tip_h
+        + look.dp(4.0);
+    needed.ceil().max(DOCK_SURFACE_HEIGHT)
+}
 pub const DOCK_SIDE_MARGIN: f32 = 16.0;
 pub const DOCK_MIN_ICON: f32 = 24.0;
 pub const DOCK_MIN_SPACING: f32 = 3.0;
