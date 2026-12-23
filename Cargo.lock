@@ -713,6 +713,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "unicode-script",
  "wgpu",
 ]
 
@@ -1682,6 +1683,7 @@ name = "systematics"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "libc",
  "zbus",
 ]
 
