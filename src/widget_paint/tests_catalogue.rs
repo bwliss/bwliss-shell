@@ -29,8 +29,8 @@ fn rich_data() -> WidgetData {
         down_history: (0..60).map(|i| 900_000.0 + 500_000.0 * ((i as f32) * 0.2).sin().abs()).collect(),
         up_history: (0..60).map(|i| 90_000.0 + 40_000.0 * ((i as f32) * 0.25).sin().abs()).collect(),
         fans: vec![
-            crate::widgets::FanInfo { name: "CPU Fan".into(), rpm: 1450.0 },
-            crate::widgets::FanInfo { name: "GPU Fan".into(), rpm: 1800.0 },
+            crate::widgets::FanInfo { name: "CPU Fan".into(), rpm: 1450.0, peak_rpm: 0.0 },
+            crate::widgets::FanInfo { name: "GPU Fan".into(), rpm: 1800.0, peak_rpm: 0.0 },
         ],
         ..SystemInfo::default()
     };
@@ -107,25 +107,29 @@ fn rich_data() -> WidgetData {
                 end_ms: 10_000,
                 text: "First line here".into(),
                 words: vec![
-                    crate::status::LyricWord { start_ms: 0, end_ms: 3_000, text: "First".into() },
-                    crate::status::LyricWord { start_ms: 3_000, end_ms: 6_000, text: "line".into() },
-                    crate::status::LyricWord { start_ms: 6_000, end_ms: 10_000, text: "here".into() },
+                    crate::status::LyricWord { start_ms: 0, end_ms: 3_000, text: "First".into(), space_after: true },
+                    crate::status::LyricWord { start_ms: 3_000, end_ms: 6_000, text: "line".into(), space_after: true },
+                    crate::status::LyricWord { start_ms: 6_000, end_ms: 10_000, text: "here".into(), space_after: true },
                 ],
+                ..crate::status::LyricLine::default()
             },
             crate::status::LyricLine {
                 start_ms: 10_000,
                 end_ms: 20_000,
                 text: "Second line follows".into(),
                 words: vec![
-                    crate::status::LyricWord { start_ms: 10_000, end_ms: 14_000, text: "Second".into() },
-                    crate::status::LyricWord { start_ms: 14_000, end_ms: 20_000, text: "line".into() },
+                    crate::status::LyricWord { start_ms: 10_000, end_ms: 13_000, text: "Second".into(), space_after: true },
+                    crate::status::LyricWord { start_ms: 13_000, end_ms: 16_000, text: "line".into(), space_after: true },
+                    crate::status::LyricWord { start_ms: 16_000, end_ms: 20_000, text: "follows".into(), space_after: true },
                 ],
+                ..crate::status::LyricLine::default()
             },
             crate::status::LyricLine {
                 start_ms: 20_000,
                 end_ms: 30_000,
                 text: "Third line ends it".into(),
                 words: vec![],
+                ..crate::status::LyricLine::default()
             },
         ],
     });
@@ -307,11 +311,13 @@ fn battery_low_warns_in_error_colour() {
     let list = paint_widget(&warn.instances[0].clone(), &warn, &ctx);
     let err = rgba(theme.error, 1.0);
     let has_error = list.items.iter().any(|item| match item {
-        DrawItem::Polyline { color, .. } => *color == err,
+        DrawItem::Polygon { fill, .. } => *fill == err,
         _ => false,
     });
     assert!(has_error, "low battery ring must paint in the error colour");
-    assert!(has_text_containing(&list, "15%"));
+    // Lucid ring: big figures and a small baseline "%" as separate runs.
+    assert!(has_text_containing(&list, "15"));
+    assert!(list.items.iter().any(|item| matches!(item, DrawItem::Text { text, .. } if text == "%")));
     assert!(has_text_containing(&list, "left"));
     data.battery.as_mut().unwrap().percent = 80;
     data.battery.as_mut().unwrap().state = BatteryState::Discharging;
@@ -355,14 +361,252 @@ fn lyrics_karaoke_fills_prefix_and_sun_shows_times() {
     let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
     let list = paint_widget(&karaoke.instances[0].clone(), &karaoke, &ctx);
     assert!(list.visible);
-    assert!(has_text_containing(&list, "Second line follows"), "karaoke full line");
+    // Karaoke paints per-word runs; a held long word rides a per-character wave.
+    assert!(
+        list.items.iter().any(|item| matches!(item, DrawItem::Text { text, .. } if !text.is_empty() && "Second".contains(text.as_str()))),
+        "karaoke first word"
+    );
+    assert!(has_text_containing(&list, "follows"), "karaoke last word");
     let accent = Style::resolve(&karaoke.instances[0], &theme, 0.86, -1.0, -1.0, 1.0).accent;
     let filled = list.items.iter().any(|item| matches!(item, DrawItem::Text { text, color, .. } if *color == accent && text.len() < "Second line follows".len() && !text.is_empty() && "Second line follows".starts_with(text.as_str())));
     assert!(filled, "karaoke paints a sung accent prefix");
 
     let sun = single_board(WidgetKind::Sun, "compact", 0.0, 0.0);
     let list = paint_widget(&sun.instances[0].clone(), &sun, &ctx);
-    assert!(has_text_containing(&list, "Sunset 3:52 PM"), "sun compact names next event");
+    assert!(has_text_containing(&list, "Sunset · in"), "sun compact names next event");
+    assert!(has_text_containing(&list, "3:52 PM"), "sun compact shows the time on its own line");
+}
+
+#[test]
+fn lyrics_classic_uses_karaoke_word_fill_and_dims_inactive_lines() {
+    let theme = custom_theme();
+    let data = rich_data();
+    let classic = single_board(WidgetKind::Lyrics, "classic", 0.0, 0.0);
+    let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
+    let list = paint_widget(&classic.instances[0].clone(), &classic, &ctx);
+    assert!(list.visible);
+    assert!(
+        list.items.iter().any(|item| matches!(item, DrawItem::Text { text, .. } if !text.is_empty() && "Second".contains(text.as_str()))),
+        "classic paints the held word"
+    );
+    assert!(has_text_containing(&list, "follows"));
+    assert!(has_text_containing(&list, "Third"));
+    let bright = list.items.iter().any(|item| {
+        matches!(
+            item,
+            DrawItem::Text { text, color, .. }
+                if !text.is_empty() && "Second".starts_with(text.as_str()) && color[3] > 0.9
+        )
+    });
+    assert!(bright, "classic paints a bright karaoke prefix for the active word");
+    assert!(
+        list.items.iter().any(|item| {
+            matches!(
+                item,
+                DrawItem::Text { glow: Some(glow), .. }
+                    if glow.radius > 0.0 && glow.intensity > 0.0
+            )
+        }),
+        "classic applies the libglint glow to the held word"
+    );
+    let dim = list.items.iter().any(|item| {
+        matches!(
+            item,
+            DrawItem::Text { text, color, .. } if text == "Third" && color[3] < 0.5
+        )
+    });
+    assert!(dim, "inactive lines stay dimmed");
+}
+
+#[test]
+fn lyrics_widgets_handle_background_duet_interludes_and_long_words() {
+    let theme = custom_theme();
+    let mut data = rich_data();
+    data.media = Some(MediaInfo {
+        title: "Duet".into(),
+        artist: "Artist".into(),
+        playing: true,
+        position_secs: 0.6,
+        duration_secs: 20.0,
+        ..MediaInfo::default()
+    });
+    data.lyrics_synced = true;
+    data.lyrics = Some(crate::status::Lyrics {
+        synced: true,
+        instrumental: false,
+        source: None,
+        lines: vec![
+            crate::status::LyricLine {
+                start_ms: 0,
+                end_ms: 2_000,
+                text: "Lead".into(),
+                bg_text: Some("ooh ooh".into()),
+                bg_words: vec![
+                    crate::status::LyricWord { start_ms: 100, end_ms: 900, text: "ooh".into(), space_after: true },
+                    crate::status::LyricWord { start_ms: 900, end_ms: 1_700, text: "ooh".into(), space_after: false },
+                ],
+                ..crate::status::LyricLine::default()
+            },
+            crate::status::LyricLine {
+                start_ms: 2_000,
+                end_ms: 4_000,
+                text: "Answer".into(),
+                opposite_voice: true,
+                ..crate::status::LyricLine::default()
+            },
+            crate::status::LyricLine {
+                start_ms: 10_000,
+                end_ms: 12_000,
+                text: "Later".into(),
+                ..crate::status::LyricLine::default()
+            },
+        ],
+    });
+    let classic = single_board(WidgetKind::Lyrics, "classic", 0.0, 0.0);
+    let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
+    let list = paint_widget(&classic.instances[0].clone(), &classic, &ctx);
+    assert!(has_text_containing(&list, "ooh"));
+    assert!(has_text_containing(&list, "Answer"));
+    assert!(
+        list.items.iter().any(|item| matches!(item, DrawItem::Text { glow: Some(glow), .. } if glow.intensity > 0.0)),
+        "background vocal long word glows"
+    );
+    let x_of = |needle: &str| -> Option<f32> {
+        list.items.iter().find_map(|item| match item {
+            DrawItem::Text { text, x, .. } if text == needle => Some(*x),
+            _ => None,
+        })
+    };
+    assert!(x_of("Answer").unwrap() > x_of("Lead").unwrap(), "second singer aligns opposite");
+
+    data.media.as_mut().unwrap().position_secs = 5.0;
+    let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
+    let list = paint_widget(&classic.instances[0].clone(), &classic, &ctx);
+    let dots = list.items.iter().filter(|item| matches!(item, DrawItem::Rect { w, h, radii, .. } if (*w - *h).abs() < 0.01 && *w < 12.0 && radii[0] > 0.0)).count();
+    assert!(dots >= 3, "interlude paints three dots, got {dots}");
+
+    let karaoke = single_board(WidgetKind::Lyrics, "karaoke", 0.0, 0.0);
+    data.media.as_mut().unwrap().position_secs = 0.6;
+    let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
+    let list = paint_widget(&karaoke.instances[0].clone(), &karaoke, &ctx);
+    assert!(has_text_containing(&list, "ooh"));
+    assert!(list.items.iter().any(|item| matches!(item, DrawItem::Text { glow: Some(glow), .. } if glow.intensity > 0.0)));
+}
+
+#[test]
+fn lyrics_widget_tints_from_cover_art_when_enabled() {
+    let theme = custom_theme();
+    let mut data = rich_data();
+    data.media = Some(MediaInfo {
+        title: "Tinted".into(),
+        artist: "Artist".into(),
+        playing: true,
+        position_secs: 0.6,
+        duration_secs: 20.0,
+        accent_rgb: Some([30, 60, 220]),
+        ..MediaInfo::default()
+    });
+    data.lyrics_synced = false;
+    data.lyrics = Some(crate::status::Lyrics {
+        synced: false,
+        instrumental: false,
+        source: None,
+        lines: vec![crate::status::LyricLine {
+            start_ms: 0,
+            end_ms: 0,
+            text: "Plain line".into(),
+            ..crate::status::LyricLine::default()
+        }],
+    });
+    let board = single_board(WidgetKind::Lyrics, "classic", 0.0, 0.0);
+    let tinted = {
+        let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
+        paint_widget(&board.instances[0].clone(), &board, &ctx)
+    };
+    data.media_art_tint = false;
+    let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
+    let plain = paint_widget(&board.instances[0].clone(), &board, &ctx);
+    let card_fill = |list: &WidgetDrawList| match &list.items[0] {
+        DrawItem::Rect { fill, .. } => *fill,
+        _ => panic!("expected card rect"),
+    };
+    assert_ne!(card_fill(&tinted), card_fill(&plain));
+}
+
+#[test]
+fn lyrics_classic_shows_plain_unsynced_lyrics() {
+    let theme = custom_theme();
+    let mut data = rich_data();
+    data.lyrics_synced = false;
+    data.lyrics = Some(crate::status::Lyrics {
+        synced: false,
+        instrumental: false,
+        source: None,
+        lines: vec![
+            crate::status::LyricLine {
+                start_ms: 0,
+                end_ms: 0,
+                text: "Plain first line".into(),
+                words: Vec::new(),
+                ..crate::status::LyricLine::default()
+            },
+            crate::status::LyricLine {
+                start_ms: 0,
+                end_ms: 0,
+                text: "Plain second line".into(),
+                words: Vec::new(),
+                ..crate::status::LyricLine::default()
+            },
+        ],
+    });
+    let board = single_board(WidgetKind::Lyrics, "classic", 0.0, 0.0);
+    let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
+    let list = paint_widget(&board.instances[0].clone(), &board, &ctx);
+    assert!(list.visible);
+    assert!(has_text_containing(&list, "Plain"));
+    assert!(has_text_containing(&list, "second"));
+}
+
+#[test]
+fn lyrics_classic_wraps_long_lines_across_rows() {
+    let theme = custom_theme();
+    let mut data = rich_data();
+    data.media = Some(MediaInfo {
+        title: "Long Song".into(),
+        artist: "Artist".into(),
+        playing: true,
+        position_secs: 5.0,
+        duration_secs: 20.0,
+        ..MediaInfo::default()
+    });
+    data.lyrics_synced = true;
+    data.lyrics = Some(crate::status::Lyrics {
+        synced: true,
+        instrumental: false,
+        source: None,
+        lines: vec![crate::status::LyricLine {
+            start_ms: 0,
+            end_ms: 10_000,
+            text: "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau".into(),
+            words: Vec::new(),
+            ..crate::status::LyricLine::default()
+        }],
+    });
+    let board = single_board(WidgetKind::Lyrics, "classic", 380.0, 320.0);
+    let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
+    let list = paint_widget(&board.instances[0].clone(), &board, &ctx);
+    let y_of = |needle: &str| -> Option<f32> {
+        list.items.iter().find_map(|item| match item {
+            DrawItem::Text { text, y, .. } if text == needle => Some(*y),
+            _ => None,
+        })
+    };
+    let alpha_y = y_of("alpha").expect("alpha painted");
+    let sigma_y = y_of("sigma").expect("sigma painted");
+    assert!(
+        (alpha_y - sigma_y).abs() > 1.0,
+        "long line must wrap onto later rows: {alpha_y} vs {sigma_y}"
+    );
 }
 
 #[test]
@@ -462,4 +706,3 @@ fn photo_next_override_wins_over_time_pick() {
         .iter()
         .any(|target| target.action == WidgetAction::PhotoNext));
 }
-

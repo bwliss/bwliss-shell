@@ -175,13 +175,23 @@ pub fn battery_from_status(battery: Option<&BatteryStatus>) -> Option<BatteryInf
 /// Network detail model from the shared status snapshot. Address, gateway,
 /// VPN and internet-reachability are not collected by Bwliss's status
 /// worker yet, so they stay empty and the painter omits those facts.
-pub fn network_from_status(network: Option<&NetworkStatus>) -> Option<NetworkInfo> {
+/// With `wifi_hide_name` the SSID never reaches the widget model: the
+/// connection reads as the bare status, matching the control centre.
+pub fn network_from_status(
+    network: Option<&NetworkStatus>,
+    wifi_hide_name: bool,
+) -> Option<NetworkInfo> {
     let network = network?;
     if !network.connected {
         return None;
     }
+    let is_wifi = matches!(network.kind, bwliss_shell::status::NetworkKind::Wifi);
     Some(NetworkInfo {
-        connection: network.label.clone(),
+        connection: if wifi_hide_name && is_wifi {
+            "Connected".to_owned()
+        } else {
+            network.label.clone()
+        },
         wifi: matches!(
             network.kind,
             bwliss_shell::status::NetworkKind::Wifi
@@ -200,6 +210,7 @@ pub fn toggles_from_status(
     keep_awake: bool,
     dark_mode: bool,
     night_light_on: bool,
+    wifi_hide_name: bool,
 ) -> Vec<ToggleInfo> {
     let wifi_on = status.wifi_enabled.unwrap_or(false);
     let ssid = status
@@ -229,6 +240,8 @@ pub fn toggles_from_status(
                 "Off".into()
             } else if ssid.is_empty() {
                 "On".into()
+            } else if wifi_hide_name {
+                "Connected".into()
             } else {
                 ssid
             },

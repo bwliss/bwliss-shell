@@ -13,10 +13,6 @@ impl App {
                 return;
             }
         };
-        if board.instances.is_empty() {
-            eprintln!("Bwliss: widgets: no widgets configured");
-            return;
-        }
         let count = board.instances.len();
         let init_unix = unix_now_secs();
         let mut data = WidgetData::default();
@@ -29,6 +25,10 @@ impl App {
             data.github = status;
         }
         data.media = media_from_status(self.status.media.as_ref());
+        if let Some(info) = data.media.as_mut() {
+            info.accent_rgb = self.media_accent_rgb;
+        }
+        data.media_art_tint = self.pref_bool("mediaArtTint", true);
         data.battery = battery_from_status(self.status.battery.as_ref());
         let any_seconds = board
             .instances
@@ -71,7 +71,13 @@ impl App {
         // One-shot fills for the newer kinds (scans are not repeated on the
         // poll tick; they refresh next launch).
         data.thermal = widgets::ThermalInfo::from_system(&data.system);
-        data.network = network_from_status(self.status.network.as_ref());
+        let wifi_hide_name = self
+            .prefs
+            .extra
+            .get("wifiHideName")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        data.network = network_from_status(self.status.network.as_ref(), wifi_hide_name);
         {
             let dark_mode = self
                 .prefs
@@ -85,6 +91,7 @@ impl App {
                 self.idle.config.keep_awake,
                 dark_mode,
                 false,
+                wifi_hide_name,
             );
         }
         if board
@@ -150,6 +157,14 @@ impl App {
             poll,
             sampler,
             scene: Scene::new([0.0, 0.0, 0.0, 0.0]),
+            toolbar_scene: Scene::new([0.0, 0.0, 0.0, 0.0]),
+            overlay_scene: Scene::new([0.0, 0.0, 0.0, 0.0]),
+            panel_pages_scene: Scene::new([0.0, 0.0, 0.0, 0.0]),
+            panel_top_scene: Scene::new([0.0; 4]),
+            popup_scene: Scene::new([0.0; 4]),
+            surface_sheet_chrome: Scene::new([0.0; 4]),
+            surface_sheet_body: Scene::new([0.0; 4]),
+            surface_sheet_popup: Scene::new([0.0; 4]),
             scene_valid: false,
             hidden: false,
         });
@@ -158,19 +173,25 @@ impl App {
             eprintln!("Bwliss: could not create widget layer surface: {err}");
             self.widgets = None;
             self.widget_surface = None;
+            self.widget_sheets_surface = None;
+            self.widget_popup_surface = None;
             self.dirty_widgets = false;
         }
     }
 
-    pub(super) fn create_widget_surface(&mut self) -> Result<(), String> {
+    fn make_widget_surface(
+        &mut self,
+        namespace: &'static str,
+        layer_kind: Layer,
+    ) -> Result<WidgetSurface, String> {
         let input_region = Region::new(&self.compositor_state)
             .map_err(|err| format!("empty input region: {err}"))?;
         let wl_surface = self.compositor_state.create_surface(&self.qh);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
-            Layer::Bottom,
-            Some(WIDGET_LAYER_NAMESPACE),
+            layer_kind,
+            Some(namespace),
             None,
         );
         layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
@@ -203,9 +224,10 @@ impl App {
             .renderer
             .create_target(wgpu_surface, true, logical_w, logical_h, 1.0)
             .map_err(|err| err.to_string())?;
-        self.widget_surface = Some(WidgetSurface {
+        Ok(WidgetSurface {
             lifted: false,
             above: false,
+            focus_nudge: false,
             input_rects: Vec::new(),
             layer,
             target: Some(target),
@@ -213,7 +235,19 @@ impl App {
             logical_h,
             scale: 1.0,
             configured: false,
-        });
+        })
+    }
+
+    pub(super) fn create_widget_surface(&mut self) -> Result<(), String> {
+        // Desktop widgets on Bottom; sheets (panel/menus/toolbar) on
+        // their own Overlay surface so KitWM frosts the widgets behind
+        // them instead of them compositing sharp-on-sharp in one buffer.
+        let widgets = self.make_widget_surface(WIDGET_LAYER_NAMESPACE, Layer::Bottom)?;
+        self.widget_surface = Some(widgets);
+        let sheets = self.make_widget_surface(WIDGET_SHEETS_LAYER_NAMESPACE, Layer::Overlay)?;
+        self.widget_sheets_surface = Some(sheets);
+        let popups = self.make_widget_surface(WIDGET_POPUP_LAYER_NAMESPACE, Layer::Overlay)?;
+        self.widget_popup_surface = Some(popups);
         self.dirty_widgets = true;
         Ok(())
     }
@@ -221,7 +255,12 @@ impl App {
     pub(super) fn activate_widget_action(&mut self, uid: String, action: bwliss_shell::widget_paint::WidgetAction) {
         use bwliss_shell::widget_paint::WidgetAction;
         match action {
-            WidgetAction::Clock | WidgetAction::Glance | WidgetAction::Weather => {
+            WidgetAction::Clock | WidgetAction::Glance => {
+                self.open_clock_dialog();
+            }
+            WidgetAction::Weather => {
+                let location = WeatherLocation::from_prefs_extra(&self.prefs.extra);
+                self.weather_fetcher.request(&location);
                 self.open_clock_dialog();
             }
             WidgetAction::SystemMetric(_) => {
@@ -258,6 +297,53 @@ impl App {
             WidgetAction::TodoLater(at) => {
                 self.widget_todo_apply(&uid, at, true);
             }
+            WidgetAction::TodoDelete(at) => {
+                self.widget_todo_delete(&uid, at);
+            }
+            WidgetAction::TodoFocusPrev => {
+                let reduced = self.motion.reduced;
+                if let Some(widgets) = self.widgets.as_mut() {
+                    if let Some(inst) = widgets.board.instance(&uid) {
+                        let open = inst
+                            .opts
+                            .todo_items
+                            .iter()
+                            .filter(|it| !it.done)
+                            .count();
+                        widgets
+                            .adapter
+                            .todo_anims
+                            .entry(uid.clone())
+                            .or_default()
+                            .step_focus(-1, open, reduced);
+                    }
+                }
+                self.mark_widgets_dirty();
+            }
+            WidgetAction::TodoFocusNext => {
+                let reduced = self.motion.reduced;
+                if let Some(widgets) = self.widgets.as_mut() {
+                    if let Some(inst) = widgets.board.instance(&uid) {
+                        let open = inst
+                            .opts
+                            .todo_items
+                            .iter()
+                            .filter(|it| !it.done)
+                            .count();
+                        widgets
+                            .adapter
+                            .todo_anims
+                            .entry(uid.clone())
+                            .or_default()
+                            .step_focus(1, open, reduced);
+                    }
+                }
+                self.mark_widgets_dirty();
+            }
+            WidgetAction::TodoFocusTrack => {}
+            // Inline fields take focus at press time in routing; a release
+            // that slips past simply keeps the stored text/draft as-is.
+            WidgetAction::NotesEdit | WidgetAction::TodoAdd => {}
             WidgetAction::GameLaunch(index) => {
                 self.widget_game_launch(&uid, index);
             }
@@ -271,6 +357,7 @@ impl App {
                     self.launcher_state.set_query(query.to_string());
                 }
             }
+            WidgetAction::OpenPalette => self.open_desktop_palette(),
             WidgetAction::PaletteCopy(id) => {
                 self.widget_palette_copy(id);
             }
@@ -467,6 +554,34 @@ impl App {
             return;
         };
         let text = bwliss_shell::widgets::todo_items_to_opt(&next);
+        let route = if let Some(widgets) = self.widgets.as_mut() {
+            let changed = widgets.board.set_option(uid, "items", &text);
+            crate::widget_layer::RouteResult {
+                board_changed: changed,
+                consumed: true,
+                ..Default::default()
+            }
+        } else {
+            Default::default()
+        };
+        self.apply_widget_route(&route);
+    }
+
+    pub(super) fn widget_todo_delete(&mut self, uid: &str, at: usize) {
+        let mut items = match self
+            .widgets
+            .as_ref()
+            .and_then(|widgets| widgets.board.instance(uid))
+            .map(|inst| inst.opts.todo_items.clone())
+        {
+            Some(items) => items,
+            None => return,
+        };
+        if at >= items.len() {
+            return;
+        }
+        items.remove(at);
+        let text = bwliss_shell::widgets::todo_items_to_opt(&items);
         let route = if let Some(widgets) = self.widgets.as_mut() {
             let changed = widgets.board.set_option(uid, "items", &text);
             crate::widget_layer::RouteResult {
@@ -700,14 +815,18 @@ impl App {
     pub(super) fn finish_widget_edit(&mut self) {
         let mut route = crate::widget_layer::RouteResult::default();
         if let Some(widgets) = self.widgets.as_mut() {
-            let committed = widgets.adapter.input.commit_text_now(&mut widgets.board);
-            route.board_changed |= committed.board_changed;
-            route.actions.extend(committed.actions);
-            widgets.adapter.input.close_panel();
+            let cancelled = widgets.adapter.input.cancel_text_now();
+            route.board_changed |= cancelled.board_changed;
+            route.actions.extend(cancelled.actions);
+            // The panel is its own sheet: Done ends edit mode, the panel
+            // stays for its own Done/close (Lucid `Edit.exit`).
             widgets.adapter.input.close_menu();
             widgets.adapter.input.close_desktop_menu();
             widgets.adapter.disable_edit_mode(&mut widgets.board);
         }
+        self.end_surface_edit();
+        self.dirty_bar = true;
+        self.dirty_dock = true;
         self.apply_widget_route(&route);
         self.sync_widget_surface_mode();
         self.mark_widgets_dirty();
@@ -762,6 +881,7 @@ impl App {
             .as_ref()
             .is_some_and(|widgets| {
                 widgets.adapter.input.panel_up()
+                    || self.surface_sheet_open()
                     || widgets.adapter.input.menu.is_some()
                     || widgets.adapter.input.desktop_menu.open
                     || widgets.adapter.input.text_editing()
@@ -786,6 +906,7 @@ impl App {
                 let input = &widgets.adapter.input;
                 (
                     input.immersive()
+                        || self.surface_sheet_open()
                         || input.menu.is_some()
                         || input.desktop_menu.open
                         || input.text_editing(),
@@ -800,6 +921,7 @@ impl App {
         if surface.lifted == want_lifted && surface.above == want_above {
             return;
         }
+        let lifting = !surface.lifted && want_lifted;
         surface.lifted = want_lifted;
         surface.above = want_above;
         surface.layer.set_layer(if want_lifted {
@@ -814,21 +936,43 @@ impl App {
         } else {
             KeyboardInteractivity::None
         });
+        if lifting {
+            // Some compositors (KitWM) hand focus to an Exclusive layer on
+            // configure ack, not merely on a keyboard-interactivity commit.
+            // Nudge the computed size by 1px so a configure is issued; the
+            // configure handler ignores the transient size and restores the
+            // margin, keeping the surface's real geometry unchanged.
+            surface.layer.set_margin(0, 1, 0, 0);
+            surface.focus_nudge = true;
+        } else if !want_lifted && surface.focus_nudge {
+            surface.layer.set_margin(0, 0, 0, 0);
+        }
         surface.layer.commit();
     }
 
     pub(super) fn apply_widget_route(&mut self, route: &crate::widget_layer::RouteResult) {
         use crate::widget_layer::UiAction;
+        if let Some(copy) = &route.clipboard_copy {
+            self.clipboard_copy_text(copy);
+        }
         if route.board_changed {
             if let Some(widgets) = self.widgets.as_mut() {
                 if let Err(err) = widgets.adapter.save_board(&widgets.board) {
                     eprintln!("Bwliss: could not save widget layout: {err}");
                 }
             }
+            // Board edits are the lifecycle signal for the dock
+            // visualiser strip: adding a desktop visualiser widget
+            // suppresses the strip, removing the last one brings it
+            // back (when its pref is on) — immediately, no polling.
+            self.sync_dock_visualiser();
         }
         for action in &route.actions {
             match action {
                 UiAction::OpenSettings(slug) => self.open_settings(Some(slug)),
+                UiAction::SurfaceOptions(slug) => self.open_surface_edit_options(slug),
+                UiAction::SurfaceUndo => self.restore_surface_edit(false),
+                UiAction::SurfaceRevert => self.restore_surface_edit(true),
                 UiAction::Screenshot => self.open_screenshot(),
                 UiAction::LauncherQuery(query) => {
                     self.open_launcher();
@@ -948,7 +1092,8 @@ impl App {
         else {
             return false;
         };
-        let ctrl = self.ctrl_pressed;
+        let ctrl = self.ctrl_pressed && !self.alt_pressed;
+        let shift = self.shift_pressed;
         let key = match event.keysym {
             Keysym::Escape => DesktopKey::Escape,
             Keysym::Return | Keysym::KP_Enter => DesktopKey::Enter,
@@ -956,18 +1101,42 @@ impl App {
             Keysym::ISO_Left_Tab => DesktopKey::Tab { back: true },
             Keysym::Up => DesktopKey::Up,
             Keysym::Down => DesktopKey::Down,
+            Keysym::Home if shift => DesktopKey::HomeShift,
             Keysym::Home => DesktopKey::Home,
+            Keysym::End if shift => DesktopKey::EndShift,
             Keysym::End => DesktopKey::End,
+            Keysym::Left if ctrl && shift => DesktopKey::WordLeftShift,
+            Keysym::Left if ctrl => DesktopKey::WordLeft,
+            Keysym::Left if shift => DesktopKey::LeftShift,
             Keysym::Left => DesktopKey::Left,
+            Keysym::Right if ctrl && shift => DesktopKey::WordRightShift,
+            Keysym::Right if ctrl => DesktopKey::WordRight,
+            Keysym::Right if shift => DesktopKey::RightShift,
             Keysym::Right => DesktopKey::Right,
             Keysym::space => DesktopKey::Space,
+            Keysym::BackSpace if ctrl => DesktopKey::WordBackspace,
             Keysym::BackSpace => DesktopKey::Backspace,
+            Keysym::Delete if ctrl => DesktopKey::WordDelete,
             Keysym::Delete => DesktopKey::Delete,
-            Keysym::z if ctrl => DesktopKey::CtrlZ,
-            Keysym::f if ctrl => DesktopKey::CtrlF,
             _ => {
                 if ctrl {
-                    DesktopKey::Other
+                    use glint::text_input::TextInputKey;
+                    match super::text_input::text_input_key(event, true, false) {
+                        Some(TextInputKey::Insert(letter)) => {
+                            match letter.to_ascii_lowercase().as_str() {
+                                "a" => DesktopKey::CtrlA,
+                                "c" => DesktopKey::CtrlC,
+                                "x" => DesktopKey::CtrlX,
+                                "v" => DesktopKey::CtrlV,
+                                "z" if shift => DesktopKey::CtrlY,
+                                "z" => DesktopKey::CtrlZ,
+                                "y" => DesktopKey::CtrlY,
+                                "f" => DesktopKey::CtrlF,
+                                _ => DesktopKey::Other,
+                            }
+                        }
+                        _ => DesktopKey::Other,
+                    }
                 } else if let Some(text) = event.utf8.as_deref() {
                     text.chars()
                         .find(|ch| !ch.is_control())
@@ -978,6 +1147,15 @@ impl App {
                 }
             }
         };
+        if self.surface_sheet_key(key) {
+            return true;
+        }
+        if matches!(key, DesktopKey::CtrlV) {
+            let clip = self.clipboard_read_text().unwrap_or_default();
+            if let Some(widgets) = self.widgets.as_mut() {
+                widgets.adapter.input.clipboard = clip;
+            }
+        }
         let screens = self.output_names();
         let primary = self.primary_screen_name();
         let (consumed, route) = if let Some(widgets) = self.widgets.as_mut() {
@@ -1006,6 +1184,11 @@ impl App {
             return;
         };
         let (x, y) = (position.0 as f32, position.1 as f32);
+        if self.surface_sheet_pointer(kind, x, y)
+            || self.surface_edit_pointer(kind, x, y, screen_w, screen_h)
+        {
+            return;
+        }
         if self.widget_fs_hidden()
             && !matches!(kind, PointerEventKind::Leave { .. })
         {
@@ -1018,12 +1201,18 @@ impl App {
         let mut media_control = None;
         let mut seek_preview = None;
         let mut media_duration = 0.0;
+        let mut todo_dirty = false;
         {
             let Some(widgets) = self.widgets.as_mut() else {
                 return;
             };
             match kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    for anim in widgets.adapter.todo_anims.values_mut() {
+                        if anim.move_focus_drag(x) {
+                            todo_dirty = true;
+                        }
+                    }
                     route = widgets.adapter.input.route_motion(
                         &mut widgets.board,
                         x,
@@ -1054,11 +1243,41 @@ impl App {
                         &primary,
                         self.ctrl_pressed || self.shift_pressed,
                     );
+                    if widgets.adapter.input.hovered_action()
+                        == Some(bwliss_shell::widget_paint::WidgetAction::TodoFocusTrack)
+                    {
+                        if let Some(uid) = widgets.adapter.input.hovered_widget_uid().map(str::to_owned) {
+                            widgets
+                                .adapter
+                                .todo_anims
+                                .entry(uid)
+                                .or_default()
+                                .start_focus_drag(x);
+                            todo_dirty = true;
+                        }
+                    }
                     if route.calendar_press {
                         widgets.adapter.calendar.press(x, y);
                     }
                 }
                 PointerEventKind::Release { button: BTN_LEFT, .. } => {
+                    let todo_uids: Vec<String> = widgets.adapter.todo_anims.keys().cloned().collect();
+                    for uid in todo_uids {
+                        let (open, card_w) = widgets
+                            .board
+                            .instance(&uid)
+                            .map(|inst| {
+                                let open = inst.opts.todo_items.iter().filter(|it| !it.done).count();
+                                (open, (inst.bw * inst.zoom).max(120.0))
+                            })
+                            .unwrap_or((0, 120.0));
+                        if let Some(anim) = widgets.adapter.todo_anims.get_mut(&uid) {
+                            if anim.focus_dragging {
+                                anim.end_focus_drag(card_w, open, self.motion.reduced);
+                                todo_dirty = true;
+                            }
+                        }
+                    }
                     route = widgets.adapter.input.release_left(
                         &mut widgets.board,
                         x,
@@ -1105,20 +1324,19 @@ impl App {
                         .release_right(&mut widgets.board, x, y);
                 }
                 PointerEventKind::Axis { vertical, horizontal, .. } => {
-                    let delta = if vertical.value120 != 0 {
-                        f64::from(vertical.value120) / 120.0
-                    } else if vertical.discrete != 0 {
-                        f64::from(vertical.discrete)
-                    } else {
-                        vertical.absolute / 15.0
-                    };
-                    let delta_x = if horizontal.value120 != 0 {
-                        f64::from(horizontal.value120) / 120.0
-                    } else if horizontal.discrete != 0 {
-                        f64::from(horizontal.discrete)
-                    } else {
-                        horizontal.absolute / 15.0
-                    };
+                    // Fractional notches (route_wheel converts with
+                    // each container's viewport); touchpad micro-
+                    // events stay fractional instead of truncating.
+                    let delta = f64::from(glint::scroll::axis_notches(
+                        vertical.absolute,
+                        vertical.discrete,
+                        vertical.value120,
+                    ));
+                    let delta_x = f64::from(glint::scroll::axis_notches(
+                        horizontal.absolute,
+                        horizontal.discrete,
+                        horizontal.value120,
+                    ));
                     let consumed = widgets.adapter.input.route_wheel(
                         &widgets.board,
                         x,
@@ -1153,6 +1371,9 @@ impl App {
                     .open_desktop_menu((anchor_x, anchor_y), rows);
             }
         }
+        if todo_dirty {
+            self.mark_widgets_dirty();
+        }
         self.apply_widget_route(&route);
         if let Some(control) = media_control {
             let sent = match control {
@@ -1186,12 +1407,17 @@ impl App {
     }
 
     pub(super) fn poll_widgets(&mut self, dt: f32) {
+        if self.surface_sheet_open() && self.widgets.as_ref().is_some_and(|w| w.adapter.input.panel_up()) {
+            self.close_surface_sheet();
+        }
+        self.advance_surface_sheet(dt);
         self.sync_widget_behaviors();
         let use_24h = self.look.bar.clock_24h;
         let use_celsius = self.look.units_is_metric();
         let reduced_motion = self.motion.reduced;
         let now = Instant::now();
         let unix = unix_now_secs();
+        let surface_sheet_open = self.surface_sheet_open();
         let look = &self.look;
         let Some(widgets) = self.widgets.as_mut() else {
             return;
@@ -1199,6 +1425,7 @@ impl App {
         widgets.adapter.advance_loading(dt);
         let mut changed = widgets.adapter.input.advance(dt, look, reduced_motion);
         changed |= widgets.adapter.calendar.advance(dt, look, reduced_motion);
+        changed |= widgets.adapter.advance_todo_anims(dt, reduced_motion);
         let progress_enabled = media_progress_enabled(&widgets.board);
         changed |= widgets.animator.advance(
             dt,
@@ -1224,6 +1451,8 @@ impl App {
             .max();
         if let Some(bands) = visualiser_bands {
             changed |= widgets.adapter.poll_visualiser(&mut widgets.data, bands, now);
+        } else {
+            widgets.adapter.stop_visualiser();
         }
         let has_github = widgets
             .board
@@ -1271,7 +1500,7 @@ impl App {
             changed = true;
         }
         let pending_desktop = widgets.adapter.input.take_pending_desktop_action();
-        let sheets_open = widgets.adapter.input.panel_up()
+        let sheets_open = surface_sheet_open || widgets.adapter.input.panel_up()
             || widgets.adapter.input.menu.is_some()
             || widgets.adapter.input.desktop_menu.open
             || widgets.adapter.input.text_editing();
@@ -1294,9 +1523,19 @@ impl App {
     }
 
     pub(super) fn sync_widget_status(&mut self) {
-        let media = media_from_status(self.status.media.as_ref());
+        let mut media = media_from_status(self.status.media.as_ref());
+        if let Some(info) = media.as_mut() {
+            info.accent_rgb = self.media_accent_rgb;
+        }
+        let media_art_tint = self.pref_bool("mediaArtTint", true);
         let battery = battery_from_status(self.status.battery.as_ref());
-        let network = network_from_status(self.status.network.as_ref());
+        let wifi_hide_name = self
+            .prefs
+            .extra
+            .get("wifiHideName")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        let network = network_from_status(self.status.network.as_ref(), wifi_hide_name);
         let dark_mode = self
             .prefs
             .extra
@@ -1309,6 +1548,7 @@ impl App {
             self.idle.config.keep_awake,
             dark_mode,
             false,
+            wifi_hide_name,
         );
         // Timer snapshot from the shared clock-dialog state.
         let timer = {
@@ -1344,41 +1584,36 @@ impl App {
             bwliss_shell::widget_paint::media_track_key(w.data.media.as_ref())
                 != bwliss_shell::widget_paint::media_track_key(media.as_ref())
         });
-        // Load lyrics for a new track the same way the media dialog does
-        // (embedded/file lyrics via the xesam:url path), before borrowing
-        // the widget runtime mutably.
-        let lyrics_update: Option<(Option<status::Lyrics>, bool)> =
-            if has_lyrics && track_changed {
-                let mut lyrics = None;
-                let mut synced = false;
-                if let Some(media_status) = self.status.media.as_ref() {
-                    let url = if media_status.title.is_empty() {
-                        String::new()
-                    } else {
-                        std::process::Command::new("playerctl")
-                            .args(["metadata", "--format", "{{xesam:url}}"])
-                            .stdin(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .output()
-                            .ok()
-                            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-                            .unwrap_or_default()
-                    };
-                    let path = url
-                        .strip_prefix("file://")
-                        .map(std::path::PathBuf::from)
-                        .or_else(|| (!url.is_empty()).then(|| std::path::PathBuf::from(&url)));
-                    if let Some(path) = path.as_ref().filter(|path| path.is_file()) {
-                        if let Some(parsed) = status::load_lyrics(path) {
-                            synced = parsed.synced;
-                            lyrics = Some(parsed);
+        // Lyrics resolve off-thread through the shared fetcher (local
+        // file, shared cache, provider chain): request on track change,
+        // apply whenever a result for the current track has landed.
+        let mut lyrics_update: Option<(Option<status::Lyrics>, bool)> = None;
+        if has_lyrics {
+            self.poll_lyrics_fetcher();
+            if let Some(media_status) = self.status.media.as_ref().cloned() {
+                let key = format!("{}\u{1f}{}", media_status.title, media_status.artist);
+                let resolved = match &self.lyrics_resolved {
+                    Some((resolved_key, lyrics)) if *resolved_key == key => {
+                        Some(lyrics.clone())
+                    }
+                    _ => None,
+                };
+                match resolved {
+                    Some(lyrics) => {
+                        let synced = lyrics.as_ref().is_some_and(|p| p.synced);
+                        lyrics_update = Some((lyrics, synced));
+                    }
+                    None => {
+                        self.lyrics_fetcher.request(key, media_status);
+                        if track_changed {
+                            lyrics_update = Some((None, false));
                         }
                     }
                 }
-                Some((lyrics, synced))
-            } else {
-                None
-            };
+            } else if track_changed {
+                lyrics_update = Some((None, false));
+            }
+        }
         let Some(widgets) = self.widgets.as_mut() else {
             return;
         };
@@ -1387,6 +1622,7 @@ impl App {
             widgets.adapter.input.cancel();
         }
         changed |= replace_if_changed(&mut widgets.data.media, media);
+        changed |= replace_if_changed(&mut widgets.data.media_art_tint, media_art_tint);
         changed |= replace_if_changed(&mut widgets.data.battery, battery);
         changed |= replace_if_changed(&mut widgets.data.network, network);
         changed |= replace_if_changed(&mut widgets.data.toggles, toggles);
@@ -1458,10 +1694,19 @@ impl App {
             }
             None => (false, false, false),
         };
+        let primary_name = self.primary_screen_name();
         if let Some(widgets) = self.widgets.as_mut() {
             widgets.adapter.set_screens(screens);
             widgets.adapter.board_hidden = board_hidden;
             widgets.adapter.input.desktop_field = !hide_fs;
+            // Fullscreen input regions are sized from the edit
+            // screen dims; sync them from the surface here so the
+            // desktop-field grab works from the first frame instead
+            // of only after some pointer event lands on a card.
+            widgets
+                .adapter
+                .input
+                .set_screen_size(width, height, &primary_name);
         }
         if fs_hidden {
             let needs_clear = self
@@ -1471,6 +1716,14 @@ impl App {
             if needs_clear {
                 if let Some(widgets) = self.widgets.as_mut() {
                     widgets.scene = Scene::new([0.0, 0.0, 0.0, 0.0]);
+                    widgets.toolbar_scene = Scene::new([0.0, 0.0, 0.0, 0.0]);
+                    widgets.overlay_scene = Scene::new([0.0, 0.0, 0.0, 0.0]);
+                    widgets.panel_pages_scene = Scene::new([0.0, 0.0, 0.0, 0.0]);
+                    widgets.panel_top_scene = Scene::new([0.0; 4]);
+                    widgets.popup_scene = Scene::new([0.0; 4]);
+                    widgets.surface_sheet_chrome = Scene::new([0.0; 4]);
+                    widgets.surface_sheet_body = Scene::new([0.0; 4]);
+                    widgets.surface_sheet_popup = Scene::new([0.0; 4]);
                     widgets.scene_valid = true;
                 }
                 if let Some(surface) = self.widget_surface.as_mut() {
@@ -1482,15 +1735,33 @@ impl App {
                             .set_input_region(Some(region.wl_region()));
                     }
                 }
+                if let Some(sheets) = self.widget_sheets_surface.as_mut() {
+                    sheets.input_rects = Vec::new();
+                    if let Ok(region) = Region::new(&self.compositor_state) {
+                        sheets
+                            .layer
+                            .wl_surface()
+                            .set_input_region(Some(region.wl_region()));
+                    }
+                }
             }
             // Fall through: the (now empty) scene presents below and the
             // input region stays clear while hidden.
+        }
+        if self.surface_edit_active() {
+            self.begin_surface_edit();
+            self.sync_surface_edit_history();
         }
         let needs_build = self
             .widgets
             .as_ref()
             .is_none_or(|widgets| !widgets.scene_valid);
         if needs_build && !fs_hidden {
+            let (sheet_chrome, sheet_body, sheet_popup) =
+                self.surface_sheet_scene(width, height);
+            let surface_sheet_region = self.surface_sheet_region();
+            let marks = self.surface_edit_marks(width, height);
+            let mut surface_foreground = self.surface_edit_foreground(width, height);
             let theme = *self.motion.theme();
             let screen_name = self.primary_screen_name();
             let look = &self.look;
@@ -1506,20 +1777,54 @@ impl App {
             ) {
                 frame.live_position_secs = fraction * media.duration_secs;
             }
-            widgets.scene = widgets.adapter.build_scene_animated(
-                &widgets.board,
-                &widgets.data,
-                &theme,
-                look,
-                width,
-                height,
-                &screen_name,
-                true,
-                scale,
-                media_animation,
-            );
+            let (base_scene, toolbar_scene, overlay_scene, pages_scene, top_scene, popup_scene) =
+                widgets.adapter.build_layers(
+                    &widgets.board,
+                    &widgets.data,
+                    &theme,
+                    look,
+                    width,
+                    height,
+                    &screen_name,
+                    true,
+                    scale,
+                    media_animation,
+                );
+            surface_foreground.append_scaled_transformed(&toolbar_scene, (0.0, 0.0), 1.0, (0.0, 0.0), 1.0);
+            super::surface_edit::paint_marks(&mut surface_foreground, &marks, &theme);
+            widgets.scene = base_scene;
+            widgets.toolbar_scene = surface_foreground;
+            widgets.overlay_scene = overlay_scene;
+            widgets.panel_pages_scene = pages_scene;
+            widgets.panel_top_scene = top_scene;
+            widgets.popup_scene = popup_scene;
+            widgets.surface_sheet_chrome = sheet_chrome;
+            widgets.surface_sheet_body = sheet_body;
+            widgets.surface_sheet_popup = sheet_popup;
             widgets.scene_valid = true;
-            let rects = widgets.adapter.input_regions();
+            let rects = widgets.adapter.widget_input_regions();
+            let mut sheet_rects_now = widgets.adapter.sheet_regions();
+            sheet_rects_now.extend(surface_sheet_region);
+            let prev_sheet_rects = self
+                .widget_sheets_surface
+                .as_ref()
+                .map_or_else(Vec::new, |sheets| sheets.input_rects.clone());
+            if prev_sheet_rects != sheet_rects_now {
+                if let Ok(region) = Region::new(&self.compositor_state) {
+                    for &[x, y, w, h] in &sheet_rects_now {
+                        region.add(x, y, w, h);
+                    }
+                    if let Some(sheets) = self.widget_sheets_surface.as_ref() {
+                        sheets
+                            .layer
+                            .wl_surface()
+                            .set_input_region(Some(region.wl_region()));
+                    }
+                    if let Some(sheets) = self.widget_sheets_surface.as_mut() {
+                        sheets.input_rects = sheet_rects_now;
+                    }
+                }
+            }
             if surface_rects != rects {
                 if let Ok(region) = Region::new(&self.compositor_state) {
                     for &[x, y, w, h] in &rects {
@@ -1537,20 +1842,101 @@ impl App {
                 }
             }
         }
+        // Desktop widgets render on the Bottom surface; toolbar + sheets
+        // on their own Overlay surface so the compositor frosts the
+        // widgets behind the sheets (same-surface content cannot be
+        // backdrop-blurred).
         let outcome = {
             let Some(widgets) = self.widgets.as_ref() else {
                 self.dirty_widgets = false;
                 return;
             };
             let scene = &widgets.scene;
+            let toolbar = &widgets.toolbar_scene;
+            let overlay = &widgets.overlay_scene;
+            let pages = &widgets.panel_pages_scene;
+            let foot = &widgets.panel_top_scene;
             let Some(surface) = self.widget_surface.as_mut() else {
                 self.dirty_widgets = false;
                 return;
             };
-            surface
-                .target
-                .as_mut()
-                .map(|target| self.renderer.render(target, scene))
+            let widgets_outcome = surface.target.as_mut().map(|target| {
+                self.renderer.render(target, scene)
+            });
+            let is_nonempty = |s: &Scene| {
+                !s.rects.is_empty()
+                    || !s.shapes.is_empty()
+                    || !s.images.is_empty()
+                    || !s.texts.is_empty()
+            };
+            let sheets_outcome = if self
+                .widget_sheets_surface
+                .as_ref()
+                .is_some_and(|sheets| sheets.configured)
+            {
+                // Bottom-to-top: panel chrome, scissored sliding pages,
+                // footer band, then the edit-mode bar/dock foreground +
+                // toolbar above them so the bar is never washed out under
+                // the widgets panel. Popup menus render on
+                // `widget_popup_surface` above so KitWM blurs the sheet
+                // behind them.
+                let mut layers: Vec<&Scene> = Vec::new();
+                for layer in [overlay, pages, &widgets.surface_sheet_chrome, &widgets.surface_sheet_body, foot, toolbar] {
+                    if is_nonempty(layer) {
+                        layers.push(layer);
+                    }
+                }
+                let sheets = self.widget_sheets_surface.as_mut().unwrap();
+                sheets.target.as_mut().map(|target| {
+                    if layers.len() > 1 {
+                        self.renderer.render_layers(target, &layers)
+                    } else if layers.len() == 1 {
+                        self.renderer.render(target, layers[0])
+                    } else {
+                        self.renderer.render(target, &Scene::new([0.0; 4]))
+                    }
+                })
+            } else {
+                None
+            };
+            let popups_outcome = if self
+                .widget_popup_surface
+                .as_ref()
+                .is_some_and(|popups| popups.configured)
+            {
+                let mut layers: Vec<&Scene> = Vec::new();
+                for layer in [&widgets.popup_scene, &widgets.surface_sheet_popup] {
+                    if is_nonempty(layer) {
+                        layers.push(layer);
+                    }
+                }
+                let popups = self.widget_popup_surface.as_mut().unwrap();
+                popups.target.as_mut().map(|target| {
+                    if layers.len() > 1 {
+                        self.renderer.render_layers(target, &layers)
+                    } else if layers.len() == 1 {
+                        self.renderer.render(target, layers[0])
+                    } else {
+                        self.renderer.render(target, &Scene::new([0.0; 4]))
+                    }
+                })
+            } else {
+                None
+            };
+            match (widgets_outcome, sheets_outcome, popups_outcome) {
+                (Some(Err(err)), _, _) | (_, Some(Err(err)), _) | (_, _, Some(Err(err))) => {
+                    Some(Err(err))
+                }
+                (Some(Ok(RenderOutcome::Presented)), _, _)
+                | (_, Some(Ok(RenderOutcome::Presented)), _)
+                | (_, _, Some(Ok(RenderOutcome::Presented))) => {
+                    Some(Ok(RenderOutcome::Presented))
+                }
+                (Some(Ok(RenderOutcome::Deferred)), _, _)
+                | (_, Some(Ok(RenderOutcome::Deferred)), _)
+                | (_, _, Some(Ok(RenderOutcome::Deferred))) => Some(Ok(RenderOutcome::Deferred)),
+                (None, None, None) => None,
+            }
         };
         match outcome {
             Some(Ok(RenderOutcome::Presented)) => {
@@ -1574,10 +1960,17 @@ impl App {
     }
 
     pub(super) fn set_widgets_scale(&mut self, scale: f64) {
-        let changed = if let Some(widgets) = self.widget_surface.as_mut() {
-            if (widgets.scale - scale).abs() < f64::EPSILON {
-                false
-            } else {
+        let mut changed = false;
+        for surface in [
+            self.widget_surface.as_mut(),
+            self.widget_sheets_surface.as_mut(),
+            self.widget_popup_surface.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let widgets = surface;
+            if (widgets.scale - scale).abs() >= f64::EPSILON {
                 widgets.scale = scale;
                 let buffer_scale = scale.round().max(1.0) as i32;
                 widgets.layer.wl_surface().set_buffer_scale(buffer_scale);
@@ -1586,11 +1979,9 @@ impl App {
                 if let Some(target) = widgets.target.as_mut() {
                     target.resize(device, w, h, scale);
                 }
-                true
+                changed = true;
             }
-        } else {
-            false
-        };
+        }
         if changed {
             self.mark_widgets_dirty();
         }

@@ -151,12 +151,42 @@ pub fn metric_tint(key: &str, value: f32, style: &Style, theme: &ThemePalette) -
     }
 }
 
-fn hover_state(ctx: &PaintContext<'_>, inst: &WidgetInstance) -> (Option<WidgetAction>, f32) {
-    let here = ctx.hovered_uid == Some(inst.uid.as_str());
-    (
-        if here { ctx.hovered_action } else { None },
-        if here { clamp01(ctx.hover_progress) } else { 0.0 },
-    )
+/// Sutherland–Hodgman clip of a polygon to the horizontal strip y0..=y1
+/// (used to band the spark fill gradient).
+fn clip_polygon_y(points: &[(f32, f32)], y0: f32, y1: f32) -> Vec<(f32, f32)> {
+    let clip_edge = |pts: Vec<(f32, f32)>, edge: f32, keep_above: bool| -> Vec<(f32, f32)> {
+        if pts.is_empty() {
+            return pts;
+        }
+        let inside = |p: (f32, f32)| if keep_above { p.1 >= edge } else { p.1 <= edge };
+        let intersect = |a: (f32, f32), b: (f32, f32)| -> (f32, f32) {
+            let dy = b.1 - a.1;
+            if dy.abs() < 1e-9 {
+                return a;
+            }
+            let t = (edge - a.1) / dy;
+            (a.0 + (b.0 - a.0) * t, edge)
+        };
+        let mut out = Vec::new();
+        let mut prev = pts[pts.len() - 1];
+        let mut prev_in = inside(prev);
+        for &cur in &pts {
+            let cur_in = inside(cur);
+            if cur_in {
+                if !prev_in {
+                    out.push(intersect(prev, cur));
+                }
+                out.push(cur);
+            } else if prev_in {
+                out.push(intersect(prev, cur));
+            }
+            prev = cur;
+            prev_in = cur_in;
+        }
+        out
+    };
+    let pts = clip_edge(points.to_vec(), y0, true);
+    clip_edge(pts, y1, false)
 }
 
 fn metric_target(canvas: &mut Canvas, key: &str, x: f32, y: f32, w: f32, h: f32) {
@@ -206,9 +236,23 @@ pub fn paint_spark(
         let mut area = points.clone();
         area.push((x + w, y + h + 2.0));
         area.push((x, y + h + 2.0));
-        // Spark.qml fills with a vertical gradient fading to clear at
-        // the top; DrawItem has no gradient, so a flat wash stands in.
-        canvas.polygon(area, with_alpha(line_color, 0.18), None);
+        // Spark.qml fills with a vertical gradient from alpha 0.32 at
+        // the top to clear at the baseline; DrawItem has no gradient,
+        // so slice the area into horizontal bands of fading alpha.
+        let bands = 8usize;
+        for band in 0..bands {
+            let frac = (band as f32 + 0.5) / bands as f32;
+            let alpha = 0.32 * (1.0 - frac);
+            if alpha <= 0.01 {
+                continue;
+            }
+            let y0 = y + h * band as f32 / bands as f32;
+            let y1 = y + h * (band + 1) as f32 / bands as f32;
+            let clipped = clip_polygon_y(&area, y0, y1);
+            if clipped.len() >= 3 {
+                canvas.polygon(clipped, with_alpha(line_color, alpha), None);
+            }
+        }
     }
     canvas.items.push(DrawItem::Polyline {
         points,
@@ -234,7 +278,6 @@ pub fn paint_system(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     if metrics.is_empty() {
         return;
     }
-    let (hover_action, hover) = hover_state(ctx, inst);
     let margin = canvas.u(10.0);
     let gap = canvas.u(6.0);
     let content_w = (canvas.w - margin * 2.0).max(1.0);
@@ -260,19 +303,47 @@ pub fn paint_system(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         let tint = metric_tint(metric.key, metric.value, style, ctx.theme);
         metric_target(canvas, metric.key, x, y, width, tile_h);
         canvas.rect(x, y, width, tile_h, radius, with_alpha(tint, 0.14));
-        if let Some(system_metric) = SystemMetric::from_key(metric.key) {
-            let action = WidgetAction::SystemMetric(system_metric);
-            if hover_action == Some(action) && hover > 0.01 {
-                canvas.rect(x, y, width, tile_h, radius, with_alpha(tint, 0.10 * hover));
-            }
-        }
         if metric.value > 0.0 {
-            canvas.items.push(DrawItem::TileFill {
-                bounds: WidgetBounds { x, y, w: width, h: tile_h },
-                radius,
-                fraction: metric.value,
-                fill: with_alpha(tint, 0.22),
-            });
+            // Lucid's rising fill is anchored to the tile foot, so a
+            // partial fill reads as a rounded blob — but cropped to
+            // the tile rect: the bottom corners follow the tile's own
+            // radius (a plain rect's clamped radii would poke past
+            // the rounded tile corners on shallow fills).
+            let fill_h = tile_h * metric.value.clamp(0.0, 1.0);
+            let top = y + tile_h - fill_h;
+            let rt = radius.min(fill_h).min(width * 0.5);
+            let rb = radius.min(width * 0.5).min(tile_h * 0.5);
+            let mut pts: Vec<(f32, f32)> = Vec::with_capacity(28);
+            let arc = |pts: &mut Vec<(f32, f32)>, cx: f32, cy: f32, r: f32, a0: f32, a1: f32| {
+                let steps = 6;
+                for i in 0..=steps {
+                    let a = a0 + (a1 - a0) * i as f32 / steps as f32;
+                    pts.push((cx + a.cos() * r, cy + a.sin() * r));
+                }
+            };
+            use std::f32::consts::FRAC_PI_2;
+            pts.push((x + rt, top));
+            pts.push((x + width - rt, top));
+            arc(&mut pts, x + width - rt, top + rt, rt, -FRAC_PI_2, 0.0);
+            pts.push((x + width, y + tile_h - rb));
+            arc(&mut pts, x + width - rb, y + tile_h - rb, rb, 0.0, FRAC_PI_2);
+            pts.push((x + rb, y + tile_h));
+            arc(&mut pts, x + rb, y + tile_h - rb, rb, FRAC_PI_2, std::f32::consts::PI);
+            pts.push((x, top + rt));
+            arc(&mut pts, x + rt, top + rt, rt, std::f32::consts::PI, 3.0 * FRAC_PI_2);
+            canvas.polygon(
+                pts,
+                with_alpha(tint, 0.22),
+                Some(DrawItem::Rect {
+                    x,
+                    y: top,
+                    w: width,
+                    h: fill_h,
+                    radii: [rt, rt, rb, rb],
+                    fill: with_alpha(tint, 0.22),
+                    border: None,
+                }),
+            );
         }
         canvas.icon(
             metric.icon,
@@ -317,6 +388,18 @@ pub fn paint_system(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     }
 }
 
+fn solid_track(style: &Style) -> Rgba {
+    // Opaque mix against the card fill: `push_polyline` stacks per-segment
+    // quads and vertex discs, so translucent tracks pile up unevenly and blur.
+    let a = 0.14;
+    [
+        style.card_fill[0] * (1.0 - a) + style.ink[0] * a,
+        style.card_fill[1] * (1.0 - a) + style.ink[1] * a,
+        style.card_fill[2] * (1.0 - a) + style.ink[2] * a,
+        1.0,
+    ]
+}
+
 /// Lucid meters ("bars"): a labelled row per reading over a thick bar.
 pub fn paint_system_bars(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
     let metrics = system_metrics(inst, &ctx.data.system);
@@ -342,6 +425,19 @@ pub fn paint_system_bars(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
             1.0,
         );
         let label_x = margin + canvas.u(18.0) + canvas.u(8.0);
+        // Value at the right edge first; detail sits 14dp left of it so
+        // bold tabular percentages never crowd the adjacent label.
+        let value_size = canvas.u(13.0);
+        let value_w = text_width(&metric.text, value_size, 680) + canvas.u(4.0);
+        let value_x = margin + content_w;
+        let detail_gap = canvas.u(14.0);
+        let detail_right = value_x - value_w - detail_gap;
+        let label_max_w = if !metric.detail.is_empty() {
+            let detail_w = text_width(&metric.detail, canvas.u(12.0), 560);
+            (detail_right - detail_w - canvas.u(10.0) - label_x).max(canvas.u(24.0))
+        } else {
+            (detail_right - label_x).max(canvas.u(24.0))
+        };
         canvas.text_at(
             label_x,
             header_cy,
@@ -350,15 +446,11 @@ pub fn paint_system_bars(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
             560,
             style.ink,
             TextAnchor::Start,
-            None,
+            Some(label_max_w),
         );
-        // Value at the right edge first; detail sits 8dp left of it.
-        let value_size = canvas.u(13.0);
-        let value_w = text_width(&metric.text, value_size, 680);
-        let value_x = margin + content_w;
         if !metric.detail.is_empty() {
             canvas.text_at(
-                value_x - value_w - canvas.u(8.0),
+                detail_right,
                 header_cy,
                 metric.detail.clone(),
                 canvas.u(12.0),
@@ -427,7 +519,7 @@ pub fn paint_system_rings(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
             canvas.u(8.0),
             metric.value,
             tint,
-            with_alpha(style.ink, 0.1),
+            solid_track(style),
             true,
         );
         canvas.icon_centered(metric.icon, cx, ring_cy, (d * 0.34).round(), tint, 1.0);
@@ -598,7 +690,7 @@ pub fn paint_system_compact(
             canvas.u(4.0),
             metric.value,
             tint,
-            with_alpha(style.ink, 0.1),
+            solid_track(style),
             true,
         );
         canvas.icon_centered(metric.icon, ring_cx, ring_cy, canvas.u(15.0), tint, 1.0);

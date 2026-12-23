@@ -7,6 +7,23 @@ use super::*;
 // Glance
 // ---------------------------------------------------------------------------
 
+/// Lucid WeatherIcon symbol for the glance row (clear night uses
+/// `clear_night`, not the bar's bedtime glyph).
+fn glance_weather_glyph(weather: &WeatherInfo) -> &'static str {
+    let night = weather.night();
+    match weather.kind() {
+        WeatherKind::Clear if night => "clear_night",
+        WeatherKind::Clear => "clear_day",
+        WeatherKind::PartlyCloudy if night => "partly_cloudy_night",
+        WeatherKind::PartlyCloudy => "partly_cloudy_day",
+        WeatherKind::Cloudy => "cloud",
+        WeatherKind::Fog => "foggy",
+        WeatherKind::Drizzle | WeatherKind::Rain => "rainy",
+        WeatherKind::Snow => "weather_snowy",
+        WeatherKind::Thunder => "thunderstorm",
+    }
+}
+
 pub fn paint_glance(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
     let bare = inst.variant == "line";
     let now = ctx.data.now;
@@ -113,7 +130,7 @@ pub fn paint_glance(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         );
         let icon_x = divider_x + divider_w + spacing;
         canvas.icon(
-            weather.icon_name(weather.night()),
+            glance_weather_glyph(weather),
             icon_x,
             row1_cy - icon_size * 0.5,
             icon_size,

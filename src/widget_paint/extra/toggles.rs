@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Painting for the Toggles widget kind (extracted from `extra.rs`).
+//!
+//! Faces follow Lucid `TogglesWidget.qml`: shapes morph circle→lit shape
+//! as they come on (static end-states here; the morph/spin-in needs
+//! toggle animation state), row buttons morph circle→square, and tiles
+//! are solid accent pills while on. Hover swell uses hover_progress.
 
 use super::*;
 
@@ -59,10 +64,30 @@ const LIT_SHAPES: [MaterialShape; 4] = [
     MaterialShape::Flower,
 ];
 
+fn toggle_hover(canvas: &Canvas, ctx: &PaintContext<'_>, inst: &WidgetInstance, key: &'static str) -> f32 {
+    let _ = canvas;
+    if ctx.hovered_uid == Some(inst.uid.as_str()) && ctx.hovered_action == Some(WidgetAction::Toggle(key)) {
+        clamp01(ctx.hover_progress)
+    } else {
+        0.0
+    }
+}
+
+fn mix_rgba_toggle(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    ]
+}
+
 fn paint_toggles_shapes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
     let infos = resolved_toggles(inst, ctx);
     let gap = canvas.u(10.0);
-    let cell = ((canvas.w.min(canvas.h) - gap) * 0.5).max(1.0);
+    // Lucid cell comes from the width only: floor((w - spacing) / 2).
+    let cell = ((canvas.w - gap) * 0.5).floor().max(1.0);
     let grid_w = cell * 2.0 + gap;
     let ox = (canvas.w - grid_w) * 0.5;
     let oy = (canvas.h - grid_w) * 0.5;
@@ -73,17 +98,24 @@ fn paint_toggles_shapes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         let y = oy + row * (cell + gap);
         let cx = x + cell * 0.5;
         let cy = y + cell * 0.5;
-        let hovered = ctx.hovered_uid == Some(inst.uid.as_str()) && ctx.hovered_action == Some(WidgetAction::Toggle(info.key));
-        let scale = if hovered { 1.04 } else { 1.0 };
-        let size = cell * scale;
-        if info.on {
-            paint_shape(canvas, LIT_SHAPES[i % LIT_SHAPES.len()], cx, cy, size, 0.0, style.accent);
-        } else {
-            // Off: opaque card-toned circle (Lucid offFill on wallpaper).
-            canvas.circle(cx, cy, size * 0.5, style.card_fill);
-        }
-        let ink = if info.on { style.fg_accent } else { style.ink };
-        canvas.icon_centered(info.icon, cx, cy, cell * 0.42, ink, 1.0);
+        let prog = toggle_hover(canvas, ctx, inst, info.key);
+        let t = ctx.toggle_morph(info.key, info.on);
+        let size = cell * (1.0 + 0.04 * prog);
+        let fill = mix_rgba_toggle(style.card_fill, style.accent, t);
+        let rot = -60.0 * (1.0 - t.clamp(0.0, 1.0));
+        paint_shape_morph(
+            canvas,
+            MaterialShape::Circle,
+            LIT_SHAPES[i % LIT_SHAPES.len()],
+            t,
+            cx,
+            cy,
+            size,
+            rot,
+            fill,
+        );
+        let ink = mix_rgba_toggle(style.ink, style.fg_accent, t);
+        canvas.icon_centered(info.icon, cx, cy, (cell * 0.34).round().max(1.0), ink, 1.0);
         canvas.widget_target(WidgetAction::Toggle(info.key), x, y, cell, cell);
     }
 }
@@ -91,63 +123,97 @@ fn paint_toggles_shapes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
 fn paint_toggles_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
     let infos = resolved_toggles(inst, ctx);
     let n = infos.len().max(1) as f32;
-    let inset = canvas.u(8.0);
-    let gap = canvas.u(6.0);
-    let btn_w = (canvas.w - inset * 2.0 - gap * (n - 1.0)) / n;
-    let btn_h = canvas.h - inset * 2.0;
-    for (i, info) in infos.iter().enumerate() {
-        let x = inset + i as f32 * (btn_w + gap);
-        let y = inset;
-        let radius = if info.on { canvas.u(12.0) } else { btn_h * 0.5 };
-        let fill = if info.on { style.accent } else { with_alpha(style.ink, 0.10) };
-        canvas.rect(x, y, btn_w, btn_h, radius, fill);
-        let ink = if info.on { style.fg_accent } else { style.ink };
-        canvas.icon_centered(info.icon, x + btn_w * 0.5, y + btn_h * 0.5, canvas.u(24.0), ink, 1.0);
-        canvas.widget_target(WidgetAction::Toggle(info.key), x, y, btn_w, btn_h);
+    let gap = canvas.u(10.0);
+    // Centred row of 60dp buttons (shrunk only if the card cannot fit them).
+    let btn = canvas
+        .u(60.0)
+        .min(((canvas.w - gap * (n - 1.0)) / n).max(1.0));
+    let total_w = btn * n + gap * (n - 1.0);
+    let mut x = (canvas.w - total_w) * 0.5;
+    let cy = canvas.h * 0.5;
+    for info in infos.iter() {
+        let prog = toggle_hover(canvas, ctx, inst, info.key);
+        let t = ctx.toggle_morph(info.key, info.on);
+        let size = btn * (1.0 + 0.06 * prog);
+        let fill = mix_rgba_toggle(with_alpha(style.ink, 0.10), style.accent, t);
+        paint_shape_morph(
+            canvas,
+            MaterialShape::Circle,
+            MaterialShape::Square,
+            t,
+            x + btn * 0.5,
+            cy,
+            size,
+            0.0,
+            fill,
+        );
+        let ink = mix_rgba_toggle(style.ink, style.fg_accent, t);
+        canvas.icon_centered(info.icon, x + btn * 0.5, cy, canvas.u(24.0), ink, 1.0);
+        canvas.widget_target(WidgetAction::Toggle(info.key), x, cy - btn * 0.5, btn, btn);
+        x += btn + gap;
     }
 }
 
 fn paint_toggles_tiles(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
     let infos = resolved_toggles(inst, ctx);
     let pad = canvas.u(14.0);
-    let gap = canvas.u(10.0);
-    let tile_w = (canvas.w - pad * 2.0 - gap) * 0.5;
-    let tile_h = (canvas.h - pad * 2.0 - gap) * 0.5;
+    let gap = canvas.u(8.0);
+    let tile_w = (((canvas.w - pad * 2.0) - gap) * 0.5).floor().max(1.0);
+    let tile_h = (((canvas.h - pad * 2.0) - gap) * 0.5).floor().max(1.0);
     for (i, info) in infos.iter().enumerate() {
         let col = (i % 2) as f32;
         let row = (i / 2) as f32;
         let x = pad + col * (tile_w + gap);
         let y = pad + row * (tile_h + gap);
-        let fill = if info.on {
-            with_alpha(style.accent, 0.20)
+        let cy = y + tile_h * 0.5;
+        let (fill, radius) = if info.on {
+            (style.accent, canvas.u(18.0))
         } else {
-            with_alpha(style.ink, 0.07)
+            (with_alpha(style.ink, 0.08), tile_h * 0.5)
         };
-        canvas.rect(x, y, tile_w, tile_h, canvas.u(18.0), fill);
-        let chip = canvas.u(36.0);
-        let chip_fill = if info.on { style.accent } else { with_alpha(style.ink, 0.12) };
-        canvas.circle(x + canvas.u(12.0) + chip * 0.5, y + canvas.u(14.0) + chip * 0.5, chip * 0.5, chip_fill);
+        canvas.rect(x, y, tile_w, tile_h, radius.min(tile_h * 0.5), fill);
+        // Icon chip: 40dp circle, fg wash while on, ink wash while off.
+        let chip = canvas.u(40.0);
+        let chip_cx = x + canvas.u(12.0) + chip * 0.5;
+        let chip_fill = if info.on {
+            with_alpha(style.fg_accent, 0.16)
+        } else {
+            with_alpha(style.ink, 0.10)
+        };
+        canvas.circle(chip_cx, cy, chip * 0.5, chip_fill);
         let ink = if info.on { style.fg_accent } else { style.ink };
-        canvas.icon_centered(info.icon, x + canvas.u(12.0) + chip * 0.5, y + canvas.u(14.0) + chip * 0.5, canvas.u(20.0), ink, 1.0);
+        canvas.icon_centered(info.icon, chip_cx, cy, canvas.u(20.0), ink, 1.0);
+        // Label over state, vertically centred in the tile.
+        let text_x = x + canvas.u(12.0) + chip + canvas.u(10.0);
+        let text_w = (x + tile_w - canvas.u(12.0) - text_x).max(1.0);
+        let label_size = canvas.u(14.0);
+        let state_size = canvas.u(12.0);
+        let col_h = line_height(label_size) + line_height(state_size);
+        let top = cy - col_h * 0.5;
         canvas.text_at(
-            x + canvas.u(12.0) + chip + canvas.u(10.0),
-            y + canvas.u(26.0),
+            text_x,
+            top + line_height(label_size) * 0.5,
             info.label,
-            canvas.u(13.0),
+            label_size,
             600,
-            style.ink,
+            ink,
             TextAnchor::Start,
-            Some((tile_w - chip - canvas.u(34.0)).max(1.0)),
+            Some(text_w),
         );
+        let state_color = if info.on {
+            with_alpha(style.fg_accent, 0.8)
+        } else {
+            style.dim
+        };
         canvas.text_at(
-            x + canvas.u(12.0) + chip + canvas.u(10.0),
-            y + canvas.u(44.0),
+            text_x,
+            top + line_height(label_size) + line_height(state_size) * 0.5,
             info.state.clone(),
-            canvas.u(12.0),
+            state_size,
             520,
-            style.dim,
+            state_color,
             TextAnchor::Start,
-            Some((tile_w - chip - canvas.u(34.0)).max(1.0)),
+            Some(text_w),
         );
         canvas.widget_target(WidgetAction::Toggle(info.key), x, y, tile_w, tile_h);
     }
@@ -160,4 +226,3 @@ pub fn paint_toggles(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
         _ => paint_toggles_shapes(canvas, inst, style, ctx),
     }
 }
-

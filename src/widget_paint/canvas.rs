@@ -38,208 +38,10 @@ pub struct Style {
 // primary_container role.
 // ---------------------------------------------------------------------------
 
-fn lin_channel(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn gam_channel(c: f32) -> f32 {
-    if c <= 0.0031308 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-fn y_at_tone(t: f32) -> f32 {
-    let t = t.clamp(0.0, 100.0);
-    if t <= 8.0 {
-        t / 903.2963
-    } else {
-        ((t + 16.0) / 116.0).powi(3)
-    }
-}
-
-/// Lucid `Theme.toneOf`: HCT-style lightness of an sRGB colour.
-pub fn lucid_tone_of(rgb: [u8; 3]) -> f32 {
-    let y = {
-        let [r, g, b] = rgb.map(|c| lin_channel(c as f32 / 255.0));
-        0.2126 * r + 0.7152 * g + 0.0722 * b
-    };
-    if y <= 0.008856 {
-        y * 903.2963
-    } else {
-        116.0 * y.powf(1.0 / 3.0) - 16.0
-    }
-}
-
-/// Lucid `Theme.atTone`: the colour rescaled to the given tone, hue kept.
-pub fn lucid_at_tone(rgb: [u8; 3], tone: f32) -> [u8; 3] {
-    let [r, g, b] = rgb.map(|c| lin_channel(c as f32 / 255.0));
-    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    let target = y_at_tone(tone);
-    let to_u8 = |c: f32| (gam_channel(c).clamp(0.0, 1.0) * 255.0).round() as u8;
-    if y <= 1e-9 {
-        let grey = to_u8(target);
-        return [grey, grey, grey];
-    }
-    let k = target / y;
-    let (mut lr, mut lg, mut lb) = (r * k, g * k, b * k);
-    let peak = lr.max(lg).max(lb);
-    if peak > 1.0 {
-        lr /= peak;
-        lg /= peak;
-        lb /= peak;
-        let yb = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
-        let w = if yb >= 1.0 {
-            0.0
-        } else {
-            ((target - yb) / (1.0 - yb)).clamp(0.0, 1.0)
-        };
-        lr += (1.0 - lr) * w;
-        lg += (1.0 - lg) * w;
-        lb += (1.0 - lb) * w;
-    }
-    [to_u8(lr), to_u8(lg), to_u8(lb)]
-}
-
-/// HSL of an sRGB colour as (hue in turns, saturation, lightness); hue is
-/// `None` for an achromatic colour (Qt reports hslHue -1 there).
-fn hsl_of(rgb: [u8; 3]) -> (Option<f32>, f32, f32) {
-    let [r, g, b] = rgb.map(|c| c as f32 / 255.0);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let lightness = (max + min) * 0.5;
-    let d = max - min;
-    if d <= 1e-6 {
-        return (None, 0.0, lightness);
-    }
-    let sat = d / (1.0 - (2.0 * lightness - 1.0).abs()).max(1e-6);
-    let hue = if (max - r).abs() < 1e-6 {
-        ((g - b) / d).rem_euclid(6.0) / 6.0
-    } else if (max - g).abs() < 1e-6 {
-        ((b - r) / d + 2.0) / 6.0
-    } else {
-        ((r - g) / d + 4.0) / 6.0
-    };
-    (Some(hue), sat, lightness)
-}
-
-fn rgb_of_hsl(hue: f32, sat: f32, lightness: f32) -> [u8; 3] {
-    let c = (1.0 - (2.0 * lightness - 1.0).abs()) * sat;
-    let hp = hue.rem_euclid(1.0) * 6.0;
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r1, g1, b1) = match hp as i32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = lightness - c * 0.5;
-    let to_u8 = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
-    [to_u8(r1), to_u8(g1), to_u8(b1)]
-}
-
-/// Lucid `Theme.containerFill(c, tone, floor)`: hue rebuilt at the floored
-/// saturation and dropped to `tone`.
-pub fn lucid_container_fill(seed: [u8; 3], tone: f32, sat_floor: f32) -> [u8; 3] {
-    match hsl_of(seed) {
-        (Some(hue), sat, _) => {
-            let rebuilt = rgb_of_hsl(hue, sat.max(sat_floor), 0.5);
-            lucid_at_tone(rebuilt, tone)
-        }
-        (None, _, _) => lucid_at_tone(seed, tone),
-    }
-}
-
-/// Lucid `Theme.withHue(c, deg)`: hue spun, tone and chroma held.
-fn lucid_with_hue(rgb: [u8; 3], deg: f32) -> [u8; 3] {
-    match hsl_of(rgb) {
-        (Some(hue), sat, lightness) if deg != 0.0 => {
-            lucid_at_tone(rgb_of_hsl(hue + deg / 360.0, sat, lightness), lucid_tone_of(rgb))
-        }
-        _ => rgb,
-    }
-}
-
-/// Lucid `Theme.tint(c, k)`: pull a colour toward the accent hue until it
-/// carries `k` of the target chroma, tone held.
-fn lucid_tint(theme: &ThemePalette, rgb: [u8; 3], k: f32) -> [u8; 3] {
-    if k <= 0.0 {
-        return rgb;
-    }
-    let Some(hue) = hsl_of(theme.primary).0 else {
-        return rgb;
-    };
-    let tone = lucid_tone_of(rgb);
-    let pure = lucid_at_tone(
-        rgb_of_hsl(hue, hsl_of(theme.primary).1.clamp(0.55, 1.0), 0.55),
-        tone,
-    );
-    let head = (pure.iter().max().unwrap() - pure.iter().min().unwrap()) as f32 / 255.0;
-    if head <= 0.001 {
-        return rgb;
-    }
-    let f = (k * 0.13 / head).min(1.0);
-    let mixed = std::array::from_fn(|i| {
-        ((rgb[i] as f32 / 255.0) * (1.0 - f) + (pure[i] as f32 / 255.0) * f) * 255.0
-    });
-    lucid_at_tone(mixed.map(|c| c.round() as u8), tone)
-}
-
-/// Lucid `Theme.surface(c, tones)`: one rung of the (tinted) surface ramp.
-/// `surf_tint` is the resolved preference (see `Style::resolve`).
-fn lucid_surface_rung(
-    theme: &ThemePalette,
-    raw: [u8; 3],
-    tone_shift: f32,
-    surf_tint: f32,
-    is_light: bool,
-) -> [u8; 3] {
-    let ramp_shift = if surf_tint <= 0.0 {
-        0.0
-    } else if is_light {
-        (lucid_tone_of(theme.surface_container_lowest) - (100.0 - surf_tint * 10.0)).max(0.0)
-    } else {
-        -(surf_tint * 10.0)
-    };
-    let shaded = lucid_at_tone(raw, lucid_tone_of(raw) - (tone_shift + ramp_shift));
-    lucid_tint(theme, shaded, surf_tint)
-}
-
-/// Lucid `Theme.secondary`: the primary hue walked -20 degrees, at the
-/// secondary role's own tone.
-pub fn lucid_secondary(theme: &ThemePalette) -> [u8; 3] {
-    lucid_container_fill(
-        lucid_with_hue(theme.primary, -20.0),
-        lucid_tone_of(theme.secondary),
-        0.22,
-    )
-}
-
-/// Lucid `Theme.tertiary`: +14 degrees at tone 80 (42 in light schemes).
-pub fn lucid_tertiary(theme: &ThemePalette, is_light: bool) -> [u8; 3] {
-    lucid_container_fill(
-        lucid_with_hue(theme.primary, 14.0),
-        if is_light { 42.0 } else { 80.0 },
-        0.22,
-    )
-}
-
-/// Lucid `Theme.warning` (`statusHue(45)`): amber at the accent's saturation,
-/// clamped to the status band.
-pub fn lucid_warning(theme: &ThemePalette, is_light: bool) -> [u8; 3] {
-    let sat = hsl_of(theme.primary).1.clamp(0.35, 0.75);
-    lucid_at_tone(
-        rgb_of_hsl(45.0 / 360.0, sat, 0.55),
-        if is_light { 40.0 } else { 80.0 },
-    )
-}
+pub use glint::desktop_widgets::{
+    hsl_of, lucid_at_tone, lucid_container_fill, lucid_secondary, lucid_surface_rung,
+    lucid_tertiary, lucid_tint, lucid_tone_of, lucid_warning, lucid_with_hue, rgb_of_hsl,
+};
 
 impl Style {
     /// `surface_tint` / `pill_darkness` are the raw preferences (-1 when
@@ -310,7 +112,14 @@ impl Style {
             lucid_container_fill(seed, (container_tone + 45.0).clamp(90.0, 98.0), 0.22),
             1.0,
         );
-        let fg_on_fill = rgba(lucid_container_fill(seed, 20.0, 0.22), 1.0);
+        // Lucid `Theme.fgOnFill`: pale ink over a light scheme's deep
+        // accent, deep ink over a dark scheme's pale accent. Hardcoding
+        // the dark ink left light-scheme text dark-on-dark on every
+        // accent fill (badges, chips, the oval clock band).
+        let fg_on_fill = rgba(
+            lucid_container_fill(seed, if is_light { 98.0 } else { 20.0 }, 0.22),
+            1.0,
+        );
         let accent = rgba(accent_rgb, 1.0);
         let m_container = lucid_surface_rung(
             theme,
@@ -469,106 +278,23 @@ pub struct Canvas {
     pub widget_targets: Vec<WidgetTarget>,
     pub w: f32,
     pub h: f32,
+    /// Card corner radius in body coordinates (Lucid `w.corner`):
+    /// the layout radius un-zoomed. 0 when unknown.
+    pub radius: f32,
     pub scale: f32,
     /// Lucid Flex brand active for the configured family (see
     /// `PaintContext::shadow_text_flex`).
     pub shadow_flex: bool,
     pub items: Vec<DrawItem>,
+    /// Continuous paint clock (seconds) for marquees/rotations.
+    pub frame_seconds: f32,
+    /// Reduced motion: marquees rest at their first frame.
+    pub reduced_motion: bool,
 }
 
-pub fn glyph_width(ch: char) -> f32 {
-    match ch {
-        ' ' => 0.23,
-        '.' | ',' | ':' | ';' | '\'' | '`' => 0.29,
-        '!' | '|' => 0.33,
-        'i' | 'l' | 'I' | 'j' => 0.28,
-        'f' | 't' | 'r' => 0.42,
-        'm' => 0.98,
-        'w' => 0.84,
-        'M' | 'W' => 0.98,
-        '1' => 0.42,
-        '0' => 0.68,
-        '0'..='9' => 0.60,
-        'A'..='Z' => 0.70,
-        'a'..='z' => 0.61,
-        '-' => 0.36,
-        '?' => 0.53,
-        '·' => 0.30,
-        '/' => 0.38,
-        '°' => 0.36,
-        '…' => 0.79,
-        _ => 0.60,
-    }
-}
-
-/// Approximate advance width of Google Sans Flex text. The optical-size and
-/// weight adjustments keep adjacent elements (divider, year, tags) in place.
-pub fn text_width(text: &str, size: f32, weight: u16) -> f32 {
-    let optical = (1.0 + (14.0 - size) * 0.0035).clamp(0.9, 1.06);
-    let weight_factor = (1.0 + (f32::from(weight) - 500.0) * 0.00025).clamp(0.92, 1.06);
-    let base: f32 = text.chars().map(glyph_width).sum();
-    0.975 * base * size * optical * weight_factor
-}
-
-/// Width estimate for tabular (`tnum`) text: every digit takes the wide
-/// digit advance (the proportional table's `'1'` is narrower), plus any
-/// explicit letter spacing. Used where painters lay out beside figures
-/// (the digital clock's seconds/AM-PM column).
-pub fn tabular_text_width(text: &str, size: f32, weight: u16, tracking_em: f32) -> f32 {
-    let base: f32 = text
-        .chars()
-        .map(|ch| if ch == '1' { 0.60 } else { glyph_width(ch) })
-        .sum();
-    let optical = (1.0 + (14.0 - size) * 0.0035).clamp(0.9, 1.06);
-    let weight_factor = (1.0 + (f32::from(weight) - 500.0) * 0.00025).clamp(0.92, 1.06);
-    0.975 * base * size * optical * weight_factor
-        + tracking_em * size * text.chars().count() as f32
-}
-
-/// Truncate `text` to `max_width` by clipping (no ellipsis): Lucid's
-/// scrolling `Marquee` clips the resting start of an overflowing title
-/// instead of eliding it.
-pub fn fit_text_clip(text: &str, size: f32, weight: u16, max_width: f32) -> String {
-    if max_width <= 0.0 || size <= 0.0 {
-        return String::new();
-    }
-    if text_width(text, size, weight) <= max_width {
-        return text.to_string();
-    }
-    let mut out = String::new();
-    for ch in text.chars() {
-        let mut trial = out.clone();
-        trial.push(ch);
-        if text_width(&trial, size, weight) > max_width {
-            break;
-        }
-        out = trial;
-    }
-    out
-}
-
-pub fn fit_text(text: &str, size: f32, weight: u16, max_width: f32) -> String {
-    if max_width <= 0.0 || size <= 0.0 {
-        return String::new();
-    }
-    if text_width(text, size, weight) <= max_width {
-        return text.to_string();
-    }
-    let ellipsis = '…';
-    let mut out = String::new();
-    for ch in text.chars() {
-        let mut trial = out.clone();
-        trial.push(ch);
-        let projected =
-            text_width(&trial, size, weight) + text_width(&ellipsis.to_string(), size, weight);
-        if projected > max_width {
-            break;
-        }
-        out = trial;
-    }
-    out.push(ellipsis);
-    out
-}
+pub use glint::desktop_widgets::{
+    fit_text, fit_text_clip, glyph_width, tabular_text_width, text_width,
+};
 
 impl Canvas {
     pub fn target(&mut self, action: MediaControl, x: f32, y: f32, w: f32, h: f32) {
@@ -719,6 +445,44 @@ impl Canvas {
         self.styled_text_at(x, center_y, clipped, size, weight, color, anchor, None, false, None);
     }
 
+    /// Lucid `Marquee`: pause 2.2s, then scroll at 34dp/s looping with
+    /// a second copy trailing. Reduced motion rests at the first frame.
+    pub fn marquee_text_at(
+        &mut self,
+        x: f32,
+        center_y: f32,
+        text: &str,
+        size: f32,
+        weight: u16,
+        color: Rgba,
+        anchor: TextAnchor,
+        max_width: f32,
+    ) {
+        let text_w = text_width(text, size, weight);
+        if text_w <= max_width || self.reduced_motion {
+            self.clipped_text_at(x, center_y, text, size, weight, color, anchor, max_width);
+            return;
+        }
+        let gap = self.u(48.0);
+        let step_len = text_w + gap;
+        let cycle = 2.2 + step_len / 34.0;
+        let t = self.frame_seconds.rem_euclid(cycle.max(0.001));
+        let offset = if t < 2.2 { 0.0 } else { (t - 2.2) * 34.0 };
+        // First copy, scrolled/clipped into [x, x+max_width].
+        let suffix = marquee_suffix(text, size, weight, offset);
+        let first = fit_text_clip(&suffix, size, weight, max_width);
+        self.styled_text_at(x, center_y, first, size, weight, color, anchor, None, false, None);
+        // Trailing copy while scrolling.
+        if offset > 0.0 {
+            let second_x = x + step_len - offset;
+            let room = (x + max_width - second_x).max(0.0);
+            if room > 1.0 {
+                let head = fit_text_clip(text, size, weight, room);
+                self.styled_text_at(second_x, center_y, head, size, weight, color, anchor, None, false, None);
+            }
+        }
+    }
+
     /// Lucid `CircularProgress`: a plain track ring with a wavy active
     /// arc parted from it by a small gap (no gap at the ends). Drawn as
     /// stroked polylines; `wavy` follows Lucid's size threshold.
@@ -744,13 +508,72 @@ impl Canvas {
             let a = angle_deg.to_radians();
             (cx + radius * a.sin(), cy - radius * a.cos())
         };
-        if v < 0.999 && track_color[3] > 0.0 {
-            let steps = 64usize;
-            let pts: Vec<(f32, f32)> = (0..=steps)
-                .map(|i| point(360.0 * i as f32 / steps as f32, r))
-                .collect();
+        let gap_deg = ((thickness + self.u(3.0)) / r).to_degrees();
+        let filled = v * 360.0;
+        let wavelength = thickness * 3.75;
+        let waves = (circ / wavelength.max(1.0)).round().clamp(6.0, 14.0);
+        let amplitude = if wavy && d >= self.u(72.0) {
+            thickness * 0.4 * ((v * waves - 0.75) / 0.75).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // Draw each arc as one filled ribbon. Separate translucent quads
+        // and caps would blend twice at every join.
+        let mut arc = |start: f32, sweep: f32, amp: f32, ink: Rgba| {
+            if sweep <= 0.0 || ink[3] <= 0.0 {
+                return;
+            }
+            let full = sweep >= 359.99;
+            let sweep = sweep.min(359.99);
+            let steps = (sweep * r / 100.0).ceil().clamp(4.0, 360.0) as usize;
+            let pts: Vec<_> = (0..=steps).map(|i| {
+                let angle = start + sweep * i as f32 / steps as f32;
+                point(angle, r + amp * (waves * angle.to_radians()).sin())
+            }).collect();
+            self.polygon(super::media::stroke_ribbon(&pts, thickness * 0.5, !full, None), ink, None);
+        };
+        if v <= 0.001 {
+            arc(0.0, 360.0, 0.0, track_color);
+        } else {
+            arc(filled + gap_deg, 360.0 - filled - 2.0 * gap_deg, 0.0, track_color);
+            arc(0.0, if v >= 0.999 { 360.0 } else { filled }, amplitude, color);
+        }
+    }
+
+    /// Lucid `Gauge.qml`: a plain track arc over `sweep_deg` from
+    /// `start_top_deg` (clockwise from twelve) with a filled arc of
+    /// `value * sweep_deg`. Used by the thermal rings (start so the
+    /// 110-degree gap sits at the bottom) and similar dial gauges.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gauge_arc(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        d: f32,
+        thickness: f32,
+        value: f32,
+        color: Rgba,
+        track_color: Rgba,
+        start_top_deg: f32,
+        sweep_deg: f32,
+    ) {
+        if d <= 0.0 || thickness <= 0.0 || sweep_deg <= 0.0 {
+            return;
+        }
+        let r = ((d - thickness) * 0.5).max(0.5);
+        let point = |angle_deg: f32| {
+            let a = angle_deg.to_radians();
+            (cx + r * a.sin(), cy - r * a.cos())
+        };
+        let arc = |from: f32, sweep: f32| -> Vec<(f32, f32)> {
+            let steps = ((sweep.abs() / 4.0).ceil() as usize).clamp(8, 96);
+            (0..=steps)
+                .map(|i| point(from + sweep * i as f32 / steps as f32))
+                .collect()
+        };
+        if track_color[3] > 0.0 {
             self.items.push(DrawItem::Polyline {
-                points: pts,
+                points: arc(start_top_deg, sweep_deg),
                 width: thickness,
                 color: track_color,
                 closed: false,
@@ -758,45 +581,10 @@ impl Canvas {
                 fallback: None,
             });
         }
-        if v <= 0.001 {
-            return;
-        }
-        let gap_deg = if v >= 0.999 {
-            0.0
-        } else {
-            ((thickness * 2.0 + 4.0) / circ * 360.0).min(18.0)
-        };
-        let sweep = (v * 360.0 - gap_deg).max(0.0);
-        let wavelength = thickness * 3.75;
-        let wave_count = (circ / wavelength.max(1.0)).round().clamp(6.0, 14.0);
-        let wave_on = wavy && d >= self.u(72.0);
-        let amp = if wave_on { thickness * 0.4 } else { 0.0 };
-        let steps = (wave_count.max(1.0) * 14.0).max(16.0) as usize;
-        let mut pts = Vec::new();
-        let mut i = 0usize;
-        loop {
-            let frac = i as f32 / steps as f32;
-            let angle = frac * sweep;
-            if angle > sweep {
-                break;
-            }
-            let wobble = if amp > 0.0 {
-                amp * (wave_count * angle.to_radians()).sin()
-            } else {
-                0.0
-            };
-            pts.push(point(angle, r + wobble));
-            if frac >= 1.0 {
-                break;
-            }
-            i += 1;
-            if i > steps + 1 {
-                break;
-            }
-        }
-        if pts.len() >= 2 && color[3] > 0.0 {
+        let filled = sweep_deg * clamp01(value);
+        if filled > 0.01 && color[3] > 0.0 {
             self.items.push(DrawItem::Polyline {
-                points: pts,
+                points: arc(start_top_deg, filled),
                 width: thickness,
                 color,
                 closed: false,
@@ -804,6 +592,41 @@ impl Canvas {
                 fallback: None,
             });
         }
+    }
+
+    /// A vertical wavy line (Lucid `LinearProgress` rotated 90 degrees:
+    /// thickness 2, amplitude 3, wavelength 18 at full value).
+    pub fn wavy_vertical(
+        &mut self,
+        x: f32,
+        y0: f32,
+        y1: f32,
+        thickness: f32,
+        amplitude: f32,
+        wavelength: f32,
+        color: Rgba,
+    ) {
+        if !(x.is_finite() && y0.is_finite() && y1.is_finite()) || y1 <= y0 || color[3] <= 0.0 {
+            return;
+        }
+        let len = y1 - y0;
+        let steps = ((len / 3.0).ceil() as usize).clamp(2, 128);
+        let wl = wavelength.max(1.0);
+        let pts: Vec<(f32, f32)> = (0..=steps)
+            .map(|i| {
+                let t = i as f32 / steps as f32;
+                let y = y0 + len * t;
+                (x + amplitude * (2.0 * std::f32::consts::PI * (y - y0) / wl).sin(), y)
+            })
+            .collect();
+        self.items.push(DrawItem::Polyline {
+            points: pts,
+            width: thickness,
+            color,
+            closed: false,
+            fill: None,
+            fallback: None,
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -895,7 +718,15 @@ impl Canvas {
             shadow_text,
             tabular,
             tracking_em,
+            glow: None,
         });
+    }
+
+    pub fn text_glow(&mut self, glow: glint::render::TextGlow) -> &mut Self {
+        if let Some(DrawItem::Text { glow: slot, .. }) = self.items.last_mut() {
+            *slot = Some(glow);
+        }
+        self
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1013,3 +844,23 @@ impl Canvas {
     }
 }
 
+
+/// Text remaining after scrolling `offset` px into it (whole chars).
+fn marquee_suffix(text: &str, size: f32, weight: u16, offset: f32) -> String {
+    if offset <= 0.0 {
+        return text.to_string();
+    }
+    let mut acc = 0.0f32;
+    let mut out = String::new();
+    let mut skipping = true;
+    for ch in text.chars() {
+        let cw = text_width(&ch.to_string(), size, weight);
+        if skipping && acc + cw <= offset {
+            acc += cw;
+            continue;
+        }
+        skipping = false;
+        out.push(ch);
+    }
+    out
+}

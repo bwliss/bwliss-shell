@@ -2,6 +2,7 @@
 //! Snapping and the widget edit hit-test / drag-resize state machine.
 
 use super::*;
+use std::time::Instant;
 
 // ---------------------------------------------------------------------------
 // Snapping (Lucid WidgetFrame.snapBox / Widgets.qml snapBox)
@@ -292,7 +293,7 @@ pub struct WidgetEditState {
     pub drag: Option<EditDrag>,
     pub snapshot: Option<WidgetBoard>,
     /// Boards as they were before each committed edit (Lucid edit steps).
-    pub undo_stack: Vec<WidgetBoard>,
+    undo_stack: Vec<(Instant, WidgetBoard)>,
 }
 
 impl Default for WidgetEditState {
@@ -465,10 +466,10 @@ impl WidgetEditState {
     /// Records the board as it stands before a committed edit (Lucid edit
     /// steps, capped at sixty). Callers invoke this *before* mutating.
     pub fn record_undo(&mut self, board: &WidgetBoard) -> bool {
-        if self.undo_stack.last() == Some(board) {
+        if self.undo_stack.last().is_some_and(|(_, previous)| previous == board) {
             return false;
         }
-        self.undo_stack.push(board.clone());
+        self.undo_stack.push((Instant::now(), board.clone()));
         if self.undo_stack.len() > EDIT_UNDO_CAP {
             self.undo_stack.remove(0);
         }
@@ -479,12 +480,16 @@ impl WidgetEditState {
         self.active && !self.undo_stack.is_empty()
     }
 
+    pub fn last_undo_at(&self) -> Option<Instant> {
+        self.undo_stack.last().map(|(at, _)| *at)
+    }
+
     /// Steps the board back one committed edit.
     pub fn undo(&mut self, board: &mut WidgetBoard) -> bool {
         if !self.can_undo() {
             return false;
         }
-        let Some(prev) = self.undo_stack.pop() else {
+        let Some((_, prev)) = self.undo_stack.pop() else {
             return false;
         };
         if *board == prev {

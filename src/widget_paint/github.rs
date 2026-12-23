@@ -20,17 +20,24 @@ pub fn paint_github(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     } else {
         None
     };
-    if user.is_empty() && editing.is_none() {
+    // Lucid: the asking face shows while editing, even with a stored user.
+    if let Some(typed) = editing {
         canvas.widget_target(WidgetAction::GithubEditUser, 0.0, 0.0, canvas.w, canvas.h);
-        paint_github_asking(canvas, style, None);
+        paint_github_asking_edit(
+            canvas,
+            style,
+            typed,
+            user,
+            ctx.editing_cursor,
+            ctx.editing_anchor,
+        );
         return;
     }
-    if let Some(typed) = editing.filter(|_| user.is_empty()) {
+    if user.is_empty() {
         canvas.widget_target(WidgetAction::GithubEditUser, 0.0, 0.0, canvas.w, canvas.h);
-        paint_github_asking(canvas, style, Some(typed));
+        paint_github_asking(canvas, style, None, user);
         return;
     }
-    let user = editing.unwrap_or(user);
     let report = match &ctx.data.github {
         GithubStatus::Ready(report) if report.user.eq_ignore_ascii_case(user) => Some(report),
         _ => None,
@@ -75,7 +82,7 @@ pub fn paint_github(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         text_width(&total_text, total_size, 560)
     };
     let name_x = head_x + icon_size + canvas.u(8.0);
-    let name_max = (head_x + head_w - total_w - canvas.u(12.0) - name_x).max(1.0);
+    let name_max = (head_x + head_w - total_w - canvas.u(40.0) - name_x).max(1.0);
     let name_w = text_width(user, canvas.u(13.0), 560).min(name_max);
     canvas.text_at(
         name_x,
@@ -113,24 +120,13 @@ pub fn paint_github(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     }
 
     let Some(report) = report else {
-        let (problem, loading) = match &ctx.data.github {
-            GithubStatus::Error(err) => (err.message(user), false),
-            _ => ("Asking GitHub…".to_string(), true),
+        // Lucid loading face is centred text only (no spinner).
+        let problem = match &ctx.data.github {
+            GithubStatus::Error(err) => err.message(user),
+            _ => "Asking GitHub…".to_string(),
         };
         let width = (canvas.w - canvas.u(40.0)).max(1.0);
-        let text_y = if loading {
-            canvas.loading_indicator(
-                canvas.w * 0.5,
-                canvas.h * 0.5 - canvas.u(22.0),
-                canvas.u(40.0),
-                ctx.loading_t,
-                style.accent,
-                None,
-            );
-            canvas.h * 0.5 + canvas.u(10.0)
-        } else {
-            canvas.h * 0.5
-        };
+        let text_y = canvas.h * 0.5;
         canvas.text_at(
             canvas.w * 0.5,
             text_y,
@@ -159,7 +155,16 @@ pub fn paint_github(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     }
 }
 
-pub fn paint_github_asking(canvas: &mut Canvas, style: &Style, typed: Option<&str>) {
+pub fn paint_github_asking_edit(
+    canvas: &mut Canvas,
+    style: &Style,
+    typed: &str,
+    stored_user: &str,
+    cursor: usize,
+    anchor: usize,
+) {
+    // Same card as paint_github_asking, plus selection band and caret
+    // aligned to the shared edit state.
     let width = (canvas.w - canvas.u(40.0)).max(1.0);
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
@@ -189,7 +194,110 @@ pub fn paint_github_asking(canvas: &mut Canvas, style: &Style, typed: Option<&st
         pill_w,
         pill_h,
         pill_h * 0.5,
-        with_alpha(style.ink, 0.06),
+        with_alpha(style.accent, 0.14),
+    );
+    canvas.items.push(DrawItem::Rect {
+        x: cx - pill_w * 0.5,
+        y: cy - pill_h * 0.5,
+        w: pill_w,
+        h: pill_h,
+        radii: [pill_h * 0.5; 4],
+        fill: CLEAR,
+        border: Some((2.0, style.accent)),
+    });
+    let size = canvas.u(13.0);
+    let max_w = (pill_w - canvas.u(24.0)).max(1.0);
+    let (shown, ink) = if typed.is_empty() {
+        (fit_text("octocat", size, 420, max_w), style.faint)
+    } else {
+        (fit_text(typed, size, 420, max_w), style.ink)
+    };
+    let shown_w = text_width(&shown, size, 420);
+    let left = cx - shown_w * 0.5;
+    if !typed.is_empty() {
+        if let Some((sx, sw)) = inline_selection_band(
+            &shown,
+            cursor,
+            anchor,
+            left,
+            max_w.max(shown_w),
+            size,
+            420,
+        ) {
+            let lh = line_height(size);
+            canvas.rect(sx, cy - lh * 0.5, sw, lh, 3.0, with_alpha(style.accent, 0.28));
+        }
+    }
+    canvas.text_at(cx, cy, shown.as_str(), size, 420, ink, TextAnchor::Center, Some(max_w));
+    let caret_x = inline_caret_x(
+        if typed.is_empty() { "" } else { &shown },
+        if typed.is_empty() { 0 } else { cursor },
+        left,
+        size,
+        420,
+    )
+    .clamp(cx - max_w * 0.5, cx + max_w * 0.5);
+    let lh = line_height(size);
+    canvas.rect(
+        caret_x,
+        cy - lh * 0.5,
+        canvas.u(1.5).max(1.0),
+        lh,
+        1.0,
+        style.accent,
+    );
+    let hint = if stored_user.is_empty() {
+        "Enter to save".to_string()
+    } else {
+        format!("Enter to save · Esc to keep {stored_user}")
+    };
+    canvas.text_at(
+        cx,
+        cy + canvas.u(34.0),
+        hint,
+        canvas.u(12.0),
+        420,
+        style.faint,
+        TextAnchor::Center,
+        Some(width),
+    );
+}
+
+pub fn paint_github_asking(canvas: &mut Canvas, style: &Style, typed: Option<&str>, stored_user: &str) {
+    let width = (canvas.w - canvas.u(40.0)).max(1.0);
+    let cx = canvas.w * 0.5;
+    let cy = canvas.h * 0.5;
+    canvas.icon_centered(
+        "code",
+        cx,
+        cy - canvas.u(40.0),
+        canvas.u(26.0),
+        style.accent,
+        1.0,
+    );
+    canvas.text_at(
+        cx,
+        cy - canvas.u(16.0),
+        "Your GitHub username",
+        canvas.u(14.0),
+        560,
+        style.ink,
+        TextAnchor::Center,
+        Some(width),
+    );
+    let pill_w = width.min(canvas.u(240.0)).max(1.0);
+    let pill_h = canvas.u(40.0);
+    canvas.rect(
+        cx - pill_w * 0.5,
+        cy - pill_h * 0.5,
+        pill_w,
+        pill_h,
+        pill_h * 0.5,
+        if typed.is_some() {
+            with_alpha(style.accent, 0.14)
+        } else {
+            with_alpha(style.ink, 0.06)
+        },
     );
     let (shown, ink) = match typed {
         Some(text) if !text.is_empty() => (text.to_string(), style.ink),
@@ -204,7 +312,7 @@ pub fn paint_github_asking(canvas: &mut Canvas, style: &Style, typed: Option<&st
             h: pill_h,
             radii: [pill_h * 0.5; 4],
             fill: CLEAR,
-            border: Some((1.5, style.accent)),
+            border: Some((2.0, style.accent)),
         });
     }
     canvas.text_at(
@@ -217,10 +325,19 @@ pub fn paint_github_asking(canvas: &mut Canvas, style: &Style, typed: Option<&st
         TextAnchor::Center,
         Some(pill_w - canvas.u(24.0)),
     );
+    let hint = if typed.is_some() {
+        if stored_user.is_empty() {
+            "Enter to save".to_string()
+        } else {
+            format!("Enter to save · Esc to keep {stored_user}")
+        }
+    } else {
+        "Public contributions, no token needed".to_string()
+    };
     canvas.text_at(
         cx,
         cy + canvas.u(34.0),
-        "Public contributions, no token needed",
+        hint,
         canvas.u(12.0),
         420,
         style.faint,
@@ -422,7 +539,7 @@ pub fn paint_github_streak(
     canvas: &mut Canvas,
     report: &GithubReport,
     style: &Style,
-    hover_action: Option<WidgetAction>,
+    _hover_action: Option<WidgetAction>,
 ) {
     let x = canvas.u(16.0);
     let top = canvas.u(46.0);
@@ -501,23 +618,7 @@ pub fn paint_github_streak(
             canvas.u(3.0),
             github_level_color(day.level, style),
         );
-        let action = WidgetAction::GithubDay {
-            year: day.year,
-            month: day.month,
-            day: day.day,
-        };
-        canvas.widget_target(action, x, bottom_y, cell, cell);
-        if hover_action == Some(action) {
-            canvas.items.push(DrawItem::Rect {
-                x,
-                y: bottom_y,
-                w: cell,
-                h: cell,
-                radii: [canvas.u(3.0); 4],
-                fill: CLEAR,
-                border: Some((1.5, style.ink)),
-            });
-        }
+        // Lucid streak cells are click-only (profile), no hover day state.
     }
 }
 

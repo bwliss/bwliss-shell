@@ -3,6 +3,12 @@
 
 use super::*;
 
+use std::f32::consts::{FRAC_PI_2, PI};
+
+/// Arc segments closing each end of the wavy ribbon. Mirrors libglint's
+/// `render::slider::CAP_STEPS` so both renderers round the same way.
+const WAVE_CAP_STEPS: usize = 8;
+
 // ---------------------------------------------------------------------------
 // Media
 // ---------------------------------------------------------------------------
@@ -101,7 +107,12 @@ pub fn shape_outline_points(
         .collect()
 }
 
-pub fn paint_media(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_media(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     if inst.variant != "shape" {
         paint_media_compact(canvas, inst, style, ctx);
         return;
@@ -111,33 +122,13 @@ pub fn paint_media(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
     let media = ctx.data.media.as_ref();
     let has = view.has;
 
-    let mut blob_fill = style.card_fill;
-    let mut play_fill = style.accent;
-    let mut play_ink = style.fg_accent;
-    let mut tinted = false;
-    if opts.art_tint {
-        if let Some(seed) = media.and_then(|media| media.accent_rgb) {
-            let seed_color = rgba(seed, 1.0);
-            let light_theme = luma(ctx.theme.surface) > 0.5;
-            blob_fill = if light_theme {
-                mix(seed_color, WHITE, 0.65)
-            } else {
-                mix(seed_color, rgba(ctx.theme.surface, 1.0), 0.58)
-            };
-            play_fill = if light_theme {
-                mix(seed_color, rgba(ctx.theme.surface, 1.0), 0.20)
-            } else {
-                mix(seed_color, WHITE, 0.18)
-            };
-            play_ink = if luma(seed) > 0.62 {
-                rgba([20, 20, 20], 1.0)
-            } else {
-                WHITE
-            };
-            tinted = true;
-        }
-    }
-    blob_fill = with_alpha(blob_fill, 1.0);
+    // artTint colours arrive already overridden on `style` (see
+    // paint_with_layout); the blob is the tone fill at full alpha.
+    let play_fill = style.accent;
+    let play_ink = style.fg_accent;
+    let tinted = opts.art_tint && media.is_some_and(|m| m.accent_rgb.is_some());
+    let blob_fill = with_alpha(style.card_fill, 1.0);
+    let _ = play_fill;
 
     let blob_x = canvas.u(8.0);
     let blob_y = canvas.u(4.0);
@@ -369,31 +360,54 @@ pub fn draw_linear_progress(
     track_color: Rgba,
     color: Rgba,
 ) {
+    draw_linear_progress_ex(
+        canvas,
+        x,
+        center_y,
+        width,
+        progress,
+        thickness,
+        amplitude,
+        wavelength,
+        phase,
+        track_color,
+        color,
+        false,
+        true,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_linear_progress_ex(
+    canvas: &mut Canvas,
+    x: f32,
+    center_y: f32,
+    width: f32,
+    progress: f32,
+    thickness: f32,
+    amplitude: f32,
+    wavelength: f32,
+    phase: f32,
+    track_color: Rgba,
+    color: Rgba,
+    envelope: bool,
+    end_dot: bool,
+) {
     let v = clamp01(progress);
     let split = v * width;
     let gap = thickness + canvas.u(2.0);
     let mid = center_y;
     let track_x = (split + if v > 0.001 { gap } else { 0.0 }).min(width);
-    let track_w = (width - track_x).max(0.0);
+    let show_dot = end_dot && width - track_x > thickness * 4.0;
+    let track_end = if show_dot { width - gap - thickness } else { width };
+    let track_w = track_end - track_x;
     if track_w > 0.5 {
-        canvas.rect(
-            x + track_x,
-            mid - thickness * 0.5,
-            track_w,
-            thickness,
-            thickness * 0.5,
-            track_color,
-        );
-        if track_w > thickness * 3.0 {
-            canvas.rect(
-                x + width - thickness,
-                mid - thickness * 0.5,
-                thickness,
-                thickness,
-                thickness * 0.5,
-                color,
-            );
-        }
+        canvas.rect(x + track_x, mid - thickness * 0.5, track_w, thickness,
+            thickness * 0.5, track_color);
+    }
+    if show_dot {
+        canvas.rect(x + width - thickness, mid - thickness * 0.5, thickness,
+            thickness, thickness * 0.5, color);
     }
     if amplitude <= 0.05 {
         if split > 0.0 {
@@ -412,7 +426,17 @@ pub fn draw_linear_progress(
         return;
     }
     let x0 = thickness * 0.5;
-    let end = (split - thickness * 0.5).max(x0);
+    // WaveSeek's active wave stops 6dp before the handle.
+    let end = if envelope {
+        (split - canvas.u(6.0) - thickness * 0.5).max(x0)
+    } else {
+        (split - thickness * 0.5).max(x0)
+    };
+    let ramp = (wavelength * 1.4).max(1.0);
+    let smooth = |v: f32| -> f32 {
+        let v = v.clamp(0.0, 1.0);
+        v * v * (3.0 - 2.0 * v)
+    };
     let step = (wavelength / 12.0).max(1.0);
     let mut xs = Vec::new();
     let mut cursor = x0;
@@ -426,21 +450,79 @@ pub fn draw_linear_progress(
     let centers: Vec<(f32, f32)> = xs
         .into_iter()
         .map(|local_x| {
-            let wave_y = mid + amplitude * ((local_x * w) - phase).sin();
+            let amp = if envelope {
+                amplitude * smooth((local_x - x0) / ramp) * smooth((end - local_x) / ramp)
+            } else {
+                amplitude
+            };
+            let wave_y = mid + amp * ((local_x * w) - phase).sin();
             (x + local_x, wave_y)
         })
         .collect();
     if centers.len() < 2 {
         return;
     }
-    let mut outline = Vec::with_capacity(centers.len() * 2);
-    for &(px, py) in &centers {
-        outline.push((px, py - half));
+
+    canvas.polygon(stroke_ribbon(&centers, half, true, Some((x, x + split))), color, None);
+}
+
+/// A continuous stroke with semicircular ends, filled in one pass.
+pub(super) fn stroke_ribbon(
+    centers: &[(f32, f32)],
+    half: f32,
+    round_caps: bool,
+    x_bounds: Option<(f32, f32)>,
+) -> Vec<(f32, f32)> {
+    let n = centers.len();
+    let mut tangents = Vec::with_capacity(n);
+    let mut normals = Vec::with_capacity(n);
+    for i in 0..n {
+        let (dx, dy) = if x_bounds.is_some() && (i == 0 || i + 1 == n) {
+            (1.0, 0.0)
+        } else {
+            let a = centers[i.saturating_sub(1)];
+            let b = centers[(i + 1).min(n - 1)];
+            (b.0 - a.0, b.1 - a.1)
+        };
+        let len = (dx * dx + dy * dy).sqrt().max(1e-5);
+        let (tx, ty) = (dx / len, dy / len);
+        tangents.push((tx, ty));
+        normals.push((-ty, tx));
     }
-    for &(px, py) in centers.iter().rev() {
-        outline.push((px, py + half));
+
+    let clamp_x = |px: f32| x_bounds.map_or(px, |(min, max)| px.clamp(min, max));
+    let mut outline = Vec::with_capacity(n * 2 + WAVE_CAP_STEPS * 2);
+    for i in 0..n {
+        outline.push((
+            clamp_x(centers[i].0 - normals[i].0 * half),
+            centers[i].1 - normals[i].1 * half,
+        ));
     }
-    canvas.polygon(outline, color, None);
+    let last = centers[n - 1];
+    let last_angle = tangents[n - 1].1.atan2(tangents[n - 1].0);
+    for k in 1..if round_caps { WAVE_CAP_STEPS } else { 1 } {
+        let theta = last_angle - FRAC_PI_2 + PI * (k as f32 / WAVE_CAP_STEPS as f32);
+        outline.push((
+            clamp_x(last.0 + theta.cos() * half),
+            last.1 + theta.sin() * half,
+        ));
+    }
+    for i in (0..n).rev() {
+        outline.push((
+            clamp_x(centers[i].0 + normals[i].0 * half),
+            centers[i].1 + normals[i].1 * half,
+        ));
+    }
+    let first = centers[0];
+    let first_angle = tangents[0].1.atan2(tangents[0].0);
+    for k in 1..if round_caps { WAVE_CAP_STEPS } else { 1 } {
+        let theta = first_angle + FRAC_PI_2 + PI * (k as f32 / WAVE_CAP_STEPS as f32);
+        outline.push((
+            clamp_x(first.0 + theta.cos() * half),
+            first.1 + theta.sin() * half,
+        ));
+    }
+    outline
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -473,7 +555,14 @@ pub fn draw_skip_button(
         }
         canvas.polygon(points, mul_alpha(fill, opacity), None);
     }
-    canvas.icon_centered(icon, cx, cy, size * 0.5, mul_alpha(ink, opacity), opacity);
+    canvas.icon_centered(
+        icon,
+        cx,
+        cy,
+        (size * 0.5 * (1.0 + motion.scale_delta)).max(1.0),
+        mul_alpha(ink, opacity),
+        opacity,
+    );
 }
 
 fn media_art_source<'a>(ctx: &'a PaintContext<'_>) -> Option<&'a str> {
@@ -592,14 +681,27 @@ fn media_line(
     scrolling_title: bool,
 ) {
     if scrolling_title && text_width(text, size, weight) > max_w {
-        canvas.clipped_text_at(x, cy, text, size, weight, color, TextAnchor::Start, max_w);
+        canvas.marquee_text_at(x, cy, text, size, weight, color, TextAnchor::Start, max_w);
     } else {
-        canvas.text_at(x, cy, text, size, weight, color, TextAnchor::Start, Some(max_w));
+        canvas.text_at(
+            x,
+            cy,
+            text,
+            size,
+            weight,
+            color,
+            TextAnchor::Start,
+            Some(max_w),
+        );
     }
 }
 
 fn fmt_media_time(secs: f64) -> String {
-    let s = if secs.is_finite() && secs > 0.0 { secs.floor() as i64 } else { 0 };
+    let s = if secs.is_finite() && secs > 0.0 {
+        secs.floor() as i64
+    } else {
+        0
+    };
     format!("{}:{:02}", s / 60, s % 60)
 }
 
@@ -623,16 +725,27 @@ fn paint_transport(
     let left = cx - total_w * 0.5;
     let icon_size = canvas.u(20.0);
     for (dir, can, name, action) in [
-        (-1i32, view.can_prev, "skip_previous", MediaControl::Previous),
+        (
+            -1i32,
+            view.can_prev,
+            "skip_previous",
+            MediaControl::Previous,
+        ),
         (1i32, view.can_next, "skip_next", MediaControl::Next),
     ] {
         let bx = if dir < 0 { left } else { left + total_w - btn };
         let opacity = if view.has && can { 1.0 } else { 0.4 };
+        let skip_motion = ctx
+            .buttons
+            .iter()
+            .find(|(uid, act, _)| uid == &inst.uid && *act == action)
+            .map(|(_, _, motion)| *motion)
+            .unwrap_or_default();
         canvas.icon_centered(
             name,
             bx + btn * 0.5,
             cy,
-            icon_size,
+            (icon_size * (1.0 + skip_motion.scale_delta).min(1.0)).max(1.0),
             mul_alpha(style.ink, opacity),
             opacity,
         );
@@ -642,27 +755,36 @@ fn paint_transport(
     }
     let pill_x = left + btn + gap;
     let pill_opacity = if view.has { 1.0 } else { 0.4 };
+    // Lucid pill: swells on hover, squares off under the finger.
+    let toggle_motion = ctx
+        .buttons
+        .iter()
+        .find(|(uid, action, _)| uid == &inst.uid && *action == MediaControl::Toggle)
+        .map(|(_, _, motion)| *motion)
+        .unwrap_or_default();
+    let face = 1.0 + toggle_motion.scale_delta;
+    let press = (-toggle_motion.scale_delta / 0.04).clamp(0.0, 1.0);
+    let pw = pill_w * face;
+    let ph = big * face;
     canvas.rect(
-        pill_x,
-        cy - big * 0.5,
-        pill_w,
-        big,
-        big * 0.5,
+        pill_x + (pill_w - pw) * 0.5,
+        cy - ph * 0.5,
+        pw,
+        ph,
+        big * (0.5 - 0.22 * press),
         mul_alpha(style.accent, pill_opacity),
     );
     canvas.icon_centered(
         if view.playing { "pause" } else { "play_arrow" },
         pill_x + pill_w * 0.5,
         cy,
-        (big * 0.5).round(),
+        (big * 0.5 * face).round(),
         mul_alpha(style.fg_accent, pill_opacity),
         pill_opacity,
     );
     if view.has {
         canvas.target(MediaControl::Toggle, pill_x, cy - big * 0.5, pill_w, big);
     }
-    let _ = inst;
-    let _ = ctx;
 }
 
 fn transport_width(canvas: &Canvas, big: f32) -> f32 {
@@ -687,7 +809,7 @@ fn paint_wave_seek(
     let amplitude = if view.playing { canvas.u(3.5) } else { 0.0 };
     let phase = view.wave_time * std::f32::consts::PI;
     canvas.seek_target(media, x, mid, w);
-    draw_linear_progress(
+    draw_linear_progress_ex(
         canvas,
         x + inset,
         mid,
@@ -699,6 +821,8 @@ fn paint_wave_seek(
         phase,
         mul_alpha(with_alpha(style.ink, 0.16), alpha),
         mul_alpha(style.accent, alpha),
+        true,
+        false,
     );
     let usable = (w - inset * 2.0).max(1.0);
     let handle_x = x + inset + usable * view.progress;
@@ -767,15 +891,28 @@ pub fn paint_media_compact(
     }
 }
 
-fn paint_media_card(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_media_card(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     // Lucid card: cover square at 18dp margins, title/artist column
     // under it, WaveSeek over the transport at the foot.
     let view = MediaView::resolve(ctx);
     let media = ctx.data.media.as_ref();
     let margin = canvas.u(18.0);
     let art_w = (canvas.w - margin * 2.0).max(1.0);
-    let corner = (canvas.u(28.0) * 0.85).round();
-    paint_cover(canvas, inst, style, ctx, margin, margin, art_w, art_w, corner);
+    let corner = (((if canvas.radius > 0.0 {
+        canvas.radius
+    } else {
+        canvas.u(28.0)
+    }) * 0.85)
+        .round())
+    .max(1.0);
+    paint_cover(
+        canvas, inst, style, ctx, margin, margin, art_w, art_w, corner,
+    );
 
     let col_x = margin;
     let col_w = art_w;
@@ -827,7 +964,12 @@ fn paint_media_card(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     paint_transport(canvas, inst, style, ctx, canvas.w * 0.5, transport_cy, big);
 }
 
-fn paint_media_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_media_row(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     // Lucid row: cover square the height of the padded card at left,
     // title/artist column beside it, a flat progress centred on the
     // transport row at the right (transport big 38dp, prev shown).
@@ -835,7 +977,17 @@ fn paint_media_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
     let media = ctx.data.media.as_ref();
     let margin = canvas.u(12.0);
     let inner_h = (canvas.h - margin * 2.0).max(1.0);
-    paint_cover(canvas, inst, style, ctx, margin, margin, inner_h, inner_h, canvas.u(18.0));
+    paint_cover(
+        canvas,
+        inst,
+        style,
+        ctx,
+        margin,
+        margin,
+        inner_h,
+        inner_h,
+        canvas.u(18.0),
+    );
 
     let col_x = margin + inner_h + canvas.u(14.0);
     let col_w = (canvas.w - col_x - margin).max(1.0);
@@ -895,31 +1047,48 @@ fn paint_media_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
     paint_transport(canvas, inst, style, ctx, transport_cx, transport_cy, big);
 }
 
-fn paint_media_art(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_media_art(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     // Lucid art: cover edge to edge, bottom-half scrim into the fill,
     // title/artist over it at lower left, round play button lower right.
     // DrawItem has no gradient, so the scrim is stepped alpha bands
     // (the visual approximation of the QML Gradient).
     let view = MediaView::resolve(ctx);
-    let corner = canvas.u(28.0);
-    paint_cover(canvas, inst, style, ctx, 0.0, 0.0, canvas.w, canvas.h, corner);
+    let corner = if canvas.radius > 0.0 {
+        canvas.radius
+    } else {
+        canvas.u(28.0)
+    };
+    paint_cover(
+        canvas, inst, style, ctx, 0.0, 0.0, canvas.w, canvas.h, corner,
+    );
 
-    let bands = 8usize;
-    let scrim_h = canvas.h * 0.5;
+    let bands = 32usize;
+    let scrim_h = canvas.h * 0.58;
     let scrim_top = canvas.h - scrim_h;
     for i in 0..bands {
         let frac = (i + 1) as f32 / bands as f32;
+        let eased = frac * frac;
         let band_y = scrim_top + scrim_h * (i as f32 / bands as f32);
         let band_h = scrim_h / bands as f32 + 1.0;
         let last = i + 1 == bands;
-        let radii = if last { [0.0, 0.0, corner, corner] } else { [0.0; 4] };
+        let radii = if last {
+            [0.0, 0.0, corner, corner]
+        } else {
+            [0.0; 4]
+        };
+        // Always darken behind cover-overlay text so bright album art stays legible.
         canvas.rect_radii(
             0.0,
             band_y,
             canvas.w,
             band_h,
             radii,
-            with_alpha(style.card_fill, 0.94 * frac * frac),
+            [0.0, 0.0, 0.0, 0.86 * eased],
         );
     }
 
@@ -927,7 +1096,7 @@ fn paint_media_art(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
     let play_cx = canvas.w - canvas.u(14.0) - play_size * 0.5;
     let play_cy = canvas.h - canvas.u(14.0) - play_size * 0.5;
     let col_x = canvas.u(16.0);
-    let col_w = (play_cx - play_size * 0.5 - canvas.u(10.0) - col_x).max(1.0);
+    let col_w = (play_cx - play_size * 0.5 - canvas.u(12.0) - col_x).max(1.0);
     let title_size = canvas.u(14.0);
     let artist_size = canvas.u(12.0);
     let title_lh = line_height(title_size);
@@ -941,30 +1110,55 @@ fn paint_media_art(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
         title_cy,
         &view.title,
         title_size,
-        560,
-        style.ink,
+        600,
+        [1.0, 1.0, 1.0, 0.98],
         col_w,
         inst.opts.scroll,
     );
+    if inst.opts.scroll && text_width(&view.title, title_size, 600) > col_w {
+        // Subtle edge fade so scrolling marquee text dissolves cleanly at both ends.
+        let fade_w = canvas.u(14.0).min(col_w * 0.2);
+        let fade_steps = 6usize;
+        let fy = title_cy - title_lh * 0.55;
+        let fh = title_lh * 1.1;
+        for s in 0..fade_steps {
+            let t = 1.0 - (s as f32 / fade_steps as f32);
+            let sw = fade_w / fade_steps as f32 + 0.5;
+            let sx_l = col_x + fade_w * (s as f32 / fade_steps as f32);
+            let sx_r = col_x + col_w - sx_l + col_x - sw;
+            let alpha = 0.72 * t * t;
+            canvas.rect(sx_l, fy, sw, fh, 0.0, [0.0, 0.0, 0.0, alpha]);
+            canvas.rect(sx_r, fy, sw, fh, 0.0, [0.0, 0.0, 0.0, alpha]);
+        }
+    }
     if !view.artist.is_empty() {
         canvas.text_at(
             col_x,
             artist_cy,
             view.artist.clone(),
             artist_size,
-            420,
-            style.dim,
+            460,
+            [1.0, 1.0, 1.0, 0.80],
             TextAnchor::Start,
             Some(col_w),
         );
     }
     let play_opacity = if view.has { 1.0 } else { 0.4 };
+    let art_motion = ctx
+        .buttons
+        .iter()
+        .find(|(uid, action, _)| uid == &inst.uid && *action == MediaControl::Toggle)
+        .map(|(_, _, motion)| *motion)
+        .unwrap_or_default();
+    let art_press = (-art_motion.scale_delta / 0.04).clamp(0.0, 1.0);
+    let art_face = play_size * (1.0 + art_motion.scale_delta);
+    let art_radius = play_size * 0.5 + (canvas.u(14.0) - play_size * 0.5) * art_press;
     canvas.rect(
-        play_cx - play_size * 0.5,
-        play_cy - play_size * 0.5,
-        play_size,
-        play_size,
-        play_size * 0.5,
+        play_cx - art_face * 0.5,
+        play_cy - art_face * 0.5,
+        art_face,
+        art_face,
+        art_radius,
         mul_alpha(style.accent, play_opacity),
     );
     canvas.icon_centered(
@@ -999,7 +1193,12 @@ fn paint_media_art(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
     }
 }
 
-fn paint_media_disc(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_media_disc(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     // Lucid disc: progress ring (always drawn) around a cookie12 record.
     // The record's rotation animation has no DrawItem rotation, so the
     // cover stays static; the fallback note does not turn in Lucid either.
@@ -1048,28 +1247,46 @@ fn paint_media_disc(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
             alpha: 1.0,
         });
     } else {
-        canvas.icon_centered(
-            "music_note",
-            cx,
-            cy,
-            (rec * 0.34).round(),
-            style.faint,
-            1.0,
+        canvas.icon_centered("music_note", cx, cy, (rec * 0.34).round(), style.faint, 1.0);
+    }
+    // Centre play button: faded/scaled in only when paused or hovered
+    // (Lucid opacity + scale behaviours, driven by hover_progress).
+    let hovered_here = ctx.hovered_uid == Some(inst.uid.as_str());
+    let shown = if view.playing {
+        if hovered_here {
+            clamp01(ctx.hover_progress)
+        } else {
+            0.0
+        }
+    } else {
+        1.0
+    };
+    if view.has && shown > 0.01 {
+        canvas.target(
+            MediaControl::Toggle,
+            cx - canvas.u(28.0),
+            cy - canvas.u(28.0),
+            canvas.u(56.0),
+            canvas.u(56.0),
         );
     }
-    // Centre play button: shown when paused (or hovered), hidden while
-    // playing unhovered. The painter has no widget-hover progress, so
-    // hovered==the card is under the pointer at all.
-    let hovered_here = ctx.hovered_uid == Some(inst.uid.as_str());
-    if hovered_here || !view.playing {
-        let size = canvas.u(56.0);
-        let opacity = if view.has { 1.0 } else { 0.4 };
+    if shown > 0.01 {
+        let disc_motion = ctx
+            .buttons
+            .iter()
+            .find(|(uid, action, _)| uid == &inst.uid && *action == MediaControl::Toggle)
+            .map(|(_, _, motion)| *motion)
+            .unwrap_or_default();
+        let press = (-disc_motion.scale_delta / 0.04).clamp(0.0, 1.0);
+        let size = canvas.u(56.0) * (0.7 + 0.3 * shown);
+        let opacity = (if view.has { 1.0 } else { 0.4 }) * shown;
+        let radius = glint::widgets::press_corner_radius(canvas.u(28.0), canvas.u(56.0), press);
         canvas.rect(
             cx - size * 0.5,
             cy - size * 0.5,
             size,
             size,
-            size * 0.5,
+            radius.min(size * 0.5),
             mul_alpha(style.accent, opacity),
         );
         canvas.icon_centered(
@@ -1080,13 +1297,15 @@ fn paint_media_disc(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
             mul_alpha(style.fg_accent, opacity),
             opacity,
         );
-        if view.has {
-            canvas.target(MediaControl::Toggle, cx - size * 0.5, cy - size * 0.5, size, size);
-        }
     }
 }
 
-fn paint_media_pill(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_media_pill(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     // Lucid pill: progress ring (flat) around a round cover at the left
     // end, title/artist column, PlayShape then a single next SkipShape.
     let view = MediaView::resolve(ctx);
@@ -1119,7 +1338,7 @@ fn paint_media_pill(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     );
 
     let next_size = canvas.u(40.0);
-    let next_cx = canvas.w - next_size * 0.5;
+    let next_cx = canvas.w - canvas.u(16.0) - next_size * 0.5;
     let play_size = canvas.u(56.0);
     let play_cx = next_cx - next_size * 0.5 - canvas.u(6.0) - play_size * 0.5;
 
@@ -1154,7 +1373,16 @@ fn paint_media_pill(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         );
     }
 
-    paint_play_shape(canvas, inst, ctx, play_cx, cy, play_size, style.accent, style.fg_accent);
+    paint_play_shape(
+        canvas,
+        inst,
+        ctx,
+        play_cx,
+        cy,
+        play_size,
+        style.accent,
+        style.fg_accent,
+    );
     let motion = ctx
         .buttons
         .iter()
@@ -1183,7 +1411,12 @@ fn paint_media_pill(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     }
 }
 
-fn paint_media_orbit(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_media_orbit(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     // Lucid orbit: round face, wavy progress ring just inside it, a
     // title pill over a round cover at the heart, PlayShape on the
     // cover's foot and the skips along the lower face.
@@ -1250,7 +1483,12 @@ fn paint_media_orbit(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     let skip_size = (d * 0.158).round().max(1.0);
     let skip_cy = cy + d * 0.25;
     for (dir, can, name, action) in [
-        (-1i32, view.can_prev, "skip_previous", MediaControl::Previous),
+        (
+            -1i32,
+            view.can_prev,
+            "skip_previous",
+            MediaControl::Previous,
+        ),
         (1i32, view.can_next, "skip_next", MediaControl::Next),
     ] {
         let sx = cx + dir as f32 * d * 0.242;
@@ -1272,7 +1510,13 @@ fn paint_media_orbit(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
             motion,
         );
         if view.has && can {
-            canvas.target(action, sx - skip_size * 0.5, skip_cy - skip_size * 0.5, skip_size, skip_size);
+            canvas.target(
+                action,
+                sx - skip_size * 0.5,
+                skip_cy - skip_size * 0.5,
+                skip_size,
+                skip_size,
+            );
         }
     }
 }
@@ -1298,7 +1542,12 @@ fn centred_disc(canvas: &mut Canvas, cx: f32, cy: f32, d: f32, fill: Rgba) {
     canvas.polygon(points, fill, Some(fallback));
 }
 
-fn paint_media_capsule(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_media_capsule(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     // Lucid capsule: round cover on top, the track column turned
     // sideways in the middle, next then a big play at the foot.
     // DrawItem text has no rotation, so the middle column is drawn
@@ -1309,10 +1558,20 @@ fn paint_media_capsule(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
     let cx = canvas.w * 0.5;
     let art_w = (canvas.w - canvas.u(24.0)).max(1.0);
     let art_y = canvas.u(12.0);
-    paint_cover(canvas, inst, style, ctx, cx - art_w * 0.5, art_y, art_w, art_w, art_w * 0.5);
+    paint_cover(
+        canvas,
+        inst,
+        style,
+        ctx,
+        cx - art_w * 0.5,
+        art_y,
+        art_w,
+        art_w,
+        art_w * 0.5,
+    );
 
     let play_size = (canvas.w - canvas.u(28.0)).max(1.0);
-    let play_cy = canvas.h - play_size * 0.5;
+    let play_cy = canvas.h - canvas.u(14.0) - play_size * 0.5;
     let next_size = canvas.u(44.0);
     let next_cy = play_cy - play_size * 0.5 - canvas.u(8.0) - next_size * 0.5;
 
@@ -1366,7 +1625,7 @@ fn paint_media_capsule(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
             canvas.u(3.0),
             canvas.u(2.0),
             canvas.u(18.0).max(1.0),
-            view.wave_time * std::f32::consts::PI,
+            view.wave_time * std::f32::consts::TAU / 1.4,
             with_alpha(style.ink, 0.14),
             style.accent,
         );
@@ -1398,5 +1657,133 @@ fn paint_media_capsule(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
             next_size,
         );
     }
-    paint_play_shape(canvas, inst, ctx, cx, play_cy, play_size, style.accent, style.fg_accent);
+    paint_play_shape(
+        canvas,
+        inst,
+        ctx,
+        cx,
+        play_cy,
+        play_size,
+        style.accent,
+        style.fg_accent,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn canvas() -> Canvas {
+        Canvas {
+            w: 240.0,
+            h: 60.0,
+            radius: 0.0,
+            scale: 1.0,
+            shadow_flex: false,
+            frame_seconds: 0.0,
+            reduced_motion: false,
+            targets: Vec::new(),
+            calendar_targets: Vec::new(),
+            widget_targets: Vec::new(),
+            items: Vec::new(),
+        }
+    }
+
+    fn wave<'a>(items: &'a [DrawItem]) -> &'a Vec<(f32, f32)> {
+        items
+            .iter()
+            .find_map(|item| match item {
+                DrawItem::Polygon { points, .. } => Some(points),
+                _ => None,
+            })
+            .expect("wavy active stroke polygon")
+    }
+
+    /// Every cap point sits on a radius-`half` circle around the endpoint,
+    /// and the arc bulges past the flat cut on both ends.
+    fn assert_round_caps(points: &[(f32, f32)], half: f32, left: f32, right: f32) {
+        let arcs = WAVE_CAP_STEPS - 1;
+        let n = (points.len() - 2 * arcs) / 2;
+        // (top endpoint, bottom endpoint, first arc point) for each cap.
+        let caps = [
+            (0, 2 * n + arcs - 1, 2 * n + arcs), // start cap
+            (n - 1, n + arcs, n),                // end cap
+        ];
+        for (top, bottom, arc) in caps {
+            let (ex, ey) = points[top];
+            let (bx, by) = points[bottom];
+            let cx = (ex + bx) * 0.5;
+            let cy = (ey + by) * 0.5;
+            for &(px, py) in &points[arc..arc + arcs] {
+                let radius = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+                assert!(
+                    (radius - half).abs() < 1e-3,
+                    "cap point {px},{py} radius {radius} != {half}"
+                );
+            }
+        }
+        assert!(points.iter().any(|&(px, _)| px <= left + 1e-3));
+        assert!(points.iter().any(|&(px, _)| px >= right - 1e-3));
+    }
+
+    #[test]
+    fn wavy_progress_has_round_butt_caps_and_stays_in_bounds() {
+        let x = 10.0;
+        let mid = 30.0;
+        let width = 200.0;
+        let thickness = 4.0;
+        let amplitude = 2.0;
+        let mut c = canvas();
+        draw_linear_progress(
+            &mut c, x, mid, width, 0.5, thickness, amplitude, 24.0, 0.3, [0.5; 4], [1.0; 4],
+        );
+        let points = wave(&c.items);
+        // 49 centres -> 98 straight-edge points + 7 arc points per end.
+        assert_eq!(points.len(), 49 * 2 + 2 * (WAVE_CAP_STEPS - 1));
+        assert_round_caps(points, thickness * 0.5, x, x + width * 0.5);
+        for &(px, py) in points {
+            assert!(
+                (x..=x + width * 0.5).contains(&px),
+                "x {px} out of active stroke"
+            );
+            assert!(
+                (mid - amplitude - thickness * 0.5 - 1e-3
+                    ..=mid + amplitude + thickness * 0.5 + 1e-3)
+                    .contains(&py),
+                "y {py} out of ribbon bounds"
+            );
+        }
+    }
+
+    #[test]
+    fn envelope_and_full_progress_paths_keep_the_same_caps() {
+        for &progress in &[0.5, 1.0] {
+            let mut c = canvas();
+            draw_linear_progress_ex(
+                &mut c, 10.0, 30.0, 200.0, progress, 4.0, 2.0, 24.0, 0.3, [0.5; 4], [1.0; 4],
+                true,  // envelope taper, used by orbit/WaveSeek callers
+                false, // no rail stop dot
+            );
+            let points = wave(&c.items);
+            // Envelope callers stop the wave 6dp before the active end.
+            let end = 10.0 + 200.0 * progress - c.u(6.0);
+            assert!(points.len() > 2 * (WAVE_CAP_STEPS - 1));
+            assert_round_caps(points, 2.0, 10.0, end);
+            assert!(points
+                .iter()
+                .all(|&(px, _)| (10.0..=end + 1e-3).contains(&px)));
+        }
+    }
+
+    #[test]
+    fn flat_progress_has_no_wave_polygon() {
+        let mut c = canvas();
+        draw_linear_progress(
+            &mut c, 10.0, 30.0, 200.0, 0.7, 4.0, 0.0, 24.0, 0.0, [0.5; 4], [1.0; 4],
+        );
+        assert!(c
+            .items
+            .iter()
+            .all(|item| !matches!(item, DrawItem::Polygon { .. })));
+    }
 }

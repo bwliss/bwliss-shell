@@ -434,7 +434,8 @@ impl WidgetKind {
             },
             Self::Clock => match variant {
                 "digital" => (280.0, 148.0),
-                "analog" | "shape" | "oval" | "dial" => (220.0, 220.0),
+                "analog" => (212.0, 212.0),
+                "shape" | "oval" | "dial" => (220.0, 220.0),
                 "minimal" => (260.0, 96.0),
                 "world" => (264.0, 200.0),
                 "poster" => (216.0, 272.0),

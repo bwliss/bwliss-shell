@@ -26,10 +26,32 @@ pub fn paint_shape(
     rotation_deg: f32,
     fill: Rgba,
 ) {
+    paint_shape_morph(canvas, shape, shape, 0.0, cx, cy, size, rotation_deg, fill);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn paint_shape_morph(
+    canvas: &mut Canvas,
+    from: MaterialShape,
+    to: MaterialShape,
+    progress: f32,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    rotation_deg: f32,
+    fill: Rgba,
+) {
     if size <= 0.0 || fill[3] <= 0.0 {
         return;
     }
-    let pts = shape_outline_points(shape, shape, 0.0, cx - size * 0.5, cy - size * 0.5, size);
+    let pts = shape_outline_points(
+        from,
+        to,
+        progress.clamp(0.0, 1.0),
+        cx - size * 0.5,
+        cy - size * 0.5,
+        size,
+    );
     let pts = if rotation_deg.abs() < 0.01 {
         pts
     } else {
@@ -96,19 +118,6 @@ pub fn short_date_of(unix_secs: i64) -> String {
     }
     let dt = DateTime::from_unix(unix_secs, 0);
     format!("{} {} {}", dt.day, dt.short_month_name(), dt.year)
-}
-
-fn days_ago_label(unix_secs: i64, now_secs: i64) -> String {
-    if unix_secs <= 0 {
-        return String::new();
-    }
-    let days = ((now_secs - unix_secs).max(0)) / 86400;
-    match days {
-        0 => "Today".to_string(),
-        1 => "Yesterday".to_string(),
-        2..=29 => format!("{days} d ago"),
-        _ => short_date_of(unix_secs),
-    }
 }
 
 // Widget-kind painting modules (one file per responsibility).

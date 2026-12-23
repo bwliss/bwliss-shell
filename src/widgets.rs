@@ -371,6 +371,8 @@ mod tests {
         data.battery = Some(BatteryInfo {
             percent: 15,
             charging: false,
+            present: true,
+            state: BatteryState::Discharging,
             ..Default::default()
         });
         assert_eq!(
@@ -378,6 +380,7 @@ mod tests {
             ("battery_alert", "15% battery left".to_string())
         );
         data.battery.as_mut().unwrap().charging = true;
+        data.battery.as_mut().unwrap().state = BatteryState::Charging;
         assert_eq!(data.glance_context().unwrap().1, "Sunset 3:52 PM");
         // Upcoming event wins over everything.
         data.agenda_next = Some(AgendaEvent {
@@ -1046,7 +1049,7 @@ mod tests {
         assert!(rows.iter().any(|r| r.1 == "WM" && r.2 == "Bwliss"));
         assert!(rows.iter().any(|r| r.1 == "Memory" && r.2 == "9.8 / 15.5 GB"));
         assert_eq!(format_duration_secs(186_000), "2d 3h 40m");
-        assert_eq!(parse_fan_sample("Front Fan=1450"), Some(FanInfo { name: "Front Fan".into(), rpm: 1450.0 }));
+        assert_eq!(parse_fan_sample("Front Fan=1450"), Some(FanInfo { name: "Front Fan".into(), rpm: 1450.0, peak_rpm: 0.0 }));
         assert_eq!(parse_fan_sample("bogus"), None);
     }
 

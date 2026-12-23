@@ -7,14 +7,16 @@ use crate::shapes::{morph_radial_outline, MaterialShape};
 use crate::theme::ThemePalette;
 use crate::widgets::{
     battery_level_glyph, clock_hour_text, clock_minute_text, clock_use_24h, days_from_civil,
+    eased_second_angle_deg,
     fold_visualiser_levels, format_clock_minute, format_countdown_ms, format_network_rate,
-    format_stopwatch_ms, games_ordered, local_utc_offset_minutes, month_cells, note_edited_ago,
+    format_stopwatch_ms, games_ordered, local_utc_offset_minutes, month_cells, month_of_year_day,
+    note_edited_ago, progress_of_text, progress_pct_floor, progress_remaining, progress_title,
     note_word_count, parse_iso_date, parse_timer_presets, photo_date_label, photo_pick, plural,
-    progress_fraction, rgb_to_hex, sun_countdown, sun_position, toggle_label, toggle_set_keys,
+    progress_fraction, rgb_to_hex, sun_position, sun_span, toggle_label, toggle_set_keys,
     visualiser_bar_count, week_cells, weather_kind, wrap_minutes, year_day_index, AgendaEvent,
     BatteryInfo, BatteryState, DateTime, FetchInfo, GameInfo, GithubReport, GithubStatus,
-    MediaInfo, PaletteRole, PhotoItem, ProgressSpan, ShortcutApp, SystemInfo, TodoItem,
-    ToggleInfo, Tone, VisualiserTint, WeatherInfo, WeatherKind,
+    MediaInfo, PaletteRole, PhoneInfo, PhotoItem, ProgressSpan, ShortcutApp, SystemInfo, TodoItem,
+    ToggleInfo, Tone, VisualiserTint, WeatherDay, WeatherInfo, WeatherKind,
     WidgetBoard, WidgetData, WidgetInstance, WidgetKind, WidgetLayout, WidgetOptions,
     PALETTE_SCHEME_STEPS, PALETTE_TONES,
 };
@@ -73,10 +75,6 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     ]
 }
 
-fn luma(rgb: [u8; 3]) -> f32 {
-    (0.2126 * f32::from(rgb[0]) + 0.7152 * f32::from(rgb[1]) + 0.0722 * f32::from(rgb[2])) / 255.0
-}
-
 fn clamp01(value: f32) -> f32 {
     if value.is_finite() {
         value.clamp(0.0, 1.0)
@@ -89,133 +87,9 @@ fn line_height(size: f32) -> f32 {
     size * LINE_HEIGHT_FACTOR
 }
 
-// ---------------------------------------------------------------------------
-// Display-list commands
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextAnchor {
-    Start,
-    Center,
-    End,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum DrawItem {
-    /// Rounded rectangle; radii are `[top_left, top_right, bottom_right, bottom_left]`.
-    Rect {
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        radii: [f32; 4],
-        fill: Rgba,
-        border: Option<(f32, Rgba)>,
-    },
-    TileFill {
-        bounds: WidgetBounds,
-        radius: f32,
-        fraction: f32,
-        fill: Rgba,
-    },
-    /// Material 3 shape-morph loading indicator (Lucid LoadingIndicator).
-    LoadingIndicator {
-        cx: f32,
-        cy: f32,
-        size: f32,
-        t: f32,
-        color: Rgba,
-        container: Option<Rgba>,
-    },
-    /// Single line of sans text. `x` is the left edge, centre or right edge
-    /// according to `anchor`; `y` is the top of the line box.
-    Text {
-        x: f32,
-        y: f32,
-        text: String,
-        size: f32,
-        weight: u16,
-        color: Rgba,
-        anchor: TextAnchor,
-        max_width: Option<f32>,
-        /// Lucid `ShadowText` origin: the scene conversion must use the
-        /// sans family (`Theme.fontFamily`), not the mono/display
-        /// heuristics applied to plain widget text.
-        shadow_text: bool,
-        /// Lucid `LText.tabular`: enable the `tnum` OpenType feature on
-        /// the sans family (clock figures, metric values, GitHub totals).
-        tabular: bool,
-        /// Lucid `font.letterSpacing` in em, when a painter sets it
-        /// explicitly (stack clock: `-round(unit * 0.03)` px). `None`
-        /// keeps the renderer's role-size heuristic tracking.
-        tracking_em: Option<f32>,
-    },
-    /// Material Symbols glyph name, top-left anchored square.
-    Icon {
-        name: &'static str,
-        x: f32,
-        y: f32,
-        size: f32,
-        color: Rgba,
-        alpha: f32,
-    },
-    /// Album art or other image. `source` is whatever the data model supplied
-    /// (a local path, `file://` URI or cached file); `shape` is the Lucid
-    /// expressive mask (`cookie9`, …) when known.
-    Image {
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        source: String,
-        shape: Option<String>,
-        corner: f32,
-        alpha: f32,
-    },
-    /// Album art clipped to a Material shape that is mid-transition. `morph`
-    /// runs from 0 (`shape_from`) to 1 (`shape_to`).
-    MorphImage {
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        source: String,
-        shape_from: String,
-        shape_to: String,
-        morph: f32,
-        alpha: f32,
-    },
-    /// Convex/concave filled polygon. `fallback` is a non-polygon command with
-    /// the same visual role for adapters that only support rounded rects.
-    Polygon {
-        points: Vec<(f32, f32)>,
-        fill: Rgba,
-        fallback: Option<Box<DrawItem>>,
-    },
-    /// Open or filled polyline (visualiser wave).
-    Polyline {
-        points: Vec<(f32, f32)>,
-        width: f32,
-        color: Rgba,
-        closed: bool,
-        fill: Option<Rgba>,
-        fallback: Option<Box<DrawItem>>,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WidgetBounds {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl WidgetBounds {
-    pub fn contains(&self, px: f32, py: f32) -> bool {
-        px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
-    }
-}
+// Display-list commands live in `glint::desktop_widgets` (shared with
+// other Glint hosts); Bwliss painters keep using them via this path.
+pub use glint::desktop_widgets::{DrawItem, TextAnchor, WidgetBounds};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaControl {
@@ -324,6 +198,7 @@ pub enum WidgetAction {
     SearchMode(&'static str),
     /// Copy a palette colour to the clipboard (role/stop id).
     PaletteCopy(usize),
+    OpenPalette,
     /// Phone quick action (`share`, `ring`, `clipboard`, `browse`).
     PhoneAction(&'static str),
     /// Start a countdown preset (minutes).
@@ -332,6 +207,18 @@ pub enum WidgetAction {
     TimerControl(&'static str),
     /// Advance the photo frame.
     PhotoNext,
+    /// Notes body: begin inline text editing (Lucid `TextEdit` grab area).
+    NotesEdit,
+    /// Todo adder pill: begin drafting a new item.
+    TodoAdd,
+    /// Todo row delete button (index into the full item list).
+    TodoDelete(usize),
+    /// Up next spatial carousel: previous open task.
+    TodoFocusPrev,
+    /// Up next spatial carousel: next open task.
+    TodoFocusNext,
+    /// Up next spatial carousel: horizontal click-drag track area.
+    TodoFocusTrack,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -397,6 +284,80 @@ pub struct WidgetDrawList {
 }
 
 /// Inputs shared by every widget in one board paint.
+pub(crate) fn clamp_text_index(text: &str, index: usize) -> usize {
+    let mut i = index.min(text.len());
+    while i > 0 && !text.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// Caret x coordinate for an inline widget edit buffer using the same width
+/// estimator as the widget text painter.
+pub(crate) fn inline_caret_x(
+    text: &str,
+    cursor: usize,
+    origin_x: f32,
+    size: f32,
+    weight: u16,
+) -> f32 {
+    let i = clamp_text_index(text, cursor);
+    origin_x + text_width(&text[..i], size, weight)
+}
+
+/// Selection band `(x, width)` for an inline widget edit buffer.
+pub(crate) fn inline_selection_band(
+    text: &str,
+    cursor: usize,
+    anchor: usize,
+    origin_x: f32,
+    max_w: f32,
+    size: f32,
+    weight: u16,
+) -> Option<(f32, f32)> {
+    let cursor = clamp_text_index(text, cursor);
+    let anchor = clamp_text_index(text, anchor);
+    let start = cursor.min(anchor);
+    let end = cursor.max(anchor);
+    if start == end || text.is_empty() {
+        return None;
+    }
+    let sx = origin_x + text_width(&text[..start], size, weight);
+    let ex = (origin_x + text_width(&text[..end], size, weight)).min(origin_x + max_w);
+    (ex - sx > 0.5).then_some((sx, ex - sx))
+}
+
+/// Animated per-task visual snapshot for the To-do list painter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TodoTaskPaint {
+    pub index: usize,
+    pub enter: f32,
+    pub strike: f32,
+    pub hover: f32,
+    pub checkbox: glint::checkbox::CheckboxState,
+}
+
+/// Snapshot of a task playing its exit animation after deletion.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TodoExitingTask {
+    pub text: String,
+    pub done: bool,
+    pub enter: f32,
+    pub strike: f32,
+}
+
+/// Animated state snapshot for one To-do / Up next widget instance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TodoPaintState {
+    pub tasks: Vec<TodoTaskPaint>,
+    pub exiting: Vec<TodoExitingTask>,
+    pub ring: f32,
+    pub focus_index: usize,
+    pub focus_offset: f32,
+    pub focus_dragging: bool,
+    pub pulse: f32,
+}
+
 pub struct PaintContext<'a> {
     pub theme: &'a ThemePalette,
     pub data: &'a WidgetData,
@@ -420,6 +381,10 @@ pub struct PaintContext<'a> {
     pub hovered_action: Option<WidgetAction>,
     /// Eased 0..1 hover amount applied to `hovered_uid`.
     pub hover_progress: f32,
+    /// Per-toggle `0..=1` spring progress for smooth shape/color morphs.
+    pub toggle_morphs: Vec<(String, f32)>,
+    /// Animated To-do / Up next widget snapshots keyed by instance uid.
+    pub todo_states: Vec<(String, TodoPaintState)>,
     /// Loading-indicator phase in shape steps (650ms per step).
     pub loading_t: f32,
     /// Edit mode overlay state (selection outline, resize grips, snap guides).
@@ -440,9 +405,12 @@ pub struct PaintContext<'a> {
     pub edit_selection: &'a [String],
     /// Card the widget panel's list is pointing at (spot outline).
     pub spot_uid: Option<&'a str>,
-    /// Live GitHub username edit `(uid, text)` while the inline field has
-    /// focus; the painter draws the typed text instead of the stored user.
+    /// Live inline field edit `(uid, text)` while a field has focus; the
+    /// painter draws the typed text instead of the stored value.
     pub editing_user: Option<(&'a str, &'a str)>,
+    /// Caret/anchor byte indices into the live inline field buffer.
+    pub editing_cursor: usize,
+    pub editing_anchor: usize,
     /// Per-widget photo frame overrides `(uid, index)` from PhotoNext
     /// clicks (session state; Lucid keeps the frame index in the widget).
     pub photo_overrides: &'a [(String, usize)],
@@ -456,6 +424,11 @@ pub struct PaintContext<'a> {
     pub surface_tint: f32,
     /// Continuous paint clock in seconds (rotating shapes, pulses).
     pub frame_seconds: f32,
+    /// Reduced-motion preference: step eases (analog-clock hands/dots,
+    /// shape turns) snap straight to their rest values. Defaults from
+    /// `glint::motion::reduced_motion_requested` in [`Self::new`]; the
+    /// live adapter may override it from the shell's motion state.
+    pub reduced_motion: bool,
     /// Raw `surfaceDarkness` preference (-1 = unset = 0 in Lucid).
     pub pill_darkness: f32,
     /// `accentPunch` preference (1 = the palette primary untouched).
@@ -463,6 +436,22 @@ pub struct PaintContext<'a> {
 }
 
 impl<'a> PaintContext<'a> {
+    /// Returns the eased `0..=1` morph progress for toggle `key`, falling back
+    /// to its settled `on` endpoint when no animation state is supplied.
+    pub fn todo_state(&self, uid: &str) -> Option<&TodoPaintState> {
+        self.todo_states
+            .iter()
+            .find(|(k, _)| k == uid)
+            .map(|(_, v)| v)
+    }
+
+    pub fn toggle_morph(&self, key: &str, on: bool) -> f32 {
+        self.toggle_morphs
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| *v)
+            .unwrap_or(if on { 1.0 } else { 0.0 })
+    }
     pub fn new(
         theme: &'a ThemePalette,
         data: &'a WidgetData,
@@ -484,8 +473,11 @@ impl<'a> PaintContext<'a> {
             hovered_uid: None,
             hovered_action: None,
             hover_progress: 0.0,
+            toggle_morphs: Vec::new(),
+            todo_states: Vec::new(),
             loading_t: 0.0,
             frame_seconds: 0.0,
+            reduced_motion: glint::motion::reduced_motion_requested(),
             edit_active: false,
             edit_selected: None,
             edit_guides: None,
@@ -497,6 +489,8 @@ impl<'a> PaintContext<'a> {
             edit_selection: &[],
             spot_uid: None,
             editing_user: None,
+            editing_cursor: 0,
+            editing_anchor: 0,
             photo_overrides: &[],
             shadow_text_flex: false,
             surface_tint: -1.0,
@@ -698,9 +692,21 @@ fn paint_with_layout(
     laid_scale: f32,
     ctx: &PaintContext<'_>,
 ) -> WidgetDrawList {
+    let seed = ctx.data.media.as_ref().and_then(|m| m.accent_rgb);
+    let tinted_widget = match instance.kind {
+        WidgetKind::Media => instance.opts.art_tint,
+        WidgetKind::Lyrics => true,
+        _ => false,
+    };
+    let art_palette = if ctx.data.media_art_tint && tinted_widget {
+        seed.map(|seed| crate::media_art::media_palette(ctx.theme, seed))
+    } else {
+        None
+    };
+    let theme = art_palette.as_ref().unwrap_or(ctx.theme);
     let style = Style::resolve(
         instance,
-        ctx.theme,
+        theme,
         ctx.surface_alpha,
         ctx.surface_tint,
         ctx.pill_darkness,
@@ -771,11 +777,15 @@ fn paint_with_layout(
         return draw;
     }
 
+    let zoom_now = layout.effective_zoom();
     let mut canvas = Canvas {
         w: layout.body_w,
         h: layout.body_h,
+        radius: if zoom_now > 0.0 { layout.radius / zoom_now } else { 0.0 },
         scale: if laid_scale > 0.0 { laid_scale } else { 1.0 },
         shadow_flex: ctx.shadow_text_flex,
+        frame_seconds: ctx.frame_seconds,
+        reduced_motion: ctx.reduced_motion,
         targets: Vec::new(),
         calendar_targets: Vec::new(),
         widget_targets: Vec::new(),
@@ -981,6 +991,15 @@ fn transform_item(item: &DrawItem, ox: f32, oy: f32, zoom: f32) -> DrawItem {
             color: *color,
             container: *container,
         },
+        DrawItem::Checkbox { cx, cy, size, state, accent, on_accent, outline } => DrawItem::Checkbox {
+            cx: sx(*cx),
+            cy: sy(*cy),
+            size: size * zoom,
+            state: *state,
+            accent: *accent,
+            on_accent: *on_accent,
+            outline: *outline,
+        },
         DrawItem::TileFill { bounds, radius, fraction, fill } => DrawItem::TileFill {
             bounds: WidgetBounds {
                 x: sx(bounds.x),
@@ -1021,6 +1040,7 @@ fn transform_item(item: &DrawItem, ox: f32, oy: f32, zoom: f32) -> DrawItem {
             shadow_text,
             tabular,
             tracking_em,
+            glow,
         } => DrawItem::Text {
             x: sx(*x),
             y: sy(*y),
@@ -1033,6 +1053,11 @@ fn transform_item(item: &DrawItem, ox: f32, oy: f32, zoom: f32) -> DrawItem {
             shadow_text: *shadow_text,
             tabular: *tabular,
             tracking_em: *tracking_em,
+            glow: glow.map(|glow| glint::render::TextGlow {
+                color: glow.color,
+                radius: glow.radius * zoom,
+                intensity: glow.intensity,
+            }),
         },
         DrawItem::Icon {
             name,

@@ -413,6 +413,7 @@ pub struct WidgetData {
     pub now: DateTime,
     pub weather: Option<WeatherInfo>,
     pub media: Option<MediaInfo>,
+    pub media_art_tint: bool,
     pub system: SystemInfo,
     pub visualiser: VisualiserData,
     pub github: GithubStatus,
@@ -430,6 +431,10 @@ pub struct WidgetData {
     pub phone: Option<PhoneInfo>,
     pub games: Vec<GameInfo>,
     pub games_found: bool,
+    /// Game id just asked to start (Lucid `launchingId`, ~6s); painters
+    /// show the play badge / "Starting…" while it is set. Set by the
+    /// launch path, not by painters.
+    pub games_launching: Option<String>,
     pub shortcuts: Vec<ShortcutApp>,
     pub timer: TimerInfoData,
     pub lyrics: Option<crate::status::Lyrics>,
@@ -446,6 +451,7 @@ impl Default for WidgetData {
             now: DateTime::default(),
             weather: None,
             media: None,
+            media_art_tint: true,
             system: SystemInfo::default(),
             visualiser: VisualiserData::default(),
             github: GithubStatus::Loading,
@@ -462,6 +468,7 @@ impl Default for WidgetData {
             phone: None,
             games: Vec::new(),
             games_found: false,
+            games_launching: None,
             shortcuts: Vec::new(),
             timer: TimerInfoData::default(),
             lyrics: None,
@@ -557,7 +564,11 @@ impl WidgetData {
             }
         }
         if let Some(battery) = &self.battery {
-            if battery.percent <= 20 && !battery.charging {
+            // Lucid: only a present battery that is actually discharging.
+            if battery.present
+                && battery.state == BatteryState::Discharging
+                && battery.percent <= 20
+            {
                 return Some((
                     "battery_alert",
                     format!("{}% battery left", battery.percent),

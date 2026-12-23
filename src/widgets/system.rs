@@ -331,7 +331,14 @@ pub fn read_hwmon_fans() -> Vec<FanInfo> {
                     chip_name.clone()
                 }
             });
-            out.push(FanInfo { name: label, rpm });
+            let peak_rpm = read_text_bounded(
+                &chip.path().join(name.replace("_input", "_max")),
+                64,
+            )
+            .and_then(|text| text.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0);
+            out.push(FanInfo { name: label, rpm, peak_rpm });
             if out.len() >= 8 {
                 return out;
             }

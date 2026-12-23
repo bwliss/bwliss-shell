@@ -6,7 +6,7 @@ use bwliss_shell::status::{BatteryStatus, MediaStatus, PlaybackState};
 use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widget_paint::{DrawItem, TextAnchor, WidgetBounds, WidgetDrawList};
 use bwliss_shell::widgets::{
-    BatteryInfo, DateTime, MediaInfo, WidgetBoard, WidgetData, WidgetKind,
+    DateTime, MediaInfo, WidgetBoard, WidgetData, WidgetKind,
 };
 
 fn fixture_theme() -> ThemePalette {
@@ -194,15 +194,48 @@ fn shadow_text_items_use_sans_family() {
         shadow_text,
         tabular: false,
         tracking_em: None,
+        glow: None,
     };
     let list = fixture_list(vec![temp(10.0, true), temp(60.0, false)], 5, true);
     let scene = adapter.scene_from_draw_lists(&[list], 200.0, 200.0, 1.0);
     assert_eq!(scene.texts.len(), 2);
-    // Lucid ShadowText always uses Theme.fontFamily (sans), even
-    // for a compact degree stat the plain-text heuristic sends
-    // to the mono family.
+    // Lucid ShadowText and plain LText alike always use
+    // Theme.fontFamily (sans): a compact degree stat is proportional
+    // sans, not mono (fixture lists are not Fetch-terminal).
     assert_eq!(scene.texts[0].family, FontFamily::Sans);
-    assert_eq!(scene.texts[1].family, FontFamily::Mono);
+    assert_eq!(scene.texts[1].family, FontFamily::Sans);
+}
+
+#[test]
+fn unresolved_media_art_paints_music_note_placeholder() {
+    let mut adapter = empty_adapter();
+    adapter.fallback_ink = [0.9, 0.9, 0.9, 0.7];
+    let missing = "/tmp/bwliss-widget-missing-art-fixture.png";
+    let _ = std::fs::remove_file(missing);
+    let mut list = fixture_list(
+        vec![DrawItem::Image {
+            x: 10.0,
+            y: 20.0,
+            w: 80.0,
+            h: 80.0,
+            source: missing.to_string(),
+            shape: None,
+            corner: 16.0,
+            alpha: 1.0,
+        }],
+        5,
+        true,
+    );
+    list.kind = WidgetKind::Media;
+    let scene = adapter.scene_from_draw_lists(&[list], 200.0, 200.0, 1.0);
+    assert!(scene.images.is_empty());
+    let note = scene
+        .texts
+        .iter()
+        .find(|text| text.text == "music_note")
+        .expect("missing media art falls back to a note icon");
+    assert_eq!(note.family, FontFamily::Icons);
+    assert!(note.symbol_filled);
 }
 
 #[test]
@@ -231,6 +264,7 @@ fn adapter_maps_all_draw_items_and_fallbacks() {
                 shadow_text: false,
                 tabular: false,
                 tracking_em: None,
+                glow: None,
             },
             DrawItem::Text {
                 x: 10.0,
@@ -244,6 +278,7 @@ fn adapter_maps_all_draw_items_and_fallbacks() {
                 shadow_text: false,
                 tabular: false,
                 tracking_em: None,
+                glow: None,
             },
             DrawItem::Icon {
                 name: "material_missing",
@@ -304,7 +339,9 @@ fn adapter_maps_all_draw_items_and_fallbacks() {
     );
     let scene = adapter.scene_from_draw_lists(&[list], 200.0, 200.0, 1.0);
     assert_eq!(scene.clear, [0.0, 0.0, 0.0, 0.0]);
-    assert_eq!(scene.rects.len(), 2);
+    // Explicit rect + polygon fallback rect + 3 polyline round
+    // cap/joint discs (the trailing rect is offscreen culled).
+    assert_eq!(scene.rects.len(), 5);
     let rect = &scene.rects[0];
     assert_eq!((rect.x, rect.y, rect.w, rect.h), (10.0, 20.0, 50.0, 30.0));
     assert_eq!(rect.radii, [4.0, 5.0, 6.0, 7.0]);
@@ -345,6 +382,7 @@ fn adapter_preserves_z_order_and_visibility() {
                 shadow_text: false,
                 tabular: false,
                 tracking_em: None,
+                glow: None,
             }],
             z,
             visible,
@@ -744,6 +782,31 @@ fn github_fetcher_invalid_is_immediate_and_poll_cadence_is_bounded() {
 }
 
 #[test]
+fn live_github_page_parses_when_fixture_present() {
+    // Manual/live verification hook: point BWLISS_TEST_GITHUB_HTML at a
+    // saved https://github.com/users/<user>/contributions page.
+    let Ok(path) = std::env::var("BWLISS_TEST_GITHUB_HTML") else {
+        return;
+    };
+    let user = std::env::var("BWLISS_TEST_GITHUB_USER").unwrap_or_else(|_| "buwryme".to_owned());
+    let page = std::fs::read_to_string(&path).expect("fixture readable");
+    let status = parse_github_contributions_html(&page, &user, (2026, 12, 20));
+    let GithubStatus::Ready(report) = status else {
+        panic!("live page did not parse: {status:?}");
+    };
+    assert!(report.days.len() >= 300, "days={}", report.days.len());
+    assert!(report.total > 0);
+    eprintln!(
+        "github live fixture: user={} days={} total={} streak={} longest={}",
+        report.user,
+        report.days.len(),
+        report.total,
+        report.streak,
+        report.longest
+    );
+}
+
+#[test]
 fn cava_parser_smoothing_and_config_are_bounded() {
     let conf = cava_conf_text(1000);
     assert!(conf.contains("bars = 320"));
@@ -795,6 +858,26 @@ fn adapter_edit_glue_drags_widgets_and_exposes_full_screen_regions() {
 }
 
 #[test]
+fn desktop_field_grabs_bare_desktop_on_widgets_surface_only() {
+    // Bare-desktop right-clicks (context menu) reach the shell only
+    // if the Bottom widgets surface holds the desktop-field
+    // fullscreen grab; the Overlay sheets surface must stay empty
+    // in that state or it would swallow every pointer event.
+    let mut adapter = empty_adapter();
+    adapter.input.desktop_field = true;
+    adapter.input.set_screen_size(1920.0, 1080.0, "DP-1");
+    assert_eq!(
+        adapter.widget_input_regions(),
+        vec![[0, 0, 1920, 1080]],
+        "widgets surface must grab the bare desktop"
+    );
+    assert!(
+        adapter.sheet_regions().is_empty(),
+        "sheets surface must not grab on desktop_field alone"
+    );
+}
+
+#[test]
 fn github_action_url_is_pure_and_validated() {
     let board = WidgetBoard::parse(
         br#"{"instances":[{"uid":"gh","type":"github","variant":"year","opts":{"user":"buwryme"}}]}"#,
@@ -824,24 +907,31 @@ fn status_builders_cover_network_toggles_and_shortcuts() {
         kind: NetworkKind::Wifi,
         signal: 82,
     };
-    let info = network_from_status(Some(&net)).unwrap();
+    let info = network_from_status(Some(&net), false).unwrap();
     assert!(info.online() && info.wifi);
     assert_eq!(info.connection, "HomeNet");
     assert_eq!(info.signal, Some(82));
-    assert!(network_from_status(None).is_none());
-    assert!(network_from_status(Some(&NetworkStatus::default())).is_none());
+    // Hide-name mode: the SSID never reaches the widget model.
+    let hidden = network_from_status(Some(&net), true).unwrap();
+    assert!(hidden.online() && hidden.wifi);
+    assert_eq!(hidden.connection, "Connected");
+    assert!(network_from_status(None, true).is_none());
+    assert!(network_from_status(Some(&NetworkStatus::default()), true).is_none());
 
     let status = SystemStatus {
         wifi_enabled: Some(true),
         network: Some(net),
-        bluetooth: Some(BluetoothStatus { powered: true, connected: 2 }),
+        bluetooth: Some(BluetoothStatus { powered: true, connected: 2, devices: Vec::new() }),
         audio: Some(AudioStatus { volume_percent: 64, muted: false }),
         mic: Some(AudioStatus { volume_percent: 50, muted: true }),
         ..SystemStatus::default()
     };
-    let toggles = toggles_from_status(&status, true, false, true, false);
+    let toggles = toggles_from_status(&status, true, false, true, false, false);
     let by_key = |k: &str| toggles.iter().find(|t| t.key == k).unwrap();
     assert!(by_key("wifi").on && by_key("wifi").state == "HomeNet");
+    let hidden_toggles = toggles_from_status(&status, true, false, true, false, true);
+    let hidden_wifi = hidden_toggles.iter().find(|t| t.key == "wifi").unwrap();
+    assert!(hidden_wifi.on && hidden_wifi.state == "Connected");
     assert!(by_key("bluetooth").on && by_key("bluetooth").state == "2 connected");
     assert!(by_key("dnd").on);
     assert!(!by_key("awake").on);
@@ -949,4 +1039,74 @@ fn todo_toggle_and_later_preserve_order_and_bounds() {
         vec!["b", "c", "a"]
     );
     assert!(todo_later(items, 9).is_none());
+}
+
+/// Isolated visual proof for the oval clock band/ink fix. Opt-in:
+/// `BWLISS_OVAL_PROOF_DIR=/tmp/oval-proof cargo test --bin bwliss-shell oval_proof`
+/// writes one PNG per palette/scale case for parent review.
+#[test]
+fn oval_clock_proof_when_requested() {
+    use bwliss_shell::widget_paint::{paint_widget, PaintContext};
+    let Some(dir) = std::env::var_os("BWLISS_OVAL_PROOF_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let mut renderer = match bwliss_shell::render::Renderer::new_embedded() {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("skip oval proof: renderer unavailable: {err}");
+            return;
+        }
+    };
+    renderer.set_font_family("Allo Variable");
+
+    let board_json = br#"{
+      "boardFull": true, "laidScale": 0.85,
+      "instances": [
+        {"uid":"w18","type":"clock","variant":"oval","wx":40,"wy":40,"bw":220,"bh":220,"zOrder":128,"opts":{"hourMode":"auto","seconds":true,"showDate":true,"tone":"auto"}}
+      ]
+    }"#;
+    let board = WidgetBoard::parse(board_json).unwrap();
+    let data = WidgetData::at(fixture_now());
+
+    let mut dark = fixture_theme();
+    dark.primary = [205, 199, 172];
+    dark.primary_container = [122, 117, 93];
+    dark.surface = [20, 19, 17];
+    let mut light = fixture_theme();
+    light.primary = [52, 96, 200];
+    light.primary_container = [180, 200, 250];
+    light.surface = [250, 248, 240];
+    light.surface_container = [235, 233, 225];
+    light.surface_container_high = [228, 226, 216];
+    light.on_surface = [20, 20, 22];
+    let mut collapsed = light.clone();
+    collapsed.primary = [24, 44, 92];
+
+    let cases: [(&str, &ThemePalette, f32, f32, [f32; 4]); 5] = [
+        ("oval-dark-220.png", &dark, 220.0, 220.0, [0.10, 0.11, 0.13, 1.0]),
+        ("oval-light-220.png", &light, 220.0, 220.0, [0.92, 0.91, 0.88, 1.0]),
+        ("oval-light-collapsed-220.png", &collapsed, 220.0, 220.0, [0.92, 0.91, 0.88, 1.0]),
+        ("oval-light-small-88.png", &light, 88.0, 88.0, [0.92, 0.91, 0.88, 1.0]),
+        ("oval-dark-wide-440x180.png", &dark, 440.0, 180.0, [0.10, 0.11, 0.13, 1.0]),
+    ];
+    for (name, theme, bw, bh, bg) in cases {
+        let mut inst = board.instance("w18").unwrap().clone();
+        inst.bw = bw;
+        inst.bh = bh;
+        let ctx = PaintContext::new(theme, &data, 1920.0, 1080.0);
+        let list = paint_widget(&inst, &board, &ctx);
+        let mut adapter = empty_adapter();
+        let widget_scene = adapter.scene_from_draw_lists(&[list], 1920.0, 1080.0, 1.0);
+        let mut scene = Scene::new(bg);
+        scene.append_transformed(&widget_scene, (0.0, 0.0), 1.0);
+        let path = dir.join(name);
+        renderer
+            .render_to_image(&scene, 560, 320)
+            .expect("oval proof render")
+            .save_png(&path)
+            .expect("oval proof save");
+        eprintln!("wrote {}", path.display());
+    }
 }

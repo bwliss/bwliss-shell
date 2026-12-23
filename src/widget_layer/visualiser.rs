@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
-//! Shared cava process and bounded frame parser for the visualiser.
+//! Desktop visualiser consumer backed by `status::shared_visualizer()`.
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Live audio visualiser (shared cava process, pure frame parser)
-// ---------------------------------------------------------------------------
+use bwliss_shell::status::{shared_visualizer, VisualizerFrame, VISUALIZER_CONSUMER_WIDGET};
 
 /// Lucid's cava config: raw ASCII bands 0..100, one line per frame.
 pub fn cava_conf_text(bands: usize) -> String {
@@ -16,20 +13,6 @@ pub fn cava_conf_text(bands: usize) -> String {
          [output]\nmethod = raw\nraw_target = /dev/stdout\ndata_format = ascii\n\
          ascii_max_range = 100\nbar_delimiter = 32\nframe_delimiter = 10\nchannels = mono\n"
     )
-}
-
-pub fn cava_conf_path() -> Option<PathBuf> {
-    let base = if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
-        let path = PathBuf::from(xdg);
-        if path.is_absolute() {
-            path
-        } else {
-            cache_base_home()?
-        }
-    } else {
-        cache_base_home()?
-    };
-    Some(base.join("quickshell").join("lucid-cava.conf"))
 }
 
 /// Parses one cava frame, normalising 0..100 to 0..1 and applying Lucid's
@@ -59,29 +42,40 @@ pub fn parse_cava_frame(line: &str, previous: &[f32]) -> Vec<f32> {
     out
 }
 
-/// A single bounded cava child/reader-thread pair. Levels are delivered over a
-/// small sync channel and dropped if the renderer is behind; dropping the
-/// sampler kills the child and lets the reader exit.
+/// Exponential settle decay: bars glide to zero after the stream
+/// goes silent instead of vanishing in one frame. `from` is the
+/// level snapshot at settle start; `tau` is the decay time constant.
+pub fn settle_levels(from: &[f32], elapsed: Duration) -> Vec<f32> {
+    const TAU_MS: f32 = 180.0;
+    let k = (-(elapsed.as_secs_f32() * 1000.0) / TAU_MS).exp();
+    from.iter()
+        .map(|v| (v * k).clamp(0.0, 1.0))
+        .collect()
+}
+
+/// Widget-side consumer handle over the single process-wide visualiser
+/// sampler so the desktop widget and media dialog share one cava/parec stream.
 pub struct VisualiserSampler {
     bands: usize,
-    child: Option<Child>,
-    rx: Option<Receiver<Vec<f32>>>,
+    running: bool,
+    last_frame: Option<Arc<VisualizerFrame>>,
     levels: Vec<f32>,
     last_motion: Option<Instant>,
     active: bool,
-    next_retry: Option<Instant>,
+    /// (start, snapshot) while bars decay to rest after silence.
+    settling: Option<(Instant, Vec<f32>)>,
 }
 
 impl Default for VisualiserSampler {
     fn default() -> Self {
         Self {
             bands: 0,
-            child: None,
-            rx: None,
+            running: false,
+            last_frame: None,
             levels: Vec::new(),
             last_motion: None,
             active: false,
-            next_retry: None,
+            settling: None,
         }
     }
 }
@@ -96,145 +90,75 @@ impl VisualiserSampler {
     }
 
     pub fn is_running(&self) -> bool {
-        self.child.is_some()
+        self.running
     }
 
-    /// Ensures a cava process is running at `bands` (8..320). Returns false if
-    /// cava died/unavailable; failures back off for five seconds instead of
-    /// respawning every frame.
     pub fn ensure_running(&mut self, bands: usize) -> bool {
-        let bands = bands.clamp(CAVA_MIN_BANDS, VISUALISER_MAX_BANDS);
-        if self.bands != bands {
-            self.stop();
-            self.bands = bands;
+        self.bands = bands.clamp(CAVA_MIN_BANDS, VISUALISER_MAX_BANDS);
+        let shared = shared_visualizer();
+        if !self.running {
+            shared.set_consumer_active(VISUALIZER_CONSUMER_WIDGET, true);
+            self.running = true;
         }
-        if let Some(child) = self.child.as_mut() {
-            if let Ok(Some(_)) = child.try_wait() {
-                self.child = None;
-                self.rx = None;
-                self.active = false;
-                self.levels.clear();
-                self.next_retry = Some(Instant::now() + Duration::from_secs(5));
-            }
-        }
-        if self.child.is_some() {
-            return true;
-        }
-        if let Some(retry) = self.next_retry {
-            if Instant::now() < retry {
-                return false;
-            }
-        }
-        let Some(conf_path) = cava_conf_path() else {
-            return false;
-        };
-        let Some(conf_path_str) = conf_path.to_str() else {
-            return false;
-        };
-        let conf = cava_conf_text(bands);
-        let mut child = match Command::new("sh")
-            .arg("-c")
-            .arg("cfg=\"$1\"; mkdir -p \"${cfg%/*}\" && printf '%s' \"$2\" > \"$cfg\" && exec cava -p \"$cfg\"")
-            .arg("lucid-cava")
-            .arg(conf_path_str)
-            .arg(conf)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(_) => {
-                self.next_retry = Some(Instant::now() + Duration::from_secs(5));
-                return false;
-            }
-        };
-        let Some(stdout) = child.stdout.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return false;
-        };
-        let (tx, rx): (SyncSender<Vec<f32>>, Receiver<Vec<f32>>) = mpsc::sync_channel(8);
-        let spawned = thread::Builder::new()
-            .name("bwliss-cava".to_string())
-            .spawn(move || {
-                let reader = BufReader::new(stdout);
-                let mut previous: Vec<f32> = Vec::new();
-                for line in reader.lines() {
-                    let Ok(line) = line else {
-                        break;
-                    };
-                    let next = parse_cava_frame(&line, &previous);
-                    if next.is_empty() {
-                        continue;
-                    }
-                    previous = next.clone();
-                    match tx.try_send(next) {
-                        Ok(()) => {}
-                        Err(TrySendError::Full(_)) => {}
-                        Err(TrySendError::Disconnected(_)) => break,
-                    }
-                }
-            });
-        if spawned.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
-            self.next_retry = Some(Instant::now() + Duration::from_secs(5));
-            return false;
-        }
-        self.child = Some(child);
-        self.rx = Some(rx);
-        self.next_retry = None;
-        true
+        shared.is_running()
     }
 
-    /// Drains the newest frame and returns the visualiser snapshot. `active`
-    /// stays true for 500ms after the last movement, matching Lucid's Cava.qml.
+    /// Reads the newest shared frame and returns the visualiser snapshot.
+    /// `active` stays true for 500ms after the last movement, matching Cava.qml.
     pub fn poll(&mut self, now: Instant) -> Option<VisualiserData> {
-        let mut latest = None;
-        let mut disconnected = false;
-        if let Some(rx) = self.rx.as_ref() {
-            loop {
-                match rx.try_recv() {
-                    Ok(frame) => latest = Some(frame),
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        disconnected = true;
-                        break;
-                    }
-                }
-            }
-        }
         let mut changed = false;
-        if let Some(frame) = latest {
-            let moving = frame.iter().any(|v| v.is_finite() && *v > 0.015);
-            if moving {
-                self.last_motion = Some(now);
-                self.active = true;
+        if self.running {
+            let frame = shared_visualizer().snapshot();
+            let same_frame = self
+                .last_frame
+                .as_ref()
+                .is_some_and(|prev| Arc::ptr_eq(prev, &frame));
+            if !same_frame {
+                let moving = frame.levels.iter().any(|v| v.is_finite() && *v > 0.015);
+                if moving {
+                    self.last_motion = Some(now);
+                    self.active = true;
+                    self.settling = None;
+                    self.levels = frame.levels.to_vec();
+                    changed = true;
+                } else if self.settling.is_none() {
+                    // Near-silent frame: keep the last visible levels
+                    // (the settle decay below glides them to rest).
+                    self.levels = frame.levels.to_vec();
+                    changed = true;
+                }
+                self.last_frame = Some(frame);
             }
-            self.levels = frame;
-            changed = true;
         }
         if self.active {
             let expired = self.last_motion.is_none_or(|stamp| {
                 now.checked_duration_since(stamp)
                     .is_none_or(|d| d >= Duration::from_millis(500))
             });
-            if expired {
-                self.active = false;
-                self.levels.clear();
-                changed = true;
+            if expired && self.settling.is_none() {
+                if self.levels.is_empty() {
+                    self.active = false;
+                } else {
+                    // Begin the smooth settle instead of clearing.
+                    self.settling = Some((now, self.levels.clone()));
+                }
             }
         }
-        if disconnected {
-            self.rx = None;
-            if let Some(mut child) = self.child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
+        if let Some((start, from)) = &self.settling {
+            let decayed = settle_levels(from, now.saturating_duration_since(*start));
+            let rest = decayed
+                .iter()
+                .all(|v| !v.is_finite() || *v < 0.008);
+            if rest {
+                self.levels.clear();
+                self.settling = None;
+                self.active = false;
+            } else if decayed != self.levels {
+                self.levels = decayed;
+            } else {
+                self.levels = decayed;
             }
-            self.active = false;
-            self.levels.clear();
-            self.next_retry = Some(now + Duration::from_secs(5));
+            changed = true;
         }
         if changed {
             Some(VisualiserData {
@@ -248,14 +172,33 @@ impl VisualiserSampler {
     }
 
     pub fn stop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if self.running {
+            shared_visualizer().set_consumer_active(VISUALIZER_CONSUMER_WIDGET, false);
+            self.running = false;
         }
-        self.rx = None;
+        self.last_frame = None;
         self.levels.clear();
         self.last_motion = None;
         self.active = false;
+        self.settling = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settle_decays_smoothly_to_rest() {
+        let from = vec![0.8, 0.4, 0.1];
+        let start = settle_levels(&from, Duration::ZERO);
+        assert_eq!(start, from);
+        let mid = settle_levels(&from, Duration::from_millis(180));
+        assert!(mid[0] > 0.2 && mid[0] < 0.35, "mid {mid:?}");
+        assert!(mid[0] < from[0] && mid[1] < from[1]);
+        let late = settle_levels(&from, Duration::from_millis(900));
+        assert!(late.iter().all(|v| *v < 0.008), "late {late:?}");
+        assert!(settle_levels(&[], Duration::from_millis(500)).is_empty());
     }
 }
 

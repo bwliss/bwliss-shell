@@ -207,6 +207,8 @@ pub enum PanelHit {
     LayoutDelete(String),
     LayoutDeleteKeep,
     LayoutDeleteDrop,
+    /// Pane scrollbar track/thumb (drag to scroll).
+    Scrollbar,
 }
 
 /// Widget panel state (Lucid `WidgetPanel`).
@@ -215,14 +217,47 @@ pub struct PanelState {
     pub open: bool,
     pub reveal: Reveal,
     pub tab: PanelTab,
+    /// Horizontal slide view over the three tab panes `[Add, Placed,
+    /// Layouts]` (Lucid StackLayout + Behavior on currentIndex). Drives the
+    /// sliding tab pill and the paged pane content; `switch_tab` retargets
+    /// it and `advance_desktop` steps it each frame.
+    pub slides: glint::SlideView,
+    /// Active tab's scroll offset (mirror of `scrolls[tab]`; kept in sync
+    /// by `switch_tab` so paint/layouts read one field).
     pub scroll: f32,
+    /// Per-tab scroll offsets `[add, placed, layouts]` (Lucid keeps one
+    /// `contentY` per pane).
+    pub scrolls: [f32; 3],
+    /// Wheel targets the current offset eases toward each tick
+    /// (Lucid `contentY` flick targets), so touchpad micro-events
+    /// arrive smooth instead of jumping per event.
+    pub scroll_target: f32,
+    pub scroll_targets: [f32; 3],
     pub chip_scroll: f32,
+    pub chip_scroll_target: f32,
     /// Lowercased, trimmed search text (applied immediately in Bwliss;
     /// Lucid debounces by 140ms).
     pub query: String,
+    /// Shared edit caret/anchor byte indices into `query`.
+    pub query_cursor: usize,
+    pub query_anchor: usize,
+    /// Persisted undo/redo stacks for the search field.
+    pub query_history: glint::text_input::TextEditHistory,
     /// Category filter kind id, or `None` for All.
     pub category: Option<WidgetKind>,
+    /// Continuous category-chip index (`0` = All, then `WidgetKind::ALL`
+    /// order): drives the sliding chip pill like Configure System's nav
+    /// rail. Retargeted by `begin_chip_transition`, stepped each frame.
+    pub chip_pos: glint::motion::Spring,
+    /// Gallery content enter progress for category changes (0 just
+    /// switched .. 1 settled); paired with `cat_dir` for the slide.
+    pub cat_enter: glint::motion::Spring,
+    /// Content slide direction of the last category change (+1 next
+    /// category, -1 previous).
+    pub cat_dir: f32,
     pub search_focus: bool,
+    /// Kept for compatibility; selection is represented by `query_anchor`.
+    pub search_select_all: bool,
     pub clear_armed: bool,
     pub clear_timer: f32,
     pub hover: Option<PanelHit>,
@@ -233,6 +268,9 @@ pub struct PanelState {
     /// Tile press awaiting the carry threshold: `(kind, variant, press_x,
     /// press_y, preview_rect)` in panel coordinates.
     pub tile_press: Option<(WidgetKind, String, f32, f32, Rect)>,
+    /// Extra top/bottom clearance so the sheet sits below/above the bar.
+    pub top_inset: f32,
+    pub bottom_inset: f32,
 }
 
 impl Default for PanelState {
@@ -241,11 +279,23 @@ impl Default for PanelState {
             open: false,
             reveal: Reveal::default(),
             tab: PanelTab::Add,
+            slides: glint::SlideView::horizontal(3),
             scroll: 0.0,
+            scrolls: [0.0; 3],
+            scroll_target: 0.0,
+            scroll_targets: [0.0; 3],
             chip_scroll: 0.0,
+            chip_scroll_target: 0.0,
             query: String::new(),
+            query_cursor: 0,
+            query_anchor: 0,
+            query_history: glint::text_input::TextEditHistory::default(),
             category: None,
+            chip_pos: glint::design::spatial(0.0, glint::motion::MotionRole::FastSpatial),
+            cat_enter: glint::design::effects(1.0, glint::motion::MotionRole::FastEffects),
+            cat_dir: 1.0,
             search_focus: false,
+            search_select_all: false,
             clear_armed: false,
             clear_timer: 0.0,
             hover: None,
@@ -253,11 +303,77 @@ impl Default for PanelState {
             doomed: None,
             ghost: None,
             tile_press: None,
+            top_inset: 0.0,
+            bottom_inset: 0.0,
         }
     }
 }
 
 impl PanelState {
+    pub fn tab_index(tab: PanelTab) -> usize {
+        match tab {
+            PanelTab::Add => 0,
+            PanelTab::Placed => 1,
+            PanelTab::Layouts => 2,
+        }
+    }
+
+    /// Full chip-rail index of a category (`0` = All, then ALL order).
+    pub fn chip_category_index(category: Option<WidgetKind>) -> usize {
+        match category {
+            None => 0,
+            Some(kind) => WidgetKind::ALL
+                .iter()
+                .position(|candidate| *candidate == kind)
+                .map_or(0, |index| index + 1),
+        }
+    }
+
+    /// Full chip-rail index of a chip id (`"all"` or a kind id).
+    pub fn chip_id_index(id: &str) -> usize {
+        if id == "all" {
+            0
+        } else {
+            WidgetKind::parse(id)
+                .and_then(|kind| Self::chip_category_index(Some(kind)).checked_sub(1))
+                .map_or(0, |index| index + 1)
+        }
+    }
+
+    /// Starts the category-chip transition to `next`: the pill spring
+    /// retargets (continuing from its painted position if interrupted,
+    /// like `SettingsMotion::change_page`) and the gallery content
+    /// restarts its enter slide/fade from the travel direction.
+    pub fn begin_chip_transition(&mut self, next: Option<WidgetKind>) {
+        let from = Self::chip_category_index(self.category);
+        let to = Self::chip_category_index(next);
+        if from == to {
+            return;
+        }
+        self.cat_dir = if to > from { 1.0 } else { -1.0 };
+        self.chip_pos.retarget(to as f32);
+        self.cat_enter.value = 0.0;
+        self.cat_enter.velocity = 0.0;
+        self.cat_enter.retarget(1.0);
+    }
+
+    /// Switches tabs keeping each pane's scroll (Lucid `onTabChanged` also
+    /// disarms remove-all).
+    pub fn switch_tab(&mut self, tab: PanelTab) {
+        if tab == self.tab {
+            return;
+        }
+        let old = Self::tab_index(self.tab);
+        self.scrolls[old] = self.scroll;
+        self.scroll_targets[old] = self.scroll_target;
+        self.tab = tab;
+        self.scroll = self.scrolls[Self::tab_index(tab)];
+        self.scroll_target = self.scroll_targets[Self::tab_index(tab)];
+        self.slides.set_page(Self::tab_index(tab));
+        self.clear_armed = false;
+        self.clear_timer = 0.0;
+    }
+
     /// Slides back out while a card is carried, dragged, showing its sheet,
     /// or being text-edited (Lucid `away`).
     pub fn away(&self, live_drag: bool, menu_open: bool, text_editing: bool) -> bool {
@@ -270,11 +386,27 @@ impl PanelState {
 
     pub fn reset_transient(&mut self) {
         self.tab = PanelTab::Add;
+        self.slides.snap_to(0);
         self.scroll = 0.0;
+        self.scrolls = [0.0; 3];
+        self.scroll_target = 0.0;
+        self.scroll_targets = [0.0; 3];
         self.chip_scroll = 0.0;
+        self.chip_scroll_target = 0.0;
         self.query.clear();
+        self.query_cursor = 0;
+        self.query_anchor = 0;
+        self.query_history = glint::text_input::TextEditHistory::default();
         self.category = None;
+        self.chip_pos.value = 0.0;
+        self.chip_pos.velocity = 0.0;
+        self.chip_pos.retarget(0.0);
+        self.cat_enter.value = 1.0;
+        self.cat_enter.velocity = 0.0;
+        self.cat_enter.retarget(1.0);
+        self.cat_dir = 1.0;
         self.search_focus = false;
+        self.search_select_all = false;
         self.clear_armed = false;
         self.clear_timer = 0.0;
         self.doomed = None;
@@ -326,13 +458,19 @@ impl DesktopRow {
 }
 
 /// Empty-desktop menu state (single level; Bwliss has no desktop icons to
-/// cascade from).
+/// cascade from). Painting goes through libglint's shared menu core
+/// (`DesktopContextMenu`): `rows` remain the routing model (indices the
+/// input layer activates), `menu` is their popup-menu projection.
 #[derive(Clone, Debug)]
 pub struct DesktopMenuState {
     pub open: bool,
     pub reveal: Reveal,
     pub anchor: (f32, f32),
     pub rows: Vec<DesktopRow>,
+    /// libglint popup projection of `rows` (separator entries inserted
+    /// for divider rows, so entry indices lead row indices by the
+    /// number of dividers above them).
+    pub menu: glint::context_menu::DesktopContextMenu,
     pub lit: Option<usize>,
     pub pressed: Option<usize>,
 }
@@ -344,9 +482,40 @@ impl Default for DesktopMenuState {
             reveal: Reveal::default(),
             anchor: (0.0, 0.0),
             rows: Vec::new(),
+            menu: glint::context_menu::DesktopContextMenu::default(),
             lit: None,
             pressed: None,
         }
+    }
+}
+
+impl DesktopMenuState {
+    /// Rebuilds the libglint menu projection from `rows`.
+    pub fn sync_menu(&mut self) {
+        let mut entries = Vec::with_capacity(self.rows.len() + 2);
+        for row in &self.rows {
+            if row.divider {
+                entries.push(glint::menu::MenuEntry::separator());
+            }
+            entries.push(
+                glint::menu::MenuEntry::item_icon(&row.id, &row.label, row.glyph)
+                    .checked(row.checked)
+                    .disabled(row.disabled),
+            );
+        }
+        self.menu = glint::context_menu::DesktopContextMenu::new(entries);
+    }
+
+    /// Menu-entry index for routing row `row_index`.
+    pub fn entry_for_row(&self, row_index: usize) -> usize {
+        // sync_menu inserts each row's separator immediately before that row.
+        row_index
+            + self
+                .rows
+                .iter()
+                .take(row_index.saturating_add(1))
+                .filter(|r| r.divider)
+                .count()
     }
 }
 
@@ -376,6 +545,10 @@ impl MarqueeState {
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiAction {
     OpenSettings(&'static str),
+    /// Open the bar or dock options without leaving desktop edit mode.
+    SurfaceOptions(&'static str),
+    SurfaceUndo,
+    SurfaceRevert,
     Screenshot,
     LauncherQuery(&'static str),
     /// A GitHub username was committed; refresh its contributions now.
@@ -403,11 +576,16 @@ pub struct RouteResult {
     /// The press reached a card: the glue should also record it with the
     /// calendar input (click-without-travel still selects days/pages).
     pub calendar_press: bool,
+    /// Text copied from an inline/widget-panel field (glue writes `wl-copy`).
+    pub clipboard_copy: Option<String>,
 }
 
-/// Immersive toolbar tools, left to right after the lead block.
+/// Immersive toolbar tools, left to right after the lead block (Lucid
+/// order). Bar and Dock open their inline options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolbarTool {
+    Bar,
+    Dock,
     Widgets,
     Wallpaper,
     Undo,
@@ -416,7 +594,9 @@ pub enum ToolbarTool {
 }
 
 impl ToolbarTool {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
+        Self::Bar,
+        Self::Dock,
         Self::Widgets,
         Self::Wallpaper,
         Self::Undo,
@@ -426,6 +606,8 @@ impl ToolbarTool {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Bar => "Bar",
+            Self::Dock => "Dock",
             Self::Widgets => "Widgets",
             Self::Wallpaper => "Wallpaper",
             Self::Undo => "Undo",
@@ -436,6 +618,8 @@ impl ToolbarTool {
 
     pub fn glyph(self) -> &'static str {
         match self {
+            Self::Bar => "toolbar",
+            Self::Dock => "dock_to_bottom",
             Self::Widgets => "widgets",
             Self::Wallpaper => "wallpaper",
             Self::Undo => "undo",
@@ -467,14 +651,34 @@ pub fn toolbar_layout(
     changed: bool,
 ) -> ToolbarLayout {
     let dp = |px: f32| (px * scale).round();
-    let lead_w = dp(196.0);
-    let tool_w = dp(92.0);
-    let sep_w = dp(9.0);
+    // Lucid sizes the lead to its content (`lead.implicitWidth + dp(18)`):
+    // x offset 4 + 38dp circle + 12dp spacing + the wider of the title /
+    // subtext runs. A fixed width let the subtext run under the Bar tool.
+    let sub_w = bwliss_shell::widget_paint::text_width(
+        "Drag to move · right-click for options",
+        dp(11.0).max(8.0),
+        400,
+    );
+    let title_w =
+        bwliss_shell::widget_paint::text_width("Edit mode", dp(14.0).max(10.0), 600);
+    let lead_w = dp(4.0) + dp(38.0) + dp(12.0) + sub_w.max(title_w) + dp(18.0);
+    let size = dp(14.0).max(10.0);
+    let tool_gap = dp(4.0);
+    let tool_widths: Vec<f32> = ToolbarTool::ALL
+        .iter()
+        .map(|tool| {
+            let text_w = tool.label().chars().count() as f32 * size * 0.58;
+            let pad_h = if *tool == ToolbarTool::Done { dp(18.0) } else { dp(14.0) };
+            (dp(20.0) + dp(8.0) + text_w + pad_h * 2.0).round()
+        })
+        .collect();
+    let sep_w = dp(13.0);
     let pad_x = dp(10.0);
     let h = dp(60.0);
-    // Widgets, Wallpaper | Undo, Revert, Done (Lucid order minus Bar/Dock,
-    // which Bwliss does not edit here; the lead still carries the hint).
-    let total = pad_x * 2.0 + lead_w + sep_w + tool_w * 2.0 + sep_w + tool_w * 3.0;
+    // Bar, Dock, Widgets, Wallpaper | Undo, Revert, Done (Lucid order).
+    let tools_sum: f32 = tool_widths.iter().sum::<f32>()
+        + tool_gap * (tool_widths.len().saturating_sub(1) as f32);
+    let total = pad_x * 2.0 + lead_w + sep_w + tools_sum + sep_w;
     let w = total.min((screen_w - dp(16.0)).max(dp(240.0)));
     let x = ((screen_w - w) * 0.5).max(dp(8.0));
     let y = if bar_bottom {
@@ -489,17 +693,18 @@ pub fn toolbar_layout(
     let mut tools = Vec::new();
     let mut disabled = Vec::new();
     for (index, tool) in ToolbarTool::ALL.iter().enumerate() {
-        if index == 2 {
+        if index == 4 {
             cursor += sep_w;
         }
-        let rect = Rect { x: cursor, y: y + dp(8.0), w: tool_w, h: h - dp(16.0) };
+        let tw = tool_widths[index];
+        let rect = Rect { x: cursor, y: y + dp(8.0), w: tw, h: h - dp(16.0) };
         tools.push((*tool, rect));
         disabled.push(match tool {
             ToolbarTool::Undo => !can_undo,
             ToolbarTool::Revert => !changed,
             _ => false,
         });
-        cursor += tool_w;
+        cursor += tw + tool_gap;
     }
     ToolbarLayout { pill, lead, tools, disabled }
 }
@@ -867,6 +1072,43 @@ pub fn menu_hit(layout: &MenuLayout, x: f32, y: f32) -> Option<MenuHit> {
     None
 }
 
+/// Every activatable target in reading order, with its rect (keyboard
+/// navigation walks this list; the pointer path uses `menu_hit`).
+pub fn menu_hits(layout: &MenuLayout) -> Vec<(MenuHit, Rect)> {
+    let mut hits = Vec::new();
+    hits.push((MenuHit::Lock, layout.lock_btn));
+    hits.push((MenuHit::Close, layout.close_btn));
+    for (id, rect, _) in &layout.style_tiles {
+        hits.push((MenuHit::Variant(id.clone()), *rect));
+    }
+    for (tone, rect) in &layout.tones {
+        hits.push((MenuHit::Tone(*tone), *rect));
+    }
+    for (zoom, rect) in &layout.zoom_buttons {
+        hits.push((MenuHit::Zoom(*zoom), *rect));
+    }
+    if let Some(rect) = layout.full_width {
+        hits.push((MenuHit::FullWidth, rect));
+    }
+    if let Some(rect) = layout.reset_size {
+        hits.push((MenuHit::ResetSize, rect));
+    }
+    for (key, row, _) in &layout.bools {
+        hits.push((MenuHit::Bool(key.clone()), *row));
+    }
+    for (key, picks, _) in &layout.choices {
+        for (value, rect) in picks {
+            hits.push((MenuHit::Choice(key.clone(), value.clone()), *rect));
+        }
+    }
+    for (name, rect) in &layout.screens {
+        hits.push((MenuHit::Screen(name.clone()), *rect));
+    }
+    hits.push((MenuHit::Duplicate, layout.duplicate));
+    hits.push((MenuHit::Remove, layout.remove));
+    hits
+}
+
 /// Computed panel geometry for one frame.
 #[derive(Clone, Debug)]
 pub struct PanelLayout {
@@ -883,6 +1125,8 @@ pub struct PanelLayout {
     pub done_btn: Rect,
     /// Scrollable panes area (between tabs and foot).
     pub panes: Rect,
+    /// Pane scrollbar track (hit area along the panes' right edge).
+    pub scrollbar: Rect,
     pub content_h: f32,
     pub tile_w: f32,
     pub tile_h: f32,
@@ -926,10 +1170,12 @@ pub fn panel_layout(
     let edge = dp(12.0);
     let pad = dp(20.0);
     let sheet_w = dp(452.0).min((screen_w - edge * 2.0).max(dp(200.0)));
-    let sheet_h = (screen_h - edge * 2.0).max(1.0);
+    let top_y = edge + panel.top_inset;
+    let bot_gap = edge + panel.bottom_inset;
+    let sheet_h = (screen_h - top_y - bot_gap).max(1.0);
     let reveal = panel.reveal.value.clamp(0.0, 1.0);
     let x = edge - (1.0 - reveal) * (sheet_w + edge + dp(24.0));
-    let sheet = Rect { x, y: edge, w: sheet_w, h: sheet_h };
+    let sheet = Rect { x, y: top_y, w: sheet_w, h: sheet_h };
     let inner_w = (sheet_w - pad * 2.0).max(1.0);
     let tiles_x = sheet.x + pad;
     // Header (48): cookie mark, titles, close.
@@ -955,6 +1201,12 @@ pub fn panel_layout(
         w: sheet_w,
         h: (sheet.bottom() - foot_h - (tabs_y + dp(36.0))).max(1.0),
     };
+    let scrollbar = Rect {
+        x: sheet.right() - dp(28.0),
+        y: panes.y + dp(8.0),
+        w: dp(16.0),
+        h: (panes.h - dp(16.0)).max(1.0),
+    };
     let settings_btn = Rect {
         x: sheet.x + pad - dp(6.0),
         y: sheet.bottom() - foot_h + dp(14.0),
@@ -968,7 +1220,10 @@ pub fn panel_layout(
         h: dp(40.0),
     };
     let tile_w = ((inner_w - dp(10.0)) / 2.0).floor().max(dp(80.0));
-    let tile_h = dp(178.0);
+    // 190dp: 10dp inset + 106dp preview stage + name + up to two blurb
+    // lines, with the last line's box still inside the card. (178 clipped
+    // the second blurb line over the card's bottom edge.)
+    let tile_h = dp(190.0);
     let tile_gap = dp(10.0);
 
     let mut tiles = Vec::new();
@@ -1005,7 +1260,8 @@ pub fn panel_layout(
             }
             for (id, w) in chip_entries {
                 let rect = Rect { x: chip_x, y: chip_y, w, h: dp(32.0) };
-                if rect.right() > sheet.x && rect.x < sheet.right() {
+                // Keep chips strictly inside the panel's inner horizontal bounds.
+                if rect.x >= tiles_x - 0.5 && rect.right() <= tiles_x + inner_w + 0.5 {
                     chips.push((id, rect));
                 }
                 chip_x += w + dp(6.0);
@@ -1042,7 +1298,7 @@ pub fn panel_layout(
                 let rows_n = (shown.len() + 1) / 2;
                 cursor += rows_n as f32 * tile_h + (rows_n.saturating_sub(1)) as f32 * tile_gap + dp(22.0);
             }
-            content_h = (cursor - panes.y + panel.scroll).max(panes.h);
+            content_h = (cursor - panes.y).max(panes.h);
             let _ = primary_screen;
         }
         PanelTab::Placed => {
@@ -1101,7 +1357,7 @@ pub fn panel_layout(
                 behaviors.push((key.to_string(), row, switch));
                 cursor += dp(60.0) + dp(2.0);
             }
-            content_h = (cursor - panes.y + panel.scroll).max(panes.h);
+            content_h = (cursor - panes.y).max(panes.h);
         }
         PanelTab::Layouts => {
             let mut cursor = panes.y + dp(14.0);
@@ -1146,7 +1402,7 @@ pub fn panel_layout(
             }
             let rows_n = (slot + 1) / 2;
             cursor += rows_n as f32 * tile_h2 + (rows_n.saturating_sub(1)) as f32 * tile_gap + dp(34.0);
-            content_h = (cursor - panes.y + panel.scroll).max(panes.h);
+            content_h = (cursor - panes.y).max(panes.h);
         }
     }
 
@@ -1163,6 +1419,7 @@ pub fn panel_layout(
         settings_btn,
         done_btn,
         panes,
+        scrollbar,
         content_h,
         tile_w,
         tile_h,
@@ -1180,15 +1437,9 @@ pub fn panel_layout(
 }
 
 fn query_matches(inst: &WidgetInstance, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-    inst.kind.matches_query(query)
-        || variant_matches_query(
-            inst.kind,
-            &inst.kind.variant_info(&inst.variant),
-            query,
-        )
+    // Lucid `PanelRow.visible` / `cardMatches`: the row's own face must
+    // match (the variant haystack already carries the kind's keywords).
+    variant_matches_query(inst.kind, &inst.kind.variant_info(&inst.variant), query)
 }
 
 /// Whether the stashed last layout can come back (Lucid `canRestore`).
@@ -1559,7 +1810,7 @@ pub fn desktop_layout(
     let divider_h = dp(9.0);
     let min_w = dp(200.0);
     let max_w = dp(300.0);
-    let label_size = (13.0 * scale).round().max(10.0);
+    let label_size = (12.5 * scale).round().max(10.0);
     let want = state
         .rows
         .iter()
@@ -1718,10 +1969,20 @@ mod tests {
     #[test]
     fn toolbar_disables_undo_and_revert_honestly() {
         let layout = toolbar_layout(1920.0, 1080.0, 1.0, false, 0.0, 80.0, false, false);
-        assert_eq!(layout.tools.len(), 5);
-        assert!(layout.disabled[2] && layout.disabled[3]);
+        assert_eq!(layout.tools.len(), 7);
+        assert_eq!(layout.tools[0].0, ToolbarTool::Bar);
+        assert_eq!(layout.tools[1].0, ToolbarTool::Dock);
+        assert!(layout.disabled[4] && layout.disabled[5]);
         let layout = toolbar_layout(1920.0, 1080.0, 1.0, false, 0.0, 80.0, true, true);
-        assert!(!layout.disabled[2] && !layout.disabled[3]);
+        assert!(!layout.disabled[4] && !layout.disabled[5]);
+        // Lead is sized to its subtext (Lucid implicit width), so the
+        // hint fits before the Bar tool instead of running under it.
+        let sub_w = bwliss_shell::widget_paint::text_width(
+            "Drag to move · right-click for options",
+            11.0,
+            400,
+        );
+        assert!(layout.lead.w >= 4.0 + 38.0 + 12.0 + sub_w, "lead {} sub {sub_w}", layout.lead.w);
         // Bottom bar: pill drops from the top edge.
         let top = toolbar_layout(1920.0, 1080.0, 1.0, true, 100.0, 0.0, true, true);
         assert_eq!(top.pill.y, 120.0);
@@ -1743,5 +2004,35 @@ mod tests {
         assert_eq!(board.instances[0].kind, WidgetKind::Glance);
         assert_eq!(board.instances[0].opts.tone, Tone::Primary);
         assert_eq!(board.stash.len(), 1);
+    }
+
+    #[test]
+    fn placed_rows_match_their_own_variant_only() {
+        let mut board = WidgetBoard::default();
+        board.add_widget(WidgetKind::Clock, "stack", 100.0, 100.0, "").unwrap();
+        let analog = board
+            .add_widget(WidgetKind::Clock, "analog", 600.0, 100.0, "")
+            .unwrap();
+        let mut panel = PanelState::default();
+        panel.open = true;
+        panel.reveal.snap_to(1.0);
+        panel.tab = PanelTab::Placed;
+        panel.query = "analog".to_string();
+        let layout = panel_layout(&panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
+        assert_eq!(layout.rows.len(), 1);
+        assert_eq!(layout.rows[0].0, analog);
+    }
+
+    #[test]
+    fn panel_content_height_does_not_grow_with_scroll() {
+        let board = WidgetBoard::default();
+        let mut panel = PanelState::default();
+        panel.open = true;
+        panel.reveal.snap_to(1.0);
+        let top = panel_layout(&panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
+        panel.scroll = 500.0;
+        let scrolled = panel_layout(&panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
+        assert_eq!(scrolled.content_h, top.content_h);
+        assert!(top.content_h > top.panes.h);
     }
 }

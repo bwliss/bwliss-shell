@@ -85,7 +85,8 @@ pub fn paint_calendar_month(
             None,
         );
         if cal.hovered {
-            let btn = canvas.u(24.0).max(18.0);
+            // Lucid IconButton xs: 30dp button, 18dp icon, icon always dim.
+            let btn = canvas.u(30.0);
             let right_x = gx + grid_w;
             let next_rect = WidgetBounds {
                 x: right_x - btn,
@@ -117,17 +118,17 @@ pub fn paint_calendar_month(
                     canvas.circle(
                         rect.x + rect.w * 0.5,
                         rect.y + rect.h * 0.5,
-                        rect.w * 0.48,
-                        mul_alpha(style.ink, 0.12),
+                        rect.w * 0.5,
+                        mul_alpha(style.ink, 0.08),
                     );
                 }
-                let icon_size = canvas.u(16.0).max(12.0);
+                let icon_size = canvas.u(18.0);
                 canvas.icon(
                     icon,
                     rect.x + (rect.w - icon_size) * 0.5,
                     rect.y + (rect.h - icon_size) * 0.5,
                     icon_size,
-                    if hovered { style.ink } else { style.dim },
+                    style.dim,
                     1.0,
                 );
                 canvas.calendar_targets.push(CalendarTarget {
@@ -146,21 +147,17 @@ pub fn paint_calendar_month(
                     canvas.circle(
                         reset_rect.x + reset_rect.w * 0.5,
                         reset_rect.y + reset_rect.h * 0.5,
-                        reset_rect.w * 0.48,
-                        mul_alpha(style.ink, 0.12),
+                        reset_rect.w * 0.5,
+                        mul_alpha(style.ink, 0.08),
                     );
                 }
-                let icon_size = canvas.u(15.0).max(11.0);
+                let icon_size = canvas.u(18.0);
                 canvas.icon(
                     "today",
                     reset_rect.x + (reset_rect.w - icon_size) * 0.5,
                     reset_rect.y + (reset_rect.h - icon_size) * 0.5,
                     icon_size,
-                    if cal.hover_reset {
-                        style.accent
-                    } else {
-                        style.dim
-                    },
+                    style.dim,
                     1.0,
                 );
                 canvas.calendar_targets.push(CalendarTarget {
@@ -255,10 +252,12 @@ pub fn paint_calendar_month(
         }
         let selected = cal.selected_day == Some((day.year, day.month, day.day));
         if selected && !day.today {
-            canvas.circle(cx, cy, cell * 0.44, mul_alpha(style.ink, 0.1 * alpha));
+            // Lucid picked fill: a circle of cell - 4dp.
+            canvas.circle(cx, cy, (cell - canvas.u(4.0)) * 0.5, mul_alpha(style.ink, 0.1 * alpha));
         }
         if day.today {
-            let shape_size = cell * 1.02 * today_scale;
+            // Lucid today pentagon is exactly cell-sized (scaled by hover).
+            let shape_size = cell * today_scale;
             // Lucid's MonthView draws the pure pentagon (no morph target);
             // blending toward the circle fattened it past the reference.
             let raw = shape_outline_points(
@@ -351,12 +350,18 @@ pub fn paint_calendar_week(
     );
     let days = week_cells(now, ctx.data.week_starts_monday, &ctx.data.agenda_marks);
     let col_w = inner_w / 7.0;
-    let cell_h = canvas
-        .u(72.0)
-        .min((canvas.h - margin * 2.0 - canvas.u(34.0)).max(canvas.u(44.0)));
-    let y0 = canvas.h - margin - cell_h;
+    // Lucid week cells are a fixed 72dp; the label/number/dot column is
+    // centred in the cell with 2dp spacing (dot space always reserved).
+    let cell_h = canvas.u(72.0);
+    let title_bottom = margin + line_height(title_size);
+    let y0 = (canvas.h - margin - cell_h).max(title_bottom + canvas.u(8.0));
     let name_size = canvas.u(11.0);
     let num_size = canvas.u(19.0);
+    let name_lh = line_height(name_size);
+    let num_lh = line_height(num_size);
+    let dot_d = canvas.u(5.0);
+    let col_h = name_lh + canvas.u(2.0) + num_lh + canvas.u(2.0) + dot_d;
+    let col_top = y0 + (cell_h - col_h) * 0.5;
     for (index, day) in days.iter().enumerate() {
         let cx = margin + col_w * (index as f32 + 0.5);
         if day.today {
@@ -380,7 +385,6 @@ pub fn paint_calendar_week(
         } else {
             style.dim
         };
-        let row_center = y0 + cell_h * 0.5;
         let weekday = date
             .short_weekday_name()
             .chars()
@@ -388,7 +392,7 @@ pub fn paint_calendar_week(
             .collect::<String>();
         canvas.text_at(
             cx,
-            row_center - canvas.u(20.0),
+            col_top + name_lh * 0.5,
             weekday,
             name_size,
             560,
@@ -398,7 +402,7 @@ pub fn paint_calendar_week(
         );
         canvas.text_at(
             cx,
-            row_center,
+            col_top + name_lh + canvas.u(2.0) + num_lh * 0.5,
             day.day.to_string(),
             num_size,
             if day.today { 680 } else { 500 },
@@ -408,13 +412,13 @@ pub fn paint_calendar_week(
         );
         if day.marked {
             // Lucid: the mark keeps the accent hue unless today (on-accent).
-            let dot = canvas.u(5.0).max(2.0);
             let dot_color = if day.today {
                 style.fg_accent
             } else {
                 style.accent
             };
-            canvas.circle(cx, row_center + canvas.u(22.0), dot * 0.5, dot_color);
+            let dot_cy = col_top + name_lh + canvas.u(2.0) + num_lh + canvas.u(2.0) + dot_d * 0.5;
+            canvas.circle(cx, dot_cy, dot_d * 0.5, dot_color);
         }
     }
 }
@@ -520,15 +524,7 @@ pub fn paint_calendar_agenda(canvas: &mut Canvas, style: &Style, ctx: &PaintCont
         .data
         .agenda_events
         .iter()
-        .filter(|event| {
-            (event.when.year, event.when.month, event.when.day) >= today
-                && (event.when.year, event.when.month, event.when.day)
-                    <= (
-                        now.add_days(60).year,
-                        now.add_days(60).month,
-                        now.add_days(60).day,
-                    )
-        })
+        .filter(|event| (event.when.year, event.when.month, event.when.day) >= today)
         .collect();
     events.sort_by_key(|event| event.when.naive_unix_seconds());
     let list_y = head_cy + line_height(head_size) * 0.5 + canvas.u(10.0);
@@ -537,18 +533,20 @@ pub fn paint_calendar_agenda(canvas: &mut Canvas, style: &Style, ctx: &PaintCont
     let row_gap = canvas.u(3.0);
     let max_rows = (((available + row_gap) / (row_h + row_gap)).floor() as usize).max(1);
     if events.is_empty() {
-        let cy = list_y + available * 0.5;
+        // Lucid pins the empty column directly under the header
+        // (18dp top padding, 6dp spacing), it does not centre it.
+        let icon_cy = list_y + canvas.u(18.0) + canvas.u(15.0);
         canvas.icon_centered(
             "event_available",
             canvas.w * 0.5,
-            cy - canvas.u(18.0),
+            icon_cy,
             canvas.u(30.0),
             style.faint,
             1.0,
         );
         canvas.text_at(
             canvas.w * 0.5,
-            cy + canvas.u(18.0),
+            icon_cy + canvas.u(15.0) + canvas.u(6.0) + line_height(canvas.u(13.0)) * 0.5,
             "Nothing coming up",
             canvas.u(13.0),
             420,

@@ -160,6 +160,90 @@ pub fn year_day_index(now: DateTime) -> (usize, usize) {
     (doy, total)
 }
 
+/// Lucid `pctOf`: floored percent of a span.
+pub fn progress_pct_floor(frac: f32) -> i64 {
+    (frac.clamp(0.0, 1.0) * 100.0).floor() as i64
+}
+
+/// Lucid `title(kind)` for the bars face.
+pub fn progress_title(now: DateTime, span: ProgressSpan) -> String {
+    match span {
+        ProgressSpan::Day => "Today".to_string(),
+        ProgressSpan::Week => "This week".to_string(),
+        ProgressSpan::Month => month_name(now.month).to_string(),
+        ProgressSpan::Year => now.year.to_string(),
+    }
+}
+
+/// Lucid `of(kind)` for the ring centre.
+pub fn progress_of_text(now: DateTime, span: ProgressSpan) -> String {
+    match span {
+        ProgressSpan::Day => "of the day".to_string(),
+        ProgressSpan::Week => "of the week".to_string(),
+        ProgressSpan::Month => format!("of {}", month_name(now.month)),
+        ProgressSpan::Year => format!("of {}", now.year),
+    }
+}
+
+/// End of the span containing `now`, as a naive day count (Lucid `bounds`).
+fn progress_span_end_days(now: DateTime, span: ProgressSpan, monday_first: bool) -> i64 {
+    let today = days_from_civil(now.year, now.month, now.day);
+    match span {
+        ProgressSpan::Day => today + 1,
+        ProgressSpan::Week => {
+            let wd = now.weekday() as i64; // Monday = 0
+            let back = if monday_first { wd } else { (wd + 1) % 7 };
+            today - back + 7
+        }
+        ProgressSpan::Month => {
+            let (y, m) = if now.month >= 12 {
+                (now.year + 1, 1)
+            } else {
+                (now.year, now.month + 1)
+            };
+            days_from_civil(y, m, 1)
+        }
+        ProgressSpan::Year => days_from_civil(now.year + 1, 1, 1),
+    }
+}
+
+/// Lucid `remaining(kind)`: "45 min left", "2 h 5 min left", "3 days left".
+pub fn progress_remaining(now: DateTime, span: ProgressSpan, monday_first: bool) -> String {
+    let end_secs = progress_span_end_days(now, span, monday_first) * 86_400;
+    let mins = ((end_secs - now.naive_unix_seconds()).max(0) / 60).max(0);
+    if mins < 60 {
+        format!("{mins} min left")
+    } else if mins < 1440 {
+        let h = mins / 60;
+        let m = mins % 60;
+        if m > 0 {
+            format!("{h} h {m} min left")
+        } else {
+            format!("{h} h left")
+        }
+    } else {
+        let d = mins / 1440;
+        if d == 1 {
+            "1 day left".to_string()
+        } else {
+            format!("{d} days left")
+        }
+    }
+}
+
+/// Zero-based month (0 = January) of the year-day at `index`.
+pub fn month_of_year_day(year: i32, index: usize) -> u8 {
+    let mut rest = index as i64;
+    for month in 1..=12u8 {
+        let n = i64::from(days_in_month(year, month));
+        if rest < n {
+            return month - 1;
+        }
+        rest -= n;
+    }
+    11
+}
+
 // ---------------------------------------------------------------------------
 // Sun
 // ---------------------------------------------------------------------------
@@ -207,6 +291,19 @@ pub fn sun_position(now_min: u16, rise: u16, set: u16, tomorrow_rise: u16) -> Su
     }
 }
 
+/// Lucid `span(min)`: "45 min", "2 h" or "2 h 5 min" (no zero minutes).
+pub fn sun_span(minutes: u16) -> String {
+    let h = minutes / 60;
+    let m = minutes % 60;
+    if h == 0 {
+        format!("{m} min")
+    } else if m == 0 {
+        format!("{h} h")
+    } else {
+        format!("{h} h {m} min")
+    }
+}
+
 /// `2 h 5 m` / `25 m` countdown text for the next sun event.
 pub fn sun_countdown(minutes: u16) -> String {
     if minutes >= 60 {
@@ -224,6 +321,26 @@ pub fn sun_countdown(minutes: u16) -> String {
 pub struct FanInfo {
     pub name: String,
     pub rpm: f32,
+    /// Reported `fanN_max` ceiling when the hwmon chip exposes one
+    /// (0 = unknown; Lucid then scales by the fastest seen, floored
+    /// at 4000 rpm).
+    pub peak_rpm: f32,
+}
+
+impl FanInfo {
+    /// Lucid per-fan level: rpm over its own peak.
+    pub fn level(&self) -> f32 {
+        let top = if self.peak_rpm > 0.0 {
+            self.peak_rpm.max(self.rpm)
+        } else {
+            self.rpm.max(4000.0)
+        };
+        if top > 0.0 {
+            (self.rpm / top).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -256,14 +373,13 @@ impl ThermalInfo {
         self.gpu_temp_c.is_some() || self.gpu_load.is_some()
     }
 
-    /// Mean fan level 0..1 against a 6000 rpm ceiling (Lucid's rings fan arc
-    /// uses each fan's own peak; with no peak history we normalise here).
+    /// Mean of the per-fan levels (Lucid's rings fan arc).
     pub fn fan_level(&self) -> f32 {
         if self.fans.is_empty() {
             return 0.0;
         }
-        let mean: f32 = self.fans.iter().map(|f| f.rpm).sum::<f32>() / self.fans.len() as f32;
-        (mean / 6000.0).clamp(0.0, 1.0)
+        let mean: f32 = self.fans.iter().map(|f| f.level()).sum::<f32>() / self.fans.len() as f32;
+        mean.clamp(0.0, 1.0)
     }
 
     pub fn fan_rpm(&self) -> f32 {
@@ -285,6 +401,7 @@ pub fn parse_fan_sample(line: &str) -> Option<FanInfo> {
     Some(FanInfo {
         name: bounded_text(name.trim(), 32),
         rpm,
+        peak_rpm: 0.0,
     })
 }
 
@@ -530,15 +647,19 @@ impl PhoneInfo {
         }
     }
 
+    /// Lucid `statusLine`: "Connected · 5G · charging" (bits joined).
     pub fn status_line(&self) -> String {
         if !self.connected {
-            return "Not connected".to_string();
+            return String::new();
         }
-        match self.battery_percent {
-            Some(p) if self.battery_charging => format!("{p}% · charging"),
-            Some(p) => format!("{p}%"),
-            None => "Connected".to_string(),
+        let mut bits = vec!["Connected"];
+        if !self.signal_type.is_empty() {
+            bits.push(self.signal_type.as_str());
         }
+        if self.battery_charging {
+            bits.push("charging");
+        }
+        bits.join(" · ")
     }
 }
 

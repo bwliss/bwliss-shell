@@ -172,6 +172,15 @@ pub(super) fn rects(
                 *fill,
                 None,
             )),
+            // Tile fills paint as polygons (blob top, tile-cropped
+            // bottom corners); report their bounding box as a rect.
+            DrawItem::Polygon { points, fill, .. } if !points.is_empty() => {
+                let x0 = points.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+                let y0 = points.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+                let x1 = points.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max);
+                let y1 = points.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+                Some((x0, y0, x1 - x0, y1 - y0, [0.0; 4], *fill, None))
+            }
             _ => None,
         })
         .collect()
@@ -224,6 +233,9 @@ pub(super) fn assert_within_bounds(list: &WidgetDrawList, tolerance: f32) {
         match item {
             DrawItem::LoadingIndicator { cx, cy, size, .. } => {
                 check(cx - size * 0.5, cy - size * 0.5, "loading indicator")
+            }
+            DrawItem::Checkbox { cx, cy, size, .. } => {
+                check(cx - size * 0.5, cy - size * 0.5, "checkbox")
             }
             DrawItem::Rect { x, y, .. } => check(*x, *y, "rect"),
             DrawItem::TileFill { bounds, .. } => check(bounds.x, bounds.y, "tile fill"),
@@ -457,7 +469,7 @@ fn glance_line_matches_live_screenshot_content_and_shadow() {
     assert!(has_text_containing(&list, "Sunset 3:52 PM"));
 
     let icon_list = icons(&list);
-    assert!(icon_list.iter().any(|(name, ..)| *name == "wb_sunny"));
+    assert!(icon_list.iter().any(|(name, ..)| *name == "clear_day"));
     assert!(icon_list.iter().any(|(name, ..)| *name == "wb_twilight"));
     // The weather context pill is translucent white on the wallpaper.
     let r = rects(&list);
@@ -498,6 +510,8 @@ fn glance_prefers_playing_media_and_hides_row_without_context() {
     bare.battery = Some(BatteryInfo {
         percent: 12,
         charging: false,
+        present: true,
+        state: crate::widgets::BatteryState::Discharging,
         ..Default::default()
     });
     let list = paint_one(&board(), &bare, &theme, "w14");
@@ -1165,13 +1179,13 @@ fn media_shape_renders_blob_text_progress_and_transport() {
         .copied()
         .find(|&(_, _, w, h, _, fill, _)| (w - h).abs() < 0.01 && h <= 3.0 && fill == WHITE)
         .expect("progress stop indicator");
-    assert!((stop.0 + stop.2 - (track.0 + track.2)).abs() < 0.6);
+    assert!(stop.0 > track.0 + track.2, "the end stop must not overpaint the track");
     let fill = &polys[2].0;
     let first = fill[0];
     let end = fill[fill.len() / 2 - 1];
     let thickness = track.3;
     let split = end.0 - first.0 + thickness;
-    let col_w = split + (thickness + 2.0).round() + track.2;
+    let col_w = stop.0 + stop.2 - first.0;
     assert!(
         (split / col_w - 0.25).abs() < 0.02,
         "split {} col_w {}",
@@ -1507,10 +1521,19 @@ fn visualiser_active_bars_gradient_flip_and_rounding() {
     // Wide density gives ~107 bars, slot 17.94, gap 8.61, span ~9.3.
     assert!(r[0].2 > 8.0 && r[0].2 < 11.0);
     assert!(r[0].4[0] > 2.0); // rounded tips
-                              // Gradient endpoints follow primary and tertiary.
-    assert_eq!(r[0].5, rgba(theme.primary, 1.0));
-    for (got, want) in r[106].5.iter().zip(rgba(lucid_tertiary(&theme, false), 1.0)) {
-        assert!((*got - want).abs() < 1e-4, "{got} vs {want}");
+                              // Gradient endpoints are pinned to the accent's tone (Lucid
+    // atTone pin): first ≈ primary, last = tertiary at the accent tone.
+    let to_u8 = |c: [f32; 4]| [ (c[0]*255.0).round() as u8, (c[1]*255.0).round() as u8, (c[2]*255.0).round() as u8 ];
+    let b = board();
+    let wstyle = Style::resolve(&b.instances[3], &theme, 0.86, -1.0, -1.0, 1.0);
+    let accent_rgb = to_u8(wstyle.accent);
+    let expect_first = rgba(lucid_at_tone(accent_rgb, lucid_tone_of(accent_rgb)), 1.0);
+    for (got, want) in r[0].5.iter().zip(expect_first) {
+        assert!((*got - want).abs() < 0.03, "first {got} vs {want}");
+    }
+    let expect_last = rgba(lucid_at_tone(to_u8(wstyle.tertiary), lucid_tone_of(accent_rgb)), 1.0);
+    for (got, want) in r[106].5.iter().zip(expect_last) {
+        assert!((*got - want).abs() < 0.03, "last {got} vs {want}");
     }
     assert_ne!(r[0].5, r[106].5);
     // Middle bar fill height = 0.5 * 88 = 44.
@@ -1581,8 +1604,9 @@ fn visualiser_idle_options_density_and_wave() {
     b.instances[3].variant = "wave".to_string();
     data.visualiser.levels = vec![0.2, 0.9, 0.4, 0.7];
     let wave = paint_one(&b, &data, &theme, "w11");
-    assert_eq!(polygons(&wave).len(), 1);
-    assert_eq!(polygons(&wave)[0].0.len(), 213 + 2);
+    // Wave fill is 16 gradient slices (Lucid horizontal gradient stops).
+    assert_eq!(polygons(&wave).len(), 16);
+    assert!(polygons(&wave).iter().all(|(pts, _)| pts.len() == 4));
     assert!(wave
         .items
         .iter()
@@ -1968,12 +1992,10 @@ fn system_variants_bars_rings_graph_compact_network() {
         assert!(has_text_containing(&rings, expected), "rings missing {expected}");
     }
     assert_eq!(text_tabular(&rings, "34%"), Some(true), "rings value tabular");
-    let ring_lines = rings
-        .items
-        .iter()
-        .filter(|item| matches!(item, DrawItem::Polyline { .. }))
-        .count();
-    assert!(ring_lines >= 3, "rings polylines {ring_lines}");
+    let arcs = rings.items.iter().filter(|item| {
+        matches!(item, DrawItem::Polygon { points, .. } if points.len() > 24)
+    }).count();
+    assert!(arcs >= 3, "expected the rings to use continuous paths");
     assert_within_bounds(&rings, 1.0);
 
     let graph = paint("graph");
@@ -2075,4 +2097,215 @@ fn media_variants_paint_and_title_elision_follows_scroll() {
     assert!(has_action(&paint("pill", true), MediaControl::Next), "pill next");
     assert!(has_action(&paint("orbit", true), MediaControl::Next), "orbit next");
     assert!(has_action(&paint("capsule", true), MediaControl::Next), "capsule next");
+}
+
+fn oval_theme(light: bool) -> ThemePalette {
+    let mut theme = ThemePalette::default();
+    if light {
+        theme.primary = [52, 96, 200];
+        theme.on_primary = [255, 255, 255];
+        theme.primary_container = [180, 200, 250];
+        theme.on_primary_container = [10, 30, 80];
+        theme.surface = [250, 248, 240];
+        theme.surface_container = [235, 233, 225];
+        theme.surface_container_high = [228, 226, 216];
+        theme.on_surface = [20, 20, 22];
+        theme.on_surface_variant = [70, 72, 78];
+    } else {
+        theme.primary = [205, 199, 172];
+        theme.on_primary = [36, 33, 15];
+        theme.primary_container = [122, 117, 93];
+        theme.on_primary_container = [255, 255, 255];
+        theme.surface = [20, 19, 17];
+        theme.surface_container = [38, 36, 34];
+        theme.surface_container_high = [48, 47, 44];
+        theme.on_surface = [248, 244, 239];
+        theme.on_surface_variant = [190, 186, 175];
+    }
+    theme
+}
+
+fn rel_luminance(color: Rgba) -> f32 {
+    let lin = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(color[0]) + 0.7152 * lin(color[1]) + 0.0722 * lin(color[2])
+}
+
+fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
+    let (hi, lo) = {
+        let (x, y) = (rel_luminance(a), rel_luminance(b));
+        if x >= y { (x, y) } else { (y, x) }
+    };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn tone_of(color: Rgba) -> f32 {
+    lucid_tone_of([
+        (color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+    ])
+}
+
+/// Paints an oval clock and returns (face fill, band fill, band size, time ink)
+/// in draw order: the round face must come before the accent band rect,
+/// and the time text after it (Lucid ClockWidget.qml oval stack). The
+/// face is a pill rect, not a polygon: the scene composites shapes
+/// after rects, so a polygon face would paint over the band.
+fn oval_parts(theme: &ThemePalette, bw: f32, bh: f32, seconds: bool, tone: Tone) -> (Rgba, Rgba, (f32, f32, f32), Rgba) {
+    let data = WidgetData::at(now());
+    let mut inst = board().instance("w18").unwrap().clone();
+    inst.variant = "oval".to_string();
+    inst.opts.tone = tone;
+    inst.opts.seconds = seconds;
+    inst.bw = bw;
+    inst.bh = bh;
+    let ctx = PaintContext::new(theme, &data, 1920.0, 1080.0);
+    let list = paint_widget(&inst, &board(), &ctx);
+    let face_idx = list
+        .items
+        .iter()
+        .position(|i| matches!(i, DrawItem::Rect { .. }))
+        .expect("oval face rect");
+    let face = match &list.items[face_idx] {
+        DrawItem::Rect { fill, radii, w, h, .. } => {
+            assert!((radii[0] - *w * 0.5).abs() < 1.5 && (*w - *h).abs() < 1.5, "face must be a round pill rect");
+            *fill
+        }
+        _ => unreachable!(),
+    };
+    let band_idx = face_idx
+        + 1
+        + list.items[face_idx + 1..]
+            .iter()
+            .position(|i| matches!(i, DrawItem::Rect { .. }))
+            .expect("oval accent band rect");
+    let (band, band_w, band_h, band_r) = match &list.items[band_idx] {
+        DrawItem::Rect { w, h, radii, fill, .. } => (*fill, *w, *h, radii[0]),
+        _ => unreachable!(),
+    };
+    let time_idx = list
+        .items
+        .iter()
+        .position(|i| matches!(i, DrawItem::Text { text, .. } if text.contains(':')))
+        .expect("oval time text");
+    assert!(band_idx < time_idx, "band must paint before the time text");
+    let ink = match &list.items[time_idx] {
+        DrawItem::Text { color, .. } => *color,
+        _ => unreachable!(),
+    };
+    (face, band, (band_w, band_h, band_r), ink)
+}
+
+#[test]
+fn oval_dark_theme_band_visible_and_text_contrasts() {
+    let theme = oval_theme(false);
+    let (face, band, _, ink) = oval_parts(&theme, 220.0, 220.0, false, Tone::Auto);
+    assert!(
+        (tone_of(band) - tone_of(face)).abs() >= 15.0,
+        "dark band tone {} vs face tone {} must stay visibly apart",
+        tone_of(band),
+        tone_of(face)
+    );
+    assert!(tone_of(ink) < 35.0, "dark theme on-fill ink must be deep, got tone {}", tone_of(ink));
+    assert!(
+        contrast_ratio(ink, band) >= 4.5,
+        "dark time ink on band contrast {} < 4.5",
+        contrast_ratio(ink, band)
+    );
+}
+
+#[test]
+fn oval_light_theme_band_visible_and_text_contrasts() {
+    let theme = oval_theme(true);
+    let (face, band, _, ink) = oval_parts(&theme, 220.0, 220.0, false, Tone::Auto);
+    assert!(
+        (tone_of(band) - tone_of(face)).abs() >= 15.0,
+        "light band tone {} vs face tone {} must stay visibly apart",
+        tone_of(band),
+        tone_of(face)
+    );
+    // Lucid fgOnFill is tone 98 in light schemes (Theme.qml): pale ink on
+    // the tone-40 primary band, never the dark tone-20 ink.
+    assert!(tone_of(ink) > 80.0, "light theme on-fill ink must be pale, got tone {}", tone_of(ink));
+    assert!(
+        contrast_ratio(ink, band) >= 4.0,
+        "light time ink on band contrast {} < 4.0",
+        contrast_ratio(ink, band)
+    );
+}
+
+#[test]
+fn oval_collapsed_palette_band_and_text_recover() {
+    // Primary dragged to the face's own tone (deep punch / dark primary):
+    // the band must be pushed off the face tone and the ink flipped to
+    // the pale on-fill, instead of a dark ink on a dark band.
+    let mut theme = oval_theme(true);
+    theme.primary = lucid_at_tone(theme.primary, 30.0);
+    theme.primary_container = lucid_at_tone(theme.primary_container, 60.0);
+    let (face, band, _, ink) = oval_parts(&theme, 220.0, 220.0, false, Tone::Auto);
+    assert!(
+        (tone_of(band) - tone_of(face)).abs() >= 15.0,
+        "collapsed band tone {} vs face tone {} must be separated",
+        tone_of(band),
+        tone_of(face)
+    );
+    assert!(
+        contrast_ratio(ink, band) >= 3.5,
+        "collapsed-palette time ink on band contrast {} < 3.5",
+        contrast_ratio(ink, band)
+    );
+}
+
+#[test]
+fn oval_band_geometry_holds_across_scales_and_states() {
+    for light in [false, true] {
+        let theme = oval_theme(light);
+        for (bw, bh) in [(88.0, 88.0), (220.0, 220.0), (440.0, 180.0), (160.0, 320.0)] {
+            for seconds in [false, true] {
+                let (face, band, (band_w, band_h, band_r), ink) =
+                    oval_parts(&theme, bw, bh, seconds, Tone::Auto);
+                let d = bw.min(bh);
+                // Screen-space band tracks the body pill: 84% x 38% of d,
+                // fully rounded (radius = half the band height).
+                assert!(
+                    (band_w / band_h - 0.84 / 0.38).abs() < 0.12,
+                    "band must keep the 84x38 pill aspect at {bw}x{bh}, got {band_w}x{band_h}"
+                );
+                assert!(band_w <= d * 1.05, "band wider than the face at {bw}x{bh}");
+                assert!(band_w > 0.0 && band_h > 0.0, "band must have area at {bw}x{bh}");
+                assert!(
+                    (band_r - band_h * 0.5).abs() < 1.5,
+                    "band must stay a pill (radius half height) at {bw}x{bh}, got r={band_r} h={band_h}"
+                );
+                assert!(
+                    (tone_of(band) - tone_of(face)).abs() >= 15.0,
+                    "band hidden against face at {bw}x{bh} light={light} seconds={seconds}"
+                );
+                assert!(
+                    contrast_ratio(ink, band) >= 3.5,
+                    "time ink contrast {} at {bw}x{bh} light={light} seconds={seconds}",
+                    contrast_ratio(ink, band)
+                );
+            }
+        }
+        // Secondary/tertiary tones take the same care as primary.
+        for tone in [Tone::Secondary, Tone::Tertiary] {
+            let (face, band, _, ink) = oval_parts(&theme, 220.0, 220.0, true, tone);
+            assert!(
+                (tone_of(band) - tone_of(face)).abs() >= 15.0,
+                "tone {tone:?} band hidden against face (light={light})"
+            );
+            assert!(
+                contrast_ratio(ink, band) >= 3.5,
+                "tone {tone:?} time ink contrast {} (light={light})",
+                contrast_ratio(ink, band)
+            );
+        }
+    }
 }
