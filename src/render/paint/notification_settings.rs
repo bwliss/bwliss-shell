@@ -5,16 +5,16 @@ use bwliss_shell::notify::{
     NotificationPrefs, KEY_DND_ALLOW_CRITICAL, KEY_DND_FULLSCREEN, KEY_DO_NOT_DISTURB,
     KEY_NOTIF_GROUPING, KEY_NOTIF_INLINE_REPLY, KEY_NOTIF_MAX_HISTORY, KEY_NOTIF_PROGRESS,
     KEY_NOTIF_SHOW_ICONS, KEY_NOTIF_SOUND, KEY_NOTIF_SOUND_URGENT_ONLY, KEY_NOTIF_TIMESTAMPS,
-    KEY_QUIET_FROM, KEY_QUIET_HOURS, KEY_QUIET_TO, KEY_TOAST_BODY_LINES,
-    KEY_TOAST_CRITICAL_STICKY, KEY_TOAST_ENABLED, KEY_TOAST_MAX_VISIBLE, KEY_TOAST_SHOW_ACTIONS,
-    KEY_TOAST_SHOW_BODY, KEY_TOAST_TIMEOUT, KEY_TOAST_USE_APP_TIMEOUT, NOTIF_MAX_HISTORY_MAX,
-    NOTIF_MAX_HISTORY_MIN, TOAST_BODY_LINES_MAX, TOAST_BODY_LINES_MIN, TOAST_MAX_VISIBLE_MAX,
-    TOAST_MAX_VISIBLE_MIN, TOAST_TIMEOUT_MAX_SECS, TOAST_TIMEOUT_MIN_SECS,
+    KEY_QUIET_FROM, KEY_QUIET_HOURS, KEY_QUIET_TO, KEY_TOAST_BODY_LINES, KEY_TOAST_CRITICAL_STICKY,
+    KEY_TOAST_ENABLED, KEY_TOAST_MAX_VISIBLE, KEY_TOAST_SHOW_ACTIONS, KEY_TOAST_SHOW_BODY,
+    KEY_TOAST_TIMEOUT, KEY_TOAST_USE_APP_TIMEOUT, NOTIF_MAX_HISTORY_MAX, NOTIF_MAX_HISTORY_MIN,
+    TOAST_BODY_LINES_MAX, TOAST_BODY_LINES_MIN, TOAST_MAX_VISIBLE_MAX, TOAST_MAX_VISIBLE_MIN,
+    TOAST_TIMEOUT_MAX_SECS, TOAST_TIMEOUT_MIN_SECS,
 };
 
 use super::{
     overlay_for, paint_switch, FontFamily, Palette, Rect, Scene, SettingsAnim, SettingsHit,
-    SettingsLayout, SettingsModel, SHAPE_L_INC,
+    SettingsLayout, SettingsModel, TypeRole, SHAPE_L_INC,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,8 +309,9 @@ pub(super) fn hit(
         Some(SettingsHit::NotificationValue(setting, _)) => Some(setting),
         _ => None,
     };
-    let (setting, row) = rows(layout).find(|(setting, row)| setting.enabled(model)
-        && captured.map_or_else(|| row.contains(x, y), |s| s == *setting))?;
+    let (setting, row) = rows(layout).find(|(setting, row)| {
+        setting.enabled(model) && captured.map_or_else(|| row.contains(x, y), |s| s == *setting)
+    })?;
     if let Some((min, max)) = setting.range() {
         let track = slider_bounds(row);
         if captured.is_none() && !track.contains(x, y) {
@@ -347,8 +348,8 @@ pub(super) fn paint(
                 row.x + 16.0,
                 row.y - 25.0,
                 heading,
-                13.5,
-                600,
+                palette.role_size(TypeRole::LabelLarge),
+                TypeRole::LabelLarge.weight(),
                 palette.primary,
                 FontFamily::Sans,
             );
@@ -387,8 +388,8 @@ pub(super) fn paint(
             row.x + 16.0,
             row.y + 12.0,
             title,
-            14.0,
-            600,
+            palette.role_size(TypeRole::BodyLarge),
+            TypeRole::BodyLarge.weight(),
             title_ink,
             FontFamily::Sans,
         );
@@ -401,8 +402,8 @@ pub(super) fn paint(
             row.x + 16.0,
             row.y + 33.0,
             description,
-            12.0,
-            400,
+            palette.role_size(TypeRole::BodySmall),
+            TypeRole::BodySmall.weight(),
             palette.on_surface_variant,
             (row.w - controls_w - 16.0).max(40.0),
         );
@@ -415,8 +416,18 @@ pub(super) fn paint(
                 QuietFrom | QuietTo => format!("{:02}:{:02}", value / 60, value % 60),
                 _ => value.to_string(),
             };
-            super::settings_slider(scene, palette, model, anim, setting.key(), track, t,
-                (max - min) / setting.step(), &label, enabled);
+            super::settings_slider(
+                scene,
+                palette,
+                model,
+                anim,
+                setting.key(),
+                track,
+                t,
+                (max - min) / setting.step(),
+                &label,
+                enabled,
+            );
         } else {
             let switch = Rect {
                 x: row.right() - 68.0,
@@ -426,7 +437,13 @@ pub(super) fn paint(
             };
             let on = if value != 0 { 1.0 } else { 0.0 };
             let pos = anim.toggle_pos(setting.key()).unwrap_or(on);
-            paint_switch(scene, palette, switch, pos, if enabled { pos.clamp(0.0, 1.0) } else { 0.0 });
+            paint_switch(
+                scene,
+                palette,
+                switch,
+                pos,
+                if enabled { pos.clamp(0.0, 1.0) } else { 0.0 },
+            );
         }
     }
 }

@@ -16,6 +16,25 @@ const WALLPAPER_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "webp", "avif", "gif", "mp4", "webm", "mkv", "mov", "m4v",
 ];
 
+/// Extensions whose first frame can be decoded in-process by the shared
+/// raster decoder (libglint `IconAsset`, now WebP/GIF/BMP/TIFF/QOI/PNM/
+/// TGA/ICO-capable). Everything else (AVIF, oversized originals, videos)
+/// falls back to external `magick`/`ffmpeg` thumbnailing on the worker.
+const INPROCESS_THUMB_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "qoi", "ppm", "pgm",
+    "pbm", "pam", "tga", "ico",
+];
+
+const VIDEO_EXTENSIONS: &[&str] = &["mp4", "webm", "mkv", "mov", "m4v"];
+
+/// Thumbnail box the picker paints at (150×88 dp at 2×), cover-cropped.
+pub const WALLPAPER_THUMB_W: u32 = 320;
+pub const WALLPAPER_THUMB_H: u32 = 192;
+/// In-process decode refuses inputs above this size and lets the external
+/// path (DCT-scaled `magick` / single-frame `ffmpeg`) handle them instead.
+const MAX_INPROCESS_THUMB_BYTES: u64 = 24 * 1024 * 1024;
+const THUMB_CACHE_MAX_AGE_SECS: u64 = 120 * 24 * 60 * 60;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WallpaperSnapshot {
     pub current: Option<PathBuf>,
@@ -526,6 +545,370 @@ fn is_wallpaper_extension(path: &Path) -> bool {
         .is_some_and(|ext| WALLPAPER_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
+fn extension_lower(path: &Path) -> String {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .map(|ext| ext.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+pub fn is_video_wallpaper(path: &Path) -> bool {
+    VIDEO_EXTENSIONS.contains(&extension_lower(path).as_str())
+}
+
+/// Identity of a wallpaper file for thumbnail caching. Wallpapers are
+/// assumed static: the key is (device, inode, size, mtime), so a file
+/// replaced in place (new inode or mtime) gets a fresh thumbnail while an
+/// untouched file always resolves to the same cache entry.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ThumbKey {
+    pub path: PathBuf,
+    pub dev: u64,
+    pub ino: u64,
+    pub size: u64,
+    pub mtime_ns: i128,
+}
+
+pub fn thumb_key(path: &Path) -> Option<ThumbKey> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    let (dev, ino) = {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.dev(), metadata.ino())
+    };
+    #[cfg(not(unix))]
+    let (dev, ino) = (0u64, 0u64);
+    let mtime_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| (d.as_secs() as i128) * 1_000_000_000 + d.subsec_nanos() as i128)
+        .unwrap_or(0);
+    Some(ThumbKey {
+        path: path.to_path_buf(),
+        dev,
+        ino,
+        size: metadata.len(),
+        mtime_ns,
+    })
+}
+
+/// Shared in-memory thumbnail cache: path → (key it was decoded from,
+/// cover-cropped thumbnail asset). Lookups must validate the key against
+/// the file's current [`thumb_key`] so replaced files re-decode.
+pub type WallpaperThumbCache =
+    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, (ThumbKey, Arc<crate::icons::IconAsset>)>>>;
+
+pub fn new_wallpaper_thumb_cache() -> WallpaperThumbCache {
+    std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn wallpaper_thumb_cache_get(
+    cache: &WallpaperThumbCache,
+    path: &Path,
+) -> Option<Arc<crate::icons::IconAsset>> {
+    let key = thumb_key(path)?;
+    let guard = cache.lock().ok()?;
+    let (stored_key, asset) = guard.get(path)?;
+    (*stored_key == key).then(|| Arc::clone(asset))
+}
+
+/// Disk cache directory for wallpaper thumbnails (PNG, cover-cropped).
+pub fn wallpaper_thumb_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME").and_then(|home| {
+                let home = PathBuf::from(home);
+                home.is_absolute().then(|| home.join(".cache"))
+            })
+        })
+        .unwrap_or_default();
+    base.join("bwliss").join("wallpaper-thumbs")
+}
+
+pub fn thumb_cache_path(key: &ThumbKey) -> PathBuf {
+    wallpaper_thumb_dir().join(format!(
+        "{}-{}-{}-{}.png",
+        key.dev, key.ino, key.size, key.mtime_ns
+    ))
+}
+
+/// Center-crops a premultiplied asset to the thumbnail box aspect and
+/// builds the picker-sized asset (never upscales beyond the box).
+fn cover_crop_asset(
+    asset: &crate::icons::IconAsset,
+) -> Result<crate::icons::IconAsset, String> {
+    let (w, h) = (asset.width.max(1), asset.height.max(1));
+    let target_ratio = WALLPAPER_THUMB_W as f64 / WALLPAPER_THUMB_H as f64;
+    let ratio = w as f64 / h as f64;
+    let (crop_w, crop_h) = if ratio > target_ratio {
+        let cw = ((h as f64) * target_ratio).round() as u32;
+        (cw.clamp(1, w), h)
+    } else {
+        let ch = ((w as f64) / target_ratio).round() as u32;
+        (w, ch.clamp(1, h))
+    };
+    let dst_w = crop_w.min(WALLPAPER_THUMB_W);
+    let dst_h = ((dst_w as f64 / target_ratio).round() as u32).clamp(1, WALLPAPER_THUMB_H);
+    let src_x0 = (w - crop_w) / 2;
+    let src_y0 = (h - crop_h) / 2;
+    let src_stride = (w * 4) as usize;
+    let mut out = Vec::with_capacity((dst_w * dst_h * 4) as usize);
+    for dy in 0..dst_h {
+        let sy = src_y0 + ((dy as u64 * crop_h as u64) / dst_h.max(1) as u64) as u32;
+        let row = &asset.pixels[(sy as usize) * src_stride..(sy as usize + 1) * src_stride];
+        for dx in 0..dst_w {
+            let sx = src_x0 + ((dx as u64 * crop_w as u64) / dst_w.max(1) as u64) as u32;
+            let i = (sx * 4) as usize;
+            out.extend_from_slice(&row[i..i + 4]);
+        }
+    }
+    crate::icons::IconAsset::from_premultiplied_rgba(dst_w, dst_h, out)
+}
+
+/// Writes a thumbnail asset to the disk cache as PNG (unpremultiplied;
+/// alpha edges may round-trip with ±1 error, invisible at picker size).
+fn write_thumb_png(path: &Path, asset: &crate::icons::IconAsset) -> io::Result<()> {
+    let mut rgba = Vec::with_capacity(asset.pixels.len());
+    for px in asset.pixels.chunks_exact(4) {
+        let a = px[3];
+        if a == 0 {
+            rgba.extend_from_slice(&[0, 0, 0, 0]);
+        } else if a == 255 {
+            rgba.extend_from_slice(px);
+        } else {
+            let un = |c: u8| ((c as u32 * 255) / a as u32).min(255) as u8;
+            rgba.extend_from_slice(&[un(px[0]), un(px[1]), un(px[2]), a]);
+        }
+    }
+    let image = image::RgbaImage::from_raw(asset.width, asset.height, rgba)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "thumbnail buffer"))?;
+    let mut bytes = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .map_err(io::Error::other)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("png.tmp");
+    fs::write(&tmp, &bytes)?;
+    fs::rename(&tmp, path)
+}
+
+fn read_thumb_png(path: &Path) -> Option<Arc<crate::icons::IconAsset>> {
+    let bytes = fs::read(path).ok()?;
+    let asset = crate::icons::decode_backdrop_asset(&bytes, WALLPAPER_THUMB_W.max(WALLPAPER_THUMB_H)).ok()?;
+    let cropped = cover_crop_asset(&asset).ok()?;
+    Some(Arc::new(cropped))
+}
+
+fn command_exists(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| dir.join(program).is_file())
+    })
+}
+
+/// Runs a thumbnailing tool at low priority (Lucid's `wallpaper-thumbs.sh`
+/// uses `nice -n 19` + `ionice -c3`): `nice` when present, direct spawn
+/// otherwise. Waits with a deadline so a hung tool cannot wedge the worker.
+fn run_thumb_tool(args: &[String], timeout: std::time::Duration) -> bool {
+    let mut cmd = if command_exists("nice") {
+        let mut c = Command::new("nice");
+        c.arg("-n").arg("19");
+        for a in args {
+            c.arg(a);
+        }
+        c
+    } else {
+        let mut c = Command::new(&args[0]);
+        c.args(&args[1..]);
+        c
+    };
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(_) => return false,
+    };
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+/// External fallback thumbnailing for formats/sizes the in-process decoder
+/// refuses (AVIF, >16 MiB / >4096 px originals, videos): `magick` for
+/// stills (DCT-downscales JPEGs), `ffmpeg` first-frame for videos.
+/// Writes the PNG directly to `dest`.
+fn external_thumbnail(path: &Path, dest: &Path) -> bool {
+    if let Some(parent) = dest.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    // Keep a real .png suffix: magick/ffmpeg infer the output format from
+    // the extension, and a bare ".tmp" makes both fail or mislabel bytes.
+    let tmp = dest.with_file_name(format!(
+        "{}.tmp.png",
+        dest.file_stem().and_then(|s| s.to_str()).unwrap_or("thumb")
+    ));
+    let ok = if is_video_wallpaper(path) {
+        command_exists("ffmpeg") && {
+            let scale = format!(
+                "scale={}:{}:force_original_aspect_ratio=decrease",
+                WALLPAPER_THUMB_W, WALLPAPER_THUMB_H
+            );
+            run_thumb_tool(
+                &[
+                    "ffmpeg".to_owned(),
+                    "-v".to_owned(),
+                    "error".to_owned(),
+                    "-y".to_owned(),
+                    "-threads".to_owned(),
+                    "1".to_owned(),
+                    "-i".to_owned(),
+                    path.to_string_lossy().into_owned(),
+                    "-frames:v".to_owned(),
+                    "1".to_owned(),
+                    "-vf".to_owned(),
+                    scale,
+                    tmp.to_string_lossy().into_owned(),
+                ],
+                std::time::Duration::from_secs(30),
+            )
+        }
+    } else {
+        command_exists("magick") && {
+            let size = format!("{}x{}", WALLPAPER_THUMB_W * 2, WALLPAPER_THUMB_H * 2);
+            // Input first, then operators (magick rejects leading ops);
+            // jpeg:size DCT-scales large JPEGs like Lucid's thumb script.
+            let mut args: Vec<String> = vec!["magick".to_owned()];
+            if matches!(extension_lower(path).as_str(), "jpg" | "jpeg") {
+                args.push("-define".to_owned());
+                args.push("jpeg:size=1360x844".to_owned());
+            }
+            args.push(format!("{}[0]", path.to_string_lossy()));
+            args.push("-auto-orient".to_owned());
+            args.push("-thumbnail".to_owned());
+            args.push(size);
+            args.push("-strip".to_owned());
+            args.push(tmp.to_string_lossy().into_owned());
+            run_thumb_tool(&args, std::time::Duration::from_secs(30))
+        }
+    };
+    if ok && tmp.is_file() {
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::rename(&tmp, dest).is_ok()
+    } else {
+        let _ = fs::remove_file(&tmp);
+        false
+    }
+}
+
+/// Decodes (or loads from the disk cache) the cover-cropped picker
+/// thumbnail for one wallpaper file. Returns `None` for undecodable
+/// files; callers paint a placeholder.
+pub fn decode_wallpaper_thumbnail(path: &Path) -> Option<Arc<crate::icons::IconAsset>> {
+    let key = thumb_key(path)?;
+    let cached = thumb_cache_path(&key);
+    if let Some(asset) = read_thumb_png(&cached) {
+        return Some(asset);
+    }
+    let inprocess = INPROCESS_THUMB_EXTENSIONS.contains(&extension_lower(path).as_str())
+        && metadata_len(path).is_some_and(|len| len <= MAX_INPROCESS_THUMB_BYTES);
+    let inprocess_asset = if inprocess {
+        fs::read(path).ok().and_then(|bytes| {
+            let decoded = crate::icons::decode_backdrop_asset(
+                &bytes,
+                WALLPAPER_THUMB_W.max(WALLPAPER_THUMB_H),
+            )
+            .ok()?;
+            let cropped = cover_crop_asset(&decoded).ok()?;
+            let _ = write_thumb_png(&cached, &cropped);
+            Some(Arc::new(cropped))
+        })
+    } else {
+        None
+    };
+    if let Some(asset) = inprocess_asset {
+        return Some(asset);
+    }
+    if external_thumbnail(path, &cached) {
+        return read_thumb_png(&cached);
+    }
+    None
+}
+
+fn metadata_len(path: &Path) -> Option<u64> {
+    fs::metadata(path).ok().map(|m| m.len())
+}
+
+/// Worker body (run on a background thread): makes thumbnails for every
+/// candidate that lacks one, sequentially, populating both the disk cache
+/// and the shared memory cache. Returns how many were newly made.
+pub fn ensure_wallpaper_thumbnails(
+    paths: &[PathBuf],
+    cache: &WallpaperThumbCache,
+) -> usize {
+    let dir = wallpaper_thumb_dir();
+    prune_thumb_cache(&dir);
+    let mut made = 0;
+    for path in paths {
+        if wallpaper_thumb_cache_get(cache, path).is_some() {
+            continue;
+        }
+        let Some(key) = thumb_key(path) else {
+            continue;
+        };
+        if let Some(asset) = decode_wallpaper_thumbnail(path) {
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(path.clone(), (key, asset));
+            }
+            made += 1;
+        } else {
+            eprintln!("Bwliss: wallpaper thumbnail unavailable for {}", path.display());
+        }
+    }
+    made
+}
+
+fn prune_thumb_cache(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let stale = metadata
+            .modified()
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age.as_secs() > THUMB_CACHE_MAX_AGE_SECS);
+        if stale {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -985,6 +1368,75 @@ mod tests {
             previous_wallpaper(Some(Path::new("two.png")), &raw),
             Some(PathBuf::from("one.png"))
         );
+    }
+
+    #[test]
+    fn thumb_key_changes_when_file_is_replaced_in_place() {
+        let dir = TempDir::new();
+        let path = dir.write("a.png", b"one");
+        let key1 = thumb_key(&path).unwrap();
+        assert_eq!(thumb_key(&path).unwrap(), key1, "static file keeps its key");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        fs::write(&path, b"two-two").unwrap();
+        let key2 = thumb_key(&path).unwrap();
+        assert_ne!(key1, key2, "replaced file (size/mtime) gets a new key");
+        assert!(thumb_key(&dir.path.join("missing.png")).is_none());
+        assert!(thumb_key(&dir.path).is_none(), "directories have no thumb key");
+    }
+
+    #[test]
+    fn thumbnails_decode_cover_crop_and_round_trip_disk_cache() {
+        let dir = TempDir::new();
+        // 16x8 PNG (2:1) must cover-crop to the 320x192 (5:3) box aspect.
+        let mut png = Vec::new();
+        {
+            let image = image::RgbaImage::from_raw(
+                16,
+                8,
+                (0..16 * 8).flat_map(|_| [220u8, 30, 60, 255]).collect(),
+            )
+            .unwrap();
+            image
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .unwrap();
+        }
+        let path = dir.write("wide.png", &png);
+        let asset = decode_wallpaper_thumbnail(&path).expect("png thumbnail");
+        assert_eq!(asset.width, 13, "2:1 source cover-crops to 5:3 (8 * 5/3 ≈ 13)");
+        assert_eq!(asset.height, 8);
+        // Second decode hits the disk cache and returns the same pixels.
+        let again = decode_wallpaper_thumbnail(&path).expect("cached thumbnail");
+        assert_eq!(again.pixels.as_ref(), asset.pixels.as_ref());
+
+        // WebP decodes in-process too.
+        let rgba: Vec<u8> = (0..64).flat_map(|_| [10u8, 200, 90, 255]).collect();
+        let mut webp = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut webp)
+            .encode(&rgba, 8, 8, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let webp_path = dir.write("small.webp", &webp);
+        let asset = decode_wallpaper_thumbnail(&webp_path).expect("webp thumbnail");
+        assert_eq!((asset.width, asset.height), (8, 5), "square source cover-crops to 5:3");
+    }
+
+    #[test]
+    fn ensure_thumbnails_populates_shared_cache() {
+        let dir = TempDir::new();
+        let mut png = Vec::new();
+        image::RgbaImage::from_raw(4, 4, vec![9u8, 80, 160, 255].repeat(16))
+            .unwrap()
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let path = dir.write("one.png", &png);
+        let cache = new_wallpaper_thumb_cache();
+        assert_eq!(ensure_wallpaper_thumbnails(&[path.clone()], &cache), 1);
+        assert!(wallpaper_thumb_cache_get(&cache, &path).is_some());
+        assert_eq!(
+            ensure_wallpaper_thumbnails(&[path.clone()], &cache),
+            0,
+            "second ensure is a no-op for cached files"
+        );
+        assert!(decode_wallpaper_thumbnail(&dir.write("junk.png", b"not an image")).is_none());
     }
 
     #[test]

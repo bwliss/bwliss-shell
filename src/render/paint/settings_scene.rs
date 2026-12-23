@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Configure System animation and scene painting.
 
+use crate::render::icon_vcenter;
 use super::*;
 
 /// Animated values consumed by the Configure System painter.
@@ -23,6 +24,42 @@ pub struct SettingsAnim {
     pub slider_drag: Vec<(String, f32)>,
     pub toggle_pos: Vec<(String, f32)>,
     pub choice_sel: Vec<(String, f32)>,
+    /// Animated scrollbar hover/press progress (pane, rail, font list).
+    pub pane_sb_hot: f32,
+    pub pane_sb_press: f32,
+    pub rail_sb_hot: f32,
+    pub rail_sb_press: f32,
+    pub font_sb_hot: f32,
+    pub font_sb_press: f32,
+    /// Animated wallpaper strip scroll offset + bottom scrollbar progress.
+    pub wallpaper_scroll: f32,
+    pub wallpaper_sb_hot: f32,
+    pub wallpaper_sb_press: f32,
+    /// Text-menu enter transform (alpha, scale about its anchor).
+    pub menu_alpha: f32,
+    pub menu_scale: f32,
+    /// In-flight press ripple, clipped to its parent button at paint time.
+    pub ripple: Option<SettingsRippleAnim>,
+}
+
+/// Which coordinate space a ripple's local press point belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RippleSurface {
+    /// Window coordinates (rail, header chrome painted in the base layer).
+    Window,
+    /// Unscrolled content coordinates (pane pages, transformed later).
+    Content,
+}
+
+/// One press ripple snapshot: the hit it belongs to, the press point
+/// relative to that hit's rect, and Lucid StateLayer grow/fade progress.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsRippleAnim {
+    pub hit: SettingsHit,
+    pub surface: RippleSurface,
+    pub local: (f32, f32),
+    pub grow: f32,
+    pub fade: f32,
 }
 
 impl SettingsAnim {
@@ -53,6 +90,18 @@ impl SettingsAnim {
             slider_drag: Vec::new(),
             toggle_pos: Vec::new(),
             choice_sel: Vec::new(),
+            pane_sb_hot: if model.hover == Some(SettingsHit::PaneScrollbar) || model.pressed == Some(SettingsHit::PaneScrollbar) { 1.0 } else { 0.0 },
+            pane_sb_press: if model.pressed == Some(SettingsHit::PaneScrollbar) { 1.0 } else { 0.0 },
+            rail_sb_hot: if model.hover == Some(SettingsHit::RailScrollbar) || model.pressed == Some(SettingsHit::RailScrollbar) { 1.0 } else { 0.0 },
+            rail_sb_press: if model.pressed == Some(SettingsHit::RailScrollbar) { 1.0 } else { 0.0 },
+            font_sb_hot: 0.0,
+            font_sb_press: 0.0,
+            wallpaper_scroll: 0.0,
+            wallpaper_sb_hot: if model.hover == Some(SettingsHit::WallpaperScrollbar) || model.pressed == Some(SettingsHit::WallpaperScrollbar) { 1.0 } else { 0.0 },
+            wallpaper_sb_press: if model.pressed == Some(SettingsHit::WallpaperScrollbar) { 1.0 } else { 0.0 },
+            menu_alpha: 1.0,
+            menu_scale: 1.0,
+            ripple: None,
         }
     }
 
@@ -114,7 +163,10 @@ pub fn snap_spring(spring: &mut Spring, value: f32) {
 }
 
 pub fn settings_page_index(page: SettingsPage) -> usize {
-    PAGES.iter().position(|(entry, _, _)| *entry == page).unwrap_or(0)
+    PAGES
+        .iter()
+        .position(|(entry, _, _)| *entry == page)
+        .unwrap_or(0)
 }
 
 pub fn uses_press_shape(hit: &SettingsHit) -> bool {
@@ -150,6 +202,17 @@ pub struct SettingsMotion {
     /// Rail fold tween (Lucid `Behavior on rail.width`, durLong OutCubic).
     pub rail: EaseTween,
     pub rail_initialized: bool,
+    /// Animated scrollbar hover/press (Lucid durQuick width+color tweens).
+    pub pane_sb: glint::widgets::ScrollbarMotion,
+    pub rail_sb: glint::widgets::ScrollbarMotion,
+    pub font_sb: glint::widgets::ScrollbarMotion,
+    /// Wallpaper picker strip horizontal scroll (drag/wheel/scrollbar).
+    pub wallpaper_scroll: Spring,
+    pub wallpaper_sb: glint::widgets::ScrollbarMotion,
+    /// Text context-menu enter tween (emphasized decel, origin-aware).
+    pub text_menu: glint::widgets::MenuEnterTween,
+    /// In-flight press ripple (hit, surface, local point, tween).
+    pub ripple: Option<(SettingsHit, RippleSurface, (f32, f32), glint::widgets::RippleTween)>,
 }
 
 impl SettingsMotion {
@@ -174,7 +237,37 @@ impl SettingsMotion {
             nav_initialized: false,
             rail: EaseTween::new(1.0),
             rail_initialized: false,
+            pane_sb: glint::widgets::ScrollbarMotion::new(),
+            rail_sb: glint::widgets::ScrollbarMotion::new(),
+            font_sb: glint::widgets::ScrollbarMotion::new(),
+            wallpaper_scroll: spatial(0.0, MotionRole::DefaultSpatial),
+            wallpaper_sb: glint::widgets::ScrollbarMotion::new(),
+            text_menu: glint::widgets::MenuEnterTween::new(),
+            ripple: None,
         }
+    }
+
+    /// Starts (or restarts) the text-menu enter animation.
+    pub fn open_text_menu(&mut self) {
+        self.text_menu.open();
+    }
+
+    pub fn text_menu_animating(&self) -> bool {
+        self.text_menu.is_animating()
+    }
+
+    /// Starts a press ripple for `hit` at `local` (press point relative to
+    /// the hit rect, in `surface` coordinates) — Lucid `StateLayer`.
+    pub fn start_ripple(&mut self, hit: SettingsHit, surface: RippleSurface, local: (f32, f32)) {
+        let mut tween = glint::widgets::RippleTween::new();
+        tween.start();
+        self.ripple = Some((hit, surface, local, tween));
+    }
+
+    pub fn ripple_animating(&self) -> bool {
+        self.ripple
+            .as_ref()
+            .is_some_and(|(_, _, _, tween)| tween.is_active())
     }
 
     /// Current rail fold progress (0 folded .. 1 unfolded).
@@ -225,6 +318,24 @@ impl SettingsMotion {
         let target = if compact { 1.0 } else { 0.0 };
         self.switch_pos.retarget(target * PROGRESS_SPRING_SCALE);
         self.switch_color.retarget(target);
+
+        self.pane_sb.sync(
+            hover == Some(&SettingsHit::PaneScrollbar),
+            pressed == Some(&SettingsHit::PaneScrollbar),
+        );
+        self.rail_sb.sync(
+            hover == Some(&SettingsHit::RailScrollbar),
+            pressed == Some(&SettingsHit::RailScrollbar),
+        );
+        self.font_sb.sync(
+            matches!(hover, Some(SettingsHit::PrefFontScrollbar(_)))
+                || matches!(pressed, Some(SettingsHit::PrefFontScrollbar(_))),
+            matches!(pressed, Some(SettingsHit::PrefFontScrollbar(_))),
+        );
+        self.wallpaper_sb.sync(
+            hover == Some(&SettingsHit::WallpaperScrollbar),
+            pressed == Some(&SettingsHit::WallpaperScrollbar),
+        );
 
         // The pill targets the row as drawn at the current fold progress, so
         // it rides the rail while headings shrink and rows reflow.
@@ -279,7 +390,22 @@ impl SettingsMotion {
             {
                 continue;
             }
-            let mut spring = spatial(0.0, MotionRole::FastSpatial);
+            // Size-aware press spring: small buttons snap, large ones
+            // settle calmer (see `glint::motion::press_morph_spring`).
+            let min_side = match hit {
+                SettingsHit::Close => layout.close.w.min(layout.close.h),
+                SettingsHit::ToggleRail => layout.rail_toggle.w.min(layout.rail_toggle.h),
+                SettingsHit::WallpaperPrev => layout
+                    .wallpaper
+                    .as_ref()
+                    .map_or(36.0, |w| w.prev.w.min(w.prev.h)),
+                SettingsHit::WallpaperNext => layout
+                    .wallpaper
+                    .as_ref()
+                    .map_or(36.0, |w| w.next.w.min(w.next.h)),
+                _ => 36.0,
+            };
+            let mut spring = glint::motion::press_morph_spring(0.0, min_side);
             spring.retarget(if pressed == Some(hit) { 1.0 } else { 0.0 });
             self.presses.push((hit.clone(), spring));
         }
@@ -303,7 +429,11 @@ impl SettingsMotion {
             .retain(|(_, spring)| !spring.is_settled() || spring.value.abs() > 1e-6);
 
         for (key, spring) in &mut self.slider_drag {
-            spring.retarget(if drag_key == Some(key.as_str()) { 1.0 } else { 0.0 });
+            spring.retarget(if drag_key == Some(key.as_str()) {
+                1.0
+            } else {
+                0.0
+            });
         }
         if let Some(key) = drag_key {
             if !self.slider_drag.iter().any(|(k, _)| k == key) {
@@ -334,8 +464,10 @@ impl SettingsMotion {
             {
                 spring.retarget(target_radius);
             } else {
-                self.chip_radius
-                    .push((choice, spatial(target_radius, MotionRole::FastSpatial)));
+                self.chip_radius.push((
+                    choice,
+                    glint::motion::press_morph_spring(target_radius, LOGO_CHIP_H),
+                ));
             }
         }
     }
@@ -369,7 +501,8 @@ impl SettingsMotion {
         if let Some((_, spring)) = self.toggle_pos.iter_mut().find(|(k, _)| k == key) {
             spring.retarget(target);
         } else {
-            self.toggle_pos.push((key.to_owned(), spatial(target, MotionRole::FastSpatial)));
+            self.toggle_pos
+                .push((key.to_owned(), spatial(target, MotionRole::FastSpatial)));
         }
     }
 
@@ -379,7 +512,8 @@ impl SettingsMotion {
         if let Some((_, spring)) = self.choice_sel.iter_mut().find(|(k, _)| k == &id) {
             spring.retarget(target);
         } else {
-            self.choice_sel.push((id, spatial(target, MotionRole::FastSpatial)));
+            self.choice_sel
+                .push((id, spatial(target, MotionRole::FastSpatial)));
         }
     }
 
@@ -415,6 +549,13 @@ impl SettingsMotion {
                 .iter()
                 .any(|(_, spring)| !spring.is_settled())
             || self.rail.is_animating()
+            || self.pane_sb.is_animating()
+            || self.rail_sb.is_animating()
+            || self.font_sb.is_animating()
+            || !self.wallpaper_scroll.is_settled()
+            || self.wallpaper_sb.is_animating()
+            || self.text_menu.is_animating()
+            || self.ripple_animating()
     }
 
     pub fn advance(&mut self, dt: f32) -> bool {
@@ -449,6 +590,18 @@ impl SettingsMotion {
             }
             for (_, spring) in &mut self.choice_sel {
                 spring.step(dt);
+            }
+            self.pane_sb.advance(dt);
+            self.rail_sb.advance(dt);
+            self.font_sb.advance(dt);
+            self.wallpaper_scroll.step(dt);
+            self.wallpaper_sb.advance(dt);
+            self.text_menu.advance(dt);
+            if let Some((_, _, _, tween)) = &mut self.ripple {
+                tween.advance(dt);
+            }
+            if self.ripple_animating() == false {
+                self.ripple = None;
             }
         }
         was_animating || self.is_animating()
@@ -485,6 +638,13 @@ impl SettingsMotion {
         for (_, spring) in &mut self.choice_sel {
             spring.snap();
         }
+        self.pane_sb.snap();
+        self.rail_sb.snap();
+        self.font_sb.snap();
+        self.wallpaper_scroll.snap();
+        self.wallpaper_sb.snap();
+        self.text_menu.snap();
+        self.ripple = None;
     }
 
     pub fn snapshot(&self) -> SettingsAnim {
@@ -535,6 +695,31 @@ impl SettingsMotion {
                 .iter()
                 .map(|(key, spring)| (key.clone(), spring.value))
                 .collect(),
+            pane_sb_hot: self.pane_sb.progress().0,
+            pane_sb_press: self.pane_sb.progress().1,
+            rail_sb_hot: self.rail_sb.progress().0,
+            rail_sb_press: self.rail_sb.progress().1,
+            font_sb_hot: self.font_sb.progress().0,
+            font_sb_press: self.font_sb.progress().1,
+            wallpaper_scroll: self.wallpaper_scroll.value,
+            wallpaper_sb_hot: self.wallpaper_sb.progress().0,
+            wallpaper_sb_press: self.wallpaper_sb.progress().1,
+            menu_alpha: self.text_menu.transform().0,
+            menu_scale: self.text_menu.transform().1,
+            ripple: self.ripple.as_ref().and_then(|(hit, surface, local, tween)| {
+                if tween.is_active() {
+                    let (grow, fade) = tween.progress();
+                    Some(SettingsRippleAnim {
+                        hit: hit.clone(),
+                        surface: *surface,
+                        local: *local,
+                        grow,
+                        fade,
+                    })
+                } else {
+                    None
+                }
+            }),
         }
     }
 }
@@ -579,10 +764,104 @@ pub fn settings_scene_scrolled(
     allow_scroll: bool,
     scroll: f32,
 ) -> (Scene, f32, f32) {
-    let palette = Palette::from_theme_with_glass(palette, look.glass_alpha);
-    let mut scene = Scene::new(palette.container_opaque);
+    let (mut base, content, overlay, content_height, scroll_limit) =
+        settings_scene_layers(model, palette, anim, look, allow_scroll, scroll);
+    base.append_transformed(&content, (0.0, 0.0), 1.0);
+    base.append_transformed(&overlay, (0.0, 0.0), 1.0);
+    (base, content_height, scroll_limit)
+}
+
+/// Layered Configure System scene for the live surface: base chrome
+/// (pane, rail, header buttons), the scrolling page content scissor-clipped
+/// to the pane so it can never overflow under the sticky header or past
+/// the pane edges, and an overlay carrying the gradient fade, collapsed
+/// sticky bar and scrollbars above the content.
+#[allow(clippy::too_many_arguments)]
+fn pane_corner_spandrel(corner: usize) -> Arc<ShapeGeometry> {
+    static TL: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
+    static TR: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
+    static BR: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
+    static BL: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
+    let k = 0.552_284_8_f32;
+    let slot = match corner {
+        0 => &TL,
+        1 => &TR,
+        2 => &BR,
+        _ => &BL,
+    };
+    Arc::clone(slot.get_or_init(|| {
+        let cubics = match corner {
+            0 => vec![
+                Cubic::straight_line(0.0, 0.0, 1.0, 0.0),
+                Cubic::from_points([1.0, 0.0], [1.0 - k, 0.0], [0.0, 1.0 - k], [0.0, 1.0]),
+                Cubic::straight_line(0.0, 1.0, 0.0, 0.0),
+            ],
+            1 => vec![
+                Cubic::straight_line(1.0, 0.0, 1.0, 1.0),
+                Cubic::from_points([1.0, 1.0], [1.0, 1.0 - k], [k, 0.0], [0.0, 0.0]),
+                Cubic::straight_line(0.0, 0.0, 1.0, 0.0),
+            ],
+            2 => vec![
+                Cubic::straight_line(1.0, 1.0, 0.0, 1.0),
+                Cubic::from_points([0.0, 1.0], [k, 1.0], [1.0, k], [1.0, 0.0]),
+                Cubic::straight_line(1.0, 0.0, 1.0, 1.0),
+            ],
+            _ => vec![
+                Cubic::straight_line(0.0, 1.0, 0.0, 0.0),
+                Cubic::from_points([0.0, 0.0], [0.0, k], [1.0 - k, 1.0], [1.0, 1.0]),
+                Cubic::straight_line(1.0, 1.0, 0.0, 1.0),
+            ],
+        };
+        Arc::new(ShapeGeometry::new(cubics, [0.5, 0.5]))
+    }))
+}
+
+pub fn settings_scene_layers(
+    model: &SettingsModel,
+    palette: &ThemePalette,
+    anim: &SettingsAnim,
+    look: &LookConfig,
+    allow_scroll: bool,
+    scroll: f32,
+) -> (Scene, Scene, Scene, f32, f32) {
+    let palette = Palette::from_theme_with_look(palette, look);
+    // Transparent clear: the pane below paints at glass alpha, so the
+    // compositor can frost the desktop behind Configure System. An
+    // opaque clear made the whole window opaque at every glass level.
+    let mut scene = Scene::new([0.0; 4]);
     let layout = settings_layout_for(model, model.height, model.page);
 
+    // Fill the rail, outer gutters, and concave corner spandrels around the
+    // rounded pane without overlapping inside `layout.pane` (so glass alpha
+    // never double-blends).
+    scene.round_rect(
+        0.0,
+        0.0,
+        layout.pane.x,
+        model.height,
+        0.0,
+        palette.container_low,
+    );
+    let right_w = (model.width - layout.pane.right()).max(0.0);
+    let top_h = layout.pane.y.max(0.0);
+    let bottom_h = (model.height - layout.pane.bottom()).max(0.0);
+    let pane_span_w = (model.width - layout.pane.x).max(0.0);
+    if top_h > 0.0 && pane_span_w > 0.0 {
+        scene.round_rect(layout.pane.x, 0.0, pane_span_w, top_h, 0.0, palette.container_low);
+    }
+    if right_w > 0.0 {
+        scene.round_rect(layout.pane.right(), layout.pane.y, right_w, layout.pane.h, 0.0, palette.container_low);
+    }
+    if bottom_h > 0.0 && pane_span_w > 0.0 {
+        scene.round_rect(layout.pane.x, layout.pane.bottom(), pane_span_w, bottom_h, 0.0, palette.container_low);
+    }
+    let spandrel_r = PANE_RADIUS.min(layout.pane.w.min(layout.pane.h) * 0.5);
+    if spandrel_r > 0.5 {
+        scene.shape_outline(layout.pane.x, layout.pane.y, spandrel_r, spandrel_r, pane_corner_spandrel(0), palette.container_low);
+        scene.shape_outline(layout.pane.right() - spandrel_r, layout.pane.y, spandrel_r, spandrel_r, pane_corner_spandrel(1), palette.container_low);
+        scene.shape_outline(layout.pane.right() - spandrel_r, layout.pane.bottom() - spandrel_r, spandrel_r, spandrel_r, pane_corner_spandrel(2), palette.container_low);
+        scene.shape_outline(layout.pane.x, layout.pane.bottom() - spandrel_r, spandrel_r, spandrel_r, pane_corner_spandrel(3), palette.container_low);
+    }
     scene.outlined_round_rect(
         layout.pane.x,
         layout.pane.y,
@@ -600,7 +879,11 @@ pub fn settings_scene_scrolled(
     // Page title, blurb and body share one slide + fade transition while the
     // rail and close control stay fixed.
     let mut content = Scene::new(hex(0x000000, 0.0));
-    let content_height = if allow_scroll { model.height.max(900.0) } else { model.height };
+    let content_height = if allow_scroll {
+        model.height.max(900.0)
+    } else {
+        model.height
+    };
     // The dropdown flip test needs the live scroll offset, which arrives as
     // a parameter rather than on the model.
     let mut content_model = model.clone();
@@ -623,26 +906,55 @@ pub fn settings_scene_scrolled(
         SettingsPage::Notifications => {
             notification_settings::paint(&mut content, &palette, model, layout, anim)
         }
-        SettingsPage::Search => {
-            paint_search_page(&mut content, &palette, model, layout, anim)
-        }
+        SettingsPage::Search => paint_search_page(&mut content, &palette, model, layout, anim),
         SettingsPage::About => paint_about_page(&mut content, &palette, model, &layout, anim),
         _ => pref_page::paint(&mut content, &palette, model, layout, anim),
     }
     let viewport = settings_layout_for(model, model.height, model.page).pane;
-    let content_bottom = content.rects.iter().map(|rect| rect.y + rect.h)
+    let content_bottom = content
+        .rects
+        .iter()
+        .map(|rect| rect.y + rect.h)
         .fold(viewport.y, f32::max);
     let scroll_limit = (content_bottom + 20.0 - viewport.bottom()).max(0.0);
     let scroll = scroll.clamp(0.0, scroll_limit);
-    scene.append_transformed(
+
+    // Scrolling page content as its own layer, hardware-scissored to the
+    // pane (inset a hair so rows cannot square over the pane outline).
+    let mut clipped = Scene::new(hex(0x000000, 0.0));
+    clipped.append_transformed(
         &content,
         (anim.page_offset, -scroll),
         anim.page_alpha.clamp(0.0, 1.0),
     );
+    clipped.clip = Some([
+        viewport.x + 1.0,
+        viewport.y + 1.0,
+        (viewport.w - 2.0).max(1.0),
+        (viewport.h - 2.0).max(1.0),
+    ]);
+
+    // Overlay above the content: a vertical gradient fade so rows passing
+    // under the sticky header dissolve instead of hard-clipping, then the
+    // collapsed title bar, then the pane/rail scrollbars.
+    let mut overlay = Scene::new(hex(0x000000, 0.0));
     let collapse = settings_header_collapse(scroll);
     if collapse > 0.01 {
+        let fade_x = layout.content_x - 8.0;
+        let fade_w = (layout.pane.right() - 8.0 - fade_x).max(1.0);
+        overlay.vertical_fade_rect(
+            fade_x,
+            layout.pane.y,
+            fade_w,
+            SETTINGS_STICKY_HEADER_H + 28.0,
+            [0.0; 4],
+            palette.container_low,
+            collapse,
+            collapse * 0.5,
+            0.0,
+        );
         let bar_w = (layout.reset.x - 12.0 - layout.content_x).max(40.0);
-        scene.round_rect(
+        overlay.round_rect(
             layout.content_x - 8.0,
             layout.pane.y + 8.0,
             bar_w,
@@ -650,18 +962,122 @@ pub fn settings_scene_scrolled(
             SHAPE_L_INC,
             with_alpha(palette.container_low, 0.94 * collapse),
         );
-        scene.text(
-            layout.content_x,
-            text_vcenter(layout.pane.y + 32.0, 18.0),
+        // Section icon + larger, bolder title, inset from the bar's
+        // left edge (Lucid's collapsed app-bar header).
+        let sticky_size = palette.role_size(TypeRole::HeadlineSmall);
+        let bar_cy = layout.pane.y + 32.0;
+        let icon_size = 22.0;
+        let icon_cx = layout.content_x - 8.0 + 26.0;
+        overlay.text_anchored(
+            icon_cx,
+            icon_vcenter(bar_cy, icon_size),
+            model.page.icon(),
+            icon_size,
+            400,
+            with_alpha(palette.on_surface, collapse),
+            FontFamily::Icons,
+            TextAnchor::Center,
+        );
+        overlay.text(
+            icon_cx + icon_size * 0.5 + 12.0,
+            text_vcenter(bar_cy, sticky_size),
             model.page.title(),
-            18.0,
-            600,
-            palette.on_surface,
-            FontFamily::Display,
+            sticky_size,
+            700,
+            with_alpha(palette.on_surface, collapse),
+            FontFamily::Sans,
         );
     }
+    // The tooltip-theme conversion drops `primary` back to the default
+    // palette (a peachy red) — restore the live accent so a held scrollbar
+    // turns accent-coloured, never red.
+    let mut tip_theme = palette.to_tooltip_theme();
+    tip_theme.primary = palette.primary_rgb;
+    if let Some(metrics) = settings_pane_scrollbar_metrics(&content_model, scroll, scroll_limit) {
+        glint::widgets::scrollbar_animated(
+            &mut overlay,
+            metrics,
+            &tip_theme,
+            anim.pane_sb_hot,
+            anim.pane_sb_press,
+            5.0,
+            8.0,
+        );
+    }
+    let base_layout = settings_layout_for(model, model.height, model.page);
+    if let Some(metrics) = settings_rail_scrollbar_metrics(&base_layout, model.height) {
+        glint::widgets::scrollbar_animated(
+            &mut overlay,
+            metrics,
+            &tip_theme,
+            anim.rail_sb_hot,
+            anim.rail_sb_press,
+            5.0,
+            8.0,
+        );
+    }
+    paint_text_menu(&mut overlay, &palette, model, anim, &tip_theme);
 
-    (scene, content_height, scroll_limit)
+    (scene, clipped, overlay, content_height, scroll_limit)
+}
+
+/// The right-click text menu (Cut/Copy/Paste/Select all), entering with
+/// the shared Lucid emphasized-decel tween about its anchor point.
+pub fn paint_text_menu(
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &SettingsModel,
+    anim: &SettingsAnim,
+    theme: &ThemePalette,
+) {
+    let Some(menu) = &model.text_menu else {
+        return;
+    };
+    // Painted by the shared libglint menu core (the same ContextMenu
+    // every other popup uses): glass card + icons + state layers,
+    // entering with the shared tween about the anchor.
+    let rect = settings_text_menu_rect(model.width, model.height, menu.x, menu.y);
+    let labels = [
+        ("cut", "Cut", "Ctrl+X", "content_cut"),
+        ("copy", "Copy", "Ctrl+C", "content_copy"),
+        ("paste", "Paste", "Ctrl+V", "content_paste"),
+        ("select_all", "Select all", "Ctrl+A", "select_all"),
+    ];
+    let entries: Vec<glint::menu::MenuEntry> = labels
+        .iter()
+        .enumerate()
+        .map(|(index, (id, label, hint, icon))| {
+            glint::menu::MenuEntry::item_icon(*id, *label, icon)
+                .hint(*hint)
+                .disabled(!crate::render::paint::settings_text_menu_item_enabled(
+                    index,
+                    menu.has_selection,
+                    menu.can_paste,
+                ))
+        })
+        .collect();
+    let mut core = glint::menu::Menu::new(entries);
+    if let Some(hover) = menu.hover {
+        core.set_focus(hover);
+    }
+    let metrics = glint::menu::MenuMetrics {
+        pad: SETTINGS_TEXT_MENU_PAD,
+        row_h: SETTINGS_TEXT_MENU_ROW_H,
+        font_size: 13.5,
+        hint_size: 11.5,
+        ..glint::menu::MenuMetrics::default()
+    };
+    core.paint_at(
+        scene,
+        rect,
+        (menu.x, menu.y),
+        anim.menu_scale,
+        anim.menu_alpha,
+        1.0,
+        &metrics,
+        theme,
+        palette.glass_alpha,
+    );
 }
 
 pub fn paint_search_page(
@@ -671,6 +1087,7 @@ pub fn paint_search_page(
     layout: &SettingsLayout,
     anim: &SettingsAnim,
 ) {
+    let field_size = palette.role_size(TypeRole::BodyLarge);
     let field = settings_search_field_rect(layout);
     scene.round_rect(
         field.x,
@@ -684,9 +1101,10 @@ pub fn paint_search_page(
     if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
         scene.round_rect(field.x, field.y, field.w, field.h, field.h * 0.5, overlay);
     }
+    paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, field, [field.h * 0.5; 4]);
     scene.text_anchored(
         field.x + 22.0,
-        text_vcenter(field.cy(), 19.0),
+        icon_vcenter(field.cy(), 19.0),
         "search",
         19.0,
         400,
@@ -695,17 +1113,40 @@ pub fn paint_search_page(
         TextAnchor::Center,
     );
     let query = model.search_query.trim();
+    let raw_query = model.search_query.clone();
     let text = if query.is_empty() {
         "Search settings".to_owned()
     } else {
-        query.to_owned()
+        raw_query.clone()
     };
+    let shown = capped_text(&text, (field.w - 56.0).max(30.0), field_size);
+    // Selection highlight + caret follow the shared edit state.
+    let text_x = field.x + 42.0;
+    let max_text_x = (field.x + field.w - 14.0).max(text_x);
+    let clamp_idx = |idx: usize| {
+        let mut i = idx.min(raw_query.len());
+        while i > 0 && !raw_query.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    };
+    let sel_start = clamp_idx(model.search_anchor.min(model.search_cursor));
+    let sel_end = clamp_idx(model.search_anchor.max(model.search_cursor));
+    if sel_end > sel_start && !raw_query.is_empty() {
+        let sx = (text_x + full_text_width(&raw_query[..sel_start], field_size, 0.0))
+            .clamp(text_x, max_text_x);
+        let ex = (text_x + full_text_width(&raw_query[..sel_end], field_size, 0.0))
+            .clamp(text_x, max_text_x);
+        if ex - sx > 0.5 {
+            scene.round_rect(sx, field.cy() - 10.0, ex - sx, 20.0, 4.0, with_alpha(palette.primary, 0.35));
+        }
+    }
     scene.text(
-        field.x + 42.0,
-        text_vcenter(field.cy(), 15.0),
-        &capped_text(&text, (field.w - 56.0).max(30.0), 15.0),
-        15.0,
-        400,
+        text_x,
+        text_vcenter(field.cy(), field_size),
+        &shown,
+        field_size,
+        TypeRole::BodyLarge.weight(),
         if query.is_empty() {
             palette.on_surface_variant
         } else {
@@ -713,13 +1154,30 @@ pub fn paint_search_page(
         },
         FontFamily::Sans,
     );
+    if model.search_focus {
+        let caret_x = if raw_query.is_empty() {
+            text_x
+        } else {
+            (text_x + full_text_width(&raw_query[..clamp_idx(model.search_cursor)], field_size, 0.0) + 1.0)
+                .clamp(text_x, max_text_x)
+        };
+        glint::widgets::text_caret(
+            scene,
+            caret_x,
+            field.cy(),
+            18.0,
+            1.5,
+            palette.on_surface,
+            model.caret_visible,
+        );
+    }
     if query.is_empty() {
         scene.paragraph(
             layout.content_x + 4.0,
             field.bottom() + 22.0,
             "Type a setting, feature or application name. Results cover every page and open straight to the matching control.",
-            14.0,
-            400,
+            palette.role_size(TypeRole::BodyMedium),
+            TypeRole::BodyMedium.weight(),
             palette.on_surface_variant,
             (layout.content_w - 8.0).max(40.0),
         );
@@ -731,8 +1189,8 @@ pub fn paint_search_page(
             layout.content_x + 4.0,
             field.bottom() + 22.0,
             &format!("Nothing matches “{query}”."),
-            14.0,
-            400,
+            palette.role_size(TypeRole::BodyMedium),
+            TypeRole::BodyMedium.weight(),
             palette.on_surface_variant,
             (layout.content_w - 8.0).max(40.0),
         );
@@ -758,22 +1216,23 @@ pub fn paint_search_page(
                 overlay,
             );
         }
+        paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, row.rect, [SHAPE_L_INC; 4]);
         if row.key.is_empty() {
             scene.text(
                 row.rect.x + 20.0,
                 row.rect.y + 12.0,
                 &row.title,
-                15.0,
-                600,
+                palette.role_size(TypeRole::TitleSmall),
+                TypeRole::TitleSmall.weight(),
                 palette.on_surface,
                 FontFamily::Sans,
             );
             scene.text_anchored(
                 row.rect.right() - 18.0,
-                text_vcenter(row.rect.y + 24.0, 11.5),
+                text_vcenter(row.rect.y + 24.0, palette.role_size(TypeRole::LabelSmall)),
                 "PAGE",
-                11.5,
-                600,
+                palette.role_size(TypeRole::LabelSmall),
+                TypeRole::LabelSmall.weight(),
                 palette.primary,
                 FontFamily::Sans,
                 TextAnchor::End,
@@ -782,18 +1241,18 @@ pub fn paint_search_page(
             scene.text(
                 row.rect.x + 20.0,
                 row.rect.y + 12.0,
-                &capped_text(&row.title, (row.rect.w - 128.0).max(40.0), 15.0),
-                15.0,
-                600,
+                &capped_text(&row.title, (row.rect.w - 128.0).max(40.0), palette.role_size(TypeRole::TitleSmall)),
+                palette.role_size(TypeRole::TitleSmall),
+                TypeRole::TitleSmall.weight(),
                 palette.on_surface,
                 FontFamily::Sans,
             );
             scene.text_anchored(
                 row.rect.right() - 18.0,
-                text_vcenter(row.rect.y + 20.0, 11.5),
+                text_vcenter(row.rect.y + 20.0, palette.role_size(TypeRole::LabelSmall)),
                 row.page.title(),
-                11.5,
-                500,
+                palette.role_size(TypeRole::LabelSmall),
+                TypeRole::LabelSmall.weight(),
                 palette.primary,
                 FontFamily::Sans,
                 TextAnchor::End,
@@ -802,9 +1261,9 @@ pub fn paint_search_page(
         scene.text(
             row.rect.x + 20.0,
             row.rect.y + 36.0,
-            &capped_text(&row.description, (row.rect.w - 40.0).max(40.0), 12.5),
-            12.5,
-            400,
+            &capped_text(&row.description, (row.rect.w - 40.0).max(40.0), palette.role_size(TypeRole::BodySmall)),
+            palette.role_size(TypeRole::BodySmall),
+            TypeRole::BodySmall.weight(),
             palette.on_surface_variant,
             FontFamily::Sans,
         );
@@ -813,10 +1272,7 @@ pub fn paint_search_page(
 
 /// Keyboard focus order for the current layout: header actions, search, rail,
 /// then page controls in reading order.
-pub fn settings_focus_order(
-    model: &SettingsModel,
-    layout: &SettingsLayout,
-) -> Vec<SettingsHit> {
+pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> Vec<SettingsHit> {
     let mut order = Vec::new();
     order.push(SettingsHit::ToggleRail);
     order.push(SettingsHit::SearchFocus);
@@ -866,11 +1322,7 @@ pub fn settings_focus_order(
 
 /// Scroll offset that reveals a settings control on `page`, for search
 /// result navigation and keyboard focus scrolling.
-pub fn settings_reveal_scroll(
-    model: &SettingsModel,
-    page: SettingsPage,
-    key: &str,
-) -> Option<f32> {
+pub fn settings_reveal_scroll(model: &SettingsModel, page: SettingsPage, key: &str) -> Option<f32> {
     if key.is_empty() {
         return Some(0.0);
     }
@@ -952,6 +1404,34 @@ pub fn overlay_for(
     Some(with_alpha(content, alpha))
 }
 
+/// Paints the in-flight press ripple for `hit` clipped to `rect`'s exact
+/// rounded rect `radii` (Lucid `StateLayer`): the wave grows from the
+/// press point recorded at press time (`local`, in the same coordinate
+/// space as `rect`) and can never spill or drift from its parent button.
+/// Call right after the button's state-layer wash.
+pub fn paint_hit_ripple(
+    scene: &mut Scene,
+    anim: &SettingsAnim,
+    palette: &Palette,
+    hit: &SettingsHit,
+    surface: RippleSurface,
+    rect: Rect,
+    radii: [f32; 4],
+) {
+    let Some(ripple) = &anim.ripple else {
+        return;
+    };
+    if ripple.hit != *hit || ripple.surface != surface {
+        return;
+    }
+    let tint = match hit {
+        SettingsHit::WallpaperNext => palette.on_primary,
+        SettingsHit::Nav(page) if ripple.surface == RippleSurface::Window => palette.on_surface,
+        _ => palette.on_surface,
+    };
+    glint::widgets::press_ripple(scene, rect, radii, ripple.local, ripple.grow, ripple.fade, 0.12, tint);
+}
+
 pub fn paint_rail(
     scene: &mut Scene,
     palette: &Palette,
@@ -978,8 +1458,8 @@ pub fn paint_rail(
             mark_x + 35.0,
             text_vcenter(33.0, 19.0),
             "Bwliss",
-            19.0,
-            600,
+            palette.role_size(TypeRole::TitleLarge),
+            TypeRole::TitleLarge.weight(),
             faded(palette.on_surface, heading_fade),
             FontFamily::Sans,
         );
@@ -987,8 +1467,8 @@ pub fn paint_rail(
             mark_x + 35.0,
             text_vcenter(54.0, 12.0),
             "Configure System",
-            12.0,
-            400,
+            palette.role_size(TypeRole::BodySmall),
+            TypeRole::BodySmall.weight(),
             faded(palette.on_surface_variant, heading_fade),
             FontFamily::Sans,
         );
@@ -1008,6 +1488,7 @@ pub fn paint_rail(
             overlay,
         );
     }
+    paint_hit_ripple(scene, anim, palette, &toggle_hit, RippleSurface::Window, toggle_rect, [toggle_radius; 4]);
     let toggle_icon = "menu";
     let toggle_size = 22.0;
     let toggle_fg = if toggle_enabled && is_hot(model, &toggle_hit) {
@@ -1017,7 +1498,7 @@ pub fn paint_rail(
     };
     scene.text_anchored(
         toggle_rect.cx(),
-        text_vcenter(toggle_rect.cy(), toggle_size),
+        icon_vcenter(toggle_rect.cy(), toggle_size),
         toggle_icon,
         toggle_size,
         400,
@@ -1044,6 +1525,7 @@ pub fn paint_rail(
         if let Some(overlay) = overlay_for(model, anim, &user_hit, palette) {
             scene.round_rect(card.x, card.y, card.w, card.h, card.h * 0.5, overlay);
         }
+        paint_hit_ripple(scene, anim, palette, &user_hit, RippleSurface::Window, card, [card.h * 0.5; 4]);
         let hot = is_hot(model, &user_hit);
         let fg = if selected {
             palette.on_secondary_container
@@ -1054,9 +1536,7 @@ pub fn paint_rail(
         };
         let avatar_size = 40.0;
         // Lucid UserCard.avatarX: 20 per expanded rail, centred when folded.
-        let avatar_x = card.x
-            + 20.0 * rail_t
-            + ((card.w - avatar_size) * 0.5) * (1.0 - rail_t);
+        let avatar_x = card.x + 20.0 * rail_t + ((card.w - avatar_size) * 0.5) * (1.0 - rail_t);
         let avatar_rect = Rect {
             x: avatar_x,
             y: card.cy() - avatar_size * 0.5,
@@ -1081,13 +1561,13 @@ pub fn paint_rail(
                 palette.secondary_container,
             );
             if !model.user_initials.is_empty() {
-                let initials_size = 14.0;
+                let initials_size = palette.role_size(TypeRole::LabelLarge);
                 scene.text_anchored(
                     avatar_rect.cx(),
                     text_vcenter(avatar_rect.cy(), initials_size),
                     model.user_initials.clone(),
                     initials_size,
-                    600,
+                    TypeRole::LabelLarge.weight(),
                     palette.on_secondary_container,
                     FontFamily::Sans,
                     TextAnchor::Center,
@@ -1097,8 +1577,8 @@ pub fn paint_rail(
         if label_fade > 0.01 {
             let text_x = avatar_x + 52.0;
             let text_w = (card.right() - 34.0 - text_x).max(20.0);
-            let name_size = 15.0;
-            let sub_size = 12.0;
+            let name_size = palette.role_size(TypeRole::BodyLarge);
+            let sub_size = palette.role_size(TypeRole::BodySmall);
             let name = if model.user_display.is_empty() {
                 "Account".to_owned()
             } else {
@@ -1109,7 +1589,7 @@ pub fn paint_rail(
                 text_vcenter(card.cy() - 8.0, name_size),
                 name,
                 name_size,
-                600,
+                TypeRole::BodyLarge.weight(),
                 faded(fg, label_fade),
                 FontFamily::Sans,
             );
@@ -1123,7 +1603,7 @@ pub fn paint_rail(
                 text_vcenter(card.cy() + 11.0, sub_size),
                 sub,
                 sub_size,
-                400,
+                TypeRole::BodySmall.weight(),
                 faded(
                     if selected {
                         with_alpha(palette.on_secondary_container, 0.75)
@@ -1136,7 +1616,7 @@ pub fn paint_rail(
             );
             scene.text_anchored(
                 card.right() - 16.0,
-                text_vcenter(card.cy(), 18.0),
+                icon_vcenter(card.cy(), 18.0),
                 "chevron_right",
                 18.0,
                 400,
@@ -1161,13 +1641,14 @@ pub fn paint_rail(
         if let Some(overlay) = overlay_for(model, anim, &search_hit, palette) {
             scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
         }
+        paint_hit_ripple(scene, anim, palette, &search_hit, RippleSurface::Window, rect, [rect.h * 0.5; 4]);
         // The magnifier slides from the field's left edge (unfolded) to its
         // centre (folded); the text rides the label fade.
         let icon_cx = rect.cx() + (rect.x + 20.0 - rect.cx()) * rail_t;
         let icon_size = 19.0 - rail_t;
         scene.text_anchored(
             icon_cx,
-            text_vcenter(rect.cy(), icon_size),
+            icon_vcenter(rect.cy(), icon_size),
             "search",
             icon_size,
             400,
@@ -1181,17 +1662,46 @@ pub fn paint_rail(
         );
         if label_fade > 0.01 {
             let query = model.search_query.trim();
+            let rail_field_size = palette.role_size(TypeRole::BodyMedium);
             let label = if query.is_empty() {
                 "Search settings".to_owned()
             } else {
-                capped_text(query, (rect.w - 48.0).max(20.0), 13.5)
+                capped_text(&model.search_query, (rect.w - 48.0).max(20.0), rail_field_size)
             };
+            let raw = &model.search_query;
+            let clamp_idx = |idx: usize| {
+                let mut i = idx.min(raw.len());
+                while i > 0 && !raw.is_char_boundary(i) {
+                    i -= 1;
+                }
+                i
+            };
+            let text_x = rect.x + 38.0;
+            let max_text_x = (rect.x + rect.w - 10.0).max(text_x);
+            let sel_start = clamp_idx(model.search_anchor.min(model.search_cursor));
+            let sel_end = clamp_idx(model.search_anchor.max(model.search_cursor));
+            if sel_end > sel_start {
+                let sx = (text_x + full_text_width(&raw[..sel_start], rail_field_size, 0.0))
+                    .clamp(text_x, max_text_x);
+                let ex = (text_x + full_text_width(&raw[..sel_end], rail_field_size, 0.0))
+                    .clamp(text_x, max_text_x);
+                if ex - sx > 0.5 {
+                    scene.round_rect(
+                        sx,
+                        rect.cy() - 9.0,
+                        ex - sx,
+                        18.0,
+                        4.0,
+                        faded(with_alpha(palette.primary, 0.35), label_fade),
+                    );
+                }
+            }
             scene.text(
                 rect.x + 38.0,
-                text_vcenter(rect.cy(), 13.5),
+                text_vcenter(rect.cy(), rail_field_size),
                 &label,
-                13.5,
-                400,
+                rail_field_size,
+                TypeRole::BodyMedium.weight(),
                 faded(
                     if query.is_empty() {
                         palette.on_surface_variant
@@ -1202,6 +1712,26 @@ pub fn paint_rail(
                 ),
                 FontFamily::Sans,
             );
+            // Only the focused surface draws a caret: on the Search page
+            // the large field owns it, so the rail field stays caret-free
+            // even though both fields show the same query.
+            if model.search_focus && model.page != SettingsPage::Search {
+                let caret_x = if raw.is_empty() {
+                    text_x
+                } else {
+                    (text_x + full_text_width(&raw[..clamp_idx(model.search_cursor)], rail_field_size, 0.0) + 1.0)
+                        .clamp(text_x, max_text_x)
+                };
+                glint::widgets::text_caret(
+                    scene,
+                    caret_x,
+                    rect.cy(),
+                    16.0,
+                    1.5,
+                    faded(palette.on_surface, label_fade),
+                    model.caret_visible,
+                );
+            }
         }
     }
 
@@ -1217,26 +1747,51 @@ pub fn paint_rail(
             *rect
         };
         // Mid-fold the pill springs lag the rail width; never let it spill
-        // past the rail's right edge into the pane.
+        // past the rail's right edge into the pane, nor past the rail
+        // viewport while the rail scrolls.
         nav.w = nav.w.min((layout.rail_w - nav.x).max(0.0));
-        if nav.w > 0.0 {
+        let nav_top = layout.search.bottom() + 8.0;
+        let nav_bottom = (model.height - 8.0).max(nav_top);
+        let pill_y = nav.y.max(nav_top);
+        let pill_bottom = nav.bottom().min(nav_bottom);
+        if nav.w > 0.0 && pill_bottom > pill_y {
+            let pill_h = pill_bottom - pill_y;
             scene.round_rect(
                 nav.x,
-                nav.y,
+                pill_y,
                 nav.w,
-                nav.h,
-                nav.h * 0.5,
+                pill_h,
+                (nav.h * 0.5).min(pill_h * 0.5),
                 palette.secondary_container,
             );
         }
     }
 
+    let nav_view_top = layout.search.bottom() + 8.0;
+    let nav_view_bottom = (model.height - 8.0).max(nav_view_top);
     for (page, group, icon, rect) in &layout.nav {
         let hit = SettingsHit::Nav(*page);
         let active = model.page == *page;
         let radius = rect.h * 0.5;
-        if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
-            scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, overlay);
+        // Rows part-way through the viewport (mid rail-scroll tween) are
+        // clamped: wash/ripple clip to the viewport, glyphs only draw
+        // once the row is fully inside.
+        let fully_visible = rect.y >= nav_view_top - 0.5 && rect.bottom() <= nav_view_bottom + 0.5;
+        let vis_y = rect.y.max(nav_view_top);
+        let vis_bottom = rect.bottom().min(nav_view_bottom);
+        if vis_bottom > vis_y {
+            let vis_h = vis_bottom - vis_y;
+            let vis_radius = radius.min(vis_h * 0.5);
+            let vis_rect = Rect { y: vis_y, h: vis_h, ..*rect };
+            if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
+                scene.round_rect(vis_rect.x, vis_rect.y, vis_rect.w, vis_rect.h, vis_radius, overlay);
+            }
+            if !fully_visible {
+                continue;
+            }
+            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Window, *rect, [radius; 4]);
+        } else {
+            continue;
         }
 
         let fg = if active {
@@ -1250,16 +1805,19 @@ pub fn paint_rail(
 
         // Group heading: printed while unfolded, a short rule once folded
         // (Lucid's heading item shrinks to the rule).
-        let page_index = PAGES.iter().position(|(candidate, ..)| candidate == page).unwrap_or(0);
+        let page_index = PAGES
+            .iter()
+            .position(|(candidate, ..)| candidate == page)
+            .unwrap_or(0);
         let group_start = page_index == 0 || PAGES[page_index - 1].1 != *group;
         if group_start {
             if heading_fade > 0.01 {
                 scene.text(
                     rect.x + 8.0,
-                    text_vcenter(rect.y - 9.0, 11.0),
+                    text_vcenter(rect.y - 9.0, palette.role_size(TypeRole::LabelSmall)),
                     *group,
-                    11.0,
-                    600,
+                    palette.role_size(TypeRole::LabelSmall),
+                    TypeRole::LabelSmall.weight(),
                     faded(palette.primary, heading_fade),
                     FontFamily::Sans,
                 );
@@ -1286,7 +1844,7 @@ pub fn paint_rail(
         let icon_size = folded_size + (open_size - folded_size) * rail_t;
         scene.text_anchored(
             icon_cx,
-            text_vcenter(rect.cy(), icon_size),
+            icon_vcenter(rect.cy(), icon_size),
             *icon,
             icon_size,
             400,
@@ -1297,13 +1855,14 @@ pub fn paint_rail(
         if label_fade > 0.01 {
             let label_x = open_cx + open_size * 0.5 + 5.0;
             let label_w = (rect.right() - 8.0 - label_x).max(12.0);
-            let label = capped_text(page.title(), label_w, 14.0);
+            let label_size = palette.role_size(TypeRole::BodyLarge);
+            let label = capped_text(page.title(), label_w, label_size);
             scene.text(
                 label_x,
-                text_vcenter(rect.cy(), 14.0),
+                text_vcenter(rect.cy(), label_size),
                 &label,
-                14.0,
-                if active { 600 } else { 500 },
+                label_size,
+                if active { 600 } else { TypeRole::BodyLarge.weight() },
                 faded(label_fg, label_fade),
                 FontFamily::Sans,
             );
@@ -1317,21 +1876,23 @@ pub fn paint_header_text(
     model: &SettingsModel,
     layout: &SettingsLayout,
 ) {
+    let title_size = palette.role_size(TypeRole::HeadlineMedium);
     scene.text(
         layout.content_x,
-        text_vcenter(layout.pane.y + 36.0, 24.0),
+        text_vcenter(layout.pane.y + 36.0, title_size),
         model.page.title(),
-        24.0,
-        600,
+        title_size,
+        TypeRole::HeadlineMedium.weight(),
         palette.on_surface,
-        FontFamily::Display,
+        FontFamily::Sans,
     );
+    let blurb_size = palette.role_size(TypeRole::BodyMedium);
     scene.text(
         layout.content_x,
-        text_vcenter(layout.pane.y + 68.0, 13.5),
+        text_vcenter(layout.pane.y + 68.0, blurb_size),
         model.page.blurb(),
-        13.5,
-        400,
+        blurb_size,
+        TypeRole::BodyMedium.weight(),
         palette.on_surface_variant,
         FontFamily::Sans,
     );
@@ -1357,9 +1918,10 @@ pub fn paint_header_close(
             overlay,
         );
     }
+    paint_hit_ripple(scene, anim, palette, &reset_hit, RippleSurface::Window, layout.reset, [reset_radius; 4]);
     scene.text_anchored(
         layout.reset.cx(),
-        text_vcenter(layout.reset.cy(), 19.0),
+        icon_vcenter(layout.reset.cy(), 19.0),
         "restart_alt",
         19.0,
         400,
@@ -1385,9 +1947,10 @@ pub fn paint_header_close(
             overlay,
         );
     }
+    paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Window, layout.close, [radius; 4]);
     scene.text_anchored(
         layout.close.cx(),
-        text_vcenter(layout.close.cy(), 20.0),
+        icon_vcenter(layout.close.cy(), 20.0),
         "close",
         20.0,
         400,
@@ -1553,6 +2116,7 @@ pub fn paint_bar_page(
     if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
         scene.round_rect(row.x, row.y, row.w, row.h, SHAPE_L_INC, overlay);
     }
+    paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, row, [SHAPE_L_INC; 4]);
 
     scene.text(
         row.x + 22.0,
@@ -1653,12 +2217,13 @@ pub fn paint_section(
     heading: &str,
     rows: &[(String, String)],
 ) -> f32 {
+    let heading_size = palette.role_size(TypeRole::LabelLarge);
     scene.text(
         x + 22.0,
         y,
         heading,
-        13.5,
-        600,
+        heading_size,
+        TypeRole::LabelLarge.weight(),
         palette.primary,
         FontFamily::Sans,
     );
@@ -1786,6 +2351,7 @@ pub fn paint_wallpaper_button(
     if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
         scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, overlay);
     }
+    paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [radius; 4]);
     if model.keyboard_focus && hit == SettingsHit::WallpaperNext {
         scene.round_rect(
             rect.x,
@@ -1874,6 +2440,168 @@ pub fn paint_wallpaper_section(
         palette.on_surface_variant,
         inner_w,
     );
+    // Picker strip: cover-cropped thumbnails in a horizontally scrolling
+    // row (drag / wheel / bottom scrollbar), geometry-clipped to the
+    // strip rect (inset by the card padding on both sides, like the
+    // LOGO COLOUR chips above). A tile click applies that wallpaper; the
+    // selected tile wears the accent ring (Lucid `WallpaperTile`).
+    {
+        let strip = wallpaper.strip;
+        let mut tiles = Scene::new([0.0; 4]);
+        if model.wallpaper_candidates.is_empty() {
+            tiles.text_anchored(
+                strip.cx(),
+                strip.cy(),
+                "No wallpapers yet — add pictures or videos to the wallpaper folder",
+                12.5,
+                450,
+                palette.on_surface_variant,
+                FontFamily::Sans,
+                TextAnchor::Center,
+            );
+        }
+        for (index, path) in model.wallpaper_candidates.iter().enumerate() {
+            let rect = wallpaper_tile_rect(strip, index, anim.wallpaper_scroll);
+            if rect.right() <= strip.x || rect.x >= strip.right() {
+                continue;
+            }
+            // Geometry-clip the tile to the strip viewport: the tiles
+            // sub-scene is appended into the pane content scene, which
+            // drops sub-scene clips, so partial tiles must be clipped by
+            // construction — no tile paint may cross either strip edge
+            // (the strip already insets by the card padding on both sides,
+            // matching the LOGO COLOUR card above).
+            let vis = Rect {
+                x: rect.x.max(strip.x),
+                y: rect.y,
+                w: rect.right().min(strip.right()) - rect.x.max(strip.x),
+                h: rect.h,
+            };
+            let r = WALLPAPER_TILE_RADIUS;
+            let radii = [
+                if rect.x < strip.x { 0.0 } else { r },
+                if rect.right() > strip.right() { 0.0 } else { r },
+                if rect.right() > strip.right() { 0.0 } else { r },
+                if rect.x < strip.x { 0.0 } else { r },
+            ];
+            tiles.round_rect_radii(vis.x, vis.y, vis.w, vis.h, radii, palette.container_highest);
+            match model.wallpaper_thumbs.get(index).and_then(|t| t.as_ref()) {
+                Some(asset) => {
+                    tiles.image_rounded(
+                        vis.x,
+                        vis.y,
+                        vis.w,
+                        vis.h,
+                        WALLPAPER_TILE_RADIUS,
+                        std::sync::Arc::clone(asset),
+                        1.0,
+                    );
+                    // Show the visible slice of the full tile's cover crop
+                    // (correct at any strip height / scroll offset).
+                    tiles.cover_crop_last_image_in(rect);
+                }
+                None => {
+                    tiles.text_anchored(
+                        vis.cx(),
+                        icon_vcenter(vis.cy(), 26.0),
+                        if crate::wallpaper::is_video_wallpaper(path) {
+                            "movie"
+                        } else {
+                            "image"
+                        },
+                        26.0,
+                        400,
+                        palette.on_surface_variant,
+                        FontFamily::Icons,
+                        TextAnchor::Center,
+                    );
+                }
+            }
+            if crate::wallpaper::is_video_wallpaper(path) {
+                let badge = 24.0;
+                let bx = (rect.x + 6.0).max(strip.x + 2.0);
+                let by = rect.bottom() - badge - 6.0;
+                if bx + badge <= strip.right() {
+                    tiles.circle(bx + badge * 0.5, by + badge * 0.5, badge * 0.5, with_alpha(palette.on_surface, 0.35));
+                    tiles.text_anchored(
+                        bx + badge * 0.5,
+                        icon_vcenter(by + badge * 0.5, 14.0),
+                        "movie",
+                        14.0,
+                        400,
+                        palette.on_surface,
+                        FontFamily::Icons,
+                        TextAnchor::Center,
+                    );
+                }
+            }
+            let hit = SettingsHit::WallpaperTile(index);
+            if let Some(overlay) = overlay_for(model, anim, &hit, &palette) {
+                tiles.round_rect_radii(vis.x, vis.y, vis.w, vis.h, radii, overlay);
+            }
+            // Ripple follows the tile through scroll/drag: local point is
+            // relative to the full tile rect, shifted into the visible rect.
+            if let Some(ripple) = anim
+                .ripple
+                .as_ref()
+                .filter(|r| r.hit == hit && r.surface == RippleSurface::Content)
+            {
+                glint::widgets::press_ripple(
+                    &mut tiles,
+                    vis,
+                    radii,
+                    (ripple.local.0 - (vis.x - rect.x), ripple.local.1 - (vis.y - rect.y)),
+                    ripple.grow,
+                    ripple.fade,
+                    0.12,
+                    palette.on_surface,
+                );
+            }
+            let selected = model.wallpaper_current.as_deref() == Some(path.as_path());
+            let hovered = model.hover == Some(hit);
+            if selected || hovered {
+                let (width, color) = if selected {
+                    (2.5, palette.primary)
+                } else {
+                    (1.5, with_alpha(palette.on_surface, 0.5))
+                };
+                tiles.outlined_round_rect(
+                    vis.x,
+                    vis.y,
+                    vis.w,
+                    vis.h,
+                    WALLPAPER_TILE_RADIUS,
+                    width,
+                    [0.0; 4],
+                    color,
+                );
+            }
+        }
+        scene.append_transformed(&tiles, (0.0, 0.0), 1.0);
+        // Bottom scrollbar (Lucid slim thumb: idle thin/translucent,
+        // hover wider, pressed accent).
+        if wallpaper_strip_content_width(model.wallpaper_candidates.len()) > strip.w {
+            let mut tip_theme = palette.to_tooltip_theme();
+            tip_theme.primary = palette.primary_rgb;
+            if let Some(metrics) = glint::widgets::scrollbar_metrics_h(
+                wallpaper.scrollbar,
+                strip.w,
+                wallpaper_strip_content_width(model.wallpaper_candidates.len()),
+                anim.wallpaper_scroll,
+                28.0,
+            ) {
+                glint::widgets::scrollbar_animated_h(
+                    scene,
+                    metrics,
+                    &tip_theme,
+                    anim.wallpaper_sb_hot,
+                    anim.wallpaper_sb_press,
+                    4.0,
+                    8.0,
+                );
+            }
+        }
+    }
     paint_wallpaper_button(
         scene,
         palette,
@@ -2010,6 +2738,7 @@ pub fn paint_general_page(
             if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
                 scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, overlay);
             }
+            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, *rect, [radius; 4]);
             if selected && model.keyboard_focus {
                 scene.round_rect(
                     rect.x,
@@ -2082,8 +2811,8 @@ pub fn paint_about_page(
         x + 26.0,
         top + 24.0,
         "ABOUT",
-        11.5,
-        600,
+        palette.role_size(TypeRole::LabelSmall),
+        TypeRole::LabelSmall.weight(),
         palette.primary,
         FontFamily::Sans,
     );
@@ -2091,8 +2820,8 @@ pub fn paint_about_page(
         x + 26.0,
         top + 52.0,
         "Bwliss",
-        48.0,
-        700,
+        palette.role_size(TypeRole::DisplayMedium),
+        TypeRole::DisplayMedium.weight(),
         palette.on_surface,
         FontFamily::Sans,
     );
@@ -2100,8 +2829,8 @@ pub fn paint_about_page(
         x + 26.0,
         top + 126.0,
         "a native Wayland shell for KitWM",
-        18.0,
-        400,
+        palette.role_size(TypeRole::TitleLarge),
+        TypeRole::TitleLarge.weight(),
         palette.on_surface_variant,
         FontFamily::Sans,
     );
@@ -2110,8 +2839,8 @@ pub fn paint_about_page(
         x + 26.0,
         top + 186.0,
         "Bwliss takes much of its inspiration from Lucid.",
-        14.5,
-        400,
+        palette.role_size(TypeRole::BodyMedium),
+        TypeRole::BodyMedium.weight(),
         palette.on_surface_variant,
         FontFamily::Sans,
     );
@@ -2119,8 +2848,8 @@ pub fn paint_about_page(
         x + w - 26.0,
         top + 226.0,
         "Pilot · version 0.1.0",
-        12.0,
-        500,
+        palette.role_size(TypeRole::BodySmall),
+        TypeRole::BodySmall.weight(),
         with_alpha(palette.on_surface_variant, 0.85),
         FontFamily::Sans,
         TextAnchor::End,
@@ -2148,4 +2877,3 @@ pub fn paint_about_page(
         ],
     );
 }
-

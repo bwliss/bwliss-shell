@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Configure System page and wallpaper tests.
 
-use super::*;
 use super::paint_test_support::*;
-
+use super::*;
 
 #[test]
 fn settings_geometry_matches_reference() {
@@ -22,7 +21,6 @@ fn settings_geometry_matches_reference() {
     assert!(narrow.pane.w > 0.0);
 }
 
-
 #[test]
 fn page_slugs_round_trip_and_fall_back_to_general() {
     assert_eq!(SettingsPage::from_slug("bar"), SettingsPage::Bar);
@@ -33,7 +31,6 @@ fn page_slugs_round_trip_and_fall_back_to_general() {
         SettingsPage::Notifications
     );
 }
-
 
 #[test]
 fn scenes_build_for_every_page_and_bar_state() {
@@ -53,7 +50,6 @@ fn scenes_build_for_every_page_and_bar_state() {
     }
 }
 
-
 #[test]
 fn about_page_carries_required_caption() {
     let mut model = SettingsModel::new("adapter".to_owned());
@@ -64,7 +60,6 @@ fn about_page_carries_required_caption() {
         .iter()
         .any(|t| t.text == "Bwliss takes much of its inspiration from Lucid."));
 }
-
 
 #[test]
 fn wallpaper_section_fits_general_page_at_configured_sizes() {
@@ -84,11 +79,17 @@ fn wallpaper_section_fits_general_page_at_configured_sizes() {
             wallpaper.card.y >= logo.bottom(),
             "wallpaper overlaps logo at {width}x{height}"
         );
-        assert!(wallpaper.card.bottom() <= pane.bottom(), "{width}x{height}");
-        assert!(
-            wallpaper.error_y + 16.0 <= pane.bottom(),
-            "error line clips at {width}x{height}"
-        );
+        // With the picker strip the card is taller: at short pane heights
+        // the compact column extends below the pane and the page scrolls
+        // (hit testing is scroll-aware), so vertical fit is only asserted
+        // in the stacked layout.
+        if !shell.compact {
+            assert!(wallpaper.card.bottom() <= pane.bottom(), "{width}x{height}");
+            assert!(
+                wallpaper.error_y + 16.0 <= pane.bottom(),
+                "error line clips at {width}x{height}"
+            );
+        }
         assert!(wallpaper.prev.w >= 84.0 && wallpaper.next.w >= 84.0);
         assert!(wallpaper.prev.right() < wallpaper.next.x);
         assert_eq!(wallpaper.prev.y, wallpaper.next.y);
@@ -98,15 +99,12 @@ fn wallpaper_section_fits_general_page_at_configured_sizes() {
             wallpaper.prev.x >= wallpaper.card.x && wallpaper.prev.y >= wallpaper.card.y,
             "buttons escape the card at {width}x{height}"
         );
-        assert!(wallpaper.card.bottom() <= pane.bottom());
-        if width <= 936.0 && height <= 520.0 {
-            assert!(shell.compact, "compact two-column layout expected");
+        if shell.compact {
             assert!(
                 shell.x > wallpaper.card.right(),
                 "compact shell column overlaps wallpaper at {width}x{height}"
             );
-            let model =
-                SettingsModel::new("NVIDIA GeForce GTX 1650 Ti (DiscreteGpu)".to_owned());
+            let model = SettingsModel::new("NVIDIA GeForce GTX 1650 Ti (DiscreteGpu)".to_owned());
             let rows = shell_rows_for(&model, true);
             let text_width = (shell.width - 44.0).max(40.0);
             let rows_h: f32 = rows
@@ -132,7 +130,6 @@ fn wallpaper_section_fits_general_page_at_configured_sizes() {
     }
 }
 
-
 #[test]
 fn wallpaper_buttons_are_hit_testable_and_do_not_steal_other_hits() {
     for (width, height) in [(1180.0, 800.0), (936.0, 520.0), (720.0, 520.0)] {
@@ -142,14 +139,15 @@ fn wallpaper_buttons_are_hit_testable_and_do_not_steal_other_hits() {
         model.page = SettingsPage::General;
         let layout = settings_layout(width, height, SettingsPage::General);
         let wallpaper = layout.wallpaper.unwrap();
-        assert_eq!(
-            settings_hit(&model, wallpaper.prev.cx(), wallpaper.prev.cy()),
-            Some(SettingsHit::WallpaperPrev)
-        );
-        assert_eq!(
-            settings_hit(&model, wallpaper.next.cx(), wallpaper.next.cy()),
-            Some(SettingsHit::WallpaperNext)
-        );
+        // At short heights the taller picker card extends below the pane
+        // fold; hit-test at the scroll offset that brings the buttons into
+        // view (the pane scrolls in the real UI).
+        let hit_at = |model: &SettingsModel, rect: Rect| {
+            let scroll = (rect.cy() - (layout.pane.bottom() - 20.0)).max(0.0);
+            settings_hit_scrolled(model, rect.cx(), rect.cy() - scroll, height, scroll)
+        };
+        assert_eq!(hit_at(&model, wallpaper.prev), Some(SettingsHit::WallpaperPrev));
+        assert_eq!(hit_at(&model, wallpaper.next), Some(SettingsHit::WallpaperNext));
         let close = layout.close;
         assert_eq!(
             settings_hit(&model, close.cx(), close.cy()),
@@ -163,6 +161,105 @@ fn wallpaper_buttons_are_hit_testable_and_do_not_steal_other_hits() {
     }
 }
 
+#[test]
+fn wallpaper_strip_hit_testing_paint_and_scroll() {
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::General;
+    model.wallpaper_candidates = (0..6)
+        .map(|i| std::path::PathBuf::from(format!("/tmp/wallpapers/w{i}.png")))
+        .collect();
+    let thumb = crate::icons::IconAsset::from_premultiplied_rgba(4, 4, vec![255u8, 0, 0, 255].repeat(16)).unwrap();
+    model.wallpaper_thumbs = vec![
+        Some(std::sync::Arc::new(thumb)),
+        None,
+        None,
+        None,
+        None,
+        None,
+    ];
+    model.wallpaper_current = Some(model.wallpaper_candidates[1].clone());
+    let layout = settings_layout(1180.0, 800.0, SettingsPage::General);
+    let wallpaper = layout.wallpaper.as_ref().unwrap();
+    let strip = wallpaper.strip;
+
+    // Tile hits follow the strip scroll offset.
+    let model0 = model.clone();
+    let t0 = wallpaper_tile_rect(strip, 0, 0.0);
+    assert_eq!(
+        settings_hit(&model0, t0.cx(), t0.cy()),
+        Some(SettingsHit::WallpaperTile(0))
+    );
+    let t1 = wallpaper_tile_rect(strip, 1, 0.0);
+    assert_eq!(
+        settings_hit(&model0, t1.cx(), t1.cy()),
+        Some(SettingsHit::WallpaperTile(1))
+    );
+    let mut scrolled = model.clone();
+    scrolled.wallpaper_scroll = WALLPAPER_TILE_W + WALLPAPER_TILE_GAP;
+    let t1s = wallpaper_tile_rect(strip, 1, scrolled.wallpaper_scroll);
+    assert_eq!(
+        settings_hit(&scrolled, t1s.cx(), t1s.cy()),
+        Some(SettingsHit::WallpaperTile(1)),
+        "scrolled tile keeps its index"
+    );
+    // Bottom scrollbar hat when content overflows the strip viewport.
+    assert_eq!(
+        settings_hit(&model0, wallpaper.scrollbar.cx(), wallpaper.scrollbar.cy()),
+        Some(SettingsHit::WallpaperScrollbar)
+    );
+    assert!(wallpaper_strip_content_width(6) > strip.w);
+    assert!((wallpaper_scroll_limit(6, strip.w)
+        - (wallpaper_strip_content_width(6) - strip.w))
+    .abs()
+        < 0.01);
+
+    // Paint: one real thumbnail image, placeholders for the rest, and a
+    // selected ring on the current wallpaper's tile.
+    let scene = settings_scene(&model0);
+    assert_eq!(scene.images.len(), 1, "only the decoded thumb paints as an image");
+    assert!(
+        scene.rects.iter().any(|r| r.border.is_some()),
+        "selected tile must wear an outline ring"
+    );
+}
+
+#[test]
+fn wallpaper_strip_tiles_never_bleed_past_strip_edges() {
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::General;
+    model.wallpaper_candidates = (0..8)
+        .map(|i| std::path::PathBuf::from(format!("/tmp/wallpapers/w{i}.png")))
+        .collect();
+    let thumb = crate::icons::IconAsset::from_premultiplied_rgba(320, 192, vec![200u8, 90, 40, 255].repeat(320 * 192)).unwrap();
+    model.wallpaper_thumbs = (0..8).map(|_| Some(std::sync::Arc::new(thumb.clone()))).collect();
+    let layout = settings_layout(1180.0, 800.0, SettingsPage::General);
+    let wallpaper = layout.wallpaper.as_ref().unwrap();
+    let strip = wallpaper.strip;
+    let palette = Palette::default();
+    for scroll in [0.0f32, 40.0, 160.0, 333.0, 900.0] {
+        let mut anim = SettingsAnim::snap(&model);
+        anim.wallpaper_scroll = scroll;
+        let mut scene = Scene::new([0.0; 4]);
+        paint_wallpaper_section(&mut scene, &palette, &model, &anim, wallpaper);
+        for image in &scene.images {
+            assert!(
+                image.x >= strip.x - 0.01 && image.x + image.w <= strip.right() + 0.01,
+                "tile image {:?} bleeds past strip {strip:?} at scroll {scroll}",
+                (image.x, image.y, image.w, image.h)
+            );
+        }
+        // Tile backgrounds (strip-height rects starting at strip.y) stay inside.
+        for rect in &scene.rects {
+            if (rect.y - strip.y).abs() < 0.01 && (rect.h - strip.h).abs() < 0.01 {
+                assert!(
+                    rect.x >= strip.x - 0.01 && rect.x + rect.w <= strip.right() + 0.01,
+                    "tile bg {:?} bleeds past strip at scroll {scroll}",
+                    (rect.x, rect.w)
+                );
+            }
+        }
+    }
+}
 
 #[test]
 fn wallpaper_scene_shows_selection_explanation_buttons_and_error() {
@@ -206,7 +303,6 @@ fn wallpaper_scene_shows_selection_explanation_buttons_and_error() {
         .expect("wallpaper error missing from scene");
     assert_eq!(error.color, palette.error);
 }
-
 
 #[test]
 fn wallpaper_buttons_render_hover_pressed_and_keyboard_focus_layers() {
@@ -259,7 +355,6 @@ fn wallpaper_buttons_render_hover_pressed_and_keyboard_focus_layers() {
     }));
 }
 
-
 #[test]
 fn long_adapter_and_error_fit_general_page_at_small_sizes() {
     let adapter = "NVIDIA GeForce RTX 4090 Laptop GPU with an Extremely Long Marketing Name (DiscreteGpu) supporting Vulkan 1.3 and many extensions".to_owned();
@@ -281,12 +376,17 @@ fn long_adapter_and_error_fit_general_page_at_small_sizes() {
         let pane = layout.pane;
         let wallpaper = layout.wallpaper.unwrap();
         let shell = layout.shell.unwrap();
-        assert!(wallpaper.error_y + 16.0 <= pane.bottom());
+        // In the compact column at short heights the card bottom (and its
+        // inline error line) sits below the pane fold; the page scrolls to
+        // it, so vertical fit is only asserted when stacked.
+        if !shell.compact {
+            assert!(wallpaper.error_y + 16.0 <= pane.bottom());
+            assert!(
+                wallpaper.error_y + wallpaper.error_max_lines as f32 * WALLPAPER_ERROR_LINE_H
+                    <= pane.bottom() + 1.0
+            );
+        }
         assert!(wallpaper.error_max_lines >= 1);
-        assert!(
-            wallpaper.error_y + wallpaper.error_max_lines as f32 * WALLPAPER_ERROR_LINE_H
-                <= pane.bottom() + 1.0
-        );
         if shell.compact {
             let rows = shell_rows_for(&model, true);
             let text_width = (shell.width - 44.0).max(40.0);
@@ -314,13 +414,11 @@ fn long_adapter_and_error_fit_general_page_at_small_sizes() {
             .expect("wallpaper error text missing");
         let inner_w = (wallpaper.card.w - WALLPAPER_CARD_PAD_X * 2.0).max(40.0);
         assert!(
-            estimate_wrapped_lines(&error_item.text, inner_w, 11.0)
-                <= wallpaper.error_max_lines
+            estimate_wrapped_lines(&error_item.text, inner_w, 11.0) <= wallpaper.error_max_lines
         );
         if wallpaper.error_max_lines == 1 {
             assert!(
-                error_item.text.chars().count() as f32 * 11.0 * TEXT_CHAR_WIDTH
-                    <= inner_w + 16.0
+                error_item.text.chars().count() as f32 * 11.0 * TEXT_CHAR_WIDTH <= inner_w + 16.0
             );
         } else {
             assert!(error_item.max_width.is_some_and(|limit| limit <= inner_w));
@@ -353,7 +451,6 @@ fn long_adapter_and_error_fit_general_page_at_small_sizes() {
         }
     }
 }
-
 
 #[test]
 fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
@@ -410,15 +507,17 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
     model.page = SettingsPage::About;
     let mid_scene = settings_scene_animated(&model, &ThemePalette::default(), &mid);
     let settled_scene = settings_scene_with_palette(&model, &ThemePalette::default());
+    let header_size =
+        bwliss_shell::typography::role_size(TypeRole::HeadlineMedium, LookConfig::default().type_scale);
     let mid_title = mid_scene
         .texts
         .iter()
-        .find(|text| text.text == "About" && (text.size - 24.0).abs() < 1e-4)
+        .find(|text| text.text == "About" && (text.size - header_size).abs() < 1e-4)
         .unwrap();
     let settled_title = settled_scene
         .texts
         .iter()
-        .find(|text| text.text == "About" && (text.size - 24.0).abs() < 1e-4)
+        .find(|text| text.text == "About" && (text.size - header_size).abs() < 1e-4)
         .unwrap();
     assert!((mid_title.color[3] - mid.page_alpha).abs() < 1e-4);
     assert!((mid_title.x - (settled_title.x + mid.page_offset)).abs() < 1e-3);
@@ -486,8 +585,7 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
     motion.advance(1.0 / 120.0);
     let mid_layer = motion.snapshot().layer(&hit).unwrap();
     assert!(mid_layer > 0.0 && mid_layer < STATE_PRESSED);
-    let layer_scene =
-        settings_scene_animated(&model, &ThemePalette::default(), &motion.snapshot());
+    let layer_scene = settings_scene_animated(&model, &ThemePalette::default(), &motion.snapshot());
     assert!(layer_scene.rects.iter().any(|rect| {
         (rect.x - wallpaper.next.x).abs() < 1e-4
             && (rect.y - wallpaper.next.y).abs() < 1e-4
@@ -520,3 +618,44 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
     assert!((radii.chip_radius(LogoColor::Accent).unwrap() - SHAPE_S).abs() < 0.1);
 }
 
+#[test]
+fn settings_scene_fills_pane_gutters_and_corner_spandrels() {
+    let model = SettingsModel::new("adapter".to_owned());
+    let anim = SettingsAnim::snap(&model);
+    let theme = ThemePalette::default();
+    let look = LookConfig::default();
+    let layout = settings_layout_for(&model, model.height, model.page);
+    let (base, _, _, _, _) = settings_scene_layers(&model, &theme, &anim, &look, false, 0.0);
+    let expected = Palette::from_theme_with_look(&theme, &look).container_low;
+    let has_rect = |x: f32, y: f32, w: f32, h: f32| {
+        base.rects.iter().any(|r| {
+            (r.x - x).abs() < 0.5
+                && (r.y - y).abs() < 0.5
+                && (r.w - w).abs() < 0.5
+                && (r.h - h).abs() < 0.5
+                && (r.fill[3] - expected[3]).abs() < 0.01
+        })
+    };
+    assert!(has_rect(0.0, 0.0, layout.pane.x, model.height));
+    assert!(has_rect(layout.pane.x, 0.0, model.width - layout.pane.x, layout.pane.y));
+    assert!(has_rect(
+        layout.pane.right(),
+        layout.pane.y,
+        model.width - layout.pane.right(),
+        layout.pane.h
+    ));
+    assert!(has_rect(
+        layout.pane.x,
+        layout.pane.bottom(),
+        model.width - layout.pane.x,
+        model.height - layout.pane.bottom()
+    ));
+    let r = PANE_RADIUS.min(layout.pane.w.min(layout.pane.h) * 0.5);
+    assert!(
+        base.shapes
+            .iter()
+            .filter(|s| (s.w - r).abs() < 0.5 && (s.h - r).abs() < 0.5 && (s.fill[3] - expected[3]).abs() < 0.01)
+            .count()
+            >= 4
+    );
+}

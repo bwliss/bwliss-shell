@@ -11,12 +11,14 @@
 #![allow(dead_code)]
 
 use super::desktop::{
-    builtin_preset, desktop_layout, menu_layout, panel_layout, toolbar_layout, MenuHit,
-    PanelHit, PanelTab, ToolbarTool,
+    builtin_preset, desktop_layout, menu_layout, panel_layout, toolbar_layout, MenuHit, PanelHit,
+    PanelState, PanelTab, ToolbarTool,
 };
 use super::WidgetAdapter;
 use bwliss_shell::look::LookConfig;
-use bwliss_shell::render::{text_vcenter, FontFamily, Scene, TextAnchor as SceneTextAnchor};
+use bwliss_shell::render::{
+    icon_vcenter, text_vcenter, FontFamily, Scene, TextAnchor as SceneTextAnchor,
+};
 use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widget_paint::{
     fit_text, lucid_tone_of, paint_preview_with_layout, DrawItem, PaintContext, Rgba,
@@ -67,7 +69,7 @@ fn icon(
 ) {
     scene.text_anchored(
         cx,
-        text_vcenter(cy, size),
+        icon_vcenter(cy, size),
         name,
         size,
         400,
@@ -82,13 +84,22 @@ fn icon(
     }
 }
 
-fn paint_switch(scene: &mut Scene, rect: Rect, on: bool, alpha: f32, theme: &ThemePalette) {
+fn mix_rgb(a: [u8; 3], b: [u8; 3], t: f32, alpha: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    [
+        (a[0] as f32 + (b[0] as f32 - a[0] as f32) * t) / 255.0,
+        (a[1] as f32 + (b[1] as f32 - a[1] as f32) * t) / 255.0,
+        (a[2] as f32 + (b[2] as f32 - a[2] as f32) * t) / 255.0,
+        alpha,
+    ]
+}
+
+fn paint_switch(scene: &mut Scene, rect: Rect, progress: f32, alpha: f32, theme: &ThemePalette) {
+    let t = progress.clamp(0.0, 1.0);
     let radius = rect.h * 0.5;
-    if on {
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, rgba(theme.primary, alpha));
-        let d = rect.h * 0.72;
-        scene.circle(rect.right() - rect.h * 0.14 - d * 0.5, rect.cy(), d * 0.5, rgba(theme.on_primary, alpha));
-    } else {
+    let track = mix_rgb(theme.surface_container_highest, theme.primary, t, alpha);
+    let outline_a = alpha * (1.0 - t);
+    if outline_a > 0.01 {
         scene.outlined_round_rect(
             rect.x,
             rect.y,
@@ -96,17 +107,31 @@ fn paint_switch(scene: &mut Scene, rect: Rect, on: bool, alpha: f32, theme: &The
             rect.h,
             radius,
             1.0,
-            rgba(theme.surface_container_highest, alpha),
-            rgba(theme.outline, alpha),
+            track,
+            rgba(theme.outline, outline_a),
         );
-        let d = rect.h * 0.5;
-        scene.circle(rect.x + rect.h * 0.25 + d * 0.5, rect.cy(), d * 0.5, rgba(theme.on_surface_variant, alpha));
+    } else {
+        scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, track);
     }
+    let d_off = rect.h * 0.5;
+    let d_on = rect.h * 0.72;
+    // The control spring overshoots both ends; clamp for geometry so the
+    // thumb's travel and size can never push it out of the track (the
+    // color mix above already clamps). Belt-and-braces clamp on cx too.
+    let p = progress.clamp(0.0, 1.0);
+    let d = d_off + (d_on - d_off) * p;
+    let cx_off = rect.x + rect.h * 0.25 + d_off * 0.5;
+    let cx_on = rect.right() - rect.h * 0.14 - d_on * 0.5;
+    let thumb_r = (d * 0.5).max(1.0);
+    let cx = (cx_off + (cx_on - cx_off) * p).clamp(rect.x + thumb_r, rect.right() - thumb_r);
+    let thumb = mix_rgb(theme.on_surface_variant, theme.on_primary, t, alpha);
+    scene.circle(cx, rect.cy(), thumb_r, thumb);
 }
 
 fn paint_button_group(
     scene: &mut Scene,
     rects: &[(Rect, String, bool)],
+    selected_pos: f32,
     alpha: f32,
     theme: &ThemePalette,
     scale: f32,
@@ -130,17 +155,36 @@ fn paint_button_group(
         radius,
         rgba(theme.surface_container_highest, alpha),
     );
+    if rects.len() > 1 {
+        let max_idx = (rects.len() - 1) as f32;
+        let clamped = selected_pos.clamp(0.0, max_idx);
+        let lo = clamped.floor() as usize;
+        let hi = (lo + 1).min(rects.len() - 1);
+        let frac = clamped - lo as f32;
+        let a = rects[lo].0;
+        let b = rects[hi].0;
+        let px = a.x + (b.x - a.x) * frac;
+        let pw = a.w + (b.w - a.w) * frac;
+        scene.round_rect(
+            px + 2.0,
+            a.y + 2.0,
+            (pw - 4.0).max(1.0),
+            (a.h - 4.0).max(1.0),
+            (radius - 2.0).max(1.0),
+            rgba(theme.primary_container, alpha),
+        );
+    } else if rects[0].2 {
+        let r = rects[0].0;
+        scene.round_rect(
+            r.x + 2.0,
+            r.y + 2.0,
+            (r.w - 4.0).max(1.0),
+            (r.h - 4.0).max(1.0),
+            (radius - 2.0).max(1.0),
+            rgba(theme.primary_container, alpha),
+        );
+    }
     for (rect, label, selected) in rects {
-        if *selected {
-            scene.round_rect(
-                rect.x + 2.0,
-                rect.y + 2.0,
-                rect.w - 4.0,
-                rect.h - 4.0,
-                radius - 2.0,
-                rgba(theme.primary_container, alpha),
-            );
-        }
         let ink = if *selected {
             rgba(theme.on_primary_container, alpha)
         } else {
@@ -258,7 +302,16 @@ fn scale_item_alpha(item: &DrawItem, factor: f32) -> DrawItem {
             color: mul(*color),
             container: container.map(mul),
         },
-        DrawItem::Text { x, y, text, size, weight, color, anchor, max_width, shadow_text, tabular, tracking_em } => {
+        DrawItem::Checkbox { cx, cy, size, state, accent, on_accent, outline } => DrawItem::Checkbox {
+            cx: *cx,
+            cy: *cy,
+            size: *size,
+            state: *state,
+            accent: mul(*accent),
+            on_accent: mul(*on_accent),
+            outline: mul(*outline),
+        },
+        DrawItem::Text { x, y, text, size, weight, color, anchor, max_width, shadow_text, tabular, tracking_em, glow } => {
             DrawItem::Text {
                 x: *x,
                 y: *y,
@@ -271,6 +324,11 @@ fn scale_item_alpha(item: &DrawItem, factor: f32) -> DrawItem {
                 shadow_text: *shadow_text,
                 tabular: *tabular,
                 tracking_em: *tracking_em,
+                glow: glow.map(|glow| glint::render::TextGlow {
+                    color: mul(glow.color),
+                    radius: glow.radius,
+                    intensity: glow.intensity,
+                }),
             }
         }
         DrawItem::Icon { name, x, y, size, color, alpha } => DrawItem::Icon {
@@ -425,12 +483,21 @@ fn paint_preview(
     if !list.visible {
         return;
     }
+    let media_fallback = (inst.kind == WidgetKind::Media).then_some(adapter.fallback_ink);
     for item in &list.items {
         if item_outside(item, thumb) {
             continue;
         }
         let scaled = scale_item_alpha(item, alpha);
-        adapter.push_item(scene, &scaled, f32::NAN, f32::NAN, 0);
+        adapter.push_item(
+            scene,
+            &scaled,
+            f32::NAN,
+            f32::NAN,
+            0,
+            inst.kind == WidgetKind::Fetch && inst.variant == "terminal",
+            media_fallback,
+        );
     }
 }
 
@@ -460,7 +527,7 @@ pub fn paint_shade(scene: &mut Scene, theme: &ThemePalette, shade_value: f32, w:
     }
     let light = lucid_tone_of(theme.surface) > 50.0;
     let alpha = shade_value.clamp(0.0, 1.0) * if light { 0.34 } else { 0.5 };
-    scene.round_rect(0.0, 0.0, w, h, 0.0, rgba(theme.scrim, alpha));
+    scene.vignette(0.0, 0.0, w, h, rgba(theme.scrim, alpha), 0.80);
 }
 
 /// Dim behind the widget panel sheet while it is up.
@@ -476,7 +543,7 @@ pub fn paint_panel_dim(
         return;
     }
     let alpha = reveal.clamp(0.0, 1.0) * if blurred { 0.3 } else { 0.5 };
-    scene.round_rect(0.0, 0.0, w, h, 0.0, rgba(theme.scrim, alpha));
+    scene.vignette(0.0, 0.0, w, h, rgba(theme.scrim, alpha), 0.80);
 }
 
 /// Live marquee box: translucent accent fill, solid square edge.
@@ -537,6 +604,7 @@ pub fn paint_menu(
     let card = layout.card;
     let opacity = (reveal * 1.6).min(1.0);
     let a = |base: f32| base * opacity;
+    let sheet_alpha = surface_alpha.clamp(0.76, 0.92);
     scene.outlined_round_rect(
         card.x,
         card.y,
@@ -544,7 +612,7 @@ pub fn paint_menu(
         card.h,
         layout.radius,
         1.0,
-        rgba(theme.surface_container, a(surface_alpha)),
+        rgba(theme.surface_container, a(sheet_alpha)),
         rgba(theme.outline_variant, a(0.45)),
     );
     let body_x = card.x + layout.pad;
@@ -775,7 +843,9 @@ pub fn paint_menu(
                 (*rect, label.to_string(), (inst.zoom - *zoom).abs() < 0.01)
             })
             .collect();
-        paint_button_group(scene, &segments, a(1.0), theme, scale);
+        let sel = segments.iter().position(|(_, _, on)| *on).unwrap_or(0) as f32;
+        let pos = adapter.input.control_spring(format!("menu:{}:zoom", inst.uid), sel);
+        paint_button_group(scene, &segments, pos, a(1.0), theme, scale);
     }
 
     // Bool options as one grouped switch list.
@@ -801,7 +871,7 @@ pub fn paint_menu(
         );
         let hovered = menu.hover == Some(MenuHit::Bool(key.clone()));
         if hovered {
-            scene.round_rect_radii(row.x, row.y, row.w, row.h, radii, rgba(theme.on_surface, a(0.06)));
+            scene.round_rect_radii(row.x, row.y, row.w, row.h, radii, rgba(theme.on_surface, a(0.14)));
         }
         let label = inst
             .kind
@@ -821,7 +891,8 @@ pub fn paint_menu(
             SceneTextAnchor::Start,
         );
         let on = matches!(inst.option_value(key), Some(OptionValue::Bool(true)));
-        paint_switch(scene, *switch, on, a(1.0), theme);
+        let t = adapter.input.control_spring(format!("menu:{}:bool:{key}", inst.uid), if on { 1.0 } else { 0.0 });
+        paint_switch(scene, *switch, t, a(1.0), theme);
     }
 
     // Choice options under their labels.
@@ -864,7 +935,9 @@ pub fn paint_menu(
                 (*rect, label, *value == current)
             })
             .collect();
-        paint_button_group(scene, &segments, a(1.0), theme, scale);
+        let sel = segments.iter().position(|(_, _, on)| *on).unwrap_or(0) as f32;
+        let pos = adapter.input.control_spring(format!("menu:{}:choice:{key}", inst.uid), sel);
+        paint_button_group(scene, &segments, pos, a(1.0), theme, scale);
     }
 
     // Screen choices (multi-display only).
@@ -886,7 +959,9 @@ pub fn paint_menu(
                 (*rect, label, *name == current)
             })
             .collect();
-        paint_button_group(scene, &segments, a(1.0), theme, scale);
+        let sel = segments.iter().position(|(_, _, on)| *on).unwrap_or(0) as f32;
+        let pos = adapter.input.control_spring(format!("menu:{}:screen", inst.uid), sel);
+        paint_button_group(scene, &segments, pos, a(1.0), theme, scale);
     }
 
     // Duplicate / Remove.
@@ -922,10 +997,21 @@ fn layout_screen_body(inst: &WidgetInstance, laid: f32) -> (f32, f32) {
 
 /// The widget panel sheet (Lucid WidgetPanel): Add gallery, placed list
 /// with behaviour switches, and layouts.
+///
+/// Paints in three layers so hardware scissors can do what scene batching
+/// never can: `scene` gets the sheet chrome (background, header, search,
+/// tabs), `pages` gets the scrollable pane content of the visible slide
+/// pages (clipped to the panes), and `top` gets everything that must
+/// cover sliding content (scrollbar, the opaque footer band). Because
+/// `Scene` renders all rects before all text, merging these into one
+/// scene would let pane text punch through the footer (as it once did).
+/// `build_layers` submits them through `Renderer::render_layers` in order.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_panel(
     adapter: &mut WidgetAdapter,
     scene: &mut Scene,
+    pages: &mut Scene,
+    top: &mut Scene,
     board: &WidgetBoard,
     data: &WidgetData,
     theme: &ThemePalette,
@@ -945,6 +1031,7 @@ pub fn paint_panel(
     let sheet = layout.sheet;
     let opacity = (reveal * 1.4).min(1.0);
     let a = |base: f32| base * opacity;
+    let sheet_alpha = surface_alpha.clamp(0.76, 0.92);
     scene.outlined_round_rect(
         sheet.x,
         sheet.y,
@@ -952,7 +1039,7 @@ pub fn paint_panel(
         sheet.h,
         layout.radius,
         1.0,
-        rgba(theme.surface_container, a(surface_alpha)),
+        rgba(theme.surface_container, a(sheet_alpha)),
         rgba(theme.outline_variant, a(0.4)),
     );
     // Header.
@@ -994,17 +1081,85 @@ pub fn paint_panel(
     );
     paint_search_bar(adapter, scene, theme, &layout, &panel, a);
     paint_panel_tabs(scene, theme, &layout, &panel, a, scale);
-    if panel.tab == PanelTab::Placed {
-        paint_panel_placed(adapter, scene, board, data, theme, look, surface_alpha, &layout, opacity);
-        return;
+    // Paged pane content: SlideView position offsets each intersecting
+    // page; the merged layer is scissored to the panes rect at submit time.
+    let sliding = panel.slides.is_animating();
+    let position = panel.slides.position().clamp(0.0, 2.0);
+    let extent = layout.panes.w.max(1.0);
+    let visible = panel.slides.visible_range();
+    for index in visible {
+        let Some(&(tab, _)) = layout.tabs.get(index) else {
+            continue;
+        };
+        let mut page_panel = panel.clone();
+        page_panel.tab = tab;
+        page_panel.scroll = page_panel.scrolls[index];
+        page_panel.scroll_target = page_panel.scroll_targets[index];
+        // One frame's worth of a settled page: skip the off-tab layout
+        // work entirely unless the pager is actually sliding.
+        if !sliding && tab != panel.tab {
+            continue;
+        }
+        let offset = (index as f32 - position) * extent;
+        let page_layout = if tab == panel.tab {
+            layout.clone()
+        } else {
+            panel_layout(&page_panel, board, w, h, scale, primary)
+        };
+        let mut page = Scene::new([0.0, 0.0, 0.0, 0.0]);
+        match tab {
+            PanelTab::Add => {
+                paint_panel_add(
+                    adapter,
+                    &mut page,
+                    board,
+                    data,
+                    theme,
+                    look,
+                    surface_alpha,
+                    &page_layout,
+                    &page_panel,
+                    a,
+                );
+            }
+            PanelTab::Placed => {
+                paint_panel_placed(
+                    adapter,
+                    &mut page,
+                    board,
+                    data,
+                    theme,
+                    look,
+                    surface_alpha,
+                    &page_layout,
+                    opacity,
+                );
+            }
+            PanelTab::Layouts => {
+                paint_panel_layouts(
+                    adapter,
+                    &mut page,
+                    board,
+                    data,
+                    theme,
+                    look,
+                    surface_alpha,
+                    &page_layout,
+                    &page_panel,
+                    a,
+                );
+            }
+        }
+        pages.append_transformed(&page, (offset, 0.0), 1.0);
     }
-    if panel.tab == PanelTab::Layouts {
-        paint_panel_layouts(adapter, scene, board, data, theme, look, surface_alpha, &layout, &panel, a);
-        paint_panel_foot(scene, theme, &layout, a, scale);
-        return;
-    }
-    paint_panel_add(adapter, scene, board, data, theme, look, surface_alpha, &layout, &panel, a);
-    paint_panel_foot(scene, theme, &layout, a, scale);
+    pages.clip = Some([
+        layout.panes.x,
+        layout.panes.y,
+        layout.panes.w,
+        layout.panes.h,
+    ]);
+    paint_panel_scrollbar(adapter, top, theme, &layout, a, scale);
+    paint_panel_foot(top, theme, &layout, a, scale);
 }
 
 fn paint_search_bar(
@@ -1044,20 +1199,65 @@ fn paint_search_bar(
     } else {
         (panel.query.clone(), rgba(theme.on_surface, a(1.0)))
     };
+    let text_x = rect.x + dp(scale, 46.0);
+    let text_size = dp(scale, 14.0).max(10.0);
+    let max_w = (rect.w - dp(scale, 64.0)).max(1.0);
+    let clamp_idx = |idx: usize| {
+        let mut i = idx.min(panel.query.len());
+        while i > 0 && !panel.query.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    };
+    let sel_start = clamp_idx(panel.query_cursor.min(panel.query_anchor));
+    let sel_end = clamp_idx(panel.query_cursor.max(panel.query_anchor));
+    if panel.search_focus && sel_end > sel_start && !panel.query.is_empty() {
+        let sx = text_x
+            + bwliss_shell::widget_paint::text_width(&panel.query[..sel_start], text_size, 400);
+        let ex = (text_x
+            + bwliss_shell::widget_paint::text_width(&panel.query[..sel_end], text_size, 400))
+            .min(text_x + max_w);
+        if ex - sx > 0.5 {
+            scene.round_rect(
+                sx,
+                rect.cy() - dp(scale, 10.0),
+                ex - sx,
+                dp(scale, 20.0),
+                4.0,
+                rgba(theme.primary, a(0.25)),
+            );
+        }
+    }
     text(
         scene,
-        rect.x + dp(scale, 46.0),
+        text_x,
         rect.cy(),
-        &fit_text(&shown, dp(scale, 14.0).max(10.0), 400, rect.w - dp(scale, 64.0)),
-        dp(scale, 14.0).max(10.0),
+        &fit_text(&shown, text_size, 400, max_w),
+        text_size,
         400,
         ink,
         SceneTextAnchor::Start,
     );
-    if panel.search_focus && !panel.query.is_empty() {
-        let tw = bwliss_shell::widget_paint::text_width(&panel.query, dp(scale, 14.0).max(10.0), 400);
-        let cx = rect.x + dp(scale, 46.0) + tw + dp(scale, 3.0);
-        scene.round_rect(cx, rect.cy() - dp(scale, 9.0), 2.0, dp(scale, 18.0), 1.0, rgba(theme.primary, a(1.0)));
+    if panel.search_focus {
+        let cx = if panel.query.is_empty() {
+            text_x
+        } else {
+            text_x
+                + bwliss_shell::widget_paint::text_width(
+                    &panel.query[..clamp_idx(panel.query_cursor)],
+                    text_size,
+                    400,
+                )
+        };
+        let cx = cx.clamp(text_x, text_x + max_w);
+        scene.round_rect(
+            cx,
+            rect.cy() - dp(scale, 9.0),
+            dp(scale, 1.5).max(1.0),
+            dp(scale, 18.0),
+            1.0,
+            rgba(theme.primary, a(1.0)),
+        );
     }
 }
 
@@ -1069,37 +1269,63 @@ fn paint_panel_tabs(
     a: impl Fn(f32) -> f32,
     scale: f32,
 ) {
-    for (tab, rect) in &layout.tabs {
-        let selected = panel.tab == *tab;
-        if selected {
-            scene.round_rect(
-                rect.x + 2.0,
-                rect.y + 2.0,
-                rect.w - 4.0,
-                rect.h - 4.0,
-                (rect.h - 4.0) * 0.5,
-                rgba(theme.primary_container, a(1.0)),
-            );
-        }
+    // Sliding pill + ink crossfade driven by the same SlideView position
+    // as the pane pager (Lucid TabBar's moving indicator, Configure System
+    // nav-rail rhythm).
+    let count = layout.tabs.len();
+    let position = panel.slides.position().clamp(0.0, (count.saturating_sub(1)) as f32);
+    let selected = PanelState::tab_index(panel.tab);
+    if count > 1 {
+        let lo = position.floor() as usize;
+        let hi = (lo + 1).min(count - 1);
+        let frac = position - lo as f32;
+        let x = layout.tabs[lo].1.x;
+        let w = layout.tabs[lo].1.w;
+        let bx = layout.tabs[hi].1.x;
+        let bw = layout.tabs[hi].1.w;
+        let px = x + (bx - x) * frac;
+        let pw = w + (bw - w) * frac;
+        let first = layout.tabs[lo].1;
+        scene.round_rect(
+            px + 2.0,
+            first.y + 2.0,
+            (pw - 4.0).max(1.0),
+            (first.h - 4.0).max(1.0),
+            (first.h - 4.0) * 0.5,
+            rgba(theme.primary_container, a(1.0)),
+        );
+    } else if let Some((_, rect)) = layout.tabs.first() {
+        scene.round_rect(
+            rect.x + 2.0,
+            rect.y + 2.0,
+            (rect.w - 4.0).max(1.0),
+            (rect.h - 4.0).max(1.0),
+            (rect.h - 4.0) * 0.5,
+            rgba(theme.primary_container, a(1.0)),
+        );
+    }
+    for (index, (tab, rect)) in layout.tabs.iter().enumerate() {
         let (glyph, label) = match tab {
             PanelTab::Add => ("add", "Add"),
             PanelTab::Placed => ("desktop_windows", "On desktop"),
             PanelTab::Layouts => ("dashboard", "Layouts"),
         };
-        let ink = if selected {
-            rgba(theme.on_primary_container, a(1.0))
-        } else {
-            rgba(theme.on_surface_variant, a(1.0))
-        };
+        let t = (1.0 - (position - index as f32).abs()).clamp(0.0, 1.0);
+        let ink = mix_rgb(
+            theme.on_surface_variant,
+            theme.on_primary_container,
+            t,
+            a(1.0),
+        );
         let size = dp(scale, 13.0).max(9.0);
         let text_w = label.chars().count() as f32 * size * 0.58;
         let total = dp(scale, 18.0) + dp(scale, 6.0) + text_w;
         let start_x = rect.cx() - total * 0.5;
-        icon(scene, start_x + dp(scale, 9.0), rect.cy(), dp(scale, 18.0).max(10.0), glyph, ink, selected);
-        text(scene, start_x + dp(scale, 18.0) + dp(scale, 6.0), rect.cy(), label, size, 600, ink, SceneTextAnchor::Start);
+        let selected_now = index == selected;
+        icon(scene, start_x + dp(scale, 9.0), rect.cy(), dp(scale, 18.0).max(10.0), glyph, ink, selected_now);
+        let weight = if selected_now { 600 } else { 500 };
+        text(scene, start_x + dp(scale, 18.0) + dp(scale, 6.0), rect.cy(), label, size, weight, ink, SceneTextAnchor::Start);
     }
-    let scale_value = scale;
-    let _ = scale_value;
     // Close button lives in the header computed by panel_layout.
     paint_icon_button(scene, layout.close_btn, "close", false, a(1.0), theme, scale);
 }
@@ -1119,33 +1345,14 @@ fn paint_panel_add(
 ) {
     let scale = adapter.input.scale();
     let sheet = layout.sheet;
-    // Category chips.
-    for (id, rect) in &layout.chips {
-        if !intersects(*rect, sheet) {
-            continue;
-        }
-        let selected = match panel.category {
-            None => id == "all",
-            Some(kind) => kind.as_str() == id.as_str(),
-        };
-        let fill = if selected {
-            rgba(theme.primary_container, a(1.0))
-        } else {
-            rgba(theme.surface_container_high, a(surface_alpha))
-        };
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, fill);
-        let ink = if selected {
-            rgba(theme.on_primary_container, a(1.0))
-        } else {
-            rgba(theme.on_surface, a(1.0))
-        };
-        let label = if id == "all" {
-            "All".to_string()
-        } else {
-            WidgetKind::parse(id).map(|kind| kind.display_name().to_string()).unwrap_or_default()
-        };
-        text(scene, rect.cx(), rect.cy(), &label, dp(scale, 13.0).max(9.0), 600, ink, SceneTextAnchor::Center);
-    }
+    // (Pane content lands in the panel's clipped pages layer; no scene
+    // clip needed here.)
+
+    // Gallery content enter for category changes: tiles slide in from
+    // the travel direction while fading up (settings page-enter rhythm).
+    let cat_t = panel.cat_enter.value.clamp(0.0, 1.0);
+    let cat_offset = panel.cat_dir * (1.0 - cat_t) * dp(scale, 24.0);
+    let cat_alpha = cat_t;
 
     let full = board.instances.len() >= bwliss_shell::widgets::MAX_WIDGETS;
     let carrying = panel.ghost.as_ref().is_some_and(|ghost| ghost.carried);
@@ -1165,6 +1372,8 @@ fn paint_panel_add(
     }
     let mut last_kind: Option<WidgetKind> = None;
     for (kind, variant, rect) in &layout.tiles {
+        let shifted = Rect { x: rect.x + cat_offset, ..*rect };
+        let rect = &shifted;
         if last_kind != Some(*kind) {
             last_kind = Some(*kind);
             let top = rect.y - dp(scale, 32.0);
@@ -1175,10 +1384,10 @@ fn paint_panel_add(
                 .map(|(_, count)| *count)
                 .unwrap_or(0);
             if intersects(Rect { x: rect.x, y: top, w: rect.w, h: dp(scale, 22.0) }, sheet) {
-                text(scene, rect.x, top + dp(scale, 11.0), kind.display_name(), dp(scale, 14.0).max(10.0), 600, rgba(theme.primary, a(1.0)), SceneTextAnchor::Start);
+                text(scene, rect.x, top + dp(scale, 11.0), kind.display_name(), dp(scale, 14.0).max(10.0), 600, rgba(theme.primary, a(cat_alpha)), SceneTextAnchor::Start);
                 if count > 0 {
                     let label = format!("{count} on the desktop");
-                    text(scene, sheet.right() - layout.pad, top + dp(scale, 11.0), &label, dp(scale, 12.0).max(9.0), 400, rgba(theme.on_surface_variant, a(1.0)), SceneTextAnchor::End);
+                    text(scene, sheet.right() - layout.pad, top + dp(scale, 11.0), &label, dp(scale, 12.0).max(9.0), 400, rgba(theme.on_surface_variant, a(cat_alpha)), SceneTextAnchor::End);
                 }
             }
         }
@@ -1191,7 +1400,7 @@ fn paint_panel_add(
                 .ghost
                 .as_ref()
                 .is_some_and(|ghost| ghost.kind == *kind && ghost.variant == *variant);
-        let tile_alpha = a(if full { 0.4 } else if is_carried { 0.5 } else { 1.0 });
+        let tile_alpha = a(if full { 0.4 } else if is_carried { 0.5 } else { 1.0 }) * cat_alpha;
         let hovered = panel.hover == Some(PanelHit::Tile(*kind, variant.clone()));
         let fill = if hovered && !full {
             rgba(theme.surface_container_highest, tile_alpha * surface_alpha)
@@ -1244,7 +1453,7 @@ fn paint_panel_add(
             text(scene, badge.cx(), badge.cy(), &label, size, 500, rgba(theme.on_primary, tile_alpha), SceneTextAnchor::Center);
         }
         let info = kind.variant_info(variant);
-        let name_y = stage.bottom() + dp(scale, 10.0) + dp(scale, 10.0);
+        let name_y = stage.bottom() + dp(scale, 16.0);
         text(
             scene,
             rect.x + dp(scale, 14.0),
@@ -1258,11 +1467,11 @@ fn paint_panel_add(
         let blurb_size = dp(scale, 12.0).max(9.0);
         let blurb_w = rect.w - dp(scale, 28.0);
         let line1 = fit_text(info.blurb, blurb_size, 400, blurb_w);
-        text(scene, rect.x + dp(scale, 14.0), name_y + dp(scale, 26.0), &line1, blurb_size, 400, rgba(theme.on_surface_variant, tile_alpha), SceneTextAnchor::Start);
+        text(scene, rect.x + dp(scale, 14.0), name_y + dp(scale, 24.0), &line1, blurb_size, 400, rgba(theme.on_surface_variant, tile_alpha), SceneTextAnchor::Start);
         if line1.chars().count() < info.blurb.chars().count() {
             let rest = &info.blurb[line1.chars().count().min(info.blurb.len())..];
             let line2 = fit_text(rest.trim_start(), blurb_size, 400, blurb_w);
-            text(scene, rect.x + dp(scale, 14.0), name_y + dp(scale, 44.0), &line2, blurb_size, 400, rgba(theme.on_surface_variant, tile_alpha), SceneTextAnchor::Start);
+            text(scene, rect.x + dp(scale, 14.0), name_y + dp(scale, 42.0), &line2, blurb_size, 400, rgba(theme.on_surface_variant, tile_alpha), SceneTextAnchor::Start);
         }
     }
 
@@ -1277,6 +1486,110 @@ fn paint_panel_add(
             "Try another word, such as clock, music or notes."
         };
         text(scene, cx, cy + dp(scale, 10.0), hint, dp(scale, 13.0).max(9.0), 400, rgba(theme.on_surface_variant, a(1.0)), SceneTextAnchor::Center);
+    }
+
+    // Category chips paint last (above the gallery tiles) behind a
+    // gradient scrim, so scrolled previews dissolve under the row
+    // instead of overlapping the chips (contrast fix).
+    // Category chips: one sliding pill (Configure System nav-rail rhythm)
+    // driven by the continuous chip_pos spring, ink crossfading by each
+    // chip's distance from the pill position.
+    // Gradient scrim behind the chip row: solid sheet colour behind the
+    // chips, dissolving ~30dp below them, so gallery previews scrolling
+    // under the row fade out instead of fighting the chips' contrast.
+    if let Some((_, first_chip)) = layout.chips.first() {
+        let scrim_y = (first_chip.y - dp(scale, 10.0)).max(sheet.y);
+        scene.vertical_fade_rect(
+            sheet.x + layout.pad,
+            scrim_y,
+            (sheet.w - layout.pad * 2.0).max(1.0),
+            first_chip.h + dp(scale, 42.0),
+            [0.0; 4],
+            rgba(theme.surface_container, a(surface_alpha)),
+            1.0,
+            1.0,
+            0.0,
+        );
+    }
+    let chip_clip = Rect {
+        x: layout.sheet.x + layout.pad,
+        y: layout.sheet.y,
+        w: (layout.sheet.w - layout.pad * 2.0).max(1.0),
+        h: layout.sheet.h,
+    };
+    for (_, rect) in &layout.chips {
+        if !intersects(*rect, chip_clip) {
+            continue;
+        }
+        scene.round_rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            rect.h * 0.5,
+            rgba(theme.surface_container_high, a(surface_alpha)),
+        );
+    }
+    let chip_pos = panel.chip_pos.value;
+    let selected_idx = PanelState::chip_category_index(panel.category);
+    if let Some(first) = layout.chips.first() {
+        let first_idx = PanelState::chip_id_index(&first.0) as f32;
+        let last_idx = PanelState::chip_id_index(&layout.chips.last().map(|(id, _)| id.as_str()).unwrap_or("all")) as f32;
+        if last_idx > first_idx {
+            let pos = chip_pos.clamp(first_idx, last_idx);
+            let lo = layout
+                .chips
+                .iter()
+                .filter(|(id, _)| (PanelState::chip_id_index(id) as f32) <= pos)
+                .last();
+            let hi = layout
+                .chips
+                .iter()
+                .find(|(id, _)| (PanelState::chip_id_index(id) as f32) >= pos);
+            if let (Some((lo_id, lo_rect)), Some((hi_id, hi_rect))) = (lo, hi) {
+                let lo_idx = PanelState::chip_id_index(lo_id) as f32;
+                let hi_idx = PanelState::chip_id_index(hi_id) as f32;
+                let frac = if hi_idx > lo_idx {
+                    ((pos - lo_idx) / (hi_idx - lo_idx)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let px = lo_rect.x + (hi_rect.x - lo_rect.x) * frac;
+                let pw = lo_rect.w + (hi_rect.w - lo_rect.w) * frac;
+                scene.round_rect(
+                    px,
+                    lo_rect.y,
+                    pw.max(1.0),
+                    lo_rect.h,
+                    lo_rect.h * 0.5,
+                    rgba(theme.primary_container, a(1.0)),
+                );
+            }
+        } else if chip_pos >= first_idx - 0.5 && chip_pos <= first_idx + 0.5 {
+            scene.round_rect(
+                first.1.x,
+                first.1.y,
+                first.1.w,
+                first.1.h,
+                first.1.h * 0.5,
+                rgba(theme.primary_container, a(1.0)),
+            );
+        }
+    }
+    for (id, rect) in &layout.chips {
+        if !intersects(*rect, chip_clip) {
+            continue;
+        }
+        let idx = PanelState::chip_id_index(id) as f32;
+        let t = (1.0 - (chip_pos - idx).abs()).clamp(0.0, 1.0);
+        let ink = mix_rgb(theme.on_surface, theme.on_primary_container, t, a(1.0));
+        let label = if id == "all" {
+            "All".to_string()
+        } else {
+            WidgetKind::parse(id).map(|kind| kind.display_name().to_string()).unwrap_or_default()
+        };
+        let weight = if idx as usize == selected_idx { 600 } else { 500 };
+        text(scene, rect.cx(), rect.cy(), &label, dp(scale, 13.0).max(9.0), weight, ink, SceneTextAnchor::Center);
     }
 }
 
@@ -1397,14 +1710,23 @@ fn paint_panel_placed(
         text(scene, cx, cy + dp(scale, 82.0), hint, dp(scale, 13.0).max(9.0), 400, rgba(theme.on_surface_variant, a(1.0)), SceneTextAnchor::Center);
     }
 
-    // Behaviour switches.
-    let mut by = layout.panes.y + dp(scale, 14.0);
-    if !board.instances.is_empty() {
-        by += dp(scale, 36.0) + dp(scale, 18.0);
-        by += layout.rows.len() as f32 * (dp(scale, 64.0) + dp(scale, 2.0)) + dp(scale, 18.0);
-    }
-    by += dp(scale, 22.0) + dp(scale, 8.0);
-    text(scene, sheet.x + layout.pad, by - dp(scale, 8.0) + dp(scale, 11.0), "Behaviour", dp(scale, 14.0).max(10.0), 600, rgba(theme.primary, a(1.0)), SceneTextAnchor::Start);
+    // Behaviour switches. The heading anchors to the first behaviour
+    // row's top (already scroll-adjusted in the layout) so it travels
+    // with the content instead of staying fixed and sinking onto the
+    // first row once the pane is scrolled.
+    let heading_cy = match layout.behaviors.first() {
+        Some((_, first_row, _)) => first_row.y - dp(scale, 25.0),
+        None => {
+            let mut by = layout.panes.y + dp(scale, 14.0);
+            if !board.instances.is_empty() {
+                by += dp(scale, 36.0) + dp(scale, 18.0);
+                by += layout.rows.len() as f32 * (dp(scale, 64.0) + dp(scale, 2.0)) + dp(scale, 18.0);
+            }
+            by += dp(scale, 22.0) + dp(scale, 8.0) - panel.scroll - dp(scale, 8.0) + dp(scale, 11.0);
+            by
+        }
+    };
+    text(scene, sheet.x + layout.pad, heading_cy, "Behaviour", dp(scale, 14.0).max(10.0), 600, rgba(theme.primary, a(1.0)), SceneTextAnchor::Start);
     for (index, (key, row, switch)) in layout.behaviors.iter().enumerate() {
         if !visible(*row) {
             continue;
@@ -1446,9 +1768,10 @@ fn paint_panel_placed(
             .iter()
             .position(|candidate| *candidate == key.as_str())
             .unwrap_or(0);
-        paint_switch(scene, *switch, adapter.input.behaviors[behavior_index], a(1.0), theme);
+        let on = adapter.input.behaviors[behavior_index];
+        let t = adapter.input.control_spring(format!("panel:behavior:{behavior_index}"), if on { 1.0 } else { 0.0 });
+        paint_switch(scene, *switch, t, a(1.0), theme);
     }
-    paint_panel_foot(scene, theme, layout, a, scale);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1643,6 +1966,55 @@ fn saved_blurb(saved_ms: i64) -> String {
     format!("Saved {} {}", moment.day, moment.month_name())
 }
 
+/// Pane scrollbar: thin track line with a Settings-style thumb that
+/// thickens on hover and turns accent while held/dragged.
+fn paint_panel_scrollbar(
+    adapter: &mut WidgetAdapter,
+    scene: &mut Scene,
+    theme: &ThemePalette,
+    layout: &super::desktop::PanelLayout,
+    a: impl Fn(f32) -> f32,
+    scale: f32,
+) {
+    let Some(metrics) = glint::widgets::scrollbar_metrics(
+        layout.scrollbar,
+        layout.panes.h,
+        layout.content_h,
+        adapter.input.panel.scroll,
+        dp(scale, 36.0),
+    ) else {
+        return;
+    };
+    let hovered = adapter.input.panel.hover == Some(PanelHit::Scrollbar);
+    let pressed = adapter.input.panel.pressed == Some(PanelHit::Scrollbar);
+    let hover_t = adapter.input.control_spring(
+        "panel:sb:hover".to_string(),
+        if hovered || pressed { 1.0 } else { 0.0 },
+    );
+    let press_t = adapter.input.control_spring(
+        "panel:sb:press".to_string(),
+        if pressed { 1.0 } else { 0.0 },
+    );
+    let track = layout.scrollbar;
+    scene.round_rect(
+        track.cx() - dp(scale, 1.5),
+        track.y,
+        dp(scale, 3.0),
+        track.h,
+        dp(scale, 1.5),
+        rgba(theme.on_surface, a(0.10)),
+    );
+    glint::widgets::scrollbar_animated(
+        scene,
+        metrics,
+        theme,
+        hover_t,
+        press_t,
+        dp(scale, 5.0),
+        dp(scale, 11.0),
+    );
+}
+
 fn paint_panel_foot(
     scene: &mut Scene,
     theme: &ThemePalette,
@@ -1651,6 +2023,26 @@ fn paint_panel_foot(
     scale: f32,
 ) {
     let divider_y = layout.sheet.bottom() - layout.foot_h;
+    // Real footer background: the band gets its own opaque fill so
+    // pane content (and the desktop behind the glass sheet) never
+    // shows through the Settings/Done row.
+    let foot = Rect {
+        x: layout.sheet.x,
+        y: divider_y,
+        w: layout.sheet.w,
+        h: layout.foot_h,
+    };
+    scene.round_rect(
+        foot.x,
+        foot.y,
+        foot.w,
+        foot.h,
+        layout.radius,
+        rgba(theme.surface_container, a(1.0)),
+    );
+    if let Some(rect) = scene.rects.last_mut() {
+        rect.radii = [0.0, 0.0, layout.radius, layout.radius];
+    }
     scene.round_rect(
         layout.sheet.x + dp(scale, 20.0),
         divider_y,
@@ -1747,88 +2139,49 @@ pub fn paint_desktop_menu(
     }
     let layout = desktop_layout(&state, w, h, scale, adapter.input.reserved);
     let card = layout.card;
-    let opacity = (reveal * 1.6).min(1.0);
-    scene.outlined_round_rect(
-        card.x,
-        card.y,
-        card.w,
-        card.h,
-        layout.radius,
-        1.0,
-        rgba(theme.surface_container, opacity * surface_alpha),
-        rgba(theme.outline_variant, opacity * 0.45),
-    );
-    for (index, row) in state.rows.iter().enumerate() {
-        let rect = layout.rows[index];
-        if row.divider {
-            scene.round_rect(
-                rect.x + dp(scale, 6.0),
-                rect.y - dp(scale, 4.0),
-                rect.w - dp(scale, 12.0),
-                1.0,
-                0.0,
-                rgba(theme.on_surface, opacity * 0.1),
-            );
-        }
-        if row.checked {
-            scene.round_rect(
-                rect.x,
-                rect.y + dp(scale, 2.0),
-                rect.w,
-                rect.h - dp(scale, 4.0),
-                dp(scale, 12.0),
-                rgba(theme.secondary_container, opacity),
-            );
-        }
-        let lit = state.lit == Some(index);
-        let pressed = state.pressed == Some(index);
-        if pressed || lit {
-            let overlay = if pressed { 0.12 } else { 0.09 };
-            scene.round_rect(
-                rect.x,
-                rect.y + dp(scale, 2.0),
-                rect.w,
-                rect.h - dp(scale, 4.0),
-                dp(scale, 12.0),
-                rgba(theme.on_surface, opacity * overlay),
-            );
-        }
-        let ink = if row.disabled {
-            rgba(theme.on_surface, opacity * 0.38)
-        } else if row.checked {
-            rgba(theme.on_secondary_container, opacity)
-        } else {
-            rgba(theme.on_surface, opacity)
-        };
-        let glyph_ink = if row.checked {
-            rgba(theme.on_secondary_container, opacity)
-        } else {
-            rgba(theme.on_surface_variant, opacity)
-        };
-        icon(
-            scene,
-            rect.x + dp(scale, 10.0) + dp(scale, 10.0),
-            rect.cy(),
-            dp(scale, 18.0).max(10.0),
-            if row.checked && row.glyph.is_empty() { "check" } else { row.glyph },
-            glyph_ink,
-            row.checked,
-        );
-        text(
-            scene,
-            rect.x + dp(scale, 10.0) + dp(scale, 20.0) + dp(scale, 12.0),
-            rect.cy(),
-            &fit_text(&row.label, dp(scale, 14.0).max(10.0), if row.checked { 600 } else { 500 }, rect.w - dp(scale, 64.0)),
-            dp(scale, 14.0).max(10.0),
-            if row.checked { 600 } else { 500 },
-            ink,
-            SceneTextAnchor::Start,
-        );
+    let opacity = reveal;
+    let mut menu = Scene::new([0.0; 4]);
+    let sheet_alpha = surface_alpha.clamp(0.55, 0.86);
+    // Painted by the shared libglint menu core (DesktopContextMenu):
+    // same glass popup card, rows, checks and state layers as every
+    // other menu; geometry stays desktop_layout's so routing and
+    // painting keep agreeing row-for-row.
+    let metrics = glint::menu::MenuMetrics {
+        pad: 6.0,
+        row_h: 38.0,
+        sep_h: 9.0,
+        heading_h: 26.0,
+        radius: 16.0,
+        icon_size: 18.0,
+        font_size: 12.5,
+        hint_size: 12.0,
+        min_w: 200.0,
+        max_w: 300.0,
+    };
+    let mut core = state.menu.core().clone();
+    match state.lit {
+        Some(lit) => core.set_focus(state.entry_for_row(lit)),
+        None => core.clear_focus(),
     }
+    core.paint_at(
+        &mut menu,
+        card,
+        state.anchor,
+        1.0,
+        opacity,
+        scale,
+        &metrics,
+        theme,
+        sheet_alpha,
+    );
+    let anchor = (
+        state.anchor.0.clamp(card.x, card.right()),
+        state.anchor.1.clamp(card.y, card.bottom()),
+    );
+    scene.append_scaled_transformed(&menu, anchor, 0.94 + 0.06 * reveal, (0.0, 0.0), 1.0);
 }
 
-/// The immersive edit toolbar (Lucid EditToolbar subset: Widgets,
-/// Wallpaper, Undo, Revert, Done — Bar/Dock sheets are out of scope here).
+/// The immersive edit toolbar.
 pub fn paint_toolbar(
     adapter: &mut WidgetAdapter,
     scene: &mut Scene,
@@ -1855,18 +2208,19 @@ pub fn paint_toolbar(
         input.bar_bottom,
         input.top_clear,
         input.bottom_clear,
-        input.edit_state().can_undo(),
+        input.toolbar_can_undo(),
         changed,
     );
     let dy = (1.0 - reveal) * dp(scale, 28.0) * if input.bar_bottom { -1.0 } else { 1.0 };
     let pill = Rect { y: layout.pill.y + dy, ..layout.pill };
+    let sheet_alpha = surface_alpha.max(0.90);
     scene.round_rect(
         pill.x,
         pill.y,
         pill.w,
         pill.h,
         pill.h * 0.5,
-        rgba(theme.surface_container, reveal * surface_alpha),
+        rgba(theme.surface_container, reveal * sheet_alpha),
     );
     // Lead block.
     let lead = Rect { y: layout.lead.y + dy, ..layout.lead };
@@ -1881,15 +2235,20 @@ pub fn paint_toolbar(
         scene,
         tx,
         lead.cy() + dp(scale, 10.0),
-        "Drag to move · right-click for options",
+        &fit_text(
+            "Drag to move · right-click for options",
+            dp(scale, 11.0).max(8.0),
+            400,
+            (lead.right() - tx - dp(scale, 4.0)).max(dp(scale, 40.0)),
+        ),
         dp(scale, 11.0).max(8.0),
         400,
         rgba(theme.on_surface_variant, reveal),
         SceneTextAnchor::Start,
     );
     // Separator after lead.
-    let sep_x = lead.right() + dp(scale, 4.0);
-    scene.round_rect(sep_x, pill.cy() - dp(scale, 14.0), 1.0, dp(scale, 28.0), 0.0, rgba(theme.outline, reveal));
+    let sep_x = lead.right() + dp(scale, 6.0);
+    scene.round_rect(sep_x, pill.cy() - dp(scale, 14.0), 1.0, dp(scale, 28.0), 0.0, rgba(theme.outline, reveal * 0.45));
 
     for (index, (tool, rect)) in layout.tools.iter().enumerate() {
         let rect = Rect { y: rect.y + dy, ..*rect };

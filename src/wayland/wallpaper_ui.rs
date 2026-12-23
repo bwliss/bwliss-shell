@@ -11,6 +11,137 @@ impl App {
         if now.duration_since(self.wallpaper_checked) >= WATCH_INTERVAL {
             self.wallpaper_checked = now;
             self.refresh_wallpaper_snapshot();
+            self.refresh_wallpaper_candidates();
+        }
+    }
+
+    /// Resolves the picker's candidate list from the custom-folder pref
+    /// (empty = the default `~/Pictures/Wallpapers` scan). `Err` carries a
+    /// user-facing message for invalid relative folders.
+    pub(super) fn wallpaper_candidate_paths(&self) -> Result<Vec<PathBuf>, String> {
+        let folder = self
+            .prefs
+            .extra
+            .get("wallpaperFolder")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&self.look.wallpaper_folder)
+            .trim();
+        if folder.is_empty() {
+            Ok(wallpaper::default_candidates())
+        } else if Path::new(folder).is_absolute() {
+            Ok(wallpaper::list_wallpapers_in(Path::new(folder)))
+        } else {
+            Err("Wallpaper folder must be an absolute path".to_owned())
+        }
+    }
+
+    /// Refreshes the picker candidate list on the poll cadence; a changed
+    /// list (new files dropped into the folder) re-arms the thumbnail
+    /// worker so newly discovered wallpapers get cached in the background.
+    pub(super) fn refresh_wallpaper_candidates(&mut self) {
+        if self.loading.is_some() {
+            return;
+        }
+        let Ok(next) = self.wallpaper_candidate_paths() else {
+            return;
+        };
+        if next != self.wallpaper_candidates {
+            self.wallpaper_candidates = next;
+            self.spawn_wallpaper_thumb_worker();
+            if self.settings_is_visible() {
+                self.dirty_settings = true;
+            }
+        } else if self.wallpaper_thumbs.lock().map_or(0, |g| g.len())
+            != self.wallpaper_thumb_seen
+        {
+            // Worker populated new thumbnails since the last poll.
+            self.wallpaper_thumb_seen = self.wallpaper_thumbs.lock().map_or(0, |g| g.len());
+            if self.settings_is_visible() {
+                self.dirty_settings = true;
+            }
+        }
+    }
+
+    /// Background thumbnail precache (disk + memory), spawned once at
+    /// startup so it runs under the loading layer, and re-armed whenever
+    /// the candidate list changes. Static files: the (dev, ino, size,
+    /// mtime) key means replaced files regenerate automatically.
+    pub(super) fn spawn_wallpaper_thumb_worker(&mut self) {
+        let folder = self
+            .prefs
+            .extra
+            .get("wallpaperFolder")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&self.look.wallpaper_folder)
+            .trim()
+            .to_owned();
+        if !folder.is_empty() && !Path::new(&folder).is_absolute() {
+            return;
+        }
+        use std::sync::atomic::Ordering;
+        if self.wallpaper_thumb_worker.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let cache = std::sync::Arc::clone(&self.wallpaper_thumbs);
+        let running = std::sync::Arc::clone(&self.wallpaper_thumb_worker);
+        std::thread::spawn(move || {
+            let candidates = if folder.is_empty() {
+                wallpaper::default_candidates()
+            } else {
+                wallpaper::list_wallpapers_in(Path::new(&folder))
+            };
+            let made = bwliss_shell::wallpaper::ensure_wallpaper_thumbnails(&candidates, &cache);
+            if made > 0 {
+                eprintln!("Bwliss: wallpaper thumbnails cached: {made}");
+            }
+            running.store(false, Ordering::SeqCst);
+        });
+    }
+
+    pub(super) fn preferred_wallpaper_mode(&self) -> SetMode {
+        if self
+            .prefs
+            .extra
+            .get("autoColorMode")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            return SetMode::Auto;
+        }
+        match self
+            .prefs
+            .extra
+            .get("colorMode")
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("light") => SetMode::Light,
+            Some("auto") => SetMode::Auto,
+            _ => SetMode::Dark,
+        }
+    }
+
+    /// Applies one wallpaper file (picker tile click / Prev-Next cycle).
+    pub(super) fn apply_wallpaper_path(&mut self, path: &Path) {
+        if !self.wallpaper.script_is_available() {
+            self.set_wallpaper_error(wallpaper_script_unavailable_message(
+                self.wallpaper.script(),
+            ));
+            return;
+        }
+        let mode = self.preferred_wallpaper_mode();
+        match self.wallpaper.set_wallpaper(path, mode) {
+            Ok(job) => {
+                let pid = job.pid();
+                self.wallpaper_jobs.push(job);
+                self.wallpaper_error = None;
+                self.dirty_settings = true;
+                eprintln!(
+                    "Bwliss: wallpaper request started (pid {pid}): {} (Lucid applies transition and matugen colours)",
+                    path.display()
+                );
+                self.refresh_wallpaper_snapshot();
+            }
+            Err(err) => self.set_wallpaper_error(format!("Could not set wallpaper: {err}")),
         }
     }
 
@@ -44,8 +175,14 @@ impl App {
         });
         if let Some(message) = failure {
             self.set_wallpaper_error(message);
-        } else if completed_ok && self.wallpaper_error.take().is_some() {
-            self.dirty_settings = true;
+        } else if completed_ok {
+            if self.wallpaper_error.take().is_some() {
+                self.dirty_settings = true;
+            }
+            // The wallpaper script also regenerates the palette; pick up the
+            // new colours (and re-apply KitWM titlebar colours) as soon as
+            // they land.
+            self.refresh_palette_if_changed();
         }
     }
 
@@ -80,6 +217,8 @@ impl App {
             if self.wallpaper_error.take().is_some() {
                 self.dirty_settings = true;
             }
+            // Re-apply titlebar colours if the palette cache already moved.
+            self.refresh_palette_if_changed();
         }
         self.dirty_bar = true;
         if self.settings_is_visible() {
@@ -102,52 +241,33 @@ impl App {
     }
 
     pub(super) fn cycle_wallpaper(&mut self, direction: i32) {
-        let folder = self
+        let folder_label = self
             .prefs
             .extra
             .get("wallpaperFolder")
             .and_then(serde_json::Value::as_str)
             .unwrap_or(&self.look.wallpaper_folder)
-            .trim();
-        let folder = Path::new(folder);
-        let candidates = if folder.as_os_str().is_empty() {
-            wallpaper::default_candidates()
-        } else if folder.is_absolute() {
-            wallpaper::list_wallpapers_in(folder)
-        } else {
-            self.set_wallpaper_error("Wallpaper folder must be an absolute path".to_owned());
-            return;
+            .trim()
+            .to_owned();
+        let candidates = match self.wallpaper_candidate_paths() {
+            Ok(candidates) => candidates,
+            Err(message) => {
+                self.set_wallpaper_error(message);
+                return;
+            }
         };
+        self.wallpaper_candidates = candidates.clone();
         let current = self.wallpaper_snapshot.current.as_deref();
         let Some(path) = wallpaper_candidate(current, &candidates, direction) else {
-            let label = if folder.as_os_str().is_empty() {
+            let label = if folder_label.is_empty() {
                 "~/Pictures/Wallpapers".into()
             } else {
-                folder.to_string_lossy()
+                folder_label
             };
             self.set_wallpaper_error(format!("No wallpapers in {label}"));
             return;
         };
-        if !self.wallpaper.script_is_available() {
-            self.set_wallpaper_error(wallpaper_script_unavailable_message(
-                self.wallpaper.script(),
-            ));
-            return;
-        }
-        match self.wallpaper.set_wallpaper(&path, SetMode::Auto) {
-            Ok(job) => {
-                let pid = job.pid();
-                self.wallpaper_jobs.push(job);
-                self.wallpaper_error = None;
-                self.dirty_settings = true;
-                eprintln!(
-                    "Bwliss: wallpaper request started (pid {pid}): {} (Lucid applies transition and matugen colours)",
-                    path.display()
-                );
-                self.refresh_wallpaper_snapshot();
-            }
-            Err(err) => self.set_wallpaper_error(format!("Could not set wallpaper: {err}")),
-        }
+        self.apply_wallpaper_path(&path);
     }
 
     pub(super) fn poll_workspaces(&mut self) {

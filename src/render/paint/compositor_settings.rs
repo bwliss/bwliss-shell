@@ -1,10 +1,11 @@
 //! Configure System — KitWM compositor page.
 // SPDX-License-Identifier: LicenseRef-Unknown
 
+use crate::render::icon_vcenter;
 use super::{
-    overlay_for, paint_section, text_vcenter, with_alpha, FontFamily, Palette, Rect, Scene,
-    SettingsAnim, SettingsHit, SettingsLayout, SettingsModel, TextAnchor, SHAPE_L_INC,
-    TEXT_CHAR_WIDTH,
+    overlay_for, paint_hit_ripple, paint_section, text_vcenter, with_alpha, FontFamily, Palette, Rect,
+    RippleSurface, Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel, TextAnchor,
+    TypeRole, SHAPE_L_INC, TEXT_CHAR_WIDTH,
 };
 
 pub fn paint(
@@ -26,13 +27,19 @@ pub fn paint(
         SHAPE_L_INC,
         palette.with_blur(palette.container_high),
     );
-    scene.mark(x + 24.0, top + hero_h * 0.5 - 26.0, 52.0, model.mark_tint, 1.0);
+    scene.mark(
+        x + 24.0,
+        top + hero_h * 0.5 - 26.0,
+        52.0,
+        model.mark_tint,
+        1.0,
+    );
     scene.text(
         x + 96.0,
         top + 18.0,
         "KitWM",
-        27.0,
-        700,
+        palette.role_size(TypeRole::HeadlineSmall),
+        TypeRole::HeadlineSmall.weight(),
         palette.on_surface,
         FontFamily::Sans,
     );
@@ -40,8 +47,8 @@ pub fn paint(
         x + 96.0,
         top + 54.0,
         "The compositor Bwliss runs on — window rules, tags, layer shell and live blur. Hyprland-style IPC keeps the familiar dispatch names.",
-        12.5,
-        450,
+        palette.role_size(TypeRole::BodyMedium),
+        TypeRole::BodyMedium.weight(),
         palette.on_surface_variant,
         (w - 120.0).max(120.0),
     );
@@ -64,10 +71,8 @@ pub fn paint(
         palette.with_blur(palette.container_low),
         with_alpha(palette.outline_variant, 0.7),
     );
-    for &(hyprland, label, icon) in &[
-        (false, "KitWM", "computer"),
-        (true, "Hyprland", "terminal"),
-    ] {
+    for &(hyprland, label, icon) in &[(false, "KitWM", "computer"), (true, "Hyprland", "terminal")]
+    {
         let Some(rect) = layout
             .compositor_segments
             .iter()
@@ -81,6 +86,7 @@ pub fn paint(
         if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
             scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
         }
+        paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [rect.h * 0.5; 4]);
         if selected {
             scene.round_rect(
                 rect.x + 2.0,
@@ -104,7 +110,7 @@ pub fn paint(
         if selected {
             scene.text_anchored(
                 cursor + 7.5,
-                text_vcenter(rect.cy(), 15.0),
+                icon_vcenter(rect.cy(), 15.0),
                 "check",
                 15.0,
                 400,
@@ -116,7 +122,7 @@ pub fn paint(
         }
         scene.text_anchored(
             cursor + glyph * 0.5,
-            text_vcenter(rect.cy(), glyph),
+            icon_vcenter(rect.cy(), glyph),
             icon,
             glyph,
             400,
@@ -126,10 +132,10 @@ pub fn paint(
         );
         scene.text(
             cursor + glyph + 6.0,
-            text_vcenter(rect.cy(), 13.0),
+            text_vcenter(rect.cy(), palette.role_size(TypeRole::LabelLarge)),
             label,
-            13.0,
-            600,
+            palette.role_size(TypeRole::LabelLarge),
+            TypeRole::LabelLarge.weight(),
             ink,
             FontFamily::Sans,
         );

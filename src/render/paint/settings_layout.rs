@@ -136,9 +136,7 @@ impl SettingsPage {
             "windows" | "window" => Self::Windows,
             "compositor" | "kit" | "kitwm" | "hyprland" => Self::Compositor,
             "titlebar" | "titlebars" => Self::Titlebar,
-            "contextmenus" | "contextmenu" | "context-menu" | "context-menus" => {
-                Self::ContextMenus
-            }
+            "contextmenus" | "contextmenu" | "context-menu" | "context-menus" => Self::ContextMenus,
             "genie" => Self::Genie,
             "workspaces" | "workspace" => Self::Workspaces,
             "capture" | "screenshots" | "screenshot" => Self::Capture,
@@ -284,6 +282,16 @@ pub const PAGES: [(SettingsPage, &str, &str); 35] = [
     (SettingsPage::About, "System", "info"),
 ];
 
+impl SettingsPage {
+    /// Material Symbols icon for this page (rail + sticky header).
+    pub fn icon(self) -> &'static str {
+        PAGES
+            .iter()
+            .find(|(page, _, _)| *page == self)
+            .map_or("settings", |(_, _, icon)| icon)
+    }
+}
+
 pub const COMPACT_LABEL: &str = "Compact bar";
 pub const COMPACT_DESC: &str = "Shrinks the bar's islands and text so the desktop keeps more room. The bar stays floating at the top of the screen.";
 pub const LOGO_DESC: &str =
@@ -292,7 +300,8 @@ pub const LOGO_CHIP_H: f32 = 32.0;
 pub const LOGO_CHIP_GAP: f32 = 8.0;
 pub const PAGE_SLIDE_DISTANCE: f32 = 18.0;
 pub const PAGE_ENTER_VELOCITY: f32 = 160.0;
-pub const WALLPAPER_DESC: &str = "Changes use Lucid awww transitions and update matugen automatically.";
+pub const WALLPAPER_DESC: &str =
+    "Changes use Lucid awww transitions and update matugen automatically.";
 pub const WALLPAPER_EMPTY: &str = "No wallpaper selected";
 pub const WALLPAPER_HEADING_GAP: f32 = 20.0 + 12.0;
 pub const WALLPAPER_CARD_PAD_X: f32 = 22.0;
@@ -303,6 +312,58 @@ pub const WALLPAPER_ERROR_LINE_H: f32 = 15.0;
 pub const WALLPAPER_ERROR_MAX_LINES: usize = 2;
 pub const WALLPAPER_ERROR_SPACE: f32 =
     WALLPAPER_ERROR_TOP_GAP + WALLPAPER_ERROR_MAX_LINES as f32 * WALLPAPER_ERROR_LINE_H + 12.0;
+/// Picker strip tile geometry (Lucid `WallpaperTile` 150×88).
+pub const WALLPAPER_TILE_W: f32 = 150.0;
+pub const WALLPAPER_TILE_H: f32 = 88.0;
+pub const WALLPAPER_TILE_GAP: f32 = 10.0;
+pub const WALLPAPER_TILE_RADIUS: f32 = 8.0;
+pub const WALLPAPER_STRIP_GAP: f32 = 10.0;
+pub const WALLPAPER_SCROLLBAR_H: f32 = 14.0;
+/// Horizontal inset of the picker strip/scrollbar from the card edges:
+/// the card padding plus a comfort margin, so the tile grid always sits
+/// visibly inside the card instead of running edge-to-edge.
+pub const WALLPAPER_STRIP_INSET_X: f32 = WALLPAPER_CARD_PAD_X + 14.0;
+
+/// Total width of the picker strip's tiles (the horizontal scroll extent).
+pub fn wallpaper_strip_content_width(count: usize) -> f32 {
+    if count == 0 {
+        0.0
+    } else {
+        count as f32 * WALLPAPER_TILE_W + (count - 1) as f32 * WALLPAPER_TILE_GAP
+    }
+}
+
+/// Max horizontal scroll offset so the strip's end aligns with its right edge.
+pub fn wallpaper_scroll_limit(count: usize, strip_w: f32) -> f32 {
+    (wallpaper_strip_content_width(count) - strip_w).max(0.0)
+}
+
+/// Tile `index` rect at horizontal scroll offset `scroll` (content coords;
+/// the strip rect is in unscrolled content space too). Tile height follows
+/// the strip's (adaptive) height.
+pub fn wallpaper_tile_rect(strip: Rect, index: usize, scroll: f32) -> Rect {
+    Rect {
+        x: strip.x + index as f32 * (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP) - scroll,
+        y: strip.y,
+        w: WALLPAPER_TILE_W,
+        h: strip.h,
+    }
+}
+
+/// Card height excluding the strip tiles themselves (heading, description,
+/// gaps, scrollbar, buttons) — the fixed part of the adaptive tile sizing.
+fn wallpaper_fixed_card_h(inner_w: f32) -> f32 {
+    let lines = wallpaper_desc_lines(inner_w) as f32;
+    WALLPAPER_HEADING_GAP
+        + 36.0
+        + lines * 18.0
+        + WALLPAPER_STRIP_GAP
+        + 6.0
+        + WALLPAPER_SCROLLBAR_H
+        + 10.0
+        + WALLPAPER_BUTTON_H
+        + 14.0
+}
 pub const COMPACT_SHELL_TEXT_WIDTH: f32 = 214.0;
 pub const STACKED_SHELL_TEXT_WIDTH: f32 = 508.0;
 
@@ -314,6 +375,10 @@ pub enum SettingsHit {
     Logo(LogoColor),
     WallpaperPrev,
     WallpaperNext,
+    /// Click a wallpaper picker strip tile to apply it (drag to scroll).
+    WallpaperTile(usize),
+    /// Drag the picker strip's bottom scrollbar.
+    WallpaperScrollbar,
     CompositorKind(bool),
     NotificationToggle(NotificationSetting),
     NotificationValue(NotificationSetting, u32),
@@ -342,6 +407,13 @@ pub enum SettingsHit {
     ResetPref(&'static str),
     /// Add an open window class to the Glass catalogue.
     GlassWindow(String),
+    /// Drag the Configure System content pane's vertical scrollbar.
+    PaneScrollbar,
+    /// Drag the navigation rail's vertical scrollbar.
+    RailScrollbar,
+    /// Activate item `n` of an open text-field context menu
+    /// (0 Cut, 1 Copy, 2 Paste, 3 Select all).
+    TextMenuItem(usize),
 }
 
 impl SettingsHit {
@@ -355,8 +427,9 @@ impl SettingsHit {
             | Self::PrefFontChoice(key, _)
             | Self::PrefValue(key, _)
             | Self::PrefAction(key) => Some(key),
-            Self::NotificationToggle(setting)
-            | Self::NotificationValue(setting, _) => Some(setting.key()),
+            Self::NotificationToggle(setting) | Self::NotificationValue(setting, _) => {
+                Some(setting.key())
+            }
             _ => None,
         }
     }
@@ -375,13 +448,181 @@ pub struct FontDropdownModel {
     /// font that is not installed. Shared so per-frame model builds do not
     /// clone hundreds of names.
     pub families: std::sync::Arc<Vec<String>>,
+    /// Caret/anchor byte indices into `filter` for the shared text-edit
+    /// state (painting draws the caret and selection from these).
+    pub filter_cursor: usize,
+    pub filter_anchor: usize,
+}
+
+/// An open right-click text menu (Cut/Copy/Paste/Select all), anchored in
+/// window coordinates. Enter progress comes from `SettingsAnim`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettingsTextMenu {
+    pub x: f32,
+    pub y: f32,
+    pub hover: Option<usize>,
+    /// Whether Cut/Copy have a selection to act on (refreshed from the
+    /// field's live edit state when the model is built).
+    pub has_selection: bool,
+    /// Whether Paste has text available on the clipboard.
+    pub can_paste: bool,
+}
+
+/// Whether item `index` (0 Cut, 1 Copy, 2 Paste, 3 Select all) is enabled.
+pub fn settings_text_menu_item_enabled(
+    index: usize,
+    has_selection: bool,
+    can_paste: bool,
+) -> bool {
+    match index {
+        0 | 1 => has_selection,
+        2 => can_paste,
+        _ => true,
+    }
+}
+
+pub const SETTINGS_TEXT_MENU_W: f32 = 190.0;
+pub const SETTINGS_TEXT_MENU_ROW_H: f32 = 36.0;
+pub const SETTINGS_TEXT_MENU_PAD: f32 = 6.0;
+pub const SETTINGS_TEXT_MENU_ITEMS: usize = 4;
+
+/// Rect of the text context menu opened at `(x, y)`, clamped/flipped
+/// inside the window (shared by painting and hit testing).
+pub fn settings_text_menu_rect(width: f32, height: f32, x: f32, y: f32) -> Rect {
+    let h = SETTINGS_TEXT_MENU_PAD * 2.0 + SETTINGS_TEXT_MENU_ITEMS as f32 * SETTINGS_TEXT_MENU_ROW_H;
+    glint::widgets::context_menu_rect(
+        Rect::new(0.0, 0.0, width.max(1.0), height.max(1.0)),
+        x,
+        y,
+        SETTINGS_TEXT_MENU_W.min(width.max(1.0)),
+        h.min(height.max(1.0)),
+    )
+}
+
+/// Painted rect (and coordinate surface) for a hit, used to anchor press
+/// ripples exactly to their parent button. Window-surface hits are rail /
+/// header chrome; content-surface hits are pane controls in unscrolled
+/// page coordinates. `x` disambiguates the two search fields (rail field
+/// vs Search-page field, both `SearchFocus`).
+pub fn settings_hit_rect(
+    model: &SettingsModel,
+    hit: &SettingsHit,
+    content_height: f32,
+    x: f32,
+) -> Option<(Rect, bool)> {
+    let window_layout = settings_layout_for(model, model.height, model.page);
+    match hit {
+        SettingsHit::Close => return Some((window_layout.close, true)),
+        SettingsHit::ResetPage(_) => return Some((window_layout.reset, true)),
+        SettingsHit::ToggleRail => return Some((window_layout.rail_toggle, true)),
+        SettingsHit::Nav(page) => {
+            if *page == SettingsPage::Users && window_layout.user_card.contains(x, window_layout.user_card.cy()) {
+                return Some((window_layout.user_card, true));
+            }
+            if let Some((_, _, _, rect)) = window_layout.nav.iter().find(|(p, ..)| p == page) {
+                return Some((*rect, true));
+            }
+            if *page == SettingsPage::Users {
+                return Some((window_layout.user_card, true));
+            }
+            return None;
+        }
+        SettingsHit::SearchFocus => {
+            if x < window_layout.rail_w {
+                return Some((window_layout.search, true));
+            }
+        }
+        _ => {}
+    }
+    let layout = with_pref_layout(
+        settings_layout_for(model, content_height, model.page),
+        model,
+    );
+    match hit {
+        SettingsHit::SearchFocus => Some((settings_search_field_rect(&layout), false)),
+        SettingsHit::CompactBar => layout.compact_row.map(|rect| (rect, false)),
+        SettingsHit::Logo(choice) => layout
+            .logo_chips
+            .iter()
+            .find(|(candidate, _)| candidate == choice)
+            .map(|(_, rect)| (*rect, false)),
+        SettingsHit::WallpaperPrev => layout.wallpaper.map(|w| (w.prev, false)),
+        SettingsHit::WallpaperNext => layout.wallpaper.map(|w| (w.next, false)),
+        SettingsHit::WallpaperTile(index) => layout.wallpaper.as_ref().map(|w| {
+            (wallpaper_tile_rect(w.strip, *index, model.wallpaper_scroll), false)
+        }),
+        SettingsHit::WallpaperScrollbar => layout.wallpaper.map(|w| (w.scrollbar, false)),
+        SettingsHit::CompositorKind(kind) => layout
+            .compositor_segments
+            .iter()
+            .find(|(candidate, _)| candidate == kind)
+            .map(|(_, rect)| (*rect, false)),
+        SettingsHit::PrefChoice(key, value) => layout
+            .pref_rows
+            .iter()
+            .find(|row| row.key == *key)
+            .and_then(|row| {
+                row.choices
+                    .iter()
+                    .find(|(choice, _)| choice.value == *value)
+                    .map(|(_, rect)| (*rect, false))
+            }),
+        SettingsHit::PrefAction(key) | SettingsHit::PrefFontTrigger(key) => layout
+            .pref_rows
+            .iter()
+            .find(|row| row.key == *key)
+            .map(|row| (row.control_rect, false)),
+        SettingsHit::PrefFontSearch(key) => layout
+            .pref_rows
+            .iter()
+            .find(|row| row.key == *key)
+            .and_then(|row| row.font_panel.as_ref().map(|panel| (panel.search, false))),
+        SettingsHit::PrefFontChoice(key, family) => layout
+            .pref_rows
+            .iter()
+            .find(|row| row.key == *key)
+            .and_then(|row| {
+                row.font_panel.as_ref().and_then(|panel| {
+                    panel
+                        .items
+                        .iter()
+                        .find(|(name, _, _)| name == family)
+                        .map(|(_, rect, _)| (*rect, false))
+                })
+            }),
+        SettingsHit::SearchResult(page, key) => search_result_layouts(model, &layout, content_height)
+            .iter()
+            .find(|row| row.page == *page && row.key == *key)
+            .map(|row| (row.rect, false)),
+        SettingsHit::ResetPref(key) => pref_page::glass_action_layouts(model, &layout)
+            .iter()
+            .find(|(candidate, _, _)| matches!(candidate, SettingsHit::ResetPref(k) if k == key))
+            .map(|(_, rect, _)| (*rect, false)),
+        SettingsHit::GlassWindow(class) => pref_page::glass_window_layouts(model, &layout)
+            .iter()
+            .find(|(name, _)| name == class)
+            .map(|(_, rect)| (*rect, false)),
+        _ => None,
+    }
+}
+
+/// Item index under window point `(x, y)` for an open text menu, if any.
+pub fn settings_text_menu_item_at(menu: &SettingsTextMenu, width: f32, height: f32, x: f32, y: f32) -> Option<usize> {
+    let rect = settings_text_menu_rect(width, height, menu.x, menu.y);
+    if !rect.contains(x, y) {
+        return None;
+    }
+    let row = ((y - rect.y - SETTINGS_TEXT_MENU_PAD) / SETTINGS_TEXT_MENU_ROW_H).floor();
+    if row < 0.0 || row >= SETTINGS_TEXT_MENU_ITEMS as f32 {
+        return None;
+    }
+    Some(row as usize)
 }
 
 impl FontDropdownModel {
     pub fn matches(&self) -> Vec<String> {
         bwliss_shell::prefs_schema::filter_font_families(&self.families, &self.filter)
     }
-
 }
 
 #[derive(Clone, Debug)]
@@ -403,6 +644,15 @@ pub struct SettingsModel {
     pub wallpaper_label: String,
     /// Last wallpaper action failure shown inline under the WALLPAPER card.
     pub wallpaper_error: Option<String>,
+    /// Picker strip candidates in display order.
+    pub wallpaper_candidates: Vec<std::path::PathBuf>,
+    /// Cover-cropped thumbnails aligned with `wallpaper_candidates`
+    /// (`None` until the precache worker has made one).
+    pub wallpaper_thumbs: Vec<Option<std::sync::Arc<crate::icons::IconAsset>>>,
+    /// Currently applied wallpaper (selected tile ring), if any.
+    pub wallpaper_current: Option<std::path::PathBuf>,
+    /// Animated horizontal picker-strip scroll offset in pixels.
+    pub wallpaper_scroll: f32,
     /// True while the keyboard focus is on the Configure System window.
     pub keyboard_focus: bool,
     pub hyprland_tab: bool,
@@ -419,14 +669,30 @@ pub struct SettingsModel {
     pub sidebar_collapsed: bool,
     /// Animated fold progress (0 collapsed .. 1 expanded) fed by the event
     /// loop's rail tween, mirroring Lucid's `railT`. `None` derives the
-    /// binary end state from `sidebar_collapsed` and the search query, so
+    /// binary end state from `sidebar_collapsed` (never the search), so
     /// stills and unit tests keep their snapped geometry.
     pub rail_t: Option<f32>,
+    /// Rail scroll offset in pixels (animated toward its target with a
+    /// 170 ms OutCubic tween, Lucid `navFlick`); `None` auto-centres the
+    /// active page in the rail viewport.
     pub rail_scroll: Option<f32>,
+    /// Caret/anchor byte indices into `search_query` (shared text-edit
+    /// state; painting draws the blinking caret and selection from these).
+    pub search_cursor: usize,
+    pub search_anchor: usize,
+    /// Open right-click text menu, if any.
+    pub text_menu: Option<SettingsTextMenu>,
     /// Vertical scroll of the page content, mirroring the event loop's
     /// settings scroll so an open font dropdown can flip above its trigger
     /// when the pane bottom is near. Zero in unit tests unless set.
     pub content_scroll: f32,
+    /// Maximum vertical scroll offset for the current page, used to size and
+    /// place the pane's vertical scrollbar.
+    pub scroll_limit: f32,
+    /// True while a settings search input holds keyboard focus.
+    pub search_focus: bool,
+    /// Blink phase for editable input carets (defaults to `true` in tests).
+    pub caret_visible: bool,
     /// The font dropdown currently open on this page, if any.
     pub font_dropdown: Option<FontDropdownModel>,
     /// Font trigger holding keyboard focus (Tab on the Environment page),
@@ -462,6 +728,10 @@ impl SettingsModel {
             logo_color: LogoColor::Accent,
             wallpaper_label: WALLPAPER_EMPTY.to_owned(),
             wallpaper_error: None,
+            wallpaper_candidates: Vec::new(),
+            wallpaper_thumbs: Vec::new(),
+            wallpaper_current: None,
+            wallpaper_scroll: 0.0,
             keyboard_focus: false,
             hyprland_tab: false,
             workspaces_shown: 0,
@@ -472,7 +742,13 @@ impl SettingsModel {
             sidebar_collapsed: false,
             rail_t: None,
             rail_scroll: None,
+            search_cursor: 0,
+            search_anchor: 0,
+            text_menu: None,
             content_scroll: 0.0,
+            scroll_limit: 0.0,
+            search_focus: false,
+            caret_visible: true,
             font_dropdown: None,
             font_focus_key: None,
             armed_action: None,
@@ -488,15 +764,19 @@ pub fn settings_expanded(width: f32) -> bool {
     width >= 880.0
 }
 
-/// Whether the rail draws expanded, taking the user's collapse toggle and the
-/// active search into account (a collapsed rail opens while searching).
-pub fn settings_rail_expanded(width: f32, collapsed: bool, searching: bool) -> bool {
-    settings_expanded(width) && (!collapsed || searching)
+/// Whether the rail draws expanded, taking only the user's collapse toggle
+/// (and the 880 px floor) into account. Searching must NOT unfold a
+/// collapsed rail (user requirement, superseding Lucid's
+/// `railSearch.focused || searching` clause): the `searching` argument is
+/// kept for call-site compatibility and ignored.
+pub fn settings_rail_expanded(width: f32, collapsed: bool, _searching: bool) -> bool {
+    settings_expanded(width) && !collapsed
 }
 
-/// Fold target for the rail animation: 1 expanded, 0 folded. Mirrors Lucid's
-/// `railExpanded` binding (`railWanted && width >= 880 || searching`); below
-/// 880 the rail always folds, whatever the saved preference says.
+/// Fold target for the rail animation: 1 expanded, 0 folded. Below 880 the
+/// rail always folds, whatever the saved preference says; an active search
+/// query or search focus never unfolds it (see
+/// [`settings_rail_expanded`]).
 pub fn settings_rail_target_t(width: f32, collapsed: bool, searching: bool) -> f32 {
     if settings_rail_expanded(width, collapsed, searching) {
         1.0
@@ -541,6 +821,10 @@ pub fn settings_rail_width(width: f32) -> f32 {
 pub struct WallpaperLayout {
     pub heading_y: f32,
     pub card: Rect,
+    /// Horizontal picker strip viewport (tiles scroll inside it).
+    pub strip: Rect,
+    /// Bottom scrollbar track under the strip.
+    pub scrollbar: Rect,
     pub prev: Rect,
     pub next: Rect,
     pub error_y: f32,
@@ -698,10 +982,17 @@ pub fn wallpaper_desc_lines(inner_w: f32) -> usize {
     estimate_wrapped_lines(WALLPAPER_DESC, inner_w, 13.0)
 }
 
-pub fn wallpaper_section_layout(content_x: f32, heading_y: f32, width: f32) -> WallpaperLayout {
+pub fn wallpaper_section_layout(
+    content_x: f32,
+    heading_y: f32,
+    width: f32,
+    tile_h: f32,
+) -> WallpaperLayout {
     let inner_w = (width - WALLPAPER_CARD_PAD_X * 2.0).max(40.0);
     let lines = wallpaper_desc_lines(inner_w) as f32;
-    let buttons_top = 36.0 + lines * 18.0 + 10.0;
+    let strip_top = 36.0 + lines * 18.0 + WALLPAPER_STRIP_GAP;
+    let scrollbar_top = strip_top + tile_h + 6.0;
+    let buttons_top = scrollbar_top + WALLPAPER_SCROLLBAR_H + 10.0;
     let card_h = buttons_top + WALLPAPER_BUTTON_H + 14.0;
     let card_y = heading_y + WALLPAPER_HEADING_GAP;
     let card = Rect {
@@ -710,9 +1001,24 @@ pub fn wallpaper_section_layout(content_x: f32, heading_y: f32, width: f32) -> W
         w: width,
         h: card_h,
     };
-    let button_w = ((inner_w - WALLPAPER_BUTTON_GAP) * 0.5).clamp(84.0, 132.0);
-    let buttons_left =
-        card.right() - WALLPAPER_CARD_PAD_X - (button_w * 2.0 + WALLPAPER_BUTTON_GAP);
+    // The strip (and its scrollbar) sit a comfort margin inside the card
+    // padding on both sides — narrower than the card, never edge-to-edge.
+    let strip_w = (width - WALLPAPER_STRIP_INSET_X * 2.0).max(40.0).min(inner_w);
+    let strip = Rect {
+        x: card.x + WALLPAPER_STRIP_INSET_X,
+        y: card.y + strip_top,
+        w: strip_w,
+        h: tile_h,
+    };
+    let scrollbar = Rect {
+        x: strip.x,
+        y: card.y + scrollbar_top,
+        w: strip.w,
+        h: WALLPAPER_SCROLLBAR_H,
+    };
+    let button_w = ((inner_w - WALLPAPER_BUTTON_GAP) * 0.5).clamp(64.0, 132.0);
+    let buttons_left = (card.right() - WALLPAPER_CARD_PAD_X - (button_w * 2.0 + WALLPAPER_BUTTON_GAP))
+        .max(card.x + WALLPAPER_CARD_PAD_X);
     let button_y = card.y + buttons_top;
     let prev = Rect {
         x: buttons_left,
@@ -729,6 +1035,8 @@ pub fn wallpaper_section_layout(content_x: f32, heading_y: f32, width: f32) -> W
     WallpaperLayout {
         heading_y,
         card,
+        strip,
+        scrollbar,
         prev,
         next,
         error_y: card.bottom() + WALLPAPER_ERROR_TOP_GAP,
@@ -742,14 +1050,28 @@ pub fn general_section_layout(
     content_w: f32,
     logo_card: Rect,
 ) -> (WallpaperLayout, GeneralShellLayout) {
-    let stacked_heading_y = logo_card.bottom() + 16.0;
-    let mut stacked_wallpaper = wallpaper_section_layout(content_x, stacked_heading_y, content_w);
-    stacked_wallpaper.error_max_lines = WALLPAPER_ERROR_MAX_LINES;
-    let stacked_shell_heading_y = stacked_wallpaper.card.bottom() + WALLPAPER_ERROR_SPACE;
     // Reserve room for two rows wrapped to the maximum three lines used by
     // shell_rows_for in the stacked layout.
     let stacked_shell_min_h = 20.0 + 12.0 + (32.0 + 20.0 + 2.0 + 3.0 * 18.0) * 2.0 + 3.0;
-    if stacked_shell_heading_y + stacked_shell_min_h <= pane.bottom() - 8.0 {
+    let stacked_heading_y = logo_card.bottom() + 16.0;
+    // The strip tiles shrink (down to a slim 36px row) before the stacked
+    // layout gives way to columns, so the picker stays usable at short
+    // window heights; the pane still scrolls when even that cannot fit.
+    let stacked_inner_w = (content_w - WALLPAPER_CARD_PAD_X * 2.0).max(40.0);
+    let stacked_tile_h = (pane.bottom()
+        - 8.0
+        - WALLPAPER_ERROR_SPACE
+        - stacked_shell_min_h
+        - stacked_heading_y
+        - wallpaper_fixed_card_h(stacked_inner_w))
+        .clamp(32.0, WALLPAPER_TILE_H);
+    let mut stacked_wallpaper =
+        wallpaper_section_layout(content_x, stacked_heading_y, content_w, stacked_tile_h);
+    stacked_wallpaper.error_max_lines = WALLPAPER_ERROR_MAX_LINES;
+    let stacked_shell_heading_y = stacked_wallpaper.card.bottom() + WALLPAPER_ERROR_SPACE;
+    // Small overflow is fine: the pane scrolls, and stacked full-width
+    // tiles beat a cramped column at large window sizes.
+    if stacked_shell_heading_y + stacked_shell_min_h <= pane.bottom() - 8.0 + 24.0 {
         return (
             stacked_wallpaper,
             GeneralShellLayout {
@@ -765,7 +1087,13 @@ pub fn general_section_layout(
     let columns_gap = 16.0;
     let top = logo_card.bottom() + 14.0;
     let col_w = ((content_w - columns_gap) * 0.5).max(120.0);
-    let mut wallpaper = wallpaper_section_layout(content_x, top, col_w);
+    let col_inner_w = (col_w - WALLPAPER_CARD_PAD_X * 2.0).max(40.0);
+    let col_tile_h = (pane.bottom()
+        - WALLPAPER_ERROR_SPACE
+        - top
+        - wallpaper_fixed_card_h(col_inner_w))
+    .clamp(32.0, WALLPAPER_TILE_H);
+    let mut wallpaper = wallpaper_section_layout(content_x, top, col_w, col_tile_h);
     let error_room = (pane.bottom() - wallpaper.error_y).max(0.0);
     wallpaper.error_max_lines = ((error_room / WALLPAPER_ERROR_LINE_H).floor() as usize)
         .clamp(1, WALLPAPER_ERROR_MAX_LINES);
@@ -828,15 +1156,22 @@ impl SettingsLayout {
             positions.push((page, group, icon, cursor));
             cursor += stride;
         }
-        let total_bottom = positions.last().map(|(_, _, _, y)| y + row_h).unwrap_or(top);
+        let total_bottom = positions
+            .last()
+            .map(|(_, _, _, y)| y + row_h)
+            .unwrap_or(top);
         let max_scroll = (total_bottom - bottom).max(0.0);
-        let selected = PAGES.iter().position(|(candidate, ..)| *candidate == page).unwrap_or(0);
+        let selected = PAGES
+            .iter()
+            .position(|(candidate, ..)| *candidate == page)
+            .unwrap_or(0);
         let viewport_h = (bottom - top).max(1.0);
+        // `scroll` is a pixel offset (the event loop tweens it with a
+        // 170 ms OutCubic, Lucid `navFlick`); `None` auto-centres the
+        // selected page. Rows may sit part-way through the viewport while
+        // the tween runs — painting clamps them to the rail viewport.
         let desired_scroll = match scroll {
-            Some(index) => {
-                let start = (index.floor().max(0.0) as usize).min(PAGES.len().saturating_sub(1));
-                positions.get(start).map(|(_, _, _, y)| y - top).unwrap_or(0.0)
-            }
+            Some(px) => px.max(0.0),
             None => positions
                 .get(selected)
                 .map(|(_, _, _, y)| y - top - viewport_h * 0.5)
@@ -845,14 +1180,10 @@ impl SettingsLayout {
         let scroll_px = desired_scroll.clamp(0.0, max_scroll);
         let first = positions
             .iter()
-            .position(|(_, _, _, y)| *y >= top + scroll_px - 0.01)
+            .position(|(_, _, _, y)| *y + row_h > top + scroll_px - 0.01)
             .unwrap_or(PAGES.len().saturating_sub(1));
-        let limit_first = positions
-            .iter()
-            .position(|(_, _, _, y)| *y >= top + max_scroll - 0.01)
-            .unwrap_or(PAGES.len().saturating_sub(1));
-        self.rail_scroll_limit = limit_first as f32;
-        self.rail_scroll = first as f32;
+        self.rail_scroll_limit = max_scroll;
+        self.rail_scroll = scroll_px;
         self.nav = positions
             .into_iter()
             .skip(first)
@@ -1128,35 +1459,76 @@ pub fn settings_slider_key(hit: &SettingsHit) -> Option<&str> {
 
 #[allow(clippy::too_many_arguments)]
 pub fn settings_slider(
-    scene: &mut Scene, palette: &Palette, model: &SettingsModel, anim: &SettingsAnim,
-    key: &str, bounds: Rect, fraction: f32, intervals: u32, label: &str, enabled: bool,
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &SettingsModel,
+    anim: &SettingsAnim,
+    key: &str,
+    bounds: Rect,
+    fraction: f32,
+    intervals: u32,
+    label: &str,
+    enabled: bool,
 ) {
     use crate::render::slider::Slider;
     let hot_t = anim.slider_hot(key).unwrap_or_else(|| {
         let dragging = model.pressed.as_ref().and_then(settings_slider_key) == Some(key);
         let hot = dragging || model.hover.as_ref().and_then(settings_slider_key) == Some(key);
-        if hot { 1.0 } else { 0.0 }
+        if hot {
+            1.0
+        } else {
+            0.0
+        }
     });
     let drag_t = anim.slider_drag(key).unwrap_or_else(|| {
-        if model.pressed.as_ref().and_then(settings_slider_key) == Some(key) { 1.0 } else { 0.0 }
+        if model.pressed.as_ref().and_then(settings_slider_key) == Some(key) {
+            1.0
+        } else {
+            0.0
+        }
     });
-    let ink = if enabled { palette.primary } else { palette.outline_variant };
+    let ink = if enabled {
+        palette.primary
+    } else {
+        palette.outline_variant
+    };
     let base_w = 4.0 + (5.5 - 4.0) * hot_t.clamp(0.0, 1.2);
     let handle_w = (base_w + (2.5 - base_w) * drag_t.clamp(0.0, 1.0)).max(2.0);
     let handle_h = 44.0 + (49.28 - 44.0) * hot_t.clamp(0.0, 1.2);
     let slider = Slider {
-        track: Rect { y: bounds.cy() - 8., h: 16., ..bounds },
-        handle_w, handle_h, gap: 6.,
+        track: Rect {
+            y: bounds.cy() - 8.,
+            h: 16.,
+            ..bounds
+        },
+        handle_w,
+        handle_h,
+        gap: 6.,
         active: ink,
-        inactive: lerp_color(palette.container_highest, palette.secondary_container, hot_t.clamp(0.0, 1.0)),
+        inactive: lerp_color(
+            palette.container_highest,
+            palette.secondary_container,
+            hot_t.clamp(0.0, 1.0),
+        ),
     };
     slider.paint(scene, fraction, None);
     let center = slider.center(fraction);
     if (1..=10).contains(&intervals) && bounds.w >= 12. {
         for i in 0..=intervals {
-            let x = slider.center(i as f32 / intervals as f32).clamp(bounds.x + 6., bounds.right() - 6.);
+            let x = slider
+                .center(i as f32 / intervals as f32)
+                .clamp(bounds.x + 6., bounds.right() - 6.);
             if (x - center).abs() >= 10. {
-                scene.circle(x, bounds.cy(), 2., if x < center { palette.on_primary } else { palette.outline });
+                scene.circle(
+                    x,
+                    bounds.cy(),
+                    2.,
+                    if x < center {
+                        palette.on_primary
+                    } else {
+                        palette.outline
+                    },
+                );
             }
         }
     }
@@ -1164,11 +1536,22 @@ pub fn settings_slider(
     let x = (center - w * 0.5).clamp(bounds.x, (bounds.right() - w).max(bounds.x));
     let y = bounds.cy() - 46. - 2.0 * hot_t.clamp(0.0, 1.2);
     let bubble_bg = lerp_color(palette.container_highest, ink, drag_t.clamp(0.0, 1.0));
-    let bubble_fg = lerp_color(palette.on_surface_variant, palette.on_primary, drag_t.clamp(0.0, 1.0));
+    let bubble_fg = lerp_color(
+        palette.on_surface_variant,
+        palette.on_primary,
+        drag_t.clamp(0.0, 1.0),
+    );
     scene.round_rect(x, y, w, 22., 11., bubble_bg);
-    scene.text_anchored(x + w * 0.5, text_vcenter(y + 11., 12.), label, 12., 600,
+    scene.text_anchored(
+        x + w * 0.5,
+        text_vcenter(y + 11., 12.),
+        label,
+        12.,
+        600,
         bubble_fg,
-        FontFamily::Mono, TextAnchor::Center);
+        FontFamily::Mono,
+        TextAnchor::Center,
+    );
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1225,6 +1608,72 @@ pub fn settings_search_field_rect(layout: &SettingsLayout) -> Rect {
     }
 }
 
+pub const SETTINGS_STICKY_HEADER_H: f32 = 56.0;
+pub const SETTINGS_SCROLLBAR_W: f32 = 10.0;
+
+/// Scrollbar geometry for the Configure System content pane, matching Lucid's
+/// `Settings.qml` (`topPadding: pageHeader.height`, `bottomPadding: content.radius`).
+pub fn settings_pane_scrollbar_metrics(
+    model: &SettingsModel,
+    scroll: f32,
+    scroll_limit: f32,
+) -> Option<glint::widgets::ScrollbarMetrics> {
+    if scroll_limit <= 0.5 {
+        return None;
+    }
+    let layout = settings_layout_for(model, model.height, model.page);
+    let top_pad = SETTINGS_STICKY_HEADER_H;
+    let bottom_pad = PANE_RADIUS;
+    let track_h = (layout.pane.h - top_pad - bottom_pad).max(0.0);
+    let track = Rect::new(
+        layout.pane.right() - SETTINGS_SCROLLBAR_W - 2.0,
+        layout.pane.y + top_pad,
+        SETTINGS_SCROLLBAR_W,
+        track_h,
+    );
+    glint::widgets::scrollbar_metrics(
+        track,
+        layout.pane.h,
+        layout.pane.h + scroll_limit,
+        scroll,
+        28.0,
+    )
+}
+
+/// Scrollbar geometry for the navigation rail when pages overflow vertically.
+pub fn settings_rail_scrollbar_metrics(
+    layout: &SettingsLayout,
+    height: f32,
+) -> Option<glint::widgets::ScrollbarMetrics> {
+    if layout.rail_scroll_limit <= 0.01 {
+        return None;
+    }
+    let top = layout.search.bottom() + 8.0;
+    let bottom = (height - 8.0).max(top + 1.0);
+    let viewport_h = bottom - top;
+    // Total content height is exactly viewport + max scroll (pixels).
+    let content_h = viewport_h + layout.rail_scroll_limit;
+    let track = Rect::new(layout.rail_w - 10.0, top, 8.0, viewport_h);
+    glint::widgets::scrollbar_metrics(track, viewport_h, content_h, layout.rail_scroll, 28.0)
+}
+
+/// Bottom scrollbar geometry for the wallpaper picker strip.
+pub fn settings_wallpaper_scrollbar_metrics(
+    model: &SettingsModel,
+    layout: &SettingsLayout,
+    scroll: f32,
+) -> Option<glint::widgets::ScrollbarMetrics> {
+    let wallpaper = layout.wallpaper.as_ref()?;
+    let content_w = wallpaper_strip_content_width(model.wallpaper_candidates.len());
+    glint::widgets::scrollbar_metrics_h(
+        wallpaper.scrollbar,
+        wallpaper.strip.w,
+        content_w,
+        scroll,
+        28.0,
+    )
+}
+
 pub fn settings_hit_scrolled(
     model: &SettingsModel,
     x: f32,
@@ -1232,14 +1681,32 @@ pub fn settings_hit_scrolled(
     content_height: f32,
     scroll: f32,
 ) -> Option<SettingsHit> {
-    if matches!(model.pressed, Some(SettingsHit::PrefValue(..) | SettingsHit::NotificationValue(..))) {
+    // An open text context menu floats above everything (including an
+    // open font dropdown's filter field).
+    if let Some(menu) = &model.text_menu {
+        if let Some(item) = settings_text_menu_item_at(menu, model.width, model.height, x, y) {
+            return Some(SettingsHit::TextMenuItem(item));
+        }
+    }
+    if matches!(model.pressed, Some(SettingsHit::PaneScrollbar)) {
+        return Some(SettingsHit::PaneScrollbar);
+    }
+    if matches!(model.pressed, Some(SettingsHit::RailScrollbar)) {
+        return Some(SettingsHit::RailScrollbar);
+    }
+    if matches!(
+        model.pressed,
+        Some(SettingsHit::PrefValue(..) | SettingsHit::NotificationValue(..))
+    ) {
         let layout = with_pref_layout(
             settings_layout_for(model, content_height, model.page),
             model,
         );
         if let Some(SettingsHit::PrefValue(key, _)) = model.pressed {
             let row = layout.pref_rows.iter().find(|row| row.key == key)?;
-            return row.slider_value(x).map(|value| SettingsHit::PrefValue(key, value));
+            return row
+                .slider_value(x)
+                .map(|value| SettingsHit::PrefValue(key, value));
         }
         return notification_settings::hit(model, &layout, x, y + scroll);
     }
@@ -1284,8 +1751,18 @@ pub fn settings_hit_scrolled(
             return Some(SettingsHit::Nav(*page));
         }
     }
+    if let Some(metrics) = settings_rail_scrollbar_metrics(&layout, model.height) {
+        if metrics.track.contains(x, y) {
+            return Some(SettingsHit::RailScrollbar);
+        }
+    }
     if !layout.pane.contains(x, y) {
         return None;
+    }
+    if let Some(metrics) = settings_pane_scrollbar_metrics(model, scroll, model.scroll_limit) {
+        if metrics.track.contains(x, y) {
+            return Some(SettingsHit::PaneScrollbar);
+        }
     }
     let layout = with_pref_layout(
         settings_layout_for(model, content_height, model.page),
@@ -1318,6 +1795,18 @@ pub fn settings_hit_scrolled(
         }
     }
     if let Some(wallpaper) = &layout.wallpaper {
+        if wallpaper.scrollbar.contains(x, y)
+            && wallpaper_strip_content_width(model.wallpaper_candidates.len()) > wallpaper.strip.w
+        {
+            return Some(SettingsHit::WallpaperScrollbar);
+        }
+        if wallpaper.strip.contains(x, y) {
+            for index in 0..model.wallpaper_candidates.len() {
+                if wallpaper_tile_rect(wallpaper.strip, index, model.wallpaper_scroll).contains(x, y) {
+                    return Some(SettingsHit::WallpaperTile(index));
+                }
+            }
+        }
         if wallpaper.prev.contains(x, y) {
             return Some(SettingsHit::WallpaperPrev);
         }
@@ -1345,8 +1834,7 @@ pub fn font_scroll_at_point(
     scroll: f32,
     key: &str,
 ) -> Option<usize> {
-    font_dropdown_window_at_point(model, y, content_height, scroll, key)
-        .map(|(first, _, _)| first)
+    font_dropdown_window_at_point(model, y, content_height, scroll, key).map(|(first, _, _)| first)
 }
 
 /// Scrollbar window for a drag at screen `y`: the first-visible row the
@@ -1373,13 +1861,109 @@ pub fn font_dropdown_window_at_point(
 }
 
 #[cfg(test)]
+mod rail_tests {
+    use super::*;
+
+    #[test]
+    fn search_never_unfolds_a_collapsed_rail() {
+        // Collapsed + searching (or search-focused) stays folded.
+        assert_eq!(settings_rail_target_t(1200.0, true, true), 0.0);
+        assert_eq!(settings_rail_target_t(1200.0, true, false), 0.0);
+        assert!(!settings_rail_expanded(1200.0, true, true));
+        // Expanded preference is unaffected by the query either way.
+        assert_eq!(settings_rail_target_t(1200.0, false, true), 1.0);
+        assert_eq!(settings_rail_target_t(1200.0, false, false), 1.0);
+        // Below 880 the rail always folds.
+        assert_eq!(settings_rail_target_t(800.0, false, true), 0.0);
+        // Layout-level: a searching collapsed model builds a narrow rail.
+        let mut model = SettingsModel::new(String::new());
+        model.sidebar_collapsed = true;
+        model.search_query = "accent".to_owned();
+        let layout = settings_layout_for(&model, model.height, model.page);
+        assert_eq!(layout.rail_t, 0.0);
+        assert_eq!(layout.rail_w, RAIL_NARROW);
+    }
+
+    #[test]
+    fn rail_scroll_is_a_smooth_pixel_offset() {
+        let mut model = SettingsModel::new(String::new());
+        model.height = 420.0;
+        model.rail_scroll = Some(37.5);
+        let layout = settings_layout_for(&model, model.height, model.page);
+        assert!(layout.rail_scroll_limit > 37.5, "limit {}", layout.rail_scroll_limit);
+        assert!((layout.rail_scroll - 37.5).abs() < 1e-4, "scroll {}", layout.rail_scroll);
+        // Rows slide continuously: the first visible row sits part-way up.
+        let first = layout.nav.first().expect("nav rows");
+        assert!(first.3.y < layout.search.bottom() + 8.0 + 42.0, "first row y {}", first.3.y);
+        // Clamped past the end.
+        model.rail_scroll = Some(1.0e9);
+        let layout = settings_layout_for(&model, model.height, model.page);
+        assert!((layout.rail_scroll - layout.rail_scroll_limit).abs() < 1e-4);
+        // Scrollbar metrics use the same pixel units.
+        let metrics = settings_rail_scrollbar_metrics(&layout, model.height).expect("rail scrollbar");
+        assert!((metrics.thumb.y - metrics.track.y).abs() < metrics.track.h);
+    }
+
+    #[test]
+    fn wallpaper_strip_stays_comfortably_inside_its_card() {
+        for (width, tile_h) in [(900.0, WALLPAPER_TILE_H), (520.0, WALLPAPER_TILE_H), (340.0, 32.0)] {
+            let layout = wallpaper_section_layout(100.0, 200.0, width, tile_h);
+            let card = layout.card;
+            let strip = layout.strip;
+            assert!(strip.x >= card.x + WALLPAPER_STRIP_INSET_X - 1e-4, "{strip:?} vs {card:?}");
+            assert!(strip.right() <= card.right() - WALLPAPER_STRIP_INSET_X + 1e-4, "{strip:?} vs {card:?}");
+            assert!(strip.y >= card.y && strip.bottom() <= card.bottom(), "{strip:?} vs {card:?}");
+            assert!(layout.scrollbar.x >= card.x && layout.scrollbar.right() <= card.right());
+            assert!(layout.scrollbar.y >= card.y && layout.scrollbar.bottom() <= card.bottom());
+            assert!(layout.prev.x >= card.x && layout.next.right() <= card.right(), "buttons OOB at width {width}");
+            // Tiles never paint outside the (narrower) strip at any scroll.
+            let max_scroll = wallpaper_scroll_limit(9, strip.w);
+            for scroll in [0.0, max_scroll * 0.5, max_scroll] {
+                for index in 0..9 {
+                    let tile = wallpaper_tile_rect(strip, index, scroll);
+                    let vis_x = tile.x.max(strip.x);
+                    let vis_r = tile.right().min(strip.right());
+                    if vis_r > vis_x {
+                        assert!(vis_x >= strip.x && vis_r <= strip.right());
+                    }
+                    assert!(tile.y >= card.y && tile.bottom() <= card.bottom());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_menu_rect_clamps_and_hit_tests_items() {
+        let rect = settings_text_menu_rect(800.0, 600.0, 780.0, 590.0);
+        assert!(rect.right() <= 800.0 - 8.0 + 1.0 && rect.bottom() <= 600.0 - 8.0 + 1.0, "{rect:?}");
+        let menu = SettingsTextMenu {
+            x: 100.0,
+            y: 100.0,
+            hover: None,
+            has_selection: true,
+            can_paste: true,
+        };
+        let rect = settings_text_menu_rect(800.0, 600.0, menu.x, menu.y);
+        assert_eq!(settings_text_menu_item_at(&menu, 800.0, 600.0, rect.x + 10.0, rect.y + SETTINGS_TEXT_MENU_PAD + 5.0), Some(0));
+        assert_eq!(settings_text_menu_item_at(&menu, 800.0, 600.0, rect.x + 10.0, rect.y + SETTINGS_TEXT_MENU_PAD + SETTINGS_TEXT_MENU_ROW_H * 3.0 + 5.0), Some(3));
+        assert_eq!(settings_text_menu_item_at(&menu, 800.0, 600.0, rect.x + 10.0, rect.y + 2.0), None);
+        assert_eq!(settings_text_menu_item_at(&menu, 800.0, 600.0, 10.0, 10.0), None);
+        assert!(settings_text_menu_item_enabled(0, true, false));
+        assert!(!settings_text_menu_item_enabled(0, false, true));
+        assert!(!settings_text_menu_item_enabled(1, false, true));
+        assert!(!settings_text_menu_item_enabled(2, true, false));
+        assert!(settings_text_menu_item_enabled(2, false, true));
+        assert!(settings_text_menu_item_enabled(3, false, false));
+    }
+}
+
+#[cfg(test)]
 mod font_window_tests {
     use super::*;
 
     #[test]
     fn scrollbar_window_maps_track_ends_to_first_and_last_windows() {
-        let families: Vec<String> =
-            (0..12).map(|index| format!("Font {index:02}")).collect();
+        let families: Vec<String> = (0..12).map(|index| format!("Font {index:02}")).collect();
         let mut model = SettingsModel::new(String::new());
         model.page = SettingsPage::Environment;
         // Short pane: the mono-font panel flips above its trigger and
@@ -1388,6 +1972,8 @@ mod font_window_tests {
         model.font_dropdown = Some(FontDropdownModel {
             key: "envMonoFont",
             filter: String::new(),
+            filter_cursor: 0,
+            filter_anchor: 0,
             highlighted: 0,
             first_visible: 0,
             families: std::sync::Arc::new(families),
@@ -1402,31 +1988,24 @@ mod font_window_tests {
             .find(|row| row.key == "envMonoFont")
             .and_then(|row| row.font_panel.as_ref())
             .expect("open panel missing");
-        let (track_top, track_bottom, rows, total) =
-            (panel.track.y, panel.track.bottom(), panel.visible_rows, panel.total);
+        let (track_top, track_bottom, rows, total) = (
+            panel.track.y,
+            panel.track.bottom(),
+            panel.visible_rows,
+            panel.total,
+        );
         assert_eq!(total, 12);
         assert!(rows >= 1 && rows <= 6, "visible rows {rows}");
 
-        let (first, at_top_rows, at_top_total) = font_dropdown_window_at_point(
-            &model,
-            track_top,
-            1600.0,
-            0.0,
-            "envMonoFont",
-        )
-        .expect("window at track top missing");
+        let (first, at_top_rows, at_top_total) =
+            font_dropdown_window_at_point(&model, track_top, 1600.0, 0.0, "envMonoFont")
+                .expect("window at track top missing");
         assert_eq!((first, at_top_rows, at_top_total), (0, rows, total));
 
-        let (first, at_bottom_rows, at_bottom_total) = font_dropdown_window_at_point(
-            &model,
-            track_bottom,
-            1600.0,
-            0.0,
-            "envMonoFont",
-        )
-        .expect("window at track bottom missing");
+        let (first, at_bottom_rows, at_bottom_total) =
+            font_dropdown_window_at_point(&model, track_bottom, 1600.0, 0.0, "envMonoFont")
+                .expect("window at track bottom missing");
         assert_eq!((at_bottom_rows, at_bottom_total), (rows, total));
         assert_eq!(first + rows, total, "bottom window ends at the last row");
     }
 }
-

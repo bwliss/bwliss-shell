@@ -1,14 +1,16 @@
 //! Generic Configure System page renderer for declarative preference pages.
 // SPDX-License-Identifier: LicenseRef-Unknown
 
+use crate::render::icon_vcenter;
 use bwliss_shell::prefs_schema::{
     gate_open_with, gate_reason_with, glass, system, CurrentValue, PrefChoice, PrefControl,
     PrefPage, PrefRow,
 };
 
 use super::{
-    capped_text, overlay_for, paint_switch, text_vcenter, with_alpha, FontFamily, Palette, Rect,
-    Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel, TextAnchor,
+    capped_text, overlay_for, paint_hit_ripple, paint_switch, text_vcenter, with_alpha, FontFamily,
+    Palette, Rect, RippleSurface, Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel,
+    TextAnchor, TypeRole,
 };
 
 /// Font dropdown geometry, in unscrolled page-content coordinates.
@@ -88,9 +90,9 @@ impl PrefRowLayout {
 fn row_height(control: PrefControl) -> f32 {
     match control {
         PrefControl::Toggle { .. } => 72.0,
-        PrefControl::Choice { .. } | PrefControl::FontChoice { .. } | PrefControl::Action { .. } => {
-            120.0
-        }
+        PrefControl::Choice { .. }
+        | PrefControl::FontChoice { .. }
+        | PrefControl::Action { .. } => 120.0,
         PrefControl::Number { .. } => 144.0,
     }
 }
@@ -105,7 +107,15 @@ fn choice_rects(control: PrefControl, row: Rect) -> Vec<(PrefChoice, Rect)> {
     let n = options.len().max(1) as f32;
     let width = ((row.w - ROW_PAD * 2.0 - (n - 1.0) * 2.0) / n).max(1.);
     for choice in options {
-        rects.push((*choice, Rect { x, y, w: width, h: 40.0 }));
+        rects.push((
+            *choice,
+            Rect {
+                x,
+                y,
+                w: width,
+                h: 40.0,
+            },
+        ));
         x += width + 2.0;
     }
     rects
@@ -278,7 +288,12 @@ fn font_panel_layout(
             h: thumb_h,
         }
     } else {
-        Rect { x: track.x, y: track.y, w: 0.0, h: 0.0 }
+        Rect {
+            x: track.x,
+            y: track.y,
+            w: 0.0,
+            h: 0.0,
+        }
     };
     let item_w = list.w - if scrollbar { 14.0 } else { 0.0 };
     let items = indices
@@ -356,12 +371,7 @@ pub fn font_scroll_at(layout: &SettingsLayout, key: &str, y: f32) -> Option<usiz
     Some((frac * max_first as f32).round() as usize)
 }
 
-pub fn hit(
-    model: &SettingsModel,
-    layout: &SettingsLayout,
-    x: f32,
-    y: f32,
-) -> Option<SettingsHit> {
+pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Option<SettingsHit> {
     if let Some(hit) = font_dropdown_hit(layout, x, y) {
         return Some(hit);
     }
@@ -411,25 +421,18 @@ pub fn hit(
     None
 }
 
-fn control_value(
-    model: &SettingsModel,
-    key: &'static str,
-    control: PrefControl,
-) -> CurrentValue {
+fn control_value(model: &SettingsModel, key: &'static str, control: PrefControl) -> CurrentValue {
     match (&model.pressed, &model.hover) {
-        (
-            Some(SettingsHit::PrefValue(pressed, _)),
-            Some(SettingsHit::PrefValue(hover, value)),
-        ) if *pressed == key && *hover == key => CurrentValue::Number(*value),
+        (Some(SettingsHit::PrefValue(pressed, _)), Some(SettingsHit::PrefValue(hover, value)))
+            if *pressed == key && *hover == key =>
+        {
+            CurrentValue::Number(*value)
+        }
         _ => control.current_with(&model.pref_look, &model.pref_extra),
     }
 }
 
-fn displayed_value(
-    model: &SettingsModel,
-    key: &'static str,
-    control: PrefControl,
-) -> CurrentValue {
+fn displayed_value(model: &SettingsModel, key: &'static str, control: PrefControl) -> CurrentValue {
     control_value(model, key, control)
 }
 
@@ -469,13 +472,16 @@ fn paint_row(
     } else {
         palette.on_surface_variant
     };
-    let desc_ink = with_alpha(palette.on_surface_variant, if row.enabled { 1.0 } else { 0.55 });
+    let desc_ink = with_alpha(
+        palette.on_surface_variant,
+        if row.enabled { 1.0 } else { 0.55 },
+    );
     scene.text(
         rect.x + ROW_PAD,
         rect.y + 14.0,
         meta.title,
-        16.0,
-        500,
+        palette.role_size(TypeRole::BodyLarge),
+        TypeRole::BodyLarge.weight(),
         title_ink,
         FontFamily::Sans,
     );
@@ -497,17 +503,21 @@ fn paint_row(
     };
     scene.paragraph(
         rect.x + ROW_PAD,
-        rect.y + 38.0,
+        rect.y + 14.0 + palette.role_size(TypeRole::BodyLarge) + 6.0,
         &description,
-        14.0,
-        420,
+        palette.role_size(TypeRole::BodyMedium),
+        TypeRole::BodyMedium.weight(),
         desc_ink,
         desc_w,
     );
 
     match row.control {
         PrefControl::Toggle { .. } => {
-            let on = if control_value(model, row.key, row.control).as_bool() { 1.0 } else { 0.0 };
+            let on = if control_value(model, row.key, row.control).as_bool() {
+                1.0
+            } else {
+                0.0
+            };
             let pos = anim.toggle_pos(row.key).unwrap_or(on);
             let switch = Rect {
                 x: row.control_rect.x,
@@ -515,7 +525,11 @@ fn paint_row(
                 w: 52.0,
                 h: 32.0,
             };
-            let color = if row.enabled { pos.clamp(0.0, 1.0) } else { 0.0 };
+            let color = if row.enabled {
+                pos.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             paint_switch(scene, palette, switch, pos, color);
         }
         PrefControl::Choice { key, .. } => {
@@ -540,14 +554,21 @@ fn paint_row(
                 let bg = super::lerp_color(base_bg, sel_bg, sel_t);
                 let edge = 8.0 + 12.0 * sel_t;
                 let left = if index == 0 { 20.0 } else { edge };
-                let right = if index + 1 == row.choices.len() { 20.0 } else { edge };
+                let right = if index + 1 == row.choices.len() {
+                    20.0
+                } else {
+                    edge
+                };
                 let radii = [left, right, right, left];
                 scene.round_rect_radii(option.x, option.y, option.w, option.h, radii, bg);
                 if row.enabled {
                     if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
-                        scene.round_rect_radii(option.x, option.y, option.w, option.h, radii, overlay);
+                        scene.round_rect_radii(
+                            option.x, option.y, option.w, option.h, radii, overlay,
+                        );
                     }
                 }
+                paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, *option, radii);
                 let base_ink = if row.enabled {
                     palette.on_surface
                 } else {
@@ -559,18 +580,27 @@ fn paint_row(
                     palette.on_surface_variant
                 };
                 let ink = super::lerp_color(base_ink, sel_ink, sel_t);
-                let label_w = super::full_text_width(choice.label, 14., 0.);
+                let label_size = palette.role_size(TypeRole::LabelLarge);
+                let label_w = super::full_text_width(choice.label, label_size, 0.);
                 let check = sel_t > 0.25 && label_w + 32. <= option.w;
                 if check {
-                    scene.text_anchored(option.cx() - label_w * 0.5 - 3., text_vcenter(option.cy(), 18.),
-                        "check", 18. * sel_t.clamp(0.5, 1.0), 500, with_alpha(ink, sel_t), FontFamily::Icons, TextAnchor::Center);
+                    scene.text_anchored(
+                        option.cx() - label_w * 0.5 - 3.,
+                        icon_vcenter(option.cy(), 18.),
+                        "check",
+                        18. * sel_t.clamp(0.5, 1.0),
+                        500,
+                        with_alpha(ink, sel_t),
+                        FontFamily::Icons,
+                        TextAnchor::Center,
+                    );
                 }
                 scene.text_anchored(
                     option.cx() + if check { 12. * sel_t } else { 0. },
-                    text_vcenter(option.cy(), 14.),
+                    text_vcenter(option.cy(), label_size),
                     choice.label,
-                    14.,
-                    600,
+                    label_size,
+                    TypeRole::LabelLarge.weight(),
                     ink,
                     FontFamily::Sans,
                     TextAnchor::Center,
@@ -603,13 +633,23 @@ fn paint_row(
             } else {
                 (1.0, with_alpha(palette.outline_variant, 0.5))
             };
-            scene.outlined_round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, border_w, bg, border);
+            scene.outlined_round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                rect.h * 0.5,
+                border_w,
+                bg,
+                border,
+            );
             let hit = SettingsHit::PrefFontTrigger(key);
             if row.enabled {
                 if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
                     scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
                 }
             }
+            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [rect.h * 0.5; 4]);
             let ink = if !row.enabled || unset {
                 palette.on_surface_variant
             } else {
@@ -627,26 +667,53 @@ fn paint_row(
             );
             scene.text_anchored(
                 rect.right() - 14.0,
-                text_vcenter(rect.cy(), 20.0),
-                if open { "arrow_drop_up" } else { "arrow_drop_down" },
+                icon_vcenter(rect.cy(), 20.0),
+                if open {
+                    "arrow_drop_up"
+                } else {
+                    "arrow_drop_down"
+                },
                 20.0,
                 400,
-                if row.enabled { palette.on_surface_variant } else { with_alpha(palette.on_surface_variant, 0.55) },
+                if row.enabled {
+                    palette.on_surface_variant
+                } else {
+                    with_alpha(palette.on_surface_variant, 0.55)
+                },
                 FontFamily::Icons,
                 TextAnchor::End,
             );
         }
-        PrefControl::Number { key, min, max, step, suffix, decimals } => {
+        PrefControl::Number {
+            key,
+            min,
+            max,
+            step,
+            suffix,
+            decimals,
+        } => {
             let track = row.control_rect;
-            let value = displayed_value(model, key, row.control).as_number().unwrap_or(min);
+            let value = displayed_value(model, key, row.control)
+                .as_number()
+                .unwrap_or(min);
             let t = ((value - min) / (max - min)).clamp(0.0, 1.0);
             let label = if decimals == 0 {
                 format!("{}{}", value.round() as i32, suffix)
             } else {
                 format!("{:.*}{}", decimals as usize, value, suffix)
             };
-            super::settings_slider(scene, palette, model, anim, key, track, t,
-                ((max - min) / step).round() as u32, &label, row.enabled);
+            super::settings_slider(
+                scene,
+                palette,
+                model,
+                anim,
+                key,
+                track,
+                t,
+                ((max - min) / step).round() as u32,
+                &label,
+                row.enabled,
+            );
         }
         PrefControl::Action { key, label } => {
             let armed = model.armed_action == Some(key);
@@ -663,13 +730,23 @@ fn paint_row(
             } else {
                 with_alpha(palette.outline_variant, 0.5)
             };
-            scene.outlined_round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, 1.0, bg, border);
+            scene.outlined_round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                rect.h * 0.5,
+                1.0,
+                bg,
+                border,
+            );
             let hit = SettingsHit::PrefAction(key);
             if row.enabled {
                 if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
                     scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
                 }
             }
+            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [rect.h * 0.5; 4]);
             let ink = if armed {
                 palette.on_primary
             } else if row.enabled {
@@ -694,7 +771,7 @@ fn paint_row(
 /// The open font dropdown, painted last so it overlays the rows beneath it.
 /// Item names render in the current interface face: per-family preview faces
 /// need a core-text change this layer does not own.
-fn paint_font_dropdown(
+pub fn paint_font_dropdown(
     scene: &mut Scene,
     palette: &Palette,
     model: &SettingsModel,
@@ -704,11 +781,7 @@ fn paint_font_dropdown(
     let Some(dropdown) = &model.font_dropdown else {
         return;
     };
-    let Some(row) = layout
-        .pref_rows
-        .iter()
-        .find(|row| row.key == dropdown.key)
-    else {
+    let Some(row) = layout.pref_rows.iter().find(|row| row.key == dropdown.key) else {
         return;
     };
     let Some(panel) = &row.font_panel else {
@@ -753,6 +826,18 @@ fn paint_font_dropdown(
             overlay,
         );
     }
+    // Caret and selection follow the shared edit state (click-to-caret,
+    // Ctrl+A/C/X/V, double-click word) rather than sitting at the end.
+    let filter = &dropdown.filter;
+    let clamp_idx = |idx: usize| {
+        let mut i = idx.min(filter.len());
+        while i > 0 && !filter.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    };
+    let sel_start = clamp_idx(dropdown.filter_anchor.min(dropdown.filter_cursor));
+    let sel_end = clamp_idx(dropdown.filter_anchor.max(dropdown.filter_cursor));
     if dropdown.filter.is_empty() {
         let placeholder = capped_text(
             &format!("Search {} installed fonts", dropdown.families.len()),
@@ -769,9 +854,28 @@ fn paint_font_dropdown(
             FontFamily::Sans,
             TextAnchor::Start,
         );
+        glint::widgets::text_caret(
+            scene,
+            panel.search.x + 14.0,
+            panel.search.cy(),
+            16.0,
+            1.5,
+            palette.primary,
+            model.caret_visible,
+        );
     } else {
-        let shown = capped_text(&dropdown.filter, (panel.search.w - 40.0).max(40.0), 13.0);
-        let width = super::full_text_width(&shown, 13.0, 0.0);
+        let text_x = panel.search.x + 14.0;
+        let max_text_x = (panel.search.x + panel.search.w - 12.0).max(text_x);
+        if sel_end > sel_start {
+            let sx = (text_x + super::full_text_width(&filter[..sel_start], 13.0, 0.0))
+                .clamp(text_x, max_text_x);
+            let ex = (text_x + super::full_text_width(&filter[..sel_end], 13.0, 0.0))
+                .clamp(text_x, max_text_x);
+            if ex - sx > 0.5 {
+                scene.round_rect(sx, panel.search.cy() - 9.0, ex - sx, 18.0, 4.0, with_alpha(palette.primary, 0.35));
+            }
+        }
+        let shown = capped_text(filter, (panel.search.w - 40.0).max(40.0), 13.0);
         scene.text_anchored(
             panel.search.x + 14.0,
             text_vcenter(panel.search.cy(), 13.0),
@@ -782,15 +886,26 @@ fn paint_font_dropdown(
             FontFamily::Sans,
             TextAnchor::Start,
         );
-        scene.round_rect(
-            panel.search.x + 14.0 + width + 1.0,
-            panel.search.cy() - 8.0,
-            1.5,
+        glint::widgets::text_caret(
+            scene,
+            (text_x + super::full_text_width(&filter[..clamp_idx(dropdown.filter_cursor)], 13.0, 0.0) + 1.0)
+                .clamp(text_x, max_text_x),
+            panel.search.cy(),
             16.0,
-            0.75,
-            palette.on_surface,
+            1.5,
+            palette.primary,
+            model.caret_visible,
         );
     }
+    paint_hit_ripple(
+        scene,
+        anim,
+        palette,
+        &SettingsHit::PrefFontSearch(dropdown.key),
+        RippleSurface::Content,
+        panel.search,
+        [panel.search.h * 0.5; 4],
+    );
     if panel.total == 0 {
         let message = if dropdown.families.is_empty() {
             "Nothing installed to choose from".to_owned()
@@ -812,7 +927,14 @@ fn paint_font_dropdown(
         let is_current = family.eq_ignore_ascii_case(&current);
         let highlighted = *filtered_index == dropdown.highlighted;
         if is_current {
-            scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, palette.primary);
+            scene.round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                rect.h * 0.5,
+                palette.primary,
+            );
         } else if highlighted {
             scene.round_rect(
                 rect.x,
@@ -827,16 +949,21 @@ fn paint_font_dropdown(
         if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
             scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
         }
+        paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, *rect, [rect.h * 0.5; 4]);
         let ink = if is_current {
             palette.on_primary
         } else {
             palette.on_surface
         };
-        let text_x = if is_current { rect.x + 40.0 } else { rect.x + 16.0 };
+        let text_x = if is_current {
+            rect.x + 40.0
+        } else {
+            rect.x + 16.0
+        };
         if is_current {
             scene.text_anchored(
                 rect.x + 22.0,
-                text_vcenter(rect.cy(), 18.0),
+                icon_vcenter(rect.cy(), 18.0),
                 "check",
                 18.0,
                 500,
@@ -860,20 +987,33 @@ fn paint_font_dropdown(
         let hit = SettingsHit::PrefFontScrollbar(dropdown.key);
         let pressed = model.pressed.as_ref() == Some(&hit);
         let hovered = model.hover.as_ref() == Some(&hit);
-        let w = if pressed || hovered { 8.0 } else { 5.0 };
-        let x = panel.track.cx() - w * 0.5;
-        let color = if pressed {
-            palette.primary
-        } else if hovered {
-            with_alpha(palette.on_surface, 0.55)
-        } else {
-            with_alpha(palette.on_surface, 0.35)
+        let sb_theme = palette.to_tooltip_theme();
+        let sb_theme = bwliss_shell::theme::ThemePalette {
+            primary: [
+                (palette.primary[0] * 255.0).round() as u8,
+                (palette.primary[1] * 255.0).round() as u8,
+                (palette.primary[2] * 255.0).round() as u8,
+            ],
+            ..sb_theme
         };
-        scene.round_rect(x, panel.thumb.y, w, panel.thumb.h, w * 0.5, color);
+        let _ = (hovered, pressed);
+        glint::widgets::scrollbar_animated(
+            scene,
+            glint::widgets::ScrollbarMetrics {
+                track: panel.track,
+                thumb: panel.thumb,
+            },
+            &sb_theme,
+            anim.font_sb_hot,
+            anim.font_sb_press,
+            5.0,
+            8.0,
+        );
     }
 }
 
-pub fn paint(
+/// Paints a declarative preference page body without the open font dropdown.
+pub fn paint_body(
     scene: &mut Scene,
     palette: &Palette,
     model: &SettingsModel,
@@ -905,12 +1045,30 @@ pub fn paint(
             if let Some(row) = layout.pref_rows.get(row_index) {
                 let top = if i == 0 { 26. } else { 6. };
                 let bottom = if i + 1 == section.rows.len() { 26. } else { 6. };
-                paint_row(scene, palette, model, anim, row, meta, [top, top, bottom, bottom]);
+                paint_row(
+                    scene,
+                    palette,
+                    model,
+                    anim,
+                    row,
+                    meta,
+                    [top, top, bottom, bottom],
+                );
             }
             row_index += 1;
         }
     }
     paint_page_extras(scene, palette, model, layout, anim);
+}
+
+pub fn paint(
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &SettingsModel,
+    layout: &SettingsLayout,
+    anim: &SettingsAnim,
+) {
+    paint_body(scene, palette, model, layout, anim);
     paint_font_dropdown(scene, palette, model, layout, anim);
 }
 
@@ -987,12 +1145,22 @@ pub fn glass_action_layouts(
     vec![
         (
             SettingsHit::ResetPref("glassAmount"),
-            Rect { x: layout.content_x + 22.0, y, w, h: 34.0 },
+            Rect {
+                x: layout.content_x + 22.0,
+                y,
+                w,
+                h: 34.0,
+            },
             "Reset Glass",
         ),
         (
             SettingsHit::ResetPref("filesGlassOverride"),
-            Rect { x: layout.content_x + 22.0 + w + gap, y, w, h: 34.0 },
+            Rect {
+                x: layout.content_x + 22.0 + w + gap,
+                y,
+                w,
+                h: 34.0,
+            },
             "Files follow Glass",
         ),
     ]
@@ -1003,10 +1171,7 @@ fn glass_windows_top(model: &SettingsModel, layout: &SettingsLayout) -> f32 {
 }
 
 /// Clickable open-window classes offered under the Glass catalogue.
-pub fn glass_window_layouts(
-    model: &SettingsModel,
-    layout: &SettingsLayout,
-) -> Vec<(String, Rect)> {
+pub fn glass_window_layouts(model: &SettingsModel, layout: &SettingsLayout) -> Vec<(String, Rect)> {
     let Some(page) = layout.pref_page else {
         return Vec::new();
     };
@@ -1019,11 +1184,7 @@ pub fn glass_window_layouts(
     }
     let classes: Vec<String> = classes
         .into_iter()
-        .filter(|class| {
-            !model
-                .pref_extra
-                .contains_key(&format!("glassApp.@{class}"))
-        })
+        .filter(|class| !model.pref_extra.contains_key(&format!("glassApp.@{class}")))
         .take(8)
         .collect();
     if classes.is_empty() {
@@ -1098,6 +1259,7 @@ fn paint_page_extras(
             if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
                 scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
             }
+            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [rect.h * 0.5; 4]);
             scene.text_anchored(
                 rect.cx(),
                 text_vcenter(rect.cy(), 12.5),
@@ -1132,14 +1294,7 @@ fn paint_page_extras(
             );
         } else {
             for (class, rect) in &windows {
-                scene.round_rect(
-                    rect.x,
-                    rect.y,
-                    rect.w,
-                    rect.h,
-                    17.0,
-                    palette.container_high,
-                );
+                scene.round_rect(rect.x, rect.y, rect.w, rect.h, 17.0, palette.container_high);
                 scene.text_anchored(
                     rect.x + 16.0,
                     text_vcenter(rect.cy(), 13.0),
@@ -1152,7 +1307,12 @@ fn paint_page_extras(
                 );
             }
         }
-        y += 22.0 + if windows.is_empty() { 42.0 } else { (windows.len().div_ceil(2) as f32) * 42.0 } + 26.0;
+        y +=
+            22.0 + if windows.is_empty() {
+                42.0
+            } else {
+                (windows.len().div_ceil(2) as f32) * 42.0
+            } + 26.0;
     }
     let cards = system::info_cards(page.slug);
     if cards.is_empty() {

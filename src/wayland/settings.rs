@@ -116,8 +116,16 @@ impl App {
             content_height: SETTINGS_DEFAULT_H as f32,
             hyprland_tab: false,
             search_query: String::new(),
+            search_cursor: 0,
+            search_anchor: 0,
+            search_history: glint::text_input::TextEditHistory::default(),
+            font_filter_history: glint::text_input::TextEditHistory::default(),
             search_focus: false,
             rail_scroll: None,
+            rail_scroll_current: 0.0,
+            text_menu: None,
+            text_menu_field: None,
+            last_field_click: None,
             sidebar_collapsed: self
                 .prefs
                 .extra
@@ -128,6 +136,7 @@ impl App {
             font_dropdown: None,
             font_focus_key: None,
             armed_action: None,
+            wallpaper_drag: None,
         });
         // First open starts at the saved fold state, with no fold animation.
         let collapsed = self
@@ -233,21 +242,49 @@ impl App {
             logo_color: self.prefs.logo_color,
             wallpaper_label: wallpaper_label(&self.wallpaper_snapshot),
             wallpaper_error: self.wallpaper_error.clone(),
+            wallpaper_candidates: self.wallpaper_candidates.clone(),
+            wallpaper_thumbs: self
+                .wallpaper_candidates
+                .iter()
+                .map(|path| bwliss_shell::wallpaper::wallpaper_thumb_cache_get(&self.wallpaper_thumbs, path))
+                .collect(),
+            wallpaper_current: self.wallpaper_snapshot.current.clone(),
+            wallpaper_scroll: self.motion.settings.wallpaper_scroll.value,
             keyboard_focus: self.settings_focus,
             hyprland_tab: settings.hyprland_tab,
-            workspaces_shown: self.workspace_bar.workspaces.len(),
+            workspaces_shown: full_workspace_slot_count(&self.workspace_bar, &self.look),
             notification_settings: self.notification_prefs.clone(),
             pref_look: self.look.clone(),
             pref_extra: self.prefs.extra.clone(),
             search_query: settings.search_query.clone(),
+            search_cursor: settings.search_cursor,
+            search_anchor: settings.search_anchor,
+            text_menu: settings.text_menu.map(|mut menu| {
+                menu.has_selection = match settings.text_menu_field {
+                    Some(SettingsTextField::FontFilter) => settings
+                        .font_dropdown
+                        .as_ref()
+                        .is_some_and(|dropdown| dropdown.filter_cursor != dropdown.filter_anchor),
+                    Some(SettingsTextField::RailSearch | SettingsTextField::SearchPage) => {
+                        settings.search_cursor != settings.search_anchor
+                    }
+                    None => false,
+                };
+                menu
+            }),
             sidebar_collapsed: settings.sidebar_collapsed,
             rail_t: Some(self.motion.settings.rail_t()),
-            rail_scroll: settings.rail_scroll,
+            rail_scroll: settings.rail_scroll.map(|_| settings.rail_scroll_current),
             content_scroll: settings.scroll,
+            scroll_limit: settings.scroll_limit,
+            search_focus: settings.search_focus,
+            caret_visible: self.caret_blink.visible(),
             font_dropdown: settings.font_dropdown.as_ref().map(|dropdown| {
                 crate::render::paint::FontDropdownModel {
                     key: dropdown.key,
                     filter: dropdown.filter.clone(),
+                    filter_cursor: dropdown.filter_cursor,
+                    filter_anchor: dropdown.filter_anchor,
                     highlighted: dropdown.highlighted,
                     first_visible: dropdown.first_visible,
                     families: std::sync::Arc::clone(&dropdown.families),
@@ -311,6 +348,8 @@ impl App {
             key,
             families,
             filter: String::new(),
+            filter_cursor: 0,
+            filter_anchor: 0,
             highlighted,
             first_visible: highlighted
                 .saturating_sub(crate::render::paint::FONT_VISIBLE_ROWS / 2),
@@ -320,9 +359,11 @@ impl App {
         dropdown.ensure_highlight_visible(total);
         if let Some(settings) = self.settings.as_mut() {
             settings.font_dropdown = Some(dropdown);
+            settings.font_filter_history = glint::text_input::TextEditHistory::default();
             settings.font_focus_key = Some(key);
             settings.search_focus = false;
         }
+        self.reset_caret_blink();
         self.dirty_settings = true;
     }
 
@@ -341,6 +382,388 @@ impl App {
     /// Jump the open font list to the scrollbar window for screen `y`
     /// (a press on the track, then drags). The highlight is pulled into
     /// that window so painting keeps the requested window.
+    pub(super) fn pane_scrollbar_to(&mut self, y: f32) {
+        let Some(model) = self.settings_model_for(None, None, String::new()) else {
+            return;
+        };
+        let (scroll, scroll_limit) = match self.settings.as_ref() {
+            Some(settings) => (settings.scroll, settings.scroll_limit),
+            None => return,
+        };
+        let Some(metrics) =
+            crate::render::paint::settings_pane_scrollbar_metrics(&model, scroll, scroll_limit)
+        else {
+            return;
+        };
+        let next = glint::widgets::scrollbar_offset_at(metrics, y, scroll_limit);
+        if let Some(settings) = self.settings.as_mut() {
+            if (settings.scroll - next).abs() > 0.05 || (settings.scroll_target - next).abs() > 0.05
+            {
+                settings.scroll = next;
+                settings.scroll_target = next;
+                self.dirty_settings = true;
+            }
+        }
+    }
+
+    /// Horizontal strip scroll limit + metrics for the current model.
+    fn wallpaper_strip_geometry(
+        &self,
+    ) -> Option<(crate::render::paint::SettingsLayout, f32, f32)> {
+        let model = self.settings_model_for(None, None, String::new())?;
+        let layout = crate::render::paint::settings_layout_for(&model, model.height, model.page);
+        let wallpaper = layout.wallpaper.as_ref()?;
+        let limit =
+            crate::render::paint::wallpaper_scroll_limit(model.wallpaper_candidates.len(), wallpaper.strip.w);
+        Some((layout, limit, model.wallpaper_scroll))
+    }
+
+    /// Sets the wallpaper strip scroll offset (spring target; snaps under
+    /// reduced motion), marking the surface dirty on change.
+    fn set_wallpaper_scroll(&mut self, next: f32) {
+        let spring = &mut self.motion.settings.wallpaper_scroll;
+        if (spring.target() - next).abs() > 0.05 || (spring.value - next).abs() > 0.05 {
+            spring.retarget(next);
+            if self.motion.reduced {
+                spring.snap();
+            }
+            self.dirty_settings = true;
+        }
+    }
+
+    /// Jump/drag the wallpaper strip bottom scrollbar to window `x`.
+    pub(super) fn wallpaper_scrollbar_to(&mut self, x: f32) {
+        let Some((layout, limit, scroll)) = self.wallpaper_strip_geometry() else {
+            return;
+        };
+        let Some(model) = self.settings_model_for(None, None, String::new()) else {
+            return;
+        };
+        let Some(metrics) =
+            crate::render::paint::settings_wallpaper_scrollbar_metrics(&model, &layout, scroll)
+        else {
+            return;
+        };
+        let next = glint::widgets::scrollbar_offset_at_h(metrics, x, limit);
+        self.set_wallpaper_scroll(next);
+    }
+
+    /// Drag-follow for the picker strip: 1:1 offset from the press point,
+    /// clamped to the strip extent.
+    pub(super) fn wallpaper_strip_drag_to(&mut self, x: f32) {
+        let Some(drag) = self
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.wallpaper_drag)
+        else {
+            return;
+        };
+        let Some((_layout, limit, _scroll)) = self.wallpaper_strip_geometry() else {
+            return;
+        };
+        let dx = x - drag.start_x;
+        let next = (drag.start_scroll - dx).clamp(0.0, limit);
+        if let Some(settings) = self.settings.as_mut() {
+            if let Some(d) = &mut settings.wallpaper_drag {
+                if dx.abs() > 6.0 {
+                    d.moved = true;
+                }
+            }
+        }
+        self.set_wallpaper_scroll(next);
+    }
+
+    pub(super) fn rail_scrollbar_to(&mut self, y: f32) {
+        let Some(model) = self.settings_model_for(None, None, String::new()) else {
+            return;
+        };
+        let layout =
+            crate::render::paint::settings_layout_for(&model, model.height, model.page);
+        let Some(metrics) =
+            crate::render::paint::settings_rail_scrollbar_metrics(&layout, model.height)
+        else {
+            return;
+        };
+        let next = glint::widgets::scrollbar_offset_at(metrics, y, layout.rail_scroll_limit);
+        if let Some(settings) = self.settings.as_mut() {
+            // Dragging is immediate (Lucid ScrollBar drag): set both the
+            // animated position and its target, in pixels.
+            let clamped = next.clamp(0.0, layout.rail_scroll_limit);
+            settings.rail_scroll = Some(clamped);
+            settings.rail_scroll_current = clamped;
+            self.dirty_settings = true;
+        }
+    }
+
+    /// Builds the shared edit state for a text field from its storage.
+    pub(super) fn field_edit(&self, field: SettingsTextField) -> Option<glint::text_input::TextEdit> {
+        let settings = self.settings.as_ref()?;
+        Some(match field {
+            SettingsTextField::RailSearch | SettingsTextField::SearchPage => {
+                glint::text_input::TextEdit::from_parts_with_history(
+                    settings.search_query.clone(),
+                    settings.search_cursor,
+                    settings.search_anchor,
+                    settings.search_history.clone(),
+                )
+            }
+            SettingsTextField::FontFilter => {
+                let dropdown = settings.font_dropdown.as_ref()?;
+                glint::text_input::TextEdit::from_parts_with_history(
+                    dropdown.filter.clone(),
+                    dropdown.filter_cursor,
+                    dropdown.filter_anchor,
+                    settings.font_filter_history.clone(),
+                )
+            }
+        })
+    }
+
+    /// Writes a shared edit state back to its field's storage.
+    pub(super) fn store_field_edit(&mut self, field: SettingsTextField, edit: glint::text_input::TextEdit) {
+        let history = edit.history();
+        let (text, cursor, anchor) = edit.into_parts();
+        let Some(settings) = self.settings.as_mut() else {
+            return;
+        };
+        match field {
+            SettingsTextField::RailSearch | SettingsTextField::SearchPage => {
+                settings.search_query = text;
+                settings.search_cursor = cursor;
+                settings.search_anchor = anchor;
+                settings.search_history = history;
+            }
+            SettingsTextField::FontFilter => {
+                settings.font_filter_history = history;
+                if let Some(dropdown) = settings.font_dropdown.as_mut() {
+                    dropdown.filter = text;
+                    dropdown.filter_cursor = cursor;
+                    dropdown.filter_anchor = anchor;
+                }
+            }
+        }
+    }
+
+    /// Applies a clipboard outcome from a finished edit (copy out, or
+    /// paste in when requested) and stores the result. Returns whether
+    /// the field text changed.
+    pub(super) fn finish_field_edit(
+        &mut self,
+        field: SettingsTextField,
+        edit: &mut glint::text_input::TextEdit,
+        outcome: &glint::text_input::TextEditOutcome,
+        max_chars: Option<usize>,
+    ) -> bool {
+        if let Some(copy) = &outcome.copy {
+            self.clipboard_copy_text(copy);
+        }
+        let mut changed = outcome.changed;
+        if outcome.paste_requested {
+            if let Some(text) = self.clipboard_read_text() {
+                let text = match max_chars {
+                    Some(limit) => super::text_input::clamp_insert_for_edit(edit, &text, limit),
+                    None => text,
+                };
+                changed = edit.apply_paste(&text) || changed;
+            }
+        }
+        self.store_field_edit(field, edit.clone());
+        changed
+    }
+
+    fn reset_caret_blink(&mut self) {
+        self.caret_blink.reset(unix_millis_now());
+    }
+
+    /// Keyboard handling for the settings search field (rail + Search
+    /// page share one query/edit state): typing, caret movement,
+    /// selection, Ctrl+A/C/X/V/Z, word jumps. Returns whether the key was
+    /// consumed (Tab falls through to page focus cycling).
+    pub(super) fn settings_search_key(&mut self, event: &KeyEvent) -> bool {
+        let field = if self.page == SettingsPage::Search {
+            SettingsTextField::SearchPage
+        } else {
+            SettingsTextField::RailSearch
+        };
+        if self.settings.as_ref().is_some_and(|s| s.text_menu.is_some()) {
+            if event.keysym == Keysym::Escape {
+                self.close_text_menu();
+                return true;
+            }
+            self.close_text_menu();
+        }
+        match event.keysym {
+            Keysym::Escape => {
+                let mut edit = match self.field_edit(field) {
+                    Some(edit) => edit,
+                    None => return true,
+                };
+                if edit.has_selection() {
+                    edit.clear_selection();
+                    self.store_field_edit(field, edit);
+                    self.dirty_settings = true;
+                    return true;
+                }
+                if !edit.is_empty() {
+                    edit.set_text(String::new());
+                    self.store_field_edit(field, edit);
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.scroll = 0.0;
+                        settings.scroll_target = 0.0;
+                    }
+                    self.reset_caret_blink();
+                    self.dirty_settings = true;
+                } else {
+                    self.close_settings();
+                }
+                true
+            }
+            Keysym::Return | Keysym::KP_Enter => true,
+            Keysym::Tab | Keysym::ISO_Left_Tab => false,
+            _ => {
+                let Some(mut edit) = self.field_edit(field) else {
+                    return true;
+                };
+                let Some(key) = super::text_input::text_input_key(
+                    event,
+                    self.ctrl_pressed,
+                    self.alt_pressed,
+                ) else {
+                    return true;
+                };
+                let outcome = super::text_input::apply_text_key_limited(
+                    &mut edit,
+                    &key,
+                    self.shift_pressed,
+                    self.ctrl_pressed && !self.alt_pressed,
+                    None,
+                );
+                let changed = self.finish_field_edit(field, &mut edit, &outcome, None);
+                if changed {
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.scroll = 0.0;
+                        settings.scroll_target = 0.0;
+                    }
+                }
+                if outcome.handled || changed {
+                    self.reset_caret_blink();
+                    self.dirty_settings = true;
+                }
+                outcome.handled
+            }
+        }
+    }
+
+    /// Opens the right-click text menu for `field` at window `(x, y)`.
+    pub(super) fn open_text_menu(&mut self, field: SettingsTextField, x: f32, y: f32) {
+        let has_selection = self
+            .field_edit(field)
+            .is_some_and(|edit| edit.has_selection());
+        let can_paste = self.clipboard_has_text();
+        self.motion.settings.text_menu.reduced_motion = self.motion.reduced;
+        self.motion.settings.open_text_menu();
+        if let Some(settings) = self.settings.as_mut() {
+            settings.text_menu_field = Some(field);
+            settings.text_menu = Some(crate::render::paint::SettingsTextMenu {
+                x,
+                y,
+                hover: None,
+                has_selection,
+                can_paste,
+            });
+            settings.pressed = None;
+        }
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn close_text_menu(&mut self) {
+        if let Some(settings) = self.settings.as_mut() {
+            if settings.text_menu.take().is_some() {
+                settings.text_menu_field = None;
+                self.dirty_settings = true;
+            }
+        }
+    }
+
+    /// Runs text-menu item `index` (0 Cut, 1 Copy, 2 Paste, 3 Select all)
+    /// on the field the menu was opened for, then closes the menu.
+    pub(super) fn activate_text_menu_item(&mut self, index: usize) {
+        let Some(field) = self
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.text_menu_field)
+        else {
+            return;
+        };
+        self.close_text_menu();
+        let Some(mut edit) = self.field_edit(field) else {
+            return;
+        };
+        let mut changed = false;
+        let mut acted = false;
+        match index {
+            0 => {
+                if edit.has_selection() {
+                    let copy = edit.selected_text().to_owned();
+                    self.clipboard_copy_text(&copy);
+                    changed = edit.delete_selection();
+                    acted = changed;
+                }
+            }
+            1 => {
+                if edit.has_selection() {
+                    let copy = edit.selected_text().to_owned();
+                    self.clipboard_copy_text(&copy);
+                    acted = true;
+                }
+            }
+            2 => {
+                if let Some(text) = self.clipboard_read_text() {
+                    let text = if field == SettingsTextField::FontFilter {
+                        super::text_input::clamp_insert_for_edit(&edit, &text, 64)
+                    } else {
+                        text
+                    };
+                    changed = edit.apply_paste(&text);
+                    acted = true;
+                }
+            }
+            3 => {
+                edit.select_all();
+                acted = true;
+            }
+            _ => {}
+        }
+        self.store_field_edit(field, edit);
+        if field == SettingsTextField::FontFilter && changed {
+            let current = self
+                .font_dropdown_open_key()
+                .and_then(|key| {
+                    bwliss_shell::prefs_schema::current_choice_with(
+                        &self.look,
+                        &self.prefs.extra,
+                        key,
+                    )
+                })
+                .unwrap_or_default();
+            if let Some(settings) = self.settings.as_mut() {
+                if let Some(dropdown) = settings.font_dropdown.as_mut() {
+                    dropdown.refilter(&current);
+                }
+            }
+        }
+        if changed && field != SettingsTextField::FontFilter {
+            if let Some(settings) = self.settings.as_mut() {
+                settings.scroll = 0.0;
+                settings.scroll_target = 0.0;
+            }
+        }
+        if changed || acted {
+            self.reset_caret_blink();
+        }
+        self.dirty_settings = true;
+    }
+
     pub(super) fn font_scrollbar_to(&mut self, y: f32, key: &'static str) {
         let window =
             self.settings_model_for(None, None, String::new())
@@ -397,6 +820,13 @@ impl App {
         let Some(key) = self.font_dropdown_open_key() else {
             return;
         };
+        if self.settings.as_ref().is_some_and(|s| s.text_menu.is_some()) {
+            if event.keysym == Keysym::Escape {
+                self.close_text_menu();
+                return;
+            }
+            self.close_text_menu();
+        }
         let page_rows = crate::render::paint::FONT_VISIBLE_ROWS as i32;
         match event.keysym {
             Keysym::Escape => {
@@ -429,12 +859,51 @@ impl App {
             }
             _ => {}
         }
-        let current = bwliss_shell::prefs_schema::current_choice_with(
-            &self.look,
-            &self.prefs.extra,
-            key,
-        )
-        .unwrap_or_default();
+        // Text-editing keys for the filter field go through the shared
+        // edit state (caret movement, selection, Ctrl+A/C/X/V/Z, word
+        // jumps); Up/Down/Page/Home/End keep driving the list below.
+        {
+            use glint::text_input::TextInputKey;
+            let text_key = match super::text_input::text_input_key(
+                event,
+                self.ctrl_pressed,
+                self.alt_pressed,
+            ) {
+                Some(TextInputKey::Home | TextInputKey::End) => None,
+                other => other,
+            };
+            if let Some(text_key) = text_key {
+                let field = SettingsTextField::FontFilter;
+                if let Some(mut edit) = self.field_edit(field) {
+                    let outcome = super::text_input::apply_text_key_limited(
+                        &mut edit,
+                        &text_key,
+                        self.shift_pressed,
+                        self.ctrl_pressed && !self.alt_pressed,
+                        Some(64),
+                    );
+                    let changed = self.finish_field_edit(field, &mut edit, &outcome, Some(64));
+                    if changed {
+                        let current = bwliss_shell::prefs_schema::current_choice_with(
+                            &self.look,
+                            &self.prefs.extra,
+                            key,
+                        )
+                        .unwrap_or_default();
+                        if let Some(settings) = self.settings.as_mut() {
+                            if let Some(dropdown) = settings.font_dropdown.as_mut() {
+                                dropdown.refilter(&current);
+                            }
+                        }
+                    }
+                    if changed || outcome.handled {
+                        self.reset_caret_blink();
+                        self.dirty_settings = true;
+                    }
+                }
+                return;
+            }
+        }
         let Some(settings) = self.settings.as_mut() else {
             return;
         };
@@ -471,25 +940,7 @@ impl App {
                 dropdown.highlighted = total.saturating_sub(1);
                 dirty = true;
             }
-            Keysym::BackSpace => {
-                if dropdown.filter.pop().is_some() {
-                    dropdown.refilter(&current);
-                    dirty = true;
-                }
-            }
-            _ => {
-                if !self.ctrl_pressed && !self.alt_pressed {
-                    if let Some(text) = event.utf8.as_deref() {
-                        if !text.chars().any(char::is_control)
-                            && dropdown.filter.len() + text.len() <= 64
-                        {
-                            dropdown.filter.push_str(text);
-                            dropdown.refilter(&current);
-                            dirty = true;
-                        }
-                    }
-                }
-            }
+            _ => {}
         }
         if dirty {
             let total = dropdown.matches().len();
@@ -602,10 +1053,14 @@ impl App {
             eprintln!("Bwliss: could not save preferences: {err}");
             return;
         }
+        self.record_surface_preferences(&prefs);
         self.prefs = prefs;
+        self.sync_surface_edit_history();
+        self.mark_widgets_dirty();
         self.refresh_prefs_after_save();
         let next_look = LookConfig::load_with_extra(&self.prefs.extra);
         self.apply_look_config(next_look);
+        self.apply_kit_preferences(false);
         self.dirty_settings = true;
     }
 
@@ -616,31 +1071,57 @@ impl App {
             BarHit::System => self.toggle_control_centre(),
             BarHit::Notifications => self.toggle_notifications_center(),
             BarHit::Media => {
-                if self.media_bar_play_rect_hit(x, y) {
-                    if !self.play_pause_active_media() {
-                        eprintln!("Bwliss: media play/pause ignored: could not start playerctl");
-                    }
-                } else {
-                    self.toggle_media_dialog();
+                match self.media_bar_control_at(x, y) {
+                    Some("play-pause") => { self.play_pause_active_media(); }
+                    Some("") => {}
+                    Some(action) => { self.send_active_media_command(action); }
+                    None => self.toggle_media_dialog(),
                 }
             }
-            BarHit::Workspace(id) => self.dispatch_workspace_view(id),
-            BarHit::Workspaces => self.toggle_overview(),
+            BarHit::Workspace(id) => {
+                let now = Instant::now();
+                let is_double = self
+                    .last_workspace_click
+                    .is_some_and(|last| now.duration_since(last) <= Duration::from_millis(320));
+                if is_double {
+                    self.last_workspace_click = None;
+                    self.toggle_overview();
+                } else {
+                    self.last_workspace_click = Some(now);
+                    self.dispatch_workspace_view(id);
+                }
+            }
+            BarHit::Workspaces => {
+                let now = Instant::now();
+                let is_double = self
+                    .last_workspace_click
+                    .is_some_and(|last| now.duration_since(last) <= Duration::from_millis(320));
+                if is_double {
+                    self.last_workspace_click = None;
+                    self.toggle_overview();
+                } else {
+                    self.last_workspace_click = Some(now);
+                }
+            }
             BarHit::Clock => self.toggle_clock_dialog(),
-            BarHit::Tray(_) => self.open_tray_panel(),
+            BarHit::Tray(index) => self.tray_bar_left_click(index, x, y),
             BarHit::Window => self.open_launcher(),
             BarHit::Apps => self.open_launcher(),
             BarHit::Privacy => self.open_control_centre(),
             BarHit::Power => self.open_control_centre(),
             BarHit::KeyboardLayout => {
-                let _ = thread::Builder::new()
+                let (tx, rx) = mpsc::channel();
+                if thread::Builder::new()
                     .name("bwliss-kb-switch".to_owned())
-                    .spawn(|| {
+                    .spawn(move || {
                         let _ = switch_keyboard_layout();
-                    });
-                self.keyboard_layout_checked = Instant::now()
-                    .checked_sub(KEYBOARD_LAYOUT_INTERVAL)
-                    .unwrap_or_else(Instant::now);
+                        let _ = tx.send(query_keyboard_layout());
+                    })
+                    .is_ok()
+                {
+                    self.keyboard_layout_rx = Some(rx);
+                }
+                self.keyboard_layout_checked = Instant::now();
             }
         }
     }
@@ -663,6 +1144,14 @@ impl App {
             SettingsHit::Logo(choice) => self.set_logo_color(choice),
             SettingsHit::WallpaperPrev => self.cycle_wallpaper(-1),
             SettingsHit::WallpaperNext => self.cycle_wallpaper(1),
+            SettingsHit::WallpaperTile(index) => {
+                if let Some(path) = self.wallpaper_candidates.get(index).cloned() {
+                    // A tile click also keeps the Prev/Next cycle coherent.
+                    self.apply_wallpaper_path(&path);
+                }
+            }
+            // Scrollbar activation is drag-only (press jumps, motion drags).
+            SettingsHit::WallpaperScrollbar => {}
             SettingsHit::NotificationToggle(setting) => {
                 let enabled = setting.value(&self.notification_prefs) == 0;
                 self.save_notification_setting(setting, enabled.into());
@@ -768,6 +1257,7 @@ impl App {
             SettingsHit::PrefFontChoice(key, family) => {
                 self.choose_font_family(key, family);
             }
+            SettingsHit::PrefAction("chooseOutlineColor") => self.open_outline_picker_from_settings(),
             SettingsHit::PrefAction(key) => {
                 if action_confirmed {
                     // Lucid's confirm dialog resolving to its action:
@@ -807,6 +1297,7 @@ impl App {
                 if let Some(settings) = self.settings.as_mut() {
                     settings.search_focus = true;
                 }
+                self.reset_caret_blink();
                 if self.page != SettingsPage::Search {
                     self.change_page(SettingsPage::Search);
                     if let Some(settings) = self.settings.as_mut() {
@@ -870,6 +1361,8 @@ impl App {
                     .insert(format!("glassApp.@{class}"), serde_json::Value::Bool(true));
                 self.save_preferences_direct(prefs);
             }
+            SettingsHit::PaneScrollbar | SettingsHit::RailScrollbar => {}
+            SettingsHit::TextMenuItem(index) => self.activate_text_menu_item(index),
         }
     }
 
@@ -898,12 +1391,103 @@ impl App {
             eprintln!("Bwliss: could not save preference {key}: {err}");
             return;
         }
+        self.record_surface_preferences(&prefs);
         self.prefs = prefs;
+        self.sync_surface_edit_history();
+        self.mark_widgets_dirty();
         self.refresh_prefs_after_save();
         let next_look = LookConfig::load_with_extra(&self.prefs.extra);
         self.apply_look_config(next_look);
         self.apply_saved_preference_effect(key, &value);
+        self.apply_kit_preferences(false);
         self.dirty_settings = true;
+    }
+
+    /// Writes Bwliss's KitWM overrides and reloads the compositor config when
+    /// anything changed. Called on every save path, on external preference
+    /// changes, and whenever the palette follows a new wallpaper.
+    pub(super) fn apply_kit_preferences(&mut self, force_reload: bool) {
+        let Some(home) = env_fonts::home_dir() else {
+            return;
+        };
+        let palette = self.theme.with_accent_punch(self.look.accent_punch);
+        match configure_system::kit_apply::apply_compositor_preferences(
+            &home,
+            &self.prefs.extra,
+            &self.look,
+            &palette,
+            force_reload,
+        ) {
+            Ok(result) => {
+                if result.overrides_changed
+                    || result.titlebar_changed
+                    || result.config_changed
+                    || result.context_menus_changed
+                    || result.wallpaper_transition_changed
+                {
+                    eprintln!(
+                        "Bwliss: settings applied (kit={}, titlebar={}, config={}, menus={}, transition={})",
+                        result.overrides_changed,
+                        result.titlebar_changed,
+                        result.config_changed,
+                        result.context_menus_changed,
+                        result.wallpaper_transition_changed
+                    );
+                }
+                if result.needs_reload {
+                    Self::spawn_kit_config_reload();
+                }
+            }
+            Err(err) => eprintln!("Bwliss: could not apply compositor settings: {err}"),
+        }
+    }
+
+    fn spawn_kit_config_reload() {
+        let _ = thread::Builder::new()
+            .name("bwliss-kit-reload".to_owned())
+            .spawn(|| {
+                if let Ok(kit) = bwliss_shell::kit::Kit::from_env() {
+                    if let Err(err) = kit.reload_config() {
+                        eprintln!("Bwliss: Kit config reload request failed: {err}");
+                    }
+                }
+            });
+    }
+
+    /// Re-reads the palette cache; when it changed, starts the theme
+    /// transition, refreshes every shell surface and re-applies KitWM's
+    /// titlebar colours from the new palette.
+    pub(super) fn refresh_palette_if_changed(&mut self) -> bool {
+        let palette = self.theme.refresh();
+        if palette == self.theme {
+            return false;
+        }
+        self.theme = palette;
+        self.motion
+            .start_theme(palette.with_accent_punch(self.look.accent_punch));
+        self.invalidate_notify_ui();
+        self.dirty_bar = true;
+        if self.settings_is_visible() {
+            self.dirty_settings = true;
+        }
+        if self.launcher.is_some() {
+            self.dirty_launcher = true;
+        }
+        if self.dock_surface.is_some() {
+            self.dirty_dock = true;
+        }
+        if self.media_dialog.is_some() {
+            self.dirty_media_dialog = true;
+        }
+        if self.control_centre.is_some() {
+            self.dirty_control_centre = true;
+        }
+        if self.screenshot.is_some() {
+            self.dirty_screenshot = true;
+        }
+        self.mark_widgets_dirty();
+        self.apply_kit_preferences(true);
+        true
     }
 
     pub(super) fn apply_saved_preference_effect(&mut self, key: &str, value: &serde_json::Value) {
@@ -913,6 +1497,16 @@ impl App {
                 self.sync_widget_behaviors();
                 self.sync_widget_surface_mode();
                 self.mark_widgets_dirty();
+            }
+            "mediaArtTint" => {
+                self.sync_widget_status();
+                self.mark_widgets_dirty();
+                if self.media_dialog.is_some() {
+                    self.dirty_media_dialog = true;
+                }
+                if self.control_centre.is_some() {
+                    self.dirty_control_centre = true;
+                }
             }
             "bluetoothEnabled" => {
                 if let Some(enabled) = value.as_bool() {
@@ -968,6 +1562,26 @@ impl App {
                     f64::from(bwliss_shell::prefs_schema::glass::kitty_opacity(self.look.blur))
                 };
                 self.apply_kitty_glass(opacity.clamp(0.0, 1.0) as f32);
+            }
+            "audioVolume" => {
+                if let Some(volume) = value.as_f64().filter(|v| v.is_finite()) {
+                    let level = format!("{:.2}", (volume / 100.0).clamp(0.0, 1.0));
+                    let _ = thread::Builder::new()
+                        .name("bwliss-audio-volume".to_owned())
+                        .spawn(move || {
+                            let _ = ProcessCommand::new("wpctl")
+                                .args(["set-volume", "@DEFAULT_AUDIO_SINK@", level.as_str()])
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .status();
+                        });
+                }
+            }
+            "matugenScheme" | "matugenContrast" | "matugenSourceImage" | "matugenSourceIndex"
+            | "themeColour" | "colorMode" | "themeId" | "palettePreset" | "paletteHue"
+            | "paletteSaturation" => {
+                self.spawn_palette_regeneration(key);
             }
             _ if key.starts_with("shot")
                 || key.starts_with("record")
@@ -1038,6 +1652,80 @@ impl App {
         }
     }
 
+    /// Re-runs Lucid's colour generator after a palette/theme preference
+    /// changes, mirroring `ColoursPage.qml`'s debounced `set-mode.sh` call.
+    fn spawn_palette_regeneration(&self, key: &str) {
+        let Some(home) = env_fonts::home_dir() else {
+            return;
+        };
+        let extra = self.prefs.extra.clone();
+        let text = |name: &str, default: &str| -> String {
+            extra
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(default)
+                .to_owned()
+        };
+        let number = |name: &str, default: f64| -> f64 {
+            extra
+                .get(name)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(default)
+        };
+        let mode = match text("colorMode", "dark").as_str() {
+            "light" => "light",
+            "auto" => "auto",
+            _ => "dark",
+        }
+        .to_owned();
+        let scheme = text("matugenScheme", "scheme-tonal-spot");
+        let contrast = number("matugenContrast", 0.0);
+        let source_image = text("matugenSourceImage", "");
+        let source_index = number("matugenSourceIndex", 0.0).round() as i64;
+        let theme_colour = text("themeColour", "#6750A4");
+        let theme_change = if key == "themeId" {
+            Some(text("themeId", "matugen"))
+        } else if key == "palettePreset" {
+            Some(text("palettePreset", "matugen"))
+        } else {
+            None
+        };
+        let _ = thread::Builder::new()
+            .name("bwliss-palette-regen".to_owned())
+            .spawn(move || {
+                let lucid = home.join(".config/lucid");
+                if let Some(id) = theme_change {
+                    let target = if id == "your-colour" {
+                        "colour"
+                    } else if lucid.join("themes").join(&id).is_dir() {
+                        id.as_str()
+                    } else {
+                        ""
+                    };
+                    if !target.is_empty() {
+                        let cache = home.join(".cache");
+                        let _ = fs::create_dir_all(&cache);
+                        let _ = fs::write(cache.join("current_theme"), target);
+                    }
+                }
+                let script = lucid.join("set-mode.sh");
+                if !script.is_file() {
+                    return;
+                }
+                let _ = ProcessCommand::new(script)
+                    .arg(&mode)
+                    .env("LUCID_MATUGEN_SCHEME", &scheme)
+                    .env("LUCID_MATUGEN_CONTRAST", contrast.to_string())
+                    .env("LUCID_MATUGEN_SOURCE_IMAGE", &source_image)
+                    .env("LUCID_MATUGEN_SOURCE_INDEX", source_index.to_string())
+                    .env("LUCID_THEME_COLOUR", &theme_colour)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            });
+    }
+
     pub(super) fn save_notification_setting(
         &mut self,
         setting: crate::render::paint::NotificationSetting,
@@ -1084,7 +1772,22 @@ impl App {
     }
 
     pub(super) fn apply_look_config(&mut self, next_look: LookConfig) {
-        let look_changed = next_look != self.look;
+        // Corner scale animates toward the preference (item 8): always
+        // adopt it as the animation target, but compare with the corner
+        // masked so a corner-only change neither resets the in-flight
+        // value nor re-runs the whole apply (fonts/dock sync/etc.).
+        let next_corner_target = next_look.corner_scale;
+        if corner_retarget_resets_dt(
+            self.look.corner_scale,
+            self.corner_target,
+            next_corner_target,
+        ) {
+            // The first step toward a newly observed target must not use
+            // the idle interval that elapsed before the poll saw it.
+            self.corner_reset_dt = true;
+        }
+        self.corner_target = next_corner_target;
+        let look_changed = !looks_equal_except_corner(&next_look, &self.look);
         if !look_changed {
             self.launcher_state.apply_preferences(&self.look, &self.prefs);
             return;
@@ -1097,7 +1800,11 @@ impl App {
         self.renderer.set_font_family(&next_look.font_family);
         self.renderer.set_mono_family(&next_look.mono_font);
         self.renderer.set_type_scale(next_look.type_scale);
+        // Keep the in-flight animated corner; tick_corner_scale keeps
+        // stepping it toward the (just recorded) preference target.
+        let animated_corner = self.look.corner_scale;
         self.look = next_look;
+        self.look.corner_scale = animated_corner;
         let punched = self.theme.with_accent_punch(self.look.accent_punch);
         if punched != self.motion.theme_to {
             self.motion.start_theme(punched);
@@ -1129,11 +1836,12 @@ impl App {
         if self.dock_surface.is_some() {
             self.sync_dock_icons();
             if let Some(dock) = self.dock_surface.as_ref() {
-                dock.layer.set_exclusive_zone(if self.look.dock.auto_hide {
-                    0
-                } else {
-                    DOCK_EXCLUSIVE_ZONE as i32
-                });
+                dock.layer
+                    .set_exclusive_zone(if self.look.dock.auto_hide || !self.look.dock.enabled {
+                        0
+                    } else {
+                        DOCK_EXCLUSIVE_ZONE as i32
+                    });
                 dock.layer.commit();
                 self.dirty_dock = true;
             }
@@ -1151,6 +1859,58 @@ impl App {
         if self.screenshot.is_some() {
             self.dirty_screenshot = true;
         }
+        self.mark_widgets_dirty();
+    }
+
+    /// Steps the animated corner scale toward the preference target and,
+    /// only while it actually moves, dirties the usual surface set (the
+    /// same surfaces `apply_look_config` dirties whose paint reads
+    /// `look.rad`/`look.pill`). Settling is exact: once stepped onto
+    /// the target this becomes a no-op and nothing repaints.
+    pub(super) fn tick_corner_scale(&mut self, dt: f32) {
+        let step_dt = if self.corner_reset_dt {
+            self.corner_reset_dt = false;
+            0.0
+        } else {
+            dt
+        };
+        let next = step_corner_scale(
+            self.look.corner_scale,
+            self.corner_target,
+            step_dt,
+            self.look.motion_scale,
+            self.motion.reduced,
+        );
+        if next == self.look.corner_scale {
+            return;
+        }
+        self.look.corner_scale = next;
+        self.dirty_bar = true;
+        if self.settings_is_visible() {
+            self.dirty_settings = true;
+        }
+        if self.launcher.is_some() {
+            self.dirty_launcher = true;
+        }
+        if self.dock_surface.is_some() {
+            self.dirty_dock = true;
+        }
+        if self.media_dialog.is_some() {
+            self.dirty_media_dialog = true;
+        }
+        if self.control_centre.is_some() {
+            self.dirty_control_centre = true;
+        }
+        if self.clock_dialog.is_some() {
+            self.dirty_clock_dialog = true;
+        }
+        if self.osd.is_some() {
+            self.dirty_osd = true;
+        }
+        if self.screenshot.is_some() {
+            self.dirty_screenshot = true;
+        }
+        self.invalidate_notify_ui();
         self.mark_widgets_dirty();
     }
 
@@ -1184,8 +1944,14 @@ impl App {
     pub(super) fn apply_bar_look_state(&mut self) {
         let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
         let height = metrics.layer_height;
+        // Only a height change invalidates the configure handshake:
+        // toggling `enabled` (or style flags) at the same size sends
+        // no new configure, and latching `configured = false` there
+        // would freeze the last presented frame on screen forever.
+        if height as u32 != self.bar.logical_h {
+            self.bar.configured = false;
+        }
         self.bar.logical_h = height as u32;
-        self.bar.configured = false;
         self.bar.hover = None;
         self.bar.pressed = None;
         if self.media_dialog.is_some() {
@@ -1254,8 +2020,14 @@ impl App {
             match rx.try_recv() {
                 Ok(layout) => {
                     if layout != self.keyboard_layout {
-                        self.keyboard_layout = layout;
+                        let show_osd = self.keyboard_layout.is_some();
+                        self.keyboard_layout = layout.clone();
                         self.dirty_bar = true;
+                        if show_osd {
+                            if let Some(label) = layout.as_deref() {
+                                self.show_osd(OsdModel::keyboard_layout(label));
+                            }
+                        }
                     }
                     self.keyboard_layout_rx = None;
                 }
@@ -1295,56 +2067,42 @@ impl App {
         let now = Instant::now();
         if now.duration_since(self.weather_checked) >= WEATHER_INTERVAL {
             self.weather_checked = now;
+            // First-party Open-Meteo fetch (15-minute freshness, background
+            // thread); the fetcher writes Lucid's cache file, and the
+            // readers below keep the last cached report while offline.
+            let location = WeatherLocation::from_prefs_extra(&self.prefs.extra);
+            self.weather_fetcher.ensure_recent(&location);
+            if let Some(info) = self.weather_fetcher.poll() {
+                self.weather = Some(info);
+                self.dirty_bar = true;
+            }
             self.refresh_weather();
         }
         if now.duration_since(self.theme_checked) >= WATCH_INTERVAL {
             self.theme_checked = now;
-            let palette = self.theme.refresh();
-            if palette != self.theme {
-                self.theme = palette;
-                self.motion.start_theme(palette.with_accent_punch(self.look.accent_punch));
-                self.invalidate_notify_ui();
-                self.dirty_bar = true;
-                if self.settings_is_visible() {
-                    self.dirty_settings = true;
-                }
-                if self.launcher.is_some() {
-                    self.dirty_launcher = true;
-                }
-                if self.dock_surface.is_some() {
-                    self.dirty_dock = true;
-                }
-                if self.media_dialog.is_some() {
-                    self.dirty_media_dialog = true;
-                }
-                if self.control_centre.is_some() {
-                    self.dirty_control_centre = true;
-                }
-                if self.screenshot.is_some() {
-                    self.dirty_screenshot = true;
-                }
-                self.mark_widgets_dirty();
-            }
+            self.refresh_palette_if_changed();
         }
 
         if now.duration_since(self.prefs_checked) >= WATCH_INTERVAL {
             self.prefs_checked = now;
-            let next_look = LookConfig::load_with_extra(&self.prefs.extra);
-            self.apply_look_config(next_look);
             let stamp = preferences_file_stamp();
+            let mut extra_changed = false;
             if stamp != self.prefs_stamp {
                 match Preferences::load() {
-                    Ok(loaded) => {
+                    Ok(mut loaded) => {
+                        if let Some(home) = env_fonts::home_dir() {
+                            configure_system::kit_apply::seed_live_defaults(
+                                &home,
+                                &mut loaded.extra,
+                            );
+                        }
                         let bar_changed = loaded.compact_bar != self.prefs.compact_bar;
                         let logo_changed = loaded.logo_color != self.prefs.logo_color;
-                        let extra_changed = loaded.extra != self.prefs.extra;
+                        extra_changed = loaded.extra != self.prefs.extra;
                         let previous_extra = self.prefs.extra.clone();
                         self.prefs = loaded;
                         self.prefs_stamp = stamp;
                         if extra_changed {
-                            if let Some(pending) = Instant::now().checked_sub(WATCH_INTERVAL) {
-                                self.prefs_checked = pending;
-                            }
                             // Lucid applies on any payload change and
                             // re-adopts when envAdopted clears; mirror
                             // both for the font slice.
@@ -1372,6 +2130,25 @@ impl App {
                         self.prefs_stamp = stamp;
                         eprintln!("Bwliss: preferences reload failed: {err}");
                     }
+                }
+            }
+            // Apply look and compositor state after loading, so an external
+            // change (configure-system --set) lands on the same tick instead
+            // of one poll later.
+            let next_look = LookConfig::load_with_extra(&self.prefs.extra);
+            self.apply_look_config(next_look);
+            if extra_changed {
+                self.apply_kit_preferences(false);
+                self.sync_widget_status();
+                self.mark_widgets_dirty();
+                if self.media_dialog.is_some() {
+                    self.dirty_media_dialog = true;
+                }
+                if self.control_centre.is_some() {
+                    self.dirty_control_centre = true;
+                }
+                if self.settings.is_some() {
+                    self.dirty_settings = true;
                 }
             }
             self.apply_notification_preferences();
@@ -1403,8 +2180,8 @@ impl App {
             .settings
             .as_ref()
             .map_or(0.0, |settings| settings.scroll);
-        let (scene, content_height, scroll_limit) =
-            settings_scene_scrolled(&model, self.motion.theme(), &anim, &self.look, true, scroll);
+        let (base, content, chrome, content_height, scroll_limit) =
+            settings_scene_layers(&model, self.motion.theme(), &anim, &self.look, true, scroll);
         let outcome = self.settings.as_mut().and_then(|settings| {
             settings.content_height = content_height;
             settings.scroll_limit = scroll_limit;
@@ -1413,7 +2190,7 @@ impl App {
             settings
                 .target
                 .as_mut()
-                .map(|target| self.renderer.render(target, &scene))
+                .map(|target| self.renderer.render_layers(target, &[&base, &content, &chrome]))
         });
         match outcome {
             Some(Ok(RenderOutcome::Presented)) => {
@@ -1453,17 +2230,163 @@ impl App {
         self.dirty_settings = true;
     }
 
+    /// Geometry of a text field: its rect, text-start x and font size.
+    /// RailSearch rects are window coordinates; the others are unscrolled
+    /// content coordinates.
+    pub(super) fn text_field_geometry(
+        &self,
+        field: SettingsTextField,
+    ) -> Option<(glint::render::Rect, f32, f32)> {
+        let model = self.settings_model_for(None, None, String::new())?;
+        let rail_size = glint::typography::role_size(
+            glint::typography::TypeRole::BodyMedium,
+            self.look.type_scale,
+        );
+        let search_size = glint::typography::role_size(
+            glint::typography::TypeRole::BodyLarge,
+            self.look.type_scale,
+        );
+        match field {
+            SettingsTextField::RailSearch => {
+                let layout = crate::render::paint::settings_layout_for(&model, model.height, model.page);
+                Some((layout.search, layout.search.x + 38.0, rail_size))
+            }
+            SettingsTextField::SearchPage => {
+                let content_height = self.settings.as_ref().map_or(model.height, |s| s.content_height);
+                let layout = crate::render::paint::settings_layout_for(&model, content_height, model.page);
+                let rect = crate::render::paint::settings_search_field_rect(&layout);
+                Some((rect, rect.x + 42.0, search_size))
+            }
+            SettingsTextField::FontFilter => {
+                let content_height = self.settings.as_ref().map_or(model.height, |s| s.content_height);
+                let layout = crate::render::paint::with_pref_layout(
+                    crate::render::paint::settings_layout_for(&model, content_height, model.page),
+                    &model,
+                );
+                let key = model.font_dropdown.as_ref()?.key;
+                let row = layout.pref_rows.iter().find(|row| row.key == key)?;
+                let rect = row.font_panel.as_ref()?.search;
+                Some((rect, rect.x + 14.0, 13.0))
+            }
+        }
+    }
+
+    /// Places (or extends) a field's caret from a pointer x. `y` is only
+    /// needed by callers that already hit-tested the field; geometry is
+    /// re-derived here so click, drag and right-click agree.
+    pub(super) fn place_field_caret(&mut self, field: SettingsTextField, x: f32, _y: f32, extend: bool) -> usize {
+        let Some((_, text_x, size)) = self.text_field_geometry(field) else {
+            return 0;
+        };
+        let Some(mut edit) = self.field_edit(field) else {
+            return 0;
+        };
+        let index = edit.place_cursor_at_x(x - text_x, extend, |s| {
+            crate::render::paint::full_text_width(s, size, 0.0)
+        });
+        self.store_field_edit(field, edit);
+        index
+    }
+
+    /// A left press on a text field: focus it, put the caret under the
+    /// pointer, and select the word on a double-click.
+    pub(super) fn field_press(&mut self, field: SettingsTextField, x: f32, y: f32) {
+        let now = Instant::now();
+        let double = self.settings.as_ref().and_then(|settings| settings.last_field_click).is_some_and(|(f, at)| f == field && now.duration_since(at) < Duration::from_millis(400));
+        let index = self.place_field_caret(field, x, y, false);
+        if double {
+            if let Some(mut edit) = self.field_edit(field) {
+                edit.select_word_at(index);
+                self.store_field_edit(field, edit);
+            }
+        }
+        if let Some(settings) = self.settings.as_mut() {
+            settings.last_field_click = Some((field, now));
+            if field != SettingsTextField::FontFilter {
+                settings.search_focus = true;
+            }
+        }
+        self.reset_caret_blink();
+        self.dirty_settings = true;
+    }
+
+    /// A right press on a text field: focus it, preserve a selection when
+    /// the click lands inside it (so the context menu's Cut/Copy act on
+    /// that selection), otherwise place the caret under the pointer.
+    pub(super) fn field_right_press(&mut self, field: SettingsTextField, x: f32, _y: f32) {
+        let Some((_, text_x, size)) = self.text_field_geometry(field) else {
+            return;
+        };
+        let Some(mut edit) = self.field_edit(field) else {
+            return;
+        };
+        let changed = super::text_input::right_click_edit(&mut edit, x - text_x, &|text| {
+            crate::render::paint::full_text_width(text, size, 0.0)
+        });
+        if changed {
+            self.store_field_edit(field, edit);
+        }
+        if let Some(settings) = self.settings.as_mut() {
+            settings.last_field_click = None;
+            settings.pressed = None;
+            if field != SettingsTextField::FontFilter {
+                settings.search_focus = true;
+            }
+        }
+        self.reset_caret_blink();
+        self.dirty_settings = true;
+    }
+
+    /// Which text field (if any) owns window point `(x, y)`.
+    pub(super) fn text_field_at(&self, x: f32, y: f32) -> Option<SettingsTextField> {
+        if self.font_dropdown_open_key().is_some()
+            && matches!(self.settings_hit_at(x, y), Some(SettingsHit::PrefFontSearch(_)))
+        {
+            return Some(SettingsTextField::FontFilter);
+        }
+        let model = self.settings_model_for(None, None, String::new())?;
+        let layout = crate::render::paint::settings_layout_for(&model, model.height, model.page);
+        if x < layout.rail_w && layout.search.contains(x, y) {
+            return Some(SettingsTextField::RailSearch);
+        }
+        if self.page == SettingsPage::Search {
+            let scroll = self.settings.as_ref().map_or(0.0, |s| s.scroll);
+            let content_height = self.settings.as_ref().map_or(model.height, |s| s.content_height);
+            let content_layout = crate::render::paint::settings_layout_for(&model, content_height, model.page);
+            let field = crate::render::paint::settings_search_field_rect(&content_layout);
+            if field.contains(x, y + scroll) {
+                return Some(SettingsTextField::SearchPage);
+            }
+        }
+        None
+    }
+
     pub(super) fn settings_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
         let (x, y) = (position.0 as f32, position.1 as f32);
         match kind {
-            PointerEventKind::Axis { vertical, .. } => {
-                let delta = if vertical.absolute != 0.0 {
-                    vertical.absolute as f32
-                } else if vertical.value120 != 0 {
-                    vertical.value120 as f32 * 0.4
-                } else {
-                    vertical.discrete as f32 * 48.0
-                };
+            PointerEventKind::Axis {
+                vertical,
+                horizontal,
+                ..
+            } => {
+                // Canonical libglint normalization: fractional
+                // notches (v120-first) converted content-wise —
+                // a notch scrolls a tenth of the visible page.
+                let notches_v = glint::scroll::axis_notches(
+                    vertical.absolute,
+                    vertical.discrete,
+                    vertical.value120,
+                );
+                let notches_h = glint::scroll::axis_notches(
+                    horizontal.absolute,
+                    horizontal.discrete,
+                    horizontal.value120,
+                );
+                let viewport_h = self
+                    .settings
+                    .as_ref()
+                    .map_or(800.0, |settings| settings.logical_h as f32);
+                let delta = glint::scroll::scroll_px(notches_v, viewport_h);
                 if self.font_dropdown_open_key().is_some() {
                     // Modal over the pane: the wheel scrolls the list (by
                     // whole rows) over an item or the scrollbar, and is
@@ -1478,7 +2401,11 @@ impl App {
                     if over_list {
                         if let Some(settings) = self.settings.as_mut() {
                             if let Some(dropdown) = settings.font_dropdown.as_mut() {
-                                dropdown.scroll_accum += delta;
+                                // Three rows per notch, accumulated in
+                                // the dropdown's pixel accumulator.
+                                dropdown.scroll_accum += notches_v
+                                    * crate::render::paint::FONT_ITEM_H
+                                    * 3.0;
                                 let step = (dropdown.scroll_accum
                                     / crate::render::paint::FONT_ITEM_H)
                                     .trunc() as i32;
@@ -1502,14 +2429,53 @@ impl App {
                     }
                     return;
                 }
+                // Wheel/touchpad over the wallpaper strip scrolls it
+                // horizontally (either axis; touchpad horizontal
+                // swipes land on the horizontal axis).
+                if matches!(
+                    self.settings_hit_at(x, y),
+                    Some(SettingsHit::WallpaperTile(_) | SettingsHit::WallpaperScrollbar)
+                ) {
+                    if let Some((layout, limit, _scroll)) = self.wallpaper_strip_geometry() {
+                        let base = self.motion.settings.wallpaper_scroll.target();
+                        let strip_w = layout
+                            .wallpaper
+                            .as_ref()
+                            .map_or(600.0, |wallpaper| wallpaper.strip.w);
+                        let vertical_mode = self
+                            .prefs
+                            .extra
+                            .get("wallpaperScrollAxis")
+                            .and_then(serde_json::Value::as_str)
+                            == Some("vertical");
+                        let effective = if vertical_mode {
+                            notches_v
+                        } else if notches_h != 0.0 {
+                            notches_h
+                        } else {
+                            notches_v
+                        };
+                        let strip_delta =
+                            glint::scroll::scroll_px(effective, strip_w);
+                        let next = (base + strip_delta).clamp(0.0, limit);
+                        self.set_wallpaper_scroll(next);
+                    }
+                    return;
+                }
                 if let Some(layout) = self.settings_model_for(None, None, String::new())
                     .map(|model| crate::render::paint::settings_layout_for(&model, model.height, model.page))
                     .filter(|layout| x < layout.rail_w && y >= layout.search.bottom())
                 {
                     if let Some(settings) = self.settings.as_mut() {
-                        settings.rail_scroll = Some(
-                            (layout.rail_scroll + delta / 42.0).clamp(0.0, layout.rail_scroll_limit)
-                        );
+                        // Wheel accumulates onto the *target* (Lucid
+                        // `base = navFlick.running ? navFlick.to : contentY`);
+                        // the tick eases the current offset toward it.
+                        let base = settings.rail_scroll.unwrap_or(layout.rail_scroll);
+                        let next = (base + delta).clamp(0.0, layout.rail_scroll_limit);
+                        settings.rail_scroll = Some(next);
+                        if self.motion.reduced {
+                            settings.rail_scroll_current = next;
+                        }
                         settings.hover = None;
                         settings.pressed = None;
                         self.dirty_settings = true;
@@ -1531,17 +2497,78 @@ impl App {
                 }
             }
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                let scrollbar_key = match &self
+                let active_scrollbar = self
                     .settings
                     .as_ref()
-                    .and_then(|settings| settings.pressed.clone())
-                {
-                    Some(SettingsHit::PrefFontScrollbar(key)) => Some(*key),
-                    _ => None,
-                };
-                if let Some(key) = scrollbar_key {
-                    self.font_scrollbar_to(y, key);
-                    return;
+                    .and_then(|settings| settings.pressed.clone());
+                match active_scrollbar {
+                    Some(SettingsHit::PrefFontScrollbar(key)) => {
+                        self.font_scrollbar_to(y, key);
+                        return;
+                    }
+                    Some(SettingsHit::PaneScrollbar) => {
+                        self.pane_scrollbar_to(y);
+                        return;
+                    }
+                    Some(SettingsHit::RailScrollbar) => {
+                        self.rail_scrollbar_to(y);
+                        return;
+                    }
+                    Some(SettingsHit::WallpaperScrollbar) => {
+                        self.wallpaper_scrollbar_to(x);
+                        return;
+                    }
+                    Some(SettingsHit::WallpaperTile(_)) => {
+                        // Picker strip drag: follow the pointer 1:1.
+                        if self
+                            .settings
+                            .as_ref()
+                            .is_some_and(|s| s.wallpaper_drag.is_some())
+                        {
+                            self.wallpaper_strip_drag_to(x);
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+                // Text-menu hover follows the pointer while it is open.
+                if let Some(menu) = self.settings.as_ref().and_then(|s| s.text_menu) {
+                    let item = crate::render::paint::settings_text_menu_item_at(
+                        &menu,
+                        self.settings.as_ref().map_or(0.0, |s| s.logical_w as f32),
+                        self.settings.as_ref().map_or(0.0, |s| s.logical_h as f32),
+                        x,
+                        y,
+                    );
+                    if let Some(settings) = self.settings.as_mut() {
+                        if settings.text_menu.as_ref().is_some_and(|m| m.hover != item) {
+                            if let Some(m) = settings.text_menu.as_mut() {
+                                m.hover = item;
+                            }
+                            self.dirty_settings = true;
+                        }
+                        settings.pointer_pos = Some((x, y));
+                    }
+                    if item.is_some() {
+                        return;
+                    }
+                }
+                // Dragging inside a text field extends its selection.
+                let drag_field = self.settings.as_ref().and_then(|settings| {
+                    match &settings.pressed {
+                        Some(SettingsHit::SearchFocus) => {
+                            if self.page == SettingsPage::Search {
+                                Some(SettingsTextField::SearchPage)
+                            } else {
+                                Some(SettingsTextField::RailSearch)
+                            }
+                        }
+                        Some(SettingsHit::PrefFontSearch(_)) => Some(SettingsTextField::FontFilter),
+                        _ => None,
+                    }
+                });
+                if let Some(field) = drag_field {
+                    self.place_field_caret(field, x, y + self.settings.as_ref().map_or(0.0, |s| if field == SettingsTextField::RailSearch { 0.0 } else { s.scroll }), true);
                 }
                 let hit = self.settings_hit_at(x, y);
                 if let Some(settings) = self.settings.as_mut() {
@@ -1565,6 +2592,7 @@ impl App {
             PointerEventKind::Leave { .. } => {
                 if let Some(settings) = self.settings.as_mut() {
                     settings.pointer_pos = None;
+                    settings.wallpaper_drag = None;
                     let changed =
                         settings.hover.take().is_some() | settings.pressed.take().is_some();
                     if changed {
@@ -1572,8 +2600,33 @@ impl App {
                     }
                 }
             }
+            PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => {
+                // Right-click on a text field focuses it (caret under the
+                // pointer) and opens the Cut/Copy/Paste/Select-all menu;
+                // right-click anywhere else just dismisses the menu.
+                if let Some(field) = self.text_field_at(x, y) {
+                    self.field_right_press(field, x, y);
+                    self.open_text_menu(field, x, y);
+                } else {
+                    self.close_text_menu();
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.search_focus = false;
+                    }
+                    self.dirty_settings = true;
+                }
+            }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
                 let hit = self.settings_hit_at(x, y);
+                // An open text menu captures the next left press: a menu
+                // item runs, anything else only dismisses.
+                if self.settings.as_ref().is_some_and(|s| s.text_menu.is_some()) {
+                    if let Some(SettingsHit::TextMenuItem(index)) = hit {
+                        self.activate_text_menu_item(index);
+                    } else {
+                        self.close_text_menu();
+                    }
+                    return;
+                }
                 if self.font_dropdown_open_key().is_some()
                     && !matches!(
                         hit,
@@ -1609,10 +2662,64 @@ impl App {
                         return;
                     }
                 }
-                // A press on the scrollbar track jumps the list to that
+                // Press ripple anchored to the hit's painted rect (local
+                // press point in the rect's own coordinate space), plus
+                // text-field caret placement / focus clearing.
+                if let Some(hit_ref) = &hit {
+                    let (content_height, scroll) = self
+                        .settings
+                        .as_ref()
+                        .map_or((0.0, 0.0), |s| (s.content_height, s.scroll));
+                    if let Some(model) = self.settings_model_for(None, None, String::new()) {
+                        if let Some((rect, is_window)) = crate::render::paint::settings_hit_rect(
+                            &model,
+                            hit_ref,
+                            content_height,
+                            x,
+                        ) {
+                            let local = if is_window {
+                                (x - rect.x, y - rect.y)
+                            } else {
+                                (x - rect.x, y + scroll - rect.y)
+                            };
+                            self.motion.settings.start_ripple(
+                                hit_ref.clone(),
+                                if is_window {
+                                    crate::render::paint::RippleSurface::Window
+                                } else {
+                                    crate::render::paint::RippleSurface::Content
+                                },
+                                local,
+                            );
+                        }
+                    }
+                }
+                match self.text_field_at(x, y) {
+                    Some(field) => self.field_press(field, x, y),
+                    None => {
+                        if let Some(settings) = self.settings.as_mut() {
+                            settings.search_focus = false;
+                        }
+                    }
+                }
+                // A press on a scrollbar track jumps the view to that
                 // position immediately; subsequent motion drags it.
                 if let Some(SettingsHit::PrefFontScrollbar(key)) = &hit {
                     self.font_scrollbar_to(y, *key);
+                } else if matches!(hit, Some(SettingsHit::PaneScrollbar)) {
+                    self.pane_scrollbar_to(y);
+                } else if matches!(hit, Some(SettingsHit::RailScrollbar)) {
+                    self.rail_scrollbar_to(y);
+                } else if matches!(hit, Some(SettingsHit::WallpaperScrollbar)) {
+                    self.wallpaper_scrollbar_to(x);
+                } else if matches!(hit, Some(SettingsHit::WallpaperTile(_))) {
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.wallpaper_drag = Some(WallpaperStripDrag {
+                            start_x: x,
+                            start_scroll: self.motion.settings.wallpaper_scroll.target(),
+                            moved: false,
+                        });
+                    }
                 }
                 if let Some(settings) = self.settings.as_mut() {
                     settings.pointer_pos = Some((x, y));
@@ -1627,6 +2734,13 @@ impl App {
                     .settings
                     .as_mut()
                     .and_then(|settings| settings.pressed.take());
+                // A picker-strip drag that actually scrolled must not also
+                // apply the tile under the release point.
+                let strip_dragged = self
+                    .settings
+                    .as_mut()
+                    .and_then(|settings| settings.wallpaper_drag.take())
+                    .is_some_and(|drag| drag.moved);
                 if let Some(settings) = self.settings.as_mut() {
                     settings.hover = hit.clone();
                     self.dirty_settings = true;
@@ -1641,7 +2755,7 @@ impl App {
                         (SettingsHit::PrefValue(a, _), SettingsHit::PrefValue(b, _))
                             if a == b
                     );
-                    if pressed == hit || same_slider {
+                    if (pressed == hit || same_slider) && !strip_dragged {
                         self.activate_settings_hit(hit);
                     }
                 }
