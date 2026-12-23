@@ -310,6 +310,8 @@ pub enum LauncherAction {
     Web(String),
     Run { command: String, terminal: bool },
     Emoji(String),
+    /// Open the centered emoji/GIF picker popup, optionally on a specific tab.
+    OpenEmoji(Option<String>),
     /// Copy a plain string (a calculated result) to the clipboard.
     CopyText(String),
     /// Focus an open KitWM/KIT window by its stable id.

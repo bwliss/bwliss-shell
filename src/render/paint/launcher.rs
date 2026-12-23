@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::launcher::{
-    launcher_scroll_window, trailing_action_hint, LauncherRowMetrics, LauncherScrollbar,
-    LauncherScrollWindow, CALC_GLYPH,
+    launcher_scroll_window, trailing_action_hint, LauncherRowMetrics, LauncherScrollWindow,
+    LauncherScrollbar, CALC_GLYPH,
 };
 
 mod anim;

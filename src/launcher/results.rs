@@ -564,6 +564,7 @@ impl Launcher {
                         mime: entry.mime.clone(),
                     },
                 )
+                .with_hint("Copy")
             })
             .collect()
     }
@@ -767,28 +768,57 @@ impl Launcher {
         if !self.emoji_loaded || self.emoji.is_empty() {
             return Vec::new();
         }
-        let words: Vec<&str> = q_lower
+        let q_trim = q_lower.trim().trim_matches(':').trim();
+        let q_slug = q_trim.replace(' ', "_");
+        let words: Vec<&str> = q_trim
             .split_whitespace()
             .filter(|word| !word.is_empty())
             .collect();
-        self.emoji
+        let mut ranked: Vec<((u8, usize, usize), &EmojiEntry)> = self
+            .emoji
             .iter()
-            .filter(|entry| {
+            .filter_map(|entry| {
                 if words.is_empty() {
-                    return true;
+                    return Some(((0, 0, entry.name.len()), entry));
                 }
-                let hay = format!(
-                    "{} {}",
-                    entry.name.to_lowercase(),
-                    entry.keywords.to_lowercase()
-                );
-                words.iter().all(|word| hay.contains(word))
+                let name = entry.name.to_lowercase();
+                let kw = entry.keywords.to_lowercase();
+                let mut kw_tokens = kw.split_whitespace();
+                let first_sc = kw_tokens.next().unwrap_or("");
+                let score = if first_sc == q_trim || first_sc == q_slug {
+                    (1, first_sc.len(), name.len())
+                } else if kw.split_whitespace().any(|t| t == q_trim || t == q_slug) {
+                    (2, name.len(), 0)
+                } else if first_sc.starts_with(q_trim) || first_sc.starts_with(&q_slug) {
+                    (3, first_sc.len(), name.len())
+                } else if name.starts_with(q_trim) {
+                    (4, name.len(), 0)
+                } else {
+                    let hay = format!("{name} {kw}");
+                    if words.iter().all(|word| hay.contains(word)) {
+                        (5, name.len(), 0)
+                    } else {
+                        return None;
+                    }
+                };
+                Some((score, entry))
             })
+            .collect();
+        ranked.sort_by_key(|(score, _)| *score);
+        ranked
+            .into_iter()
             .take(MAX_EMOJI_ROWS)
-            .map(|entry| {
+            .map(|(_, entry)| {
+                let sc = entry
+                    .keywords
+                    .split_whitespace()
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!(":{s}:"))
+                    .unwrap_or_default();
                 let mut row = LauncherResult {
                     title: entry.name.clone(),
-                    subtitle: String::new(),
+                    subtitle: sc,
                     glyph: None,
                     emoji: Some(entry.glyph.clone()),
                     trailing: None,

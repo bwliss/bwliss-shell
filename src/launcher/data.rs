@@ -233,6 +233,7 @@ pub fn clipboard_entry(id: &str, preview: &str) -> ClipboardEntry {
             subtitle,
             glyph,
             mime,
+            thumb: None,
         };
     }
     let trimmed = preview.trim();
@@ -256,6 +257,7 @@ pub fn clipboard_entry(id: &str, preview: &str) -> ClipboardEntry {
         subtitle,
         glyph: glyph.to_owned(),
         mime: None,
+        thumb: None,
     }
 }
 
@@ -328,34 +330,24 @@ pub fn parse_binary_preview(preview: &str) -> Option<(String, String, String, Op
 
 #[must_use]
 pub fn parse_emoji_json(text: &str) -> Result<Vec<EmojiEntry>, String> {
-    let value: Value = serde_json::from_str(text).map_err(|err| err.to_string())?;
-    let list = value
-        .get("emoji")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "emoji list missing".to_owned())?;
-    let mut out = Vec::new();
-    for item in list {
-        let Some(glyph) = item.get("e").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(name) = item.get("n").and_then(Value::as_str) else {
-            continue;
-        };
-        if glyph.is_empty() || name.is_empty() {
-            continue;
-        }
-        let keywords = item
-            .get("k")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        out.push(EmojiEntry {
-            glyph: glyph.to_owned(),
-            name: name.to_owned(),
-            keywords,
-        });
-    }
-    Ok(out)
+    let (_groups, entries) = crate::emoji::parse_emoji_registry_json(text)?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            let mut kw = entry.shortcodes.join(" ");
+            if !entry.keywords.is_empty() {
+                if !kw.is_empty() {
+                    kw.push(' ');
+                }
+                kw.push_str(&entry.keywords);
+            }
+            EmojiEntry {
+                glyph: entry.glyph,
+                name: entry.name,
+                keywords: kw,
+            }
+        })
+        .collect())
 }
 
 pub fn load_clipboard_default() -> Result<Vec<ClipboardEntry>, String> {
@@ -372,18 +364,74 @@ pub fn load_clipboard_default() -> Result<Vec<ClipboardEntry>, String> {
         return Err("cliphist history is too large".to_owned());
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    Ok(parse_cliphist_list(&text))
+    let mut entries = parse_cliphist_list(&text);
+    enrich_clipboard_thumbs(&mut entries);
+    Ok(entries)
+}
+
+/// Decodes bounded thumbnails for image entries (`cliphist decode <id>`),
+/// so clipboard image rows can preview the picture in their badge instead
+/// of a generic glyph. Runs on the clipboard loader thread; capped in
+/// count and per-entry size so a history full of screenshots stays cheap.
+pub fn enrich_clipboard_thumbs(entries: &mut [ClipboardEntry]) {
+    const MAX_THUMBS: usize = 24;
+    const MAX_THUMB_DIM: u32 = 160;
+    let mut decoded = 0usize;
+    for entry in entries.iter_mut() {
+        if decoded >= MAX_THUMBS {
+            break;
+        }
+        let is_image = entry
+            .mime
+            .as_deref()
+            .is_some_and(|mime| mime.starts_with("image/"));
+        if !is_image {
+            continue;
+        }
+        let Ok(output) = std::process::Command::new("cliphist")
+            .args(["decode", &entry.id])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success()
+            || output.stdout.is_empty()
+            || output.stdout.len() > crate::icons::MAX_RASTER_INPUT_BYTES
+        {
+            continue;
+        }
+        if let Ok(asset) = crate::icons::decode_raster_asset(&output.stdout, MAX_THUMB_DIM) {
+            entry.thumb = Some(std::sync::Arc::new(asset));
+            decoded += 1;
+        }
+    }
 }
 
 pub fn load_emoji_default() -> Result<Vec<EmojiEntry>, String> {
-    let Some(path) = default_emoji_path() else {
+    let registry = crate::emoji::EmojiRegistry::load_default();
+    if registry.entries.is_empty() {
         return Err("emoji data is unavailable".to_owned());
-    };
-    let bytes = read_bounded(&path, MAX_EMOJI_BYTES)
-        .map_err(|err| err.to_string())?
-        .ok_or_else(|| "emoji data is unavailable".to_owned())?;
-    let text = String::from_utf8(bytes).map_err(|_| "emoji data is unreadable".to_owned())?;
-    parse_emoji_json(&text)
+    }
+    Ok(registry
+        .entries
+        .iter()
+        .map(|entry| {
+            let mut kw = entry.shortcodes.join(" ");
+            if !entry.keywords.is_empty() {
+                if !kw.is_empty() {
+                    kw.push(' ');
+                }
+                kw.push_str(&entry.keywords);
+            }
+            EmojiEntry {
+                glyph: entry.glyph.clone(),
+                name: entry.name.clone(),
+                keywords: kw,
+            }
+        })
+        .collect())
 }
 
 pub fn entry_key(entry: &DesktopEntry) -> String {

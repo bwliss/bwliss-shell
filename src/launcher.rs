@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::apps::{AppIndex, DesktopEntry};
+use crate::icons::IconAsset;
 use crate::kit::KitClient;
 use crate::look::LookConfig;
 use crate::preferences::Preferences;
@@ -24,7 +25,6 @@ const MAX_USAGE_BYTES: u64 = 64 * 1024;
 const MAX_CLIPBOARD_ROWS: usize = 300;
 const MAX_EMOJI_ROWS: usize = 48;
 const MAX_CLIPBOARD_BYTES: u64 = 512 * 1024;
-const MAX_EMOJI_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_DESKTOP_ACTION_BYTES: u64 = 256 * 1024;
 
 pub const EMBEDDED_ICON: &str = "\u{2022}";
@@ -81,13 +81,32 @@ pub fn builtin_themes() -> Vec<LauncherTheme> {
     .collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct ClipboardEntry {
     pub id: String,
     pub preview: String,
     pub subtitle: String,
     pub glyph: String,
     pub mime: Option<String>,
+    /// Decoded preview for image entries (cliphist binary payload,
+    /// downscaled for the row badge); `None` for text/other entries or
+    /// when decoding was skipped/failed.
+    pub thumb: Option<std::sync::Arc<IconAsset>>,
+}
+
+impl PartialEq for ClipboardEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.preview == other.preview
+            && self.subtitle == other.subtitle
+            && self.glyph == other.glyph
+            && self.mime == other.mime
+            && match (&self.thumb, &other.thumb) {
+                (None, None) => true,
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +114,164 @@ pub struct EmojiEntry {
     pub glyph: String,
     pub name: String,
     pub keywords: String,
+}
+
+/// The immersive wallpaper picker's layout and key behaviour (Lucid
+/// `Prefs.wallpaperPickerStyle` and friends, Settings → Theme →
+/// "Wallpaper picker"). Values are stored normalised to Lucid's keys so a
+/// saved preference round-trips unchanged; unknown values fall back to the
+/// Lucid defaults (strip, left/right arrows).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WallpaperPickerConfig {
+    /// `"strip" | "pills" | "tiles" | "bento"`.
+    pub style: String,
+    /// `"sides"` (left/right) or `"updown"`.
+    pub picker_keys: String,
+    /// Pills: `"uniform" | "full" | "wave"`.
+    pub pills_shape: String,
+    /// Strip: `"soft" | "normal" | "steep"`.
+    pub strip_steps: String,
+    /// Strip: neighbours shown on each side (2 or 3).
+    pub strip_sides: u32,
+    /// Tiles: grid rows (2..=5).
+    pub tiles_rows: u32,
+    /// Tiles: `"square" | "wide"`.
+    pub tiles_aspect: String,
+    /// Bento: `"small" | "medium" | "large"`.
+    pub bento_hero: String,
+    /// Bento: keep the two wallpapers before the selected one at the edge.
+    pub bento_prev: bool,
+    /// `"horizontal"` (sideways touchpad swipes scroll the strip; the
+    /// wheel falls back) or `"vertical"` (up/down scrolling).
+    pub scroll_axis: String,
+}
+
+impl Default for WallpaperPickerConfig {
+    fn default() -> Self {
+        Self {
+            style: "strip".to_owned(),
+            picker_keys: "sides".to_owned(),
+            pills_shape: "uniform".to_owned(),
+            strip_steps: "normal".to_owned(),
+            strip_sides: 2,
+            tiles_rows: 2,
+            tiles_aspect: "square".to_owned(),
+            bento_hero: "medium".to_owned(),
+            bento_prev: true,
+            scroll_axis: "horizontal".to_owned(),
+        }
+    }
+}
+
+impl WallpaperPickerConfig {
+    #[must_use]
+    pub fn is_tiles(&self) -> bool {
+        self.style == "tiles"
+    }
+
+    #[must_use]
+    pub fn keys_updown(&self) -> bool {
+        self.picker_keys == "updown"
+    }
+
+    /// Hero share of the panel width for the bento layout (Lucid
+    /// `WallpaperBento.heroShare`).
+    #[must_use]
+    pub fn bento_hero_share(&self) -> f32 {
+        match self.bento_hero.as_str() {
+            "small" => 0.28,
+            "large" => 0.45,
+            _ => 0.34,
+        }
+    }
+
+    /// Strip neighbour width shares (Lucid `Dock.wallSteps`): mid and small
+    /// as shares of the hero width.
+    #[must_use]
+    pub fn strip_step_shares(&self) -> (f32, f32) {
+        match self.strip_steps.as_str() {
+            "soft" => (0.82, 0.64),
+            "steep" => (0.56, 0.30),
+            _ => (0.70, 0.44),
+        }
+    }
+
+    #[must_use]
+    pub fn tiles_rows_clamped(&self) -> u32 {
+        self.tiles_rows.clamp(2, 5)
+    }
+
+    /// Read the picker keys from `Preferences.extra`, falling back to
+    /// Lucid's saved `prefs.json` (never written) per key.
+    #[must_use]
+    pub fn from_preferences(prefs: &Preferences) -> Self {
+        let mut config = Self::default();
+        let choice = |key: &str| -> Option<String> {
+            prefs
+                .extra
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| lucid_prefs_value(key).and_then(|value| value.as_str().map(str::to_owned)))
+        };
+        if let Some(style) = choice("wallpaperPickerStyle") {
+            if ["strip", "pills", "tiles", "bento"].contains(&style.as_str()) {
+                config.style = style;
+            }
+        }
+        if let Some(keys) = choice("wallpaperPickerKeys") {
+            if ["sides", "updown"].contains(&keys.as_str()) {
+                config.picker_keys = keys;
+            }
+        }
+        if let Some(axis) = choice("wallpaperScrollAxis") {
+            if ["horizontal", "vertical"].contains(&axis.as_str()) {
+                config.scroll_axis = axis;
+            }
+        }
+        if let Some(shape) = choice("wallpaperPillsShape") {
+            if ["uniform", "full", "wave"].contains(&shape.as_str()) {
+                config.pills_shape = shape;
+            }
+        }
+        if let Some(steps) = choice("wallpaperStripSteps") {
+            if ["soft", "normal", "steep"].contains(&steps.as_str()) {
+                config.strip_steps = steps;
+            }
+        }
+        let number = |key: &str| -> Option<f64> {
+            prefs
+                .extra
+                .get(key)
+                .and_then(Value::as_f64)
+                .or_else(|| lucid_prefs_value(key).and_then(|value| value.as_f64()))
+        };
+        if let Some(sides) = number("wallpaperStripSides") {
+            config.strip_sides = if (sides.round() as i64) == 3 { 3 } else { 2 };
+        }
+        if let Some(rows) = number("wallpaperTilesRows") {
+            config.tiles_rows = (rows.round() as i64).clamp(2, 5) as u32;
+        }
+        if let Some(aspect) = choice("wallpaperTilesAspect") {
+            if ["square", "wide"].contains(&aspect.as_str()) {
+                config.tiles_aspect = aspect;
+            }
+        }
+        if let Some(hero) = choice("wallpaperBentoHero") {
+            if ["small", "medium", "large"].contains(&hero.as_str()) {
+                config.bento_hero = hero;
+            }
+        }
+        let prev = prefs
+            .extra
+            .get("wallpaperBentoPrev")
+            .and_then(Value::as_bool)
+            .or_else(|| lucid_prefs_value("wallpaperBentoPrev").and_then(|value| value.as_bool()));
+        if let Some(prev) = prev {
+            config.bento_prev = prev;
+        }
+        config
+    }
 }
 
 /// Result and search preferences fed from `LookConfig` and `Preferences.extra`.
@@ -111,6 +288,7 @@ pub struct LauncherOptions {
     pub power_search: bool,
     pub hidden_apps: Vec<String>,
     pub search_engine: SearchEngine,
+    pub wallpaper_picker: WallpaperPickerConfig,
 }
 
 impl Default for LauncherOptions {
@@ -127,6 +305,7 @@ impl Default for LauncherOptions {
             power_search: true,
             hidden_apps: Vec::new(),
             search_engine: SearchEngine::DuckDuckGo,
+            wallpaper_picker: WallpaperPickerConfig::default(),
         }
     }
 }
@@ -181,6 +360,7 @@ impl LauncherOptions {
         if let Some(engine) = engine_value.as_ref().and_then(Value::as_str) {
             self.search_engine = SearchEngine::from_id(engine);
         }
+        self.wallpaper_picker = WallpaperPickerConfig::from_preferences(prefs);
     }
 
     #[must_use]
@@ -751,6 +931,11 @@ pub fn launcher_scroll_window(
 #[derive(Clone, Debug)]
 pub struct Launcher {
     pub query: String,
+    /// Shared edit caret/anchor byte indices into `query` (see glint's
+    /// `text_input::TextEdit`), kept in sync by keyboard and pointer edits.
+    query_cursor: usize,
+    query_anchor: usize,
+    query_history: glint::text_input::TextEditHistory,
     pub results: Vec<LauncherResult>,
     /// Index into [`Self::results`], always a selectable row when one exists.
     pub selected: usize,
@@ -786,6 +971,9 @@ impl Launcher {
     pub fn new() -> Self {
         Self {
             query: String::new(),
+            query_cursor: 0,
+            query_anchor: 0,
+            query_history: glint::text_input::TextEditHistory::default(),
             results: Vec::new(),
             selected: 0,
             index: None,
@@ -835,8 +1023,12 @@ impl Launcher {
     pub fn set_preferences(&mut self, prefs: &Preferences) {
         let before_hidden = self.options.hidden_apps.clone();
         let before_engine = self.options.search_engine;
+        let before_picker = self.options.wallpaper_picker.clone();
         self.options.update_from_preferences(prefs);
-        if before_hidden != self.options.hidden_apps || before_engine != self.options.search_engine {
+        if before_hidden != self.options.hidden_apps
+            || before_engine != self.options.search_engine
+            || before_picker != self.options.wallpaper_picker
+        {
             let selected = self.selected_action();
             self.recompute_keep(selected);
         }
@@ -1003,12 +1195,18 @@ impl Launcher {
 
     pub fn set_mode(&mut self, mode: LauncherMode) {
         self.query = mode.prefix().to_owned();
+        self.query_cursor = self.query.len();
+        self.query_anchor = self.query_cursor;
+        self.query_history = glint::text_input::TextEditHistory::default();
         self.scroll_offset = 0.0;
         self.recompute();
     }
 
     pub fn set_query(&mut self, query: impl Into<String>) {
         self.query = query.into();
+        self.query_cursor = self.query.len();
+        self.query_anchor = self.query_cursor;
+        self.query_history = glint::text_input::TextEditHistory::default();
         self.selected = 0;
         self.scroll_offset = 0.0;
         self.recompute();
@@ -1055,6 +1253,9 @@ impl Launcher {
 
     pub fn reset_query(&mut self) {
         self.query.clear();
+        self.query_cursor = 0;
+        self.query_anchor = 0;
+        self.query_history = glint::text_input::TextEditHistory::default();
         self.armed_power = None;
         self.scroll_offset = 0.0;
         self.recompute();
@@ -1066,8 +1267,55 @@ impl Launcher {
         }
         self.armed_power = None;
         self.query.clear();
+        self.query_cursor = 0;
+        self.query_anchor = 0;
         self.scroll_offset = 0.0;
         self.recompute();
+    }
+
+    /// Restarts the query caret blink visible at `now_ms`.
+    pub fn reset_query_blink(&mut self, now_ms: u64) {
+        self.query_history.reset_blink(now_ms);
+    }
+
+    /// Whether the query caret is visible at `now_ms`.
+    #[must_use]
+    pub fn query_caret_visible_at(&self, now_ms: u64) -> bool {
+        self.query_history.blink_visible_at(now_ms)
+    }
+
+    /// Notices the query caret phase at `now_ms`; true on a flip.
+    pub fn tick_query_blink(&mut self, now_ms: u64) -> bool {
+        self.query_history.tick_blink(now_ms)
+    }
+
+    /// Shared edit-state snapshot for the query field.
+    #[must_use]
+    pub fn query_edit(&self) -> glint::text_input::TextEdit {
+        glint::text_input::TextEdit::from_parts_with_history(
+            self.query.clone(),
+            self.query_cursor,
+            self.query_anchor,
+            self.query_history.clone(),
+        )
+    }
+
+    /// Stores an edited query/caret/selection. Returns whether the query
+    /// text itself changed (cursor-only moves keep the result list intact).
+    pub fn store_query_edit(&mut self, edit: glint::text_input::TextEdit) -> bool {
+        let history = edit.history();
+        let (query, cursor, anchor) = edit.into_parts();
+        let changed = query != self.query;
+        self.query = query;
+        self.query_cursor = cursor;
+        self.query_anchor = anchor;
+        self.query_history = history;
+        if changed {
+            self.armed_power = None;
+            self.scroll_offset = 0.0;
+            self.recompute();
+        }
+        changed
     }
 
     pub fn insert_text(&mut self, text: &str) {
@@ -1083,6 +1331,8 @@ impl Launcher {
             changed = true;
         }
         if changed {
+            self.query_cursor = self.query.len();
+            self.query_anchor = self.query_cursor;
             self.armed_power = None;
             self.scroll_offset = 0.0;
             self.recompute();
@@ -1091,6 +1341,8 @@ impl Launcher {
 
     pub fn backspace(&mut self) {
         if self.query.pop().is_some() {
+            self.query_cursor = self.query.len();
+            self.query_anchor = self.query_cursor;
             self.armed_power = None;
             self.scroll_offset = 0.0;
             self.recompute();
@@ -1120,6 +1372,56 @@ impl Launcher {
         let count = selectable.len() as i32;
         let next = (current + delta).rem_euclid(count) as usize;
         self.selected = selectable[next];
+    }
+
+    /// Selectable result indices, in order (the picker's stepping order).
+    #[must_use]
+    pub fn selectable_indices(&self) -> Vec<usize> {
+        self.results
+            .iter()
+            .enumerate()
+            .filter_map(|(index, result)| result.selectable.then_some(index))
+            .collect()
+    }
+
+    /// Step the selection by `delta` selectable rows, clamped at both ends
+    /// (no wrap): the wallpaper picker's arrow behaviour in Lucid
+    /// (`WallpaperSlots.step`). Returns whether the selection moved.
+    pub fn step_selection_clamped(&mut self, delta: i32) -> bool {
+        let selectable = self.selectable_indices();
+        if selectable.is_empty() {
+            return false;
+        }
+        let current = selectable
+            .iter()
+            .position(|index| *index == self.selected)
+            .map_or(0, |position| position as i32);
+        let next = (current + delta).clamp(0, selectable.len() as i32 - 1) as usize;
+        let moved = selectable[next] != self.selected;
+        self.selected = selectable[next];
+        moved
+    }
+
+    /// Tiles-grid vertical step: one row inside the current column, never
+    /// leaving the column (Lucid `WallpaperTiles.stepVertical`).
+    pub fn step_selection_vertical(&mut self, delta: i32) -> bool {
+        let rows = self.options.wallpaper_picker.tiles_rows_clamped() as i32;
+        if rows <= 1 || delta == 0 {
+            return false;
+        }
+        let selectable = self.selectable_indices();
+        let Some(position) = selectable.iter().position(|index| *index == self.selected) else {
+            return false;
+        };
+        let next = position as i32 + delta;
+        if next < 0 || next as usize >= selectable.len() {
+            return false;
+        }
+        if next / rows != position as i32 / rows {
+            return false;
+        }
+        self.selected = selectable[next as usize];
+        true
     }
 
     #[must_use]

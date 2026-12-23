@@ -2,6 +2,65 @@
 //! Launcher window, search model, actions and input handling.
 
 use super::*;
+use bwliss_shell::launcher::MAX_QUERY_CHARS;
+
+/// Decoded wallpaper thumbnails for the immersive picker, filled by
+/// background threads so opening the picker never blocks the UI thread on
+/// image decode. `WALL_THUMB_GEN` bumps as decodes land; the poll loop
+/// repaints when it moves.
+static WALL_THUMBS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, Option<Arc<IconAsset>>>>,
+> = std::sync::OnceLock::new();
+static WALL_THUMB_PENDING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+    std::sync::OnceLock::new();
+static WALL_THUMB_GEN: AtomicU64 = AtomicU64::new(0);
+static WALL_THUMB_SEEN: AtomicU64 = AtomicU64::new(0);
+
+fn wallpaper_thumb_cached(path: &Path) -> Option<Arc<IconAsset>> {
+    let cache = WALL_THUMBS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    cache.lock().ok().and_then(|map| map.get(path).cloned()).flatten()
+}
+
+fn request_wallpaper_thumbs(paths: &[PathBuf]) {
+    let pending =
+        WALL_THUMB_PENDING.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    let cache = WALL_THUMBS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    for path in paths {
+        let should_spawn = {
+            let cached = cache.lock().is_ok_and(|map| map.contains_key(path));
+            // Bound concurrent decodes; the model rebuild each frame (the
+            // poll loop repaints as decodes land) refills the queue.
+            !cached
+                && pending.lock().is_ok_and(|mut set| {
+                    set.len() < 8 && set.insert(path.clone())
+                })
+        };
+        if !should_spawn {
+            continue;
+        }
+        let path = path.clone();
+        let cleanup_path = path.clone();
+        let spawned = thread::Builder::new()
+            .name("bwliss-wallpaper-thumb".to_owned())
+            .spawn(move || {
+                // Uses disk cache (~/.cache/bwliss/wallpaper-thumbs/) and
+                // falls back to magick/ffmpeg for oversized/AVIF/video files.
+                let asset = bwliss_shell::wallpaper::decode_wallpaper_thumbnail(&path);
+                if let Ok(mut map) = cache.lock() {
+                    map.insert(path.clone(), asset);
+                }
+                if let Ok(mut set) = pending.lock() {
+                    set.remove(&path);
+                }
+                WALL_THUMB_GEN.fetch_add(1, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            if let Ok(mut set) = pending.lock() {
+                set.remove(&cleanup_path);
+            }
+        }
+    }
+}
 
 impl App {
 
@@ -14,6 +73,7 @@ impl App {
     pub(super) fn open_launcher(&mut self) {
         self.close_control_centre();
         self.close_media_dialog();
+        self.close_emoji_picker();
         self.destroy_screenshot_surface();
         self.launcher_state.reset_query();
         match LauncherUsage::load_default() {
@@ -43,8 +103,13 @@ impl App {
         if let Some(launcher) = self.launcher.as_mut() {
             launcher.hover = None;
             launcher.pressed = None;
+            launcher.pointer_pos = None;
             launcher.closing = false;
         }
+        self.launcher_text_drag = false;
+        self.launcher_picker_drag = None;
+        self.launcher_last_click = None;
+        self.launcher_reset_caret_blink();
         self.motion.start_open_launcher(&self.look);
         self.dirty_launcher = true;
         self.dirty_dock = true;
@@ -74,6 +139,7 @@ impl App {
                 launcher.hover = None;
                 launcher.pressed = None;
             }
+            self.launcher_text_drag = false;
             self.motion.start_close_launcher();
             self.launcher_focus = false;
             self.launcher_state.set_armed_power(None);
@@ -105,6 +171,9 @@ impl App {
     }
 
     pub(super) fn spawn_launcher_wallpapers(&mut self) {
+        if self.launcher_wallpapers_rx.is_some() {
+            return;
+        }
         let folder = self
             .prefs
             .extra
@@ -136,6 +205,12 @@ impl App {
     }
 
     pub(super) fn spawn_launcher_clipboard(&mut self) {
+        // Startup prefetch may already be loading the history; don't
+        // duplicate the cliphist decode thread while it's in flight.
+        // (A completed load still refreshes on the next open.)
+        if self.launcher_clipboard_rx.is_some() {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         self.launcher_clipboard_rx = Some(rx);
         let spawned = thread::Builder::new()
@@ -166,9 +241,17 @@ impl App {
     }
 
     pub(super) fn poll_launcher_extras(&mut self) {
+        let gen = WALL_THUMB_GEN.load(Ordering::SeqCst);
+        if gen > WALL_THUMB_SEEN.load(Ordering::SeqCst) {
+            WALL_THUMB_SEEN.store(gen, Ordering::SeqCst);
+            if self.launcher_is_visible() {
+                self.dirty_launcher = true;
+            }
+        }
         if let Some(rx) = self.launcher_wallpapers_rx.take() {
             match rx.try_recv() {
                 Ok(list) => {
+                    self.wallpaper_candidates = list.clone();
                     self.launcher_state.set_wallpapers(list);
                     self.dirty_launcher = true;
                 }
@@ -324,9 +407,11 @@ impl App {
             configured: false,
             hover: None,
             pressed: None,
+            pointer_pos: None,
             dock_origin,
             closing: false,
         });
+        self.raise_osd_above_launcher();
         self.dirty_launcher = false;
         Ok(())
     }
@@ -367,6 +452,16 @@ impl App {
             let icon = icon_name
                 .as_deref()
                 .and_then(|name| self.icons.load(name, 96));
+            // Clipboard image entries preview their picture in the badge.
+            let thumb = match &result.action {
+                Some(LauncherAction::ClipboardCopy { id, .. }) => self
+                    .launcher_state
+                    .clipboard
+                    .iter()
+                    .find(|entry| &entry.id == id)
+                    .and_then(|entry| entry.thumb.clone()),
+                _ => None,
+            };
             rows.push(LauncherRow {
                 result_index,
                 name: result.title,
@@ -376,6 +471,7 @@ impl App {
                     result.subtitle
                 },
                 icon,
+                thumb,
                 glyph: result.glyph,
                 emoji: result.emoji,
                 trailing: result.trailing,
@@ -383,10 +479,83 @@ impl App {
                 selectable: result.selectable,
             });
         }
+        let wallpaper_picker = if mode == LauncherMode::Wallpapers {
+            let config = self.launcher_state.options.wallpaper_picker.clone();
+            let selected = self.launcher_state.selected_result_index();
+            let mut items = Vec::new();
+            let mut paths: Vec<PathBuf> = Vec::new();
+            let mut current = 0usize;
+            for (result_index, result) in self.launcher_state.results.iter().enumerate() {
+                if !result.selectable {
+                    continue;
+                }
+                let Some(LauncherAction::Wallpaper(path)) = &result.action else {
+                    continue;
+                };
+                let applied = self
+                    .launcher_state
+                    .current_wallpaper
+                    .as_ref()
+                    .is_some_and(|current_wallpaper| {
+                        current_wallpaper == path
+                            || matches!(
+                                (
+                                    std::fs::canonicalize(current_wallpaper),
+                                    std::fs::canonicalize(path)
+                                ),
+                                (Ok(a), Ok(b)) if a == b
+                            )
+                    });
+                if Some(result_index) == selected {
+                    current = items.len();
+                }
+                let name = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| result.title.clone());
+                paths.push(path.clone());
+                items.push(crate::render::paint::WallpaperPickerItem {
+                    result_index,
+                    name,
+                    thumb: None,
+                    applied,
+                });
+            }
+            if items.is_empty() {
+                None
+            } else {
+                // Order near-current slots first so visible cards land first,
+                // while still queueing the rest of the library in the background.
+                let mut ordered: Vec<PathBuf> = paths.clone();
+                if current < ordered.len() {
+                    ordered.sort_by_key(|p| {
+                        let idx = paths.iter().position(|x| x == p).unwrap_or(usize::MAX);
+                        idx.abs_diff(current)
+                    });
+                }
+                request_wallpaper_thumbs(&ordered);
+                for (item, path) in items.iter_mut().zip(paths.iter()) {
+                    item.thumb = wallpaper_thumb_cached(path);
+                }
+                Some(crate::render::paint::WallpaperPickerModel {
+                    config,
+                    items,
+                    current,
+                })
+            }
+        } else {
+            None
+        };
+        let query_edit = self.launcher_state.query_edit();
         Some(LauncherModel {
             width,
             height,
             query: self.launcher_state.query.clone(),
+            query_cursor: query_edit.cursor(),
+            query_anchor: query_edit.anchor(),
+            caret_visible: self
+                .launcher_state
+                .query_caret_visible_at(unix_millis_now()),
             mode,
             rows,
             selected_entry: self.launcher_state.selected_result_index(),
@@ -399,6 +568,7 @@ impl App {
             empty_label: self.launcher_state.empty_label(),
             empty_hint: self.launcher_state.empty_hint(),
             armed_power: self.launcher_state.armed_power,
+            wallpaper_picker,
         })
     }
 
@@ -491,6 +661,17 @@ impl App {
                 self.launcher_run_command(&command, terminal);
             }
             LauncherAction::Emoji(glyph) => self.launcher_copy_emoji(&glyph),
+            LauncherAction::OpenEmoji(tab) => {
+                let target = tab.as_deref().and_then(|name| match name {
+                    "emoji" => Some(bwliss_shell::emoji::EmojiTab::Emoji),
+                    "kaomoji" => Some(bwliss_shell::emoji::EmojiTab::Kaomoji),
+                    "tenor" => Some(bwliss_shell::emoji::EmojiTab::Tenor),
+                    "klipy" => Some(bwliss_shell::emoji::EmojiTab::Klipy),
+                    _ => None,
+                });
+                self.close_launcher();
+                self.open_emoji_picker_on(target);
+            }
             LauncherAction::CopyText(text) => self.launcher_copy_text(&text),
             LauncherAction::FocusWindow(id) => self.launcher_focus_window(&id),
             LauncherAction::AppAction {
@@ -556,16 +737,22 @@ impl App {
         self.launcher_state.set_mode(mode);
         self.launcher_state.set_armed_power(None);
         self.launcher_power_armed_until = None;
+        self.launcher_text_drag = false;
+        self.launcher_reset_caret_blink();
         self.launcher_reset_hover();
         self.sync_launcher_mode_data();
+        self.dirty_launcher = true;
     }
 
     pub(super) fn clear_launcher_query(&mut self) {
         self.launcher_state.clear_query();
         self.launcher_state.set_armed_power(None);
         self.launcher_power_armed_until = None;
+        self.launcher_text_drag = false;
+        self.launcher_reset_caret_blink();
         self.launcher_reset_hover();
         self.sync_launcher_mode_data();
+        self.dirty_launcher = true;
     }
 
     pub(super) fn launch_entry(&mut self, entry_index: usize) {
@@ -620,7 +807,8 @@ impl App {
             self.launcher_error(message);
             return;
         }
-        match self.wallpaper.set_wallpaper(&path, SetMode::Auto) {
+        let mode = self.preferred_wallpaper_mode();
+        match self.wallpaper.set_wallpaper(&path, mode) {
             Ok(job) => {
                 let pid = job.pid();
                 self.wallpaper_jobs.push(job);
@@ -678,7 +866,8 @@ impl App {
                 self.launcher_error(format!("Could not apply {id}: {err}"));
                 return;
             }
-            match self.wallpaper.set_wallpaper(&current, SetMode::Auto) {
+            let mode = self.preferred_wallpaper_mode();
+            match self.wallpaper.set_wallpaper(&current, mode) {
                 Ok(job) => {
                     self.wallpaper_jobs.push(job);
                     self.launcher_state.clear_error();
@@ -945,8 +1134,101 @@ impl App {
         }
     }
 
+    pub(super) fn launcher_reset_caret_blink(&mut self) {
+        self.launcher_state.reset_query_blink(unix_millis_now());
+    }
+
+    fn launcher_text_press(&mut self, layout: &crate::render::paint::LauncherLayout, x: f32) {
+        let now = Instant::now();
+        let double = self
+            .launcher_last_click
+            .is_some_and(|at| now.duration_since(at) < Duration::from_millis(400));
+        let (text_x, _, size) = crate::render::paint::launcher_search_text_metrics(layout, &self.look);
+        let mut edit = self.launcher_state.query_edit();
+        let index = edit.place_cursor_at_x(x - text_x, false, |text| {
+            crate::render::paint::full_text_width(text, size, 0.0)
+        });
+        if double {
+            edit.select_word_at(index);
+            self.launcher_last_click = None;
+        } else {
+            self.launcher_last_click = Some(now);
+        }
+        self.launcher_state.store_query_edit(edit);
+        self.launcher_reset_caret_blink();
+        self.dirty_launcher = true;
+    }
+
+    fn launcher_text_drag_to(&mut self, layout: &crate::render::paint::LauncherLayout, x: f32) {
+        let (text_x, _, size) = crate::render::paint::launcher_search_text_metrics(layout, &self.look);
+        let mut edit = self.launcher_state.query_edit();
+        edit.place_cursor_at_x(x - text_x, true, |text| {
+            crate::render::paint::full_text_width(text, size, 0.0)
+        });
+        self.launcher_state.store_query_edit(edit);
+        self.launcher_reset_caret_blink();
+        self.dirty_launcher = true;
+    }
+
+    /// Applies a text-editing key to the launcher query through the shared
+    /// edit state + clipboard glue. Returns `(handled, text_changed)`.
+    fn launcher_text_key(&mut self, event: &KeyEvent) -> (bool, bool) {
+        use glint::text_input::TextInputKey;
+        let Some(key) = super::text_input::text_input_key(
+            event,
+            self.ctrl_pressed,
+            self.alt_pressed,
+        ) else {
+            return (false, false);
+        };
+        if matches!(key, TextInputKey::Delete)
+            && !self.ctrl_pressed
+            && !self.alt_pressed
+            && self.launcher_state.mode() == LauncherMode::Clipboard
+            && self.launcher_state.filter_query().is_empty()
+        {
+            if let Some(action) = self.launcher_state.selected_clipboard_remove() {
+                self.launcher_reset_hover();
+                self.activate_launcher_action(action);
+                return (true, true);
+            }
+        }
+        let mut edit = self.launcher_state.query_edit();
+        let outcome = super::text_input::apply_text_key_limited(
+            &mut edit,
+            &key,
+            self.shift_pressed,
+            self.ctrl_pressed && !self.alt_pressed,
+            Some(MAX_QUERY_CHARS),
+        );
+        if let Some(copy) = &outcome.copy {
+            self.clipboard_copy_text(copy);
+        }
+        let mut text_changed = outcome.changed;
+        if outcome.paste_requested {
+            if let Some(text) = self.clipboard_read_text() {
+                let text = super::text_input::clamp_insert_for_edit(
+                    &edit,
+                    &text,
+                    MAX_QUERY_CHARS,
+                );
+                if edit.apply_paste(&text) {
+                    text_changed = true;
+                }
+            }
+        }
+        let stored_changed = self.launcher_state.store_query_edit(edit);
+        text_changed |= stored_changed;
+        if outcome.handled || text_changed {
+            self.launcher_reset_caret_blink();
+            self.dirty_launcher = true;
+        }
+        (outcome.handled || text_changed, text_changed)
+    }
+
     pub(super) fn launcher_key(&mut self, event: &KeyEvent) {
         let mut changed = false;
+        let mut handle_text = false;
         let raw = event.keysym.raw();
         match event.keysym {
             Keysym::Escape => {
@@ -957,24 +1239,75 @@ impl App {
                 self.launch_selected();
                 return;
             }
-            Keysym::BackSpace => {
-                self.launcher_state.backspace();
-                changed = true;
-            }
-            Keysym::Delete => {
-                if let Some(action) = self.launcher_state.selected_clipboard_remove() {
-                    self.launcher_reset_hover();
-                    self.activate_launcher_action(action);
-                    return;
+            Keysym::Up => {
+                if self.launcher_state.mode() == LauncherMode::Wallpapers {
+                    // The picker takes its configured arrow pair (Tiles
+                    // takes all four); the other pair stays in the field.
+                    let config = &self.launcher_state.options.wallpaper_picker;
+                    if config.is_tiles() {
+                        self.launcher_state.step_selection_vertical(-1);
+                        changed = true;
+                    } else if config.keys_updown() {
+                        self.launcher_state.step_selection_clamped(-1);
+                        changed = true;
+                    }
+                } else {
+                    self.launcher_state.move_selection(-1);
+                    changed = true;
                 }
             }
-            Keysym::Up => {
-                self.launcher_state.move_selection(-1);
-                changed = true;
-            }
             Keysym::Down => {
-                self.launcher_state.move_selection(1);
-                changed = true;
+                if self.launcher_state.mode() == LauncherMode::Wallpapers {
+                    let config = &self.launcher_state.options.wallpaper_picker;
+                    if config.is_tiles() {
+                        self.launcher_state.step_selection_vertical(1);
+                        changed = true;
+                    } else if config.keys_updown() {
+                        self.launcher_state.step_selection_clamped(1);
+                        changed = true;
+                    }
+                } else {
+                    self.launcher_state.move_selection(1);
+                    changed = true;
+                }
+            }
+            Keysym::Left => {
+                let mut consumed = false;
+                if self.launcher_state.mode() == LauncherMode::Wallpapers {
+                    let config = &self.launcher_state.options.wallpaper_picker;
+                    if config.is_tiles() {
+                        self.launcher_state
+                            .step_selection_clamped(-(config.tiles_rows_clamped() as i32));
+                        consumed = true;
+                    } else if !config.keys_updown() {
+                        self.launcher_state.step_selection_clamped(-1);
+                        consumed = true;
+                    }
+                }
+                if consumed {
+                    changed = true;
+                } else {
+                    handle_text = true;
+                }
+            }
+            Keysym::Right => {
+                let mut consumed = false;
+                if self.launcher_state.mode() == LauncherMode::Wallpapers {
+                    let config = &self.launcher_state.options.wallpaper_picker;
+                    if config.is_tiles() {
+                        self.launcher_state
+                            .step_selection_clamped(config.tiles_rows_clamped() as i32);
+                        consumed = true;
+                    } else if !config.keys_updown() {
+                        self.launcher_state.step_selection_clamped(1);
+                        consumed = true;
+                    }
+                }
+                if consumed {
+                    changed = true;
+                } else {
+                    handle_text = true;
+                }
             }
             Keysym::Tab => {
                 self.launcher_state
@@ -1004,14 +1337,15 @@ impl App {
                 }
                 return;
             }
-            _ if !self.ctrl_pressed && !self.alt_pressed => {
-                if let Some(text) = event.utf8.as_deref() {
-                    let before = self.launcher_state.query.clone();
-                    self.launcher_state.insert_text(text);
-                    changed = self.launcher_state.query != before;
-                }
+            _ => {
+                handle_text = true;
             }
-            _ => {}
+        }
+        if handle_text {
+            let (handled, text_changed) = self.launcher_text_key(event);
+            if handled {
+                changed |= text_changed;
+            }
         }
         if changed {
             if self.launcher_state.armed_power.is_none() {
@@ -1034,6 +1368,49 @@ impl App {
         }
     }
 
+    /// Hit test at surface coordinates against the tabs as currently drawn
+    /// (expansion springs + entrance scale), with settled rects for every
+    /// other target.
+    pub(super) fn launcher_hit_at(&self, model: &LauncherModel, x: f32, y: f32) -> LauncherHit {
+        let offset = self
+            .launcher
+            .as_ref()
+            .and_then(LauncherSurface::dock_rect)
+            .map_or(0.0, |dock| docked_launcher_offset(model, dock, &self.look));
+        let anim = self.motion.launcher.snapshot();
+        launcher_hit_animated_look(model, x, y - offset, &self.look, &anim)
+    }
+
+    fn launcher_picker_scrollbar_hover(
+        &self,
+        model: &crate::render::paint::LauncherModel,
+        layout: &crate::render::paint::LauncherLayout,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        if model.mode != bwliss_shell::launcher::LauncherMode::Wallpapers {
+            return false;
+        }
+        let Some(picker) = model.wallpaper_picker.as_ref() else {
+            return false;
+        };
+        if picker.items.len() <= 1 {
+            return false;
+        }
+        let offset = self
+            .launcher
+            .as_ref()
+            .and_then(LauncherSurface::dock_rect)
+            .map_or(0.0, |dock| docked_launcher_offset(model, dock, &self.look));
+        let band = crate::render::paint::wallpaper_scrollbar_band(
+            layout.picker_area.w,
+            layout.picker_area.bottom(),
+            layout.picker_area.x,
+            &self.look,
+        );
+        band.contains(x, y - offset)
+    }
+
     pub(super) fn launcher_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
         let (x, y) = (position.0 as f32, position.1 as f32);
         let Some(model) = self.launcher_model() else {
@@ -1044,11 +1421,78 @@ impl App {
             .as_ref()
             .and_then(LauncherSurface::dock_rect)
             .map_or(0.0, |dock| docked_launcher_offset(&model, dock, &self.look));
-        let hit = launcher_hit_look(&model, x, y - offset, &self.look);
+        let layout = launcher_layout_for_model(&model, &self.look);
+        let in_search = layout.search.contains(x, y - offset);
+        let hit = self.launcher_hit_at(&model, x, y);
+        if matches!(
+            kind,
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. }
+        ) {
+            let over = self.launcher_picker_scrollbar_hover(&model, &layout, x, y);
+            let pressed = self.launcher_picker_drag.is_some_and(|drag| drag.2);
+            if self.motion.launcher.set_picker_scrollbar(over, pressed) {
+                self.dirty_launcher = true;
+            }
+        }
         match kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                if self.launcher_text_drag {
+                    self.launcher_text_drag_to(&layout, x);
+                    if let Some(launcher) = self.launcher.as_mut() {
+                        launcher.pointer_pos = Some((x, y));
+                    }
+                    return;
+                }
+                if let Some((start_x, mut moved, scrollbar)) = self.launcher_picker_drag {
+                    if let Some(picker) = model.wallpaper_picker.as_ref() {
+                        let count = picker.items.len();
+                        if count > 1 {
+                            if scrollbar {
+                                let area = layout.picker_area;
+                                let px = |v: f32| self.look.dp(v * LauncherRowMetrics::from_look(&self.look).scale);
+                                let track_w =
+                                    crate::render::paint::wallpaper_scrollbar_track_w(area.w, &self.look);
+                                let track_x = area.cx() - track_w * 0.5;
+                                let thumb_w = (track_w / count as f32).clamp(
+                                    px(crate::render::paint::WALLPAPER_SCROLLBAR_MIN_THUMB_W),
+                                    track_w * 0.5,
+                                );
+                                let frac = ((x - (track_x + thumb_w * 0.5))
+                                    / (track_w - thumb_w).max(1.0))
+                                    .clamp(0.0, 1.0);
+                                self.motion.launcher.set_picker_scrollbar_drag_frac(Some(frac));
+                                let target = (frac * (count - 1) as f32).round() as usize;
+                                if let Some(item) = picker.items.get(target) {
+                                    self.launcher_state.select_result_index(item.result_index);
+                                }
+                                self.dirty_launcher = true;
+                                moved = true;
+                            } else {
+                                let dx = x - start_x;
+                                let step_px = self.look.dp(56.0).max(24.0);
+                                if dx.abs() >= step_px {
+                                    let steps = -(dx / step_px) as i32;
+                                    if self.launcher_state.step_selection_clamped(steps) {
+                                        self.dirty_launcher = true;
+                                    }
+                                    self.launcher_picker_drag = Some((x, true, false));
+                                    if let Some(launcher) = self.launcher.as_mut() {
+                                        launcher.pointer_pos = Some((x, y));
+                                    }
+                                    return;
+                                }
+                            }
+                            self.launcher_picker_drag = Some((start_x, moved, scrollbar));
+                        }
+                    }
+                    if let Some(launcher) = self.launcher.as_mut() {
+                        launcher.pointer_pos = Some((x, y));
+                    }
+                    return;
+                }
                 let next = Self::launcher_hover_target(hit);
                 if let Some(launcher) = self.launcher.as_mut() {
+                    launcher.pointer_pos = Some((x, y));
                     if launcher.hover != next {
                         launcher.hover = next;
                         self.dirty_launcher = true;
@@ -1056,7 +1500,9 @@ impl App {
                 }
             }
             PointerEventKind::Leave { .. } => {
+                self.motion.launcher.set_picker_scrollbar(false, false);
                 if let Some(launcher) = self.launcher.as_mut() {
+                    launcher.pointer_pos = None;
                     let changed =
                         launcher.hover.take().is_some() | launcher.pressed.take().is_some();
                     if changed {
@@ -1065,18 +1511,131 @@ impl App {
                 }
             }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                if hit == LauncherHit::Panel && in_search {
+                    self.launcher_text_drag = true;
+                    self.launcher_text_press(&layout, x);
+                    if let Some(launcher) = self.launcher.as_mut() {
+                        launcher.pointer_pos = Some((x, y));
+                        launcher.hover = None;
+                        launcher.pressed = None;
+                    }
+                    self.dirty_launcher = true;
+                    return;
+                }
+                self.launcher_text_drag = false;
+                self.launcher_picker_drag = None;
+                self.launcher_last_click = None;
+                if let Some(picker) = model.wallpaper_picker.as_ref() {
+                    let count = picker.items.len();
+                    if count > 1 {
+                        let area = layout.picker_area;
+                        let px = |v: f32| self.look.dp(v * LauncherRowMetrics::from_look(&self.look).scale);
+                        let track_w =
+                            crate::render::paint::wallpaper_scrollbar_track_w(area.w, &self.look);
+                        let track_x = area.cx() - track_w * 0.5;
+                        let track_y =
+                            crate::render::paint::wallpaper_scrollbar_track_y(area.bottom(), &self.look);
+                        let track_h = px(crate::render::paint::WALLPAPER_SCROLLBAR_TRACK_H);
+                        let ly = y - offset;
+                        let on_scrollbar = x >= track_x - px(12.0)
+                            && x <= track_x + track_w + px(12.0)
+                            && ly >= track_y - px(8.0)
+                            && ly <= track_y + track_h + px(8.0);
+                        if on_scrollbar {
+                            let thumb_w = (track_w / count as f32).clamp(
+                                px(crate::render::paint::WALLPAPER_SCROLLBAR_MIN_THUMB_W),
+                                track_w * 0.5,
+                            );
+                            let frac = ((x - (track_x + thumb_w * 0.5))
+                                / (track_w - thumb_w).max(1.0))
+                                .clamp(0.0, 1.0);
+                            self.motion.launcher.set_picker_scrollbar_drag_frac(Some(frac));
+                            let target = (frac * (count - 1) as f32).round() as usize;
+                            if let Some(item) = picker.items.get(target) {
+                                self.launcher_state.select_result_index(item.result_index);
+                            }
+                            self.dirty_launcher = true;
+                            self.launcher_picker_drag = Some((x, true, true));
+                            if let Some(launcher) = self.launcher.as_mut() {
+                                launcher.pointer_pos = Some((x, y));
+                                launcher.pressed = None;
+                            }
+                            return;
+                        } else if area.contains(x, ly) {
+                            self.launcher_picker_drag = Some((x, false, false));
+                        }
+                    }
+                }
+                // Lucid `StateLayer` ripples from the press point on tab
+                // buttons (never under reduced motion, which `snap` would
+                // clear on the next sync anyway).
+                if let LauncherHit::Mode(mode) = hit {
+                    if !self.motion.reduced {
+                        let layout = launcher_layout_for_model(&model, &self.look);
+                        let metrics = LauncherRowMetrics::from_look(&self.look);
+                        let anim = self.motion.launcher.snapshot();
+                        let animated = launcher_animated_mode_tabs(
+                            &layout,
+                            &self.look,
+                            &metrics,
+                            model.mode,
+                            &anim.tab_expansions,
+                        );
+                        if let Some((_, rect)) =
+                            animated.iter().find(|(candidate, _)| *candidate == mode)
+                        {
+                            let dx = (x - rect.x).clamp(0.0, rect.w);
+                            let dy = (y - offset - rect.y).clamp(0.0, rect.h);
+                            self.motion.launcher.start_tab_ripple(
+                                mode,
+                                dx,
+                                dy,
+                                self.look.ms(420.0) / 1000.0,
+                                self.look.ms(160.0) / 1000.0,
+                                self.look.ms(300.0) / 1000.0,
+                            );
+                        }
+                    }
+                }
                 if let Some(launcher) = self.launcher.as_mut() {
+                    launcher.pointer_pos = Some((x, y));
                     launcher.pressed = Some(hit);
                     self.dirty_launcher = true;
                 }
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                if self.launcher_text_drag {
+                    self.launcher_text_drag = false;
+                    let next = Self::launcher_hover_target(hit);
+                    if let Some(launcher) = self.launcher.as_mut() {
+                        launcher.pointer_pos = Some((x, y));
+                        launcher.hover = next;
+                    }
+                    self.dirty_launcher = true;
+                    return;
+                }
+                let picker_over = self.launcher_picker_scrollbar_hover(&model, &layout, x, y);
+                self.motion.launcher.set_picker_scrollbar_drag_frac(None);
+                if self.motion.launcher.set_picker_scrollbar(picker_over, false) {
+                    self.dirty_launcher = true;
+                }
+                if let Some((_, moved, _)) = self.launcher_picker_drag.take() {
+                    if moved {
+                        if let Some(launcher) = self.launcher.as_mut() {
+                            launcher.pointer_pos = Some((x, y));
+                            launcher.pressed = None;
+                        }
+                        self.dirty_launcher = true;
+                        return;
+                    }
+                }
                 let pressed = self
                     .launcher
                     .as_mut()
                     .and_then(|launcher| launcher.pressed.take());
                 let next = Self::launcher_hover_target(hit);
                 if let Some(launcher) = self.launcher.as_mut() {
+                    launcher.pointer_pos = Some((x, y));
                     launcher.hover = next;
                     self.dirty_launcher = true;
                 }
@@ -1086,7 +1645,18 @@ impl App {
                             LauncherHit::Outside => self.close_launcher(),
                             LauncherHit::Panel => {}
                             LauncherHit::Entry(result_index) => {
-                                if let Some(action) =
+                                // Picker cards: a click on a card that is not
+                                // current selects it; a click on the current
+                                // card applies its wallpaper.
+                                let picker_select = self.launcher_state.mode()
+                                    == LauncherMode::Wallpapers
+                                    && self.launcher_state.selected_result_index()
+                                        != Some(result_index);
+                                if picker_select {
+                                    if self.launcher_state.select_result_index(result_index) {
+                                        self.dirty_launcher = true;
+                                    }
+                                } else if let Some(action) =
                                     self.launcher_state.action_for_result_index(result_index)
                                 {
                                     self.launcher_reset_hover();
@@ -1103,23 +1673,54 @@ impl App {
                     }
                 }
             }
-            PointerEventKind::Axis { vertical, .. } => {
+            PointerEventKind::Axis {
+                vertical,
+                horizontal,
+                ..
+            } => {
                 if !matches!(hit, LauncherHit::Outside) {
-                    let steps = if vertical.value120 > 0 {
-                        1
-                    } else if vertical.value120 < 0 {
-                        -1
-                    } else if vertical.absolute > 0.0 {
-                        1
-                    } else if vertical.absolute < 0.0 {
-                        -1
+                    // Fractional notches, accumulated: one whole step
+                    // per notch, so mouse detents step once and
+                    // touchpad micro-events sum instead of each
+                    // moving a whole item. Horizontal mode prefers
+                    // sideways touchpad swipes when present (the
+                    // wheel has no horizontal axis, so vertical
+                    // remains the fallback); vertical mode follows
+                    // the up/down axis only.
+                    let notches_v = glint::scroll::axis_notches(
+                        vertical.absolute,
+                        vertical.discrete,
+                        vertical.value120,
+                    );
+                    let notches_h = glint::scroll::axis_notches(
+                        horizontal.absolute,
+                        horizontal.discrete,
+                        horizontal.value120,
+                    );
+                    let vertical_mode = self.launcher_state.options.wallpaper_picker.scroll_axis
+                        == "vertical";
+                    let effective = if vertical_mode {
+                        notches_v
+                    } else if notches_h != 0.0 {
+                        notches_h
                     } else {
-                        0
+                        notches_v
                     };
-                    if steps != 0 {
-                        self.launcher_state.move_selection(steps);
-                        self.launcher_reset_hover();
-                        self.dirty_launcher = true;
+                    if effective != 0.0 {
+                        let (steps, remainder) = glint::scroll::accumulate_steps(
+                            self.launcher_wheel_accum,
+                            effective,
+                        );
+                        self.launcher_wheel_accum = remainder;
+                        if steps != 0 {
+                            if self.launcher_state.mode() == LauncherMode::Wallpapers {
+                                self.launcher_state.step_selection_clamped(steps);
+                            } else {
+                                self.launcher_state.move_selection(steps);
+                            }
+                            self.launcher_reset_hover();
+                            self.dirty_launcher = true;
+                        }
                     }
                 }
             }

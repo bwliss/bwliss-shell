@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Low-level launcher painting: mode bar, empty state, calc rows and content.
 
+use crate::render::icon_vcenter;
 use super::*;
 
 pub(super) const BODY_LARGE: f32 = 15.0;
@@ -16,6 +17,7 @@ pub(super) fn paint_launcher_mode_bar(
     palette: &Palette,
     model: &LauncherModel,
     layout: &LauncherLayout,
+    anim: &LauncherAnim,
     look: &LookConfig,
 ) {
     let bar = layout.mode_bar;
@@ -27,8 +29,13 @@ pub(super) fn paint_launcher_mode_bar(
     let px = |value: f32| look.dp(value * scale);
     let scaled = |value: f32| (value * scale * look.type_scale).round().max(1.0);
     let pill_h = layout.home.h;
-    let glyph = px(20.0);
-    let label_size = scaled(LABEL_LARGE);
+    // On narrow windows the whole row fit-scales; glyph, label and paddings
+    // follow so the text still fits the shrunk pills.
+    let tab_scale = layout.mode_tab_scale.clamp(0.05, 1.0);
+    let glyph = px(20.0) * tab_scale;
+    let label_size = scaled(LABEL_LARGE) * tab_scale;
+    let leading_pad = px(12.0) * tab_scale;
+    let label_gap = px(7.0) * tab_scale;
     let mark_size = pill_h * 0.8;
 
     let home_hover = model.hover == Some(LauncherHit::Home);
@@ -42,7 +49,11 @@ pub(super) fn paint_launcher_mode_bar(
             layout.home.h * 0.5,
             with_alpha(
                 palette.on_surface,
-                if home_pressed { STATE_PRESSED } else { STATE_HOVER },
+                if home_pressed {
+                    STATE_PRESSED
+                } else {
+                    STATE_HOVER
+                },
             ),
         );
     }
@@ -61,15 +72,54 @@ pub(super) fn paint_launcher_mode_bar(
         1.0,
     );
 
-    let leading_pad = px(12.0);
-    let label_gap = px(7.0);
-    for (mode, rect) in &layout.mode_tabs {
+    // Animated rects: each tab's width follows its expansion spring, so the
+    // row slides as the active pill grows/shrinks (Lucid `Behavior on
+    // width`). Settled snapshots land exactly on the layout rects.
+    let expansions: Vec<(LauncherMode, f32)> = LauncherMode::TABS
+        .iter()
+        .map(|mode| {
+            (
+                *mode,
+                anim.tab_expansion(*mode)
+                    .unwrap_or(if *mode == model.mode { 1.0 } else { 0.0 }),
+            )
+        })
+        .collect();
+    let animated_tabs =
+        launcher_animated_mode_tabs(layout, look, &metrics, model.mode, &expansions);
+    for (mode, rect) in &animated_tabs {
         let on = *mode == model.mode;
+        let alpha = anim
+            .tab_alpha(*mode)
+            .unwrap_or(if on { 1.0 } else { 0.0 })
+            .clamp(0.0, 1.0);
+        let expansion = expansions
+            .iter()
+            .find(|(candidate, _)| candidate == mode)
+            .map_or(if on { 1.0 } else { 0.0 }, |(_, value)| *value)
+            .clamp(0.0, 1.0);
+        // Staggered entrance (Lucid `arrive`): the whole pill scales from
+        // 0.6 about its centre and fades in, per tab in row order.
+        let (entrance_scale, entrance_alpha) =
+            anim.tab_entrance(*mode).unwrap_or((1.0, 1.0));
+        let entrance_alpha = entrance_alpha.clamp(0.0, 1.0);
+        if entrance_alpha <= 0.005 {
+            continue;
+        }
+        let draw_scale = entrance_scale.clamp(0.05, 1.2);
+        let rect = Rect {
+            x: rect.cx() - rect.w * draw_scale * 0.5,
+            y: rect.cy() - rect.h * draw_scale * 0.5,
+            w: rect.w * draw_scale,
+            h: rect.h * draw_scale,
+        };
+        let glyph = glyph * draw_scale;
+        let label_size = label_size * draw_scale;
+        let leading_pad = leading_pad * draw_scale;
+        let label_gap = label_gap * draw_scale;
         let hot = model.hover == Some(LauncherHit::Mode(*mode));
         let pressed = model.pressed == Some(LauncherHit::Mode(*mode));
-        if on {
-            scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, palette.primary);
-        } else if hot || pressed {
+        if hot || pressed {
             scene.round_rect(
                 rect.x,
                 rect.y,
@@ -78,44 +128,74 @@ pub(super) fn paint_launcher_mode_bar(
                 rect.h * 0.5,
                 with_alpha(
                     palette.on_surface,
-                    if pressed { STATE_PRESSED } else { STATE_HOVER },
+                    (if pressed { STATE_PRESSED } else { STATE_HOVER }) * entrance_alpha,
                 ),
             );
         }
-        let content = if on {
-            palette.fg_on_fill
-        } else {
-            palette.on_surface_variant
-        };
-        let icon_cx = if on {
-            rect.x + leading_pad + glyph * 0.5
-        } else {
-            rect.cx()
-        };
+        if alpha > 0.0005 {
+            scene.round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                rect.h * 0.5,
+                with_alpha(palette.primary, alpha * entrance_alpha),
+            );
+        }
+        let content = mix_rgb(palette.on_surface_variant, palette.fg_on_fill, alpha);
+        // Press ripple (Lucid `StateLayer`): a growing circle clipped to the
+        // pill, tinted with the tab's content colour, under the icon/label.
+        if let Some(ripple) = anim
+            .tab_ripple
+            .filter(|ripple| ripple.mode == *mode && !ripple.is_finished())
+        {
+            let fade_alpha = 0.12 * (1.0 - ripple.fade()) * entrance_alpha;
+            if fade_alpha > 0.0005 && rect.w > 0.0 && rect.h > 0.0 {
+                let first = scene.rects.len();
+                scene.round_rect(
+                    rect.x,
+                    rect.y,
+                    rect.w,
+                    rect.h,
+                    rect.h * 0.5,
+                    with_alpha(content, fade_alpha),
+                );
+                if let Some(item) = scene.rects.get_mut(first) {
+                    item.mask = RectMask::Circle {
+                        center: (ripple.dx * draw_scale, ripple.dy * draw_scale),
+                        radius: rect.w.hypot(rect.h) * ripple.grow(),
+                    };
+                }
+            }
+        }
+        let leading_cx = rect.x + leading_pad + glyph * 0.5;
+        let icon_cx = rect.cx() + (leading_cx - rect.cx()) * expansion;
+        let icon_weight = (400.0 + 100.0 * alpha).round() as u16;
         scene.text_anchored(
             icon_cx,
-            text_vcenter(rect.cy(), glyph),
+            icon_vcenter(rect.cy(), glyph),
             mode.icon(),
             glyph,
-            if on { 500 } else { 400 },
-            content,
+            icon_weight,
+            with_alpha(content, entrance_alpha),
             FontFamily::Icons,
             TextAnchor::Center,
         );
-        if on {
+        if alpha > 0.01 {
+            let label_weight = (500.0 + 60.0 * alpha).round() as u16;
             scene.text(
-                rect.x + leading_pad + glyph + label_gap,
+                icon_cx + glyph * 0.5 + label_gap,
                 text_vcenter(rect.cy(), label_size),
                 mode.label(),
                 label_size,
-                560,
-                content,
+                label_weight,
+                with_alpha(content, alpha * entrance_alpha),
                 FontFamily::Sans,
             );
         }
     }
 
-    if model.total_matches > 0 {
+    if model.total_matches > 0 && model.wallpaper_picker.is_none() {
         let count = if model.mode == LauncherMode::Apps && model.query.is_empty() {
             format!("{} apps", model.total_matches)
         } else {
@@ -257,11 +337,15 @@ pub(super) fn paint_launcher_empty_state(
     let icon_glyph_size = look.dp(28.0 * scale).max(12.0);
     scene.text_anchored(
         icon_box.cx(),
-        text_vcenter(icon_box.cy(), icon_glyph_size),
+        icon_vcenter(icon_box.cy(), icon_glyph_size),
         if is_error { "error" } else { "search" },
         icon_glyph_size,
         400,
-        if is_error { palette.error } else { palette.primary },
+        if is_error {
+            palette.error
+        } else {
+            palette.primary
+        },
         FontFamily::Icons,
         TextAnchor::Center,
     );
@@ -434,7 +518,7 @@ pub(super) fn paint_launcher_calc_row(
     let copy_y = rect.cy() - (icon_size + px(2.0) + launcher_line_height(label_size)) * 0.5;
     scene.text_anchored(
         right_x - icon_size * 0.5,
-        text_vcenter(copy_y + icon_size * 0.5, icon_size),
+        icon_vcenter(copy_y + icon_size * 0.5, icon_size),
         "content_paste",
         icon_size,
         400,
@@ -454,8 +538,338 @@ pub(super) fn paint_launcher_calc_row(
     );
 }
 
+/// Solid accent disc asset for the applied badge: rects draw below
+/// images and the icon font's `circle` is a ring, so the filled disc
+/// Lucid draws is an image (rounded-clipped) under the check glyph.
+fn accent_disc_asset(rgb: [u8; 3]) -> Arc<IconAsset> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<[u8; 3], Arc<IconAsset>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some(asset) = map.get(&rgb) {
+            return Arc::clone(asset);
+        }
+    }
+    const DISC: u32 = 48;
+    let mut pixels = vec![0u8; (DISC * DISC * 4) as usize];
+    for y in 0..DISC {
+        for x in 0..DISC {
+            let dx = x as f32 + 0.5 - DISC as f32 * 0.5;
+            let dy = y as f32 + 0.5 - DISC as f32 * 0.5;
+            let dist = dx.hypot(dy);
+            let coverage = ((DISC as f32 * 0.5 - dist).clamp(0.0, 1.0) * 255.0).round() as u32;
+            let i = ((y * DISC + x) * 4) as usize;
+            for (channel, value) in pixels[i..i + 3].iter_mut().zip(rgb.iter()) {
+                *channel = ((u32::from(*value) * coverage) / 255) as u8;
+            }
+            pixels[i + 3] = coverage as u8;
+        }
+    }
+    let asset = Arc::new(
+        IconAsset::from_premultiplied_rgba(DISC, DISC, pixels)
+            .unwrap_or_else(|_| IconAsset::from_premultiplied_rgba(1, 1, vec![0, 0, 0, 0]).unwrap()),
+    );
+    if let Ok(mut map) = cache.lock() {
+        map.insert(rgb, Arc::clone(&asset));
+    }
+    asset
+}
+
+/// The immersive wallpaper picker: every card glides between slots (the
+/// layout's settled slots lerped from the motion's captured pre-step rects),
+/// with the applied wallpaper's badge and a name/counter caption — Lucid
+/// `WallpaperSlots`/`WallpaperTiles`/`WallpaperStrip` painting.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn paint_launcher_content(
+pub(super) fn paint_wallpaper_picker(
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &LauncherModel,
+    layout: &LauncherLayout,
+    anim: &LauncherAnim,
+    look: &LookConfig,
+    metrics: &LauncherRowMetrics,
+) {
+    let Some(picker) = model.wallpaper_picker.as_ref() else {
+        return;
+    };
+    let scale = metrics.scale;
+    let px = |value: f32| look.dp(value * scale);
+    let scaled = |value: f32| (value * scale * look.type_scale).round().max(1.0);
+    let is_tiles = picker.config.is_tiles();
+    let t = anim.picker_t.clamp(0.0, 1.0);
+    for slot in &layout.picker_slots {
+        let Some(item) = picker.items.get(slot.item_index) else {
+            continue;
+        };
+        let (mut rect, mut radius, mut opacity) = (slot.rect, slot.radius, slot.opacity);
+        if t < 1.0 {
+            if let Some((_, from_rect, from_radius, from_opacity)) = anim
+                .picker_from
+                .iter()
+                .find(|(entry, _, _, _)| *entry == slot.result_index)
+            {
+                let lerp = |a: f32, b: f32| a + (b - a) * t;
+                rect = Rect {
+                    x: lerp(from_rect.x, rect.x),
+                    y: lerp(from_rect.y, rect.y),
+                    w: lerp(from_rect.w, rect.w),
+                    h: lerp(from_rect.h, rect.h),
+                };
+                radius = lerp(*from_radius, radius);
+                opacity = lerp(*from_opacity, opacity);
+            }
+        }
+        if opacity <= 0.01 || rect.w <= 1.0 || rect.h <= 1.0 {
+            continue;
+        }
+        let hot = model.hover == Some(LauncherHit::Entry(slot.result_index));
+        let pressed = model.pressed == Some(LauncherHit::Entry(slot.result_index));
+        let is_current = slot.item_index == picker.current;
+        if is_tiles {
+            let open = hot || is_current;
+            let frac = if open { 0.34 } else { 0.26 };
+            radius = (if open { look.rad(28.0 * scale) } else { look.rad(16.0 * scale) })
+                .min(rect.w.min(rect.h) * frac);
+            let grow = if pressed {
+                1.0 - 4.0 / rect.w.max(1.0)
+            } else if open {
+                1.0 + 6.0 / rect.w.max(1.0)
+            } else {
+                1.0
+            };
+            if (grow - 1.0).abs() > f32::EPSILON {
+                let w = rect.w * grow;
+                let h = rect.h * grow;
+                rect = Rect {
+                    x: rect.cx() - w * 0.5,
+                    y: rect.cy() - h * 0.5,
+                    w,
+                    h,
+                };
+            }
+            opacity *= if is_current || hot { 1.0 } else { 0.78 };
+        } else if pressed {
+            let w = rect.w * 0.97;
+            let h = rect.h * 0.97;
+            rect = Rect {
+                x: rect.cx() - w * 0.5,
+                y: rect.cy() - h * 0.5,
+                w,
+                h,
+            };
+        }
+        if opacity <= 0.01 {
+            continue;
+        }
+        scene.round_rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius.min(rect.w.min(rect.h) * 0.5),
+            with_alpha(palette.container_highest, opacity),
+        );
+        // Selection ring: the renderer draws every rect below every image,
+        // so a border rect over the card would be covered by its photo.
+        // Draw it outset instead — the image then leaves a 3dp accent
+        // frame visible on all sides (Lucid's 3dp current-card border).
+        if is_current {
+            let bw = look.dp(3.0).max(2.5);
+            let outer_r = radius.min(rect.w.min(rect.h) * 0.5) + bw;
+            scene.round_rect(
+                rect.x - bw,
+                rect.y - bw,
+                rect.w + bw * 2.0,
+                rect.h + bw * 2.0,
+                outer_r.min((rect.w + bw * 2.0).min(rect.h + bw * 2.0) * 0.5),
+                with_alpha(palette.primary, opacity),
+            );
+        }
+        if let Some(asset) = &item.thumb {
+            scene.image_rounded(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                radius.min(rect.w.min(rect.h) * 0.5),
+                Arc::clone(asset),
+                opacity,
+            );
+            scene.cover_crop_last_image();
+        } else {
+            let icon_size = px(28.0).min(rect.w.min(rect.h) * 0.5);
+            if icon_size > 4.0 {
+                scene.text_anchored(
+                    rect.cx(),
+                    icon_vcenter(rect.cy(), icon_size),
+                    "wallpaper",
+                    icon_size,
+                    400,
+                    with_alpha(palette.on_surface_variant, 0.72 * opacity),
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
+            }
+        }
+        // Hover/press veil: a rect, so it only shows over the placeholder
+        // background — over a loaded photo the renderer would cover it
+        // with the image anyway (scale feedback above still applies).
+        if (hot || pressed) && item.thumb.is_none() {
+            scene.round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                radius.min(rect.w.min(rect.h) * 0.5),
+                with_alpha(
+                    palette.on_surface,
+                    (if pressed { STATE_PRESSED } else { STATE_HOVER }) * opacity,
+                ),
+            );
+        }
+        // Applied badge: a filled accent disc (image, so it draws above
+        // the photo like Lucid's) with the check glyph over it.
+        if item.applied {
+            let wide = rect.w >= px(70.0);
+            let disc_rgb = [
+                (palette.primary[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (palette.primary[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (palette.primary[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            ];
+            if wide {
+                let size = if is_tiles { look.dp(22.0) } else { look.dp(24.0) };
+                let inset = if is_tiles { 0.0 } else { look.dp(10.0) };
+                let badge = Rect {
+                    x: rect.right() - size - inset,
+                    y: rect.y + inset,
+                    w: size,
+                    h: size,
+                };
+                scene.image_rounded(
+                    badge.x,
+                    badge.y,
+                    badge.w,
+                    badge.h,
+                    size * 0.5,
+                    accent_disc_asset(disc_rgb),
+                    opacity,
+                );
+                let check_size = look.dp(15.0);
+                scene.text_anchored(
+                    badge.cx(),
+                    icon_vcenter(badge.cy(), check_size),
+                    "check",
+                    check_size,
+                    400,
+                    with_alpha(palette.fg_on_fill, opacity),
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
+            } else {
+                let size = look.dp(8.0);
+                scene.image_rounded(
+                    rect.cx() - size * 0.5,
+                    rect.bottom() - look.dp(8.0) - size,
+                    size,
+                    size,
+                    size * 0.5,
+                    accent_disc_asset(disc_rgb),
+                    opacity,
+                );
+            }
+        }
+    }
+
+
+    // Caption for the hovered or selected wallpaper.
+    let hovered = match model.hover {
+        Some(LauncherHit::Entry(entry)) => picker.items.iter().position(|item| item.result_index == entry),
+        _ => None,
+    };
+    let index = hovered.unwrap_or(picker.current);
+    if let Some(item) = picker.items.get(index) {
+        // Lucid caption sizes (fontBody / fontLabel) at ui scale, not the
+        // launcher content scale, so they stay legible at 0.8 content scale.
+        let size = look.dp(15.0);
+        let counter_size = look.dp(12.0);
+        let counter = format!("{} / {}", index + 1, picker.items.len());
+        let show_pill = picker.config.style == "strip" && item.applied;
+        let pill_size = scaled(LABEL_SMALL);
+        let pill_w = "On the desktop".chars().count() as f32 * pill_size * TEXT_CHAR_WIDTH + px(16.0);
+        let gap = px(10.0);
+        let area = layout.picker_area;
+        let cy = area.bottom() + px(12.0) + launcher_line_height(size) * 0.5;
+        let name_w = item.name.chars().count() as f32 * size * TEXT_CHAR_WIDTH;
+        // Slack so a name measured at exactly its own width is not
+        // float-elided to `chars-2 + …`.
+        let name = capped_text(&item.name, name_w.min((area.w - px(200.0)).max(px(60.0))) * 1.05 + 4.0, size);
+        let shown_w = name.chars().count() as f32 * size * TEXT_CHAR_WIDTH;
+        let counter_w = counter.chars().count() as f32 * counter_size * TEXT_CHAR_WIDTH;
+        let mut x = area.cx() - (shown_w + gap + if show_pill { pill_w + gap } else { 0.0 } + counter_w) * 0.5;
+        scene.text(x, text_vcenter(cy, size), &name, size, 500, palette.on_surface, FontFamily::Sans);
+        x += shown_w + gap;
+        if show_pill {
+            let h = px(22.0);
+            scene.round_rect(x, cy - h * 0.5, pill_w, h, h * 0.5, palette.primary);
+            scene.text_anchored(x + pill_w * 0.5, text_vcenter(cy, pill_size), "On the desktop", pill_size, 560, palette.fg_on_fill, FontFamily::Sans, TextAnchor::Center);
+            x += pill_w + gap;
+        }
+        scene.text(x, text_vcenter(cy, counter_size), &counter, counter_size, 420, with_alpha(palette.on_surface_variant, 0.88), FontFamily::Sans);
+
+        // Horizontal scrollbar under the caption so browsing position
+        // is visible (and grabbable) across all styles (bento, strip,
+        // pills, tiles): a thin track line with a Settings-style thumb
+        // that grows past it on hover and turns accent while held.
+        // Geometry is shared with the shell's drag hit-testing via
+        // `wallpaper_scrollbar_*`.
+        let count = picker.items.len();
+        if count > 1 {
+            let band = wallpaper_scrollbar_band(area.w, area.bottom(), area.x, look);
+            let frac = anim
+                .picker_sb_pos
+                .unwrap_or(index as f32 / (count - 1) as f32)
+                .clamp(0.0, 1.0);
+            let thumb_w =
+                (band.w / count as f32).clamp(px(WALLPAPER_SCROLLBAR_MIN_THUMB_W), band.w * 0.5);
+            let thumb_x = band.x + (band.w - thumb_w) * frac;
+            let line_h = px(3.0);
+            scene.round_rect(
+                band.x,
+                band.cy() - line_h * 0.5,
+                band.w,
+                line_h,
+                line_h * 0.5,
+                with_alpha(palette.on_surface, 0.20),
+            );
+            let metrics = glint::widgets::ScrollbarMetrics {
+                track: band,
+                thumb: Rect {
+                    x: thumb_x,
+                    y: band.y,
+                    w: thumb_w,
+                    h: band.h,
+                },
+            };
+            glint::widgets::scrollbar_animated_h(
+                scene,
+                metrics,
+                &palette.to_tooltip_theme(),
+                anim.picker_sb_hover,
+                anim.picker_sb_press,
+                px(5.0),
+                px(13.0),
+            );
+        }
+    }
+
+}
+
+/// Everything below the mode head: search field, results and footer. The
+/// scene builders compose this separately from the head so a mode switch
+/// can slide/fade the body while the tab row stays put.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_launcher_body(
     scene: &mut Scene,
     palette: &Palette,
     model: &LauncherModel,
@@ -463,7 +877,6 @@ pub(super) fn paint_launcher_content(
     anim: &LauncherAnim,
     look: &LookConfig,
 ) {
-    paint_launcher_mode_bar(scene, palette, model, layout, look);
     let metrics = LauncherRowMetrics::from_look(look);
     let scale = metrics.scale;
     let px = |value: f32| look.dp(value * scale);
@@ -516,7 +929,7 @@ pub(super) fn paint_launcher_content(
         }
         scene.text_anchored(
             back.cx(),
-            text_vcenter(back.cy(), leading_icon_size),
+            icon_vcenter(back.cy(), leading_icon_size),
             "arrow_back",
             leading_icon_size,
             400,
@@ -532,7 +945,7 @@ pub(super) fn paint_launcher_content(
         };
         scene.text_anchored(
             layout.search.x + px(28.0),
-            text_vcenter(layout.search.cy(), leading_icon_size),
+            icon_vcenter(layout.search.cy(), leading_icon_size),
             leading_icon,
             leading_icon_size,
             400,
@@ -574,7 +987,7 @@ pub(super) fn paint_launcher_content(
         let icon_size = px(20.0);
         scene.text_anchored(
             rect.cx(),
-            text_vcenter(rect.cy(), icon_size),
+            icon_vcenter(rect.cy(), icon_size),
             icon,
             icon_size,
             400,
@@ -609,7 +1022,7 @@ pub(super) fn paint_launcher_content(
         let icon_size = px(22.0);
         scene.text_anchored(
             clear.cx(),
-            text_vcenter(clear.cy(), icon_size),
+            icon_vcenter(clear.cy(), icon_size),
             "close",
             icon_size,
             400,
@@ -623,23 +1036,42 @@ pub(super) fn paint_launcher_content(
         );
     }
 
-    let text_x = layout.search.x + px(50.0);
-    let trailing_w = if let Some((_, first_chip)) = layout.power_chips.first() {
-        (layout.search.right() - first_chip.x + px(4.0)).max(0.0)
-    } else if layout.clear.is_some() {
-        px(48.0)
-    } else {
-        0.0
-    };
-    let text_w = (layout.search.right() - text_x - px(18.0) - trailing_w).max(20.0);
-    // Keep 16px base size here: the caret geometry contract is tested against it.
-    let query_size = scaled(16.0);
+    let (text_x, text_w, query_size) = launcher_search_text_metrics(layout, look);
     let placeholder = model.mode.placeholder();
     let (shown, is_placeholder) = if model.query.is_empty() {
         (placeholder.to_owned(), true)
     } else {
-        (capped_text(&model.query, text_w - px(12.0), query_size), false)
+        (
+            capped_text(&model.query, text_w - px(12.0), query_size),
+            false,
+        )
     };
+    let max_text_x = (text_x + text_w - px(12.0)).max(text_x);
+    let clamp_idx = |idx: usize| {
+        let mut i = idx.min(model.query.len());
+        while i > 0 && !model.query.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    };
+    let sel_start = clamp_idx(model.query_anchor.min(model.query_cursor));
+    let sel_end = clamp_idx(model.query_anchor.max(model.query_cursor));
+    if model.focused && !is_placeholder && sel_end > sel_start {
+        let sx = (text_x + full_text_width(&model.query[..sel_start], query_size, 0.0))
+            .clamp(text_x, max_text_x);
+        let ex = (text_x + full_text_width(&model.query[..sel_end], query_size, 0.0))
+            .clamp(text_x, max_text_x);
+        if ex - sx > 0.5 {
+            scene.round_rect(
+                sx,
+                layout.search.cy() - scaled(10.0),
+                ex - sx,
+                scaled(20.0),
+                scaled(4.0),
+                with_alpha(palette.primary, 0.35),
+            );
+        }
+    }
     scene.text(
         text_x,
         text_vcenter(layout.search.cy(), query_size),
@@ -657,27 +1089,45 @@ pub(super) fn paint_launcher_content(
         let caret_x = if is_placeholder {
             text_x
         } else {
-            (text_x + shown.chars().count() as f32 * query_size * TEXT_CHAR_WIDTH)
-                .min(text_x + text_w - px(12.0))
+            (text_x
+                + full_text_width(&model.query[..clamp_idx(model.query_cursor)], query_size, 0.0))
+                .clamp(text_x, max_text_x)
         };
-        scene.round_rect(
+        glint::widgets::text_caret(
+            scene,
             caret_x + scaled(1.0),
-            layout.search.cy() - scaled(9.0),
-            scaled(1.5),
+            layout.search.cy(),
             scaled(18.0),
-            scaled(0.75),
+            scaled(1.5),
             palette.primary,
+            model.caret_visible,
         );
     }
 
     if model.rows.is_empty() {
-        paint_launcher_empty_state(scene, palette, model, layout, look, &metrics, anim.loading_t);
+        paint_launcher_empty_state(
+            scene,
+            palette,
+            model,
+            layout,
+            look,
+            &metrics,
+            anim.loading_t,
+        );
+    }
+
+    let picker_active = model
+        .wallpaper_picker
+        .as_ref()
+        .is_some_and(|picker| !picker.items.is_empty());
+    if picker_active {
+        paint_wallpaper_picker(scene, palette, model, layout, anim, look, &metrics);
     }
 
     // Selection highlight slides between rows as one interruptible spatial
     // spring; render it before all row text and badges.
     let selection_alpha = anim.selection_alpha.clamp(0.0, 1.0);
-    if selection_alpha > 0.0005 {
+    if !picker_active && selection_alpha > 0.0005 {
         let h = model
             .selected_entry
             .and_then(|i| {
@@ -699,7 +1149,7 @@ pub(super) fn paint_launcher_content(
     }
 
     for row in &model.rows {
-        if row.header || !row.selectable {
+        if picker_active || row.header || !row.selectable {
             continue;
         }
         let Some((entry, rect)) = layout
@@ -740,6 +1190,9 @@ pub(super) fn paint_launcher_content(
     }
 
     for row in &model.rows {
+        if picker_active {
+            continue;
+        }
         let Some((_, rect)) = layout
             .row_rects
             .iter()
@@ -789,7 +1242,32 @@ pub(super) fn paint_launcher_content(
             w: badge_size,
             h: badge_size,
         };
-        if let Some(icon) = &row.icon {
+        if let Some(thumb) = &row.thumb {
+            // Clipboard image preview: the picture itself fills the badge,
+            // rounded and cover-cropped. The selection ring is drawn
+            // outset (rects sit below images in the renderer).
+            if selected {
+                let bw = px(2.0).max(1.5);
+                scene.round_rect(
+                    badge.x - bw,
+                    badge.y - bw,
+                    badge.w + bw * 2.0,
+                    badge.h + bw * 2.0,
+                    badge.h * 0.28 + bw,
+                    palette.primary,
+                );
+            }
+            scene.image_rounded(
+                badge.x,
+                badge.y,
+                badge.w,
+                badge.h,
+                badge.h * 0.28,
+                Arc::clone(thumb),
+                1.0,
+            );
+            scene.cover_crop_last_image();
+        } else if let Some(icon) = &row.icon {
             let size = (badge_size * 0.88).round().max(1.0);
             scene.image(
                 badge.cx() - size * 0.5,
@@ -831,7 +1309,7 @@ pub(super) fn paint_launcher_content(
             let glyph_size = (lead_slot * 0.58).round().max(1.0);
             scene.text_anchored(
                 badge.cx(),
-                text_vcenter(badge.cy(), glyph_size),
+                icon_vcenter(badge.cy(), glyph_size),
                 glyph,
                 glyph_size,
                 400,
@@ -905,14 +1383,19 @@ pub(super) fn paint_launcher_content(
             );
             scene.text_anchored(
                 right_x - hint_label_w - px(5.0) - hint_icon_size * 0.5,
-                text_vcenter(rect.cy(), hint_icon_size),
+                icon_vcenter(rect.cy(), hint_icon_size),
                 "keyboard_return",
                 hint_icon_size,
-                400,
+                600,
                 with_alpha(palette.on_surface_variant, 0.85),
                 FontFamily::Icons,
                 TextAnchor::Center,
             );
+            // Material Symbols Rounded at a bolder weight: the thin
+            // 400-weight glyph read as a stray unicode arrow.
+            if let Some(last) = scene.texts.last_mut() {
+                last.icon_variant = glint::icons::IconVariant::Rounded;
+            }
         }
         let has_comment = !row.comment.is_empty();
         let name_size = scaled(BODY_LARGE);
@@ -958,7 +1441,7 @@ pub(super) fn paint_launcher_content(
             let check_size = px(20.0);
             scene.text_anchored(
                 rect.right() - edge,
-                text_vcenter(rect.cy(), check_size),
+                icon_vcenter(rect.cy(), check_size),
                 "check",
                 check_size,
                 400,
@@ -980,31 +1463,18 @@ pub(super) fn paint_launcher_content(
         );
     }
 
-    let footer_text = if let Some(error) = &model.error {
-        error.clone()
-    } else if model.mode == LauncherMode::Apps && model.loading && !model.rows.is_empty() {
-        "Up/Down navigate · Enter open · Esc close · Refreshing apps…".to_owned()
-    } else if model.total_matches > 0 {
-        format!(
-            "{} result{} · Up/Down navigate · Enter open · Esc close",
-            model.total_matches,
-            if model.total_matches == 1 { "" } else { "s" }
-        )
-    } else {
-        "Up/Down navigate · Enter open · Esc close".to_owned()
-    };
-    let footer_size = scaled(LABEL_SMALL);
-    scene.text(
-        layout.footer.x + px(2.0),
-        text_vcenter(layout.footer.cy(), footer_size),
-        capped_text(&footer_text, layout.footer.w, footer_size),
-        footer_size,
-        560,
-        if model.error.is_some() {
-            palette.error
-        } else {
-            with_alpha(palette.on_surface_variant, 0.72)
-        },
-        FontFamily::Sans,
-    );
+    // Errors still surface in the footer; the keyboard-note hints
+    // that used to sit at the bottom-left on every mode are gone.
+    if let Some(error) = &model.error {
+        let footer_size = scaled(LABEL_SMALL);
+        scene.text(
+            layout.footer.x + px(2.0),
+            text_vcenter(layout.footer.cy(), footer_size),
+            capped_text(error, layout.footer.w, footer_size),
+            footer_size,
+            560,
+            palette.error,
+            FontFamily::Sans,
+        );
+    }
 }

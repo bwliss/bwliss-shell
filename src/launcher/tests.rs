@@ -408,6 +408,19 @@ fn web_run_and_emoji_modes_build_actions() {
         launcher.selected_action(),
         Some(LauncherAction::Emoji("😀".to_owned()))
     );
+
+    launcher.clear_query();
+    launcher.set_mode(LauncherMode::Commands);
+    launcher.insert_text("gif");
+    let found = actions(&launcher);
+    assert!(found.contains(&LauncherAction::OpenEmoji(Some("klipy".to_owned()))));
+    assert!(found.contains(&LauncherAction::OpenEmoji(Some("tenor".to_owned()))));
+
+    launcher.clear_query();
+    launcher.set_mode(LauncherMode::Apps);
+    launcher.apply_index(index());
+    launcher.insert_text("klipy");
+    assert!(actions(&launcher).contains(&LauncherAction::OpenEmoji(Some("klipy".to_owned()))));
 }
 
 #[test]
@@ -1013,6 +1026,7 @@ fn kit_window_mapping_preserves_id_title_app_workspace_and_focus() {
         y: 0,
         width: 800,
         height: 600,
+        z_order: None,
     };
     let mapped = LauncherWindow::from_kit_client(&client, 4);
     assert_eq!(mapped.id, "42");
@@ -1030,4 +1044,116 @@ fn kit_window_mapping_preserves_id_title_app_workspace_and_focus() {
         launcher.selected_action(),
         Some(LauncherAction::FocusWindow("42".to_owned()))
     );
+}
+
+#[test]
+fn wallpaper_picker_config_parses_extra_prefs() {
+    let mut prefs = Preferences::default();
+    prefs.extra.insert(
+        "wallpaperPickerStyle".to_owned(),
+        Value::String("bento".to_owned()),
+    );
+    prefs.extra.insert(
+        "wallpaperPickerKeys".to_owned(),
+        Value::String("updown".to_owned()),
+    );
+    prefs.extra.insert(
+        "wallpaperTilesRows".to_owned(),
+        Value::Number(4.into()),
+    );
+    prefs.extra.insert(
+        "wallpaperBentoPrev".to_owned(),
+        Value::Bool(false),
+    );
+    let config = WallpaperPickerConfig::from_preferences(&prefs);
+    assert_eq!(config.style, "bento");
+    assert!(config.keys_updown());
+    assert_eq!(config.tiles_rows_clamped(), 4);
+    assert!(!config.bento_prev);
+    assert_eq!(config.bento_hero_share(), 0.34);
+
+    // Unknown values fall back to Lucid's defaults.
+    let mut bogus = Preferences::default();
+    bogus.extra.insert(
+        "wallpaperPickerStyle".to_owned(),
+        Value::String("carousel".to_owned()),
+    );
+    let config = WallpaperPickerConfig::from_preferences(&bogus);
+    assert_eq!(config.style, "strip");
+
+    // Applying the preferences reaches the launcher options live.
+    let mut launcher = Launcher::new();
+    launcher.apply_preferences(&LookConfig::default(), &prefs);
+    assert_eq!(launcher.options.wallpaper_picker.style, "bento");
+}
+
+#[test]
+fn wallpaper_picker_steps_clamp_and_tiles_stay_in_column() {
+    let mut launcher = Launcher::new();
+    launcher.set_wallpapers(
+        (0..6)
+            .map(|index| PathBuf::from(format!("/tmp/wall{index}.png")))
+            .collect(),
+    );
+    launcher.set_mode(LauncherMode::Wallpapers);
+    assert_eq!(launcher.selectable_indices().len(), 6);
+    // No wrap at the ends.
+    assert!(!launcher.step_selection_clamped(-1));
+    assert!(launcher.step_selection_clamped(1));
+    for _ in 0..10 {
+        launcher.step_selection_clamped(1);
+    }
+    assert_eq!(
+        launcher.selected_action(),
+        Some(LauncherAction::Wallpaper(PathBuf::from("/tmp/wall5.png")))
+    );
+    assert!(!launcher.step_selection_clamped(1));
+
+    // Tiles grid (2 rows): vertical steps stay in the column.
+    launcher.options.wallpaper_picker.style = "tiles".to_owned();
+    launcher.options.wallpaper_picker.tiles_rows = 2;
+    assert!(launcher.select_result_index(5));
+    assert!(!launcher.step_selection_vertical(1)); // row 1 -> would leave column
+    assert!(launcher.select_result_index(4));
+    assert!(launcher.step_selection_vertical(1));
+    assert_eq!(
+        launcher.selected_action(),
+        Some(LauncherAction::Wallpaper(PathBuf::from("/tmp/wall5.png")))
+    );
+}
+
+#[test]
+fn query_edit_preserves_caret_and_shared_editing_operations() {
+    use glint::text_input::TextInputKey;
+    let mut launcher = Launcher::new();
+    launcher.insert_text("firefox");
+    assert_eq!(launcher.query_edit().cursor(), launcher.query.len());
+    // Ctrl+A selects all, typing replaces it and recomputes results.
+    let mut edit = launcher.query_edit();
+    let out = edit.apply_key(&TextInputKey::Insert("a".into()), false, true);
+    assert!(out.handled);
+    assert_eq!(edit.selected_text(), "firefox");
+    let out = edit.apply_key(&TextInputKey::Insert("term".into()), false, false);
+    assert!(out.changed);
+    assert!(launcher.store_query_edit(edit));
+    assert_eq!(launcher.query, "term");
+    assert_eq!(launcher.query_edit().cursor(), 4);
+    assert!(!launcher.query_edit().has_selection());
+    // Cursor-only moves return false and keep the query/results intact.
+    let mut edit = launcher.query_edit();
+    edit.set_cursor(0, false);
+    assert!(!launcher.store_query_edit(edit));
+    assert_eq!(launcher.query_edit().cursor(), 0);
+    // Mode/reset helpers keep cursor at the end/start respectively.
+    launcher.set_mode(LauncherMode::Clipboard);
+    assert_eq!(launcher.query_edit().cursor(), launcher.query.len());
+    launcher.set_mode(LauncherMode::Apps);
+    launcher.set_query("ab");
+    let mut edit = launcher.query_edit();
+    edit.select_all();
+    assert!(launcher.store_query_edit(edit) == false);
+    assert!(launcher.query_edit().has_selection());
+    launcher.clear_query();
+    assert_eq!(launcher.query_edit().cursor(), 0);
+    assert!(!launcher.query_edit().has_selection());
 }

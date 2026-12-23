@@ -2,14 +2,13 @@
 //! Launcher layout, scene and motion tests.
 
 use super::*;
-use super::paint_test_support::*;
-
 
 #[test]
 fn launcher_layout_stays_bounded_and_selectable_across_sizes() {
     let rows: Vec<LauncherRow> = (0..7)
         .map(|result_index| LauncherRow {
             icon: None,
+            thumb: None,
             result_index,
             name: format!("Application {}", result_index + 1),
             comment: "A description long enough to be capped cleanly".to_owned(),
@@ -24,7 +23,11 @@ fn launcher_layout_stays_bounded_and_selectable_across_sizes() {
         let layout = launcher_layout(width, height, &rows);
         assert!(layout.panel.x >= 0.0 && layout.panel.y >= 0.0);
         assert!(layout.panel.right() <= width && layout.panel.bottom() <= height);
-        assert_eq!(layout.row_rects.len(), 7.min(layout.row_capacity), "{width}x{height}");
+        assert_eq!(
+            layout.row_rects.len(),
+            7.min(layout.row_capacity),
+            "{width}x{height}"
+        );
         assert!(layout.search.right() <= layout.panel.right());
         assert!(layout.footer.y >= layout.search.bottom());
         for pair in layout.row_rects.windows(2) {
@@ -48,6 +51,10 @@ fn launcher_layout_stays_bounded_and_selectable_across_sizes() {
             empty_label: None,
             empty_hint: None,
             armed_power: None,
+            wallpaper_picker: None,
+            query_cursor: 0,
+            query_anchor: 0,
+            caret_visible: true,
         };
         assert_eq!(launcher_hit(&model, 0.0, 0.0), LauncherHit::Outside);
         assert_eq!(
@@ -65,17 +72,13 @@ fn launcher_layout_stays_bounded_and_selectable_across_sizes() {
             "panel, field, rows and badges missing"
         );
         assert!(scene.texts.iter().any(|text| text.text == "app"));
+        // No keyboard-note footer hints at the bottom-left anymore.
         assert!(scene
             .texts
             .iter()
-            .any(|text| text.text.contains("7 results")));
-        assert!(scene
-            .texts
-            .iter()
-            .any(|text| text.text == "7 results · Up/Down navigate · Enter open · Esc close"));
+            .all(|text| !text.text.contains("Up/Down navigate")));
     }
 }
-
 
 #[test]
 fn launcher_scene_has_explicit_loading_error_and_overflow_states() {
@@ -95,6 +98,10 @@ fn launcher_scene_has_explicit_loading_error_and_overflow_states() {
         empty_label: None,
         empty_hint: None,
         armed_power: None,
+        wallpaper_picker: None,
+        query_cursor: 0,
+        query_anchor: 0,
+        caret_visible: true,
     };
     let loading = launcher_scene(&base);
     assert!(loading
@@ -126,6 +133,7 @@ fn launcher_scene_has_explicit_loading_error_and_overflow_states() {
         query: "x".repeat(250),
         rows: vec![LauncherRow {
             icon: None,
+            thumb: None,
             result_index: 0,
             name: "A very long application display name that would otherwise overflow every row boundary".to_owned(),
             comment: "An equally long explanatory comment that must not escape the row".to_owned(),
@@ -139,6 +147,9 @@ fn launcher_scene_has_explicit_loading_error_and_overflow_states() {
         total_matches: 1,
         loading: false,
         error: None,
+        query_cursor: 0,
+        query_anchor: 0,
+        caret_visible: true,
         ..base
     };
     let scene = launcher_scene(&long);
@@ -151,7 +162,6 @@ fn launcher_scene_has_explicit_loading_error_and_overflow_states() {
     assert!(scene.texts.iter().any(|text| text.text.contains('…')));
 }
 
-
 #[test]
 fn launcher_caret_and_selection_follow_model_state() {
     let mut model = LauncherModel {
@@ -162,6 +172,7 @@ fn launcher_caret_and_selection_follow_model_state() {
         rows: vec![
             LauncherRow {
                 icon: None,
+                thumb: None,
                 result_index: 0,
                 name: "Files".to_owned(),
                 comment: String::new(),
@@ -173,6 +184,7 @@ fn launcher_caret_and_selection_follow_model_state() {
             },
             LauncherRow {
                 icon: None,
+                thumb: None,
                 result_index: 1,
                 name: "Firefox".to_owned(),
                 comment: String::new(),
@@ -193,14 +205,35 @@ fn launcher_caret_and_selection_follow_model_state() {
         empty_label: None,
         empty_hint: None,
         armed_power: None,
+        wallpaper_picker: None,
+        query_cursor: 2,
+        query_anchor: 0,
+        caret_visible: true,
     };
     let scene = launcher_scene(&model);
-    let field = launcher_layout(model.width, model.height, &model.rows).search;
     let look = LookConfig::default();
+    let layout = launcher_layout_for_model(&model, &look);
+    let (text_x, _, query_size) = launcher_search_text_metrics(&layout, &look);
     let scale = look.launcher.content_scale;
     let type_px = |v: f32| (v * scale * look.type_scale).round().max(1.);
+    let expected_caret = text_x + full_text_width("fi", query_size, 0.0) + type_px(1.0);
     assert!(scene.rects.iter().any(|rect| {
-        (rect.x - (field.x + look.dp(50.0 * scale) + 2.0 * type_px(16.) * 0.56 + type_px(1.))).abs() < 1.0
+        (rect.x - expected_caret).abs() < 1.0
+            && rect.w == type_px(1.5)
+            && rect.h == type_px(18.0)
+    }));
+    // The selected prefix "fi" paints a highlight behind the text.
+    let selected_w = full_text_width("fi", query_size, 0.0);
+    assert!(scene.rects.iter().any(|rect| {
+        (rect.x - text_x).abs() < 1.0
+            && (rect.w - selected_w).abs() < 1.0
+            && rect.h == type_px(20.0)
+    }));
+    // Blink phase hides the caret without hiding the selection.
+    model.caret_visible = false;
+    let hidden_caret = launcher_scene(&model);
+    assert!(!hidden_caret.rects.iter().any(|rect| {
+        (rect.x - expected_caret).abs() < 1.0
             && rect.w == type_px(1.5)
             && rect.h == type_px(18.0)
     }));
@@ -208,7 +241,6 @@ fn launcher_caret_and_selection_follow_model_state() {
     let unfocused = launcher_scene(&model);
     assert!(unfocused.rects.len() < scene.rects.len());
 }
-
 
 #[test]
 fn launcher_mode_tabs_home_back_clear_and_power_chips_are_clickable() {
@@ -228,6 +260,10 @@ fn launcher_mode_tabs_home_back_clear_and_power_chips_are_clickable() {
         empty_label: None,
         empty_hint: None,
         armed_power: None,
+        wallpaper_picker: None,
+        query_cursor: 0,
+        query_anchor: 0,
+        caret_visible: true,
     };
     let layout = launcher_layout_look(
         model.width,
@@ -281,24 +317,15 @@ fn launcher_mode_tabs_home_back_clear_and_power_chips_are_clickable() {
     assert!(layout.power_chips.is_empty());
 }
 
-
 #[test]
 fn launcher_layout_applies_width_scale_density_and_mode_bar_preferences() {
     let mut look = LookConfig::default();
-    let base = launcher_layout_look(
-        960.0,
-        600.0,
-        &[],
-        &look,
-        LauncherMode::Apps,
-        true,
-    );
+    let base = launcher_layout_look(960.0, 600.0, &[], &look, LauncherMode::Apps, true);
     assert!(!base.mode_tabs.is_empty());
     let base_search_y = base.search.y;
 
     look.launcher.width = "compact".to_owned();
-    let compact =
-        launcher_layout_look(960.0, 600.0, &[], &look, LauncherMode::Apps, true);
+    let compact = launcher_layout_look(960.0, 600.0, &[], &look, LauncherMode::Apps, true);
     assert!(compact.panel.w < base.panel.w);
     look.launcher.width = "wide".to_owned();
     let wide = launcher_layout_look(960.0, 600.0, &[], &look, LauncherMode::Apps, true);
@@ -306,15 +333,13 @@ fn launcher_layout_applies_width_scale_density_and_mode_bar_preferences() {
 
     look.launcher.width = "standard".to_owned();
     look.launcher.content_scale = 1.2;
-    let scaled =
-        launcher_layout_look(960.0, 600.0, &[], &look, LauncherMode::Apps, true);
+    let scaled = launcher_layout_look(960.0, 600.0, &[], &look, LauncherMode::Apps, true);
     assert!(scaled.row_h > base.row_h);
     assert!(scaled.search.h > base.search.h);
 
     look.launcher.content_scale = 0.8;
     look.launcher.density = "comfortable".to_owned();
-    let comfortable =
-        launcher_layout_look(960.0, 600.0, &[], &look, LauncherMode::Apps, true);
+    let comfortable = launcher_layout_look(960.0, 600.0, &[], &look, LauncherMode::Apps, true);
     assert!(comfortable.row_h > base.row_h);
 
     look.launcher.mode_bar = false;
@@ -324,12 +349,12 @@ fn launcher_layout_applies_width_scale_density_and_mode_bar_preferences() {
     assert_eq!(bare.home.w, 0.0);
 }
 
-
 #[test]
 fn launcher_motion_entrance_selection_slide_and_row_layers_are_springy() {
     let rows: Vec<LauncherRow> = (0..4)
         .map(|result_index| LauncherRow {
             icon: None,
+            thumb: None,
             result_index,
             name: format!("Application {}", result_index + 1),
             comment: "A short comment".to_owned(),
@@ -356,6 +381,10 @@ fn launcher_motion_entrance_selection_slide_and_row_layers_are_springy() {
         empty_label: None,
         empty_hint: None,
         armed_power: None,
+        wallpaper_picker: None,
+        query_cursor: 0,
+        query_anchor: 0,
+        caret_visible: true,
     };
     let layout = launcher_layout(model.width, model.height, &model.rows);
     let row0_y = layout.row_rects[0].1.y;
@@ -410,8 +439,7 @@ fn launcher_motion_entrance_selection_slide_and_row_layers_are_springy() {
     motion.advance(1.0 / 120.0);
     let layer = motion.snapshot().layer(1).unwrap();
     assert!(layer > 0.0 && layer < STATE_HOVER);
-    let layer_scene =
-        launcher_scene_animated(&model, &ThemePalette::default(), &motion.snapshot());
+    let layer_scene = launcher_scene_animated(&model, &ThemePalette::default(), &motion.snapshot());
     let row = layout.row_rects[1].1;
     assert!(layer_scene.rects.iter().any(|rect| {
         (rect.x - row.x).abs() < 1e-4
@@ -421,3 +449,97 @@ fn launcher_motion_entrance_selection_slide_and_row_layers_are_springy() {
     }));
 }
 
+#[test]
+fn launcher_tab_slide_travels_18pct_and_settles_calmly() {
+    let rows: Vec<LauncherRow> = (0..2)
+        .map(|result_index| LauncherRow {
+            icon: None,
+            thumb: None,
+            result_index,
+            name: format!("Application {}", result_index + 1),
+            comment: "A short comment".to_owned(),
+            glyph: None,
+            emoji: None,
+            trailing: None,
+            header: false,
+            selectable: true,
+        })
+        .collect();
+    let mut model = LauncherModel {
+        width: 960.0,
+        height: 600.0,
+        query: String::new(),
+        mode: LauncherMode::Apps,
+        rows,
+        selected_entry: Some(0),
+        hover: None,
+        pressed: None,
+        loading: false,
+        error: None,
+        total_matches: 2,
+        focused: true,
+        empty_label: None,
+        empty_hint: None,
+        armed_power: None,
+        wallpaper_picker: None,
+        query_cursor: 0,
+        query_anchor: 0,
+        caret_visible: true,
+    };
+    let look = LookConfig::default();
+    let layout = launcher_layout(model.width, model.height, &model.rows);
+    let travel = (layout.panel.w * 0.18).max(look.dp(18.0));
+
+    let mut motion = LauncherMotion::new();
+    motion.sync(&model, &look);
+    assert_eq!(motion.snapshot().content_slide_x, 0.0);
+
+    // Apps -> Commands is one tab forward: the incoming body enters
+    // from +travel (18% of the panel width).
+    model.mode = LauncherMode::Commands;
+    motion.sync(&model, &look);
+    let start_x = motion.snapshot().content_slide_x;
+    assert!(
+        (start_x - travel).abs() < 0.5,
+        "entry offset {start_x} != 18% travel {travel}"
+    );
+
+    // Calm arrival: still on the entry side after 0.2s (the old spec
+    // crossed centre at ~0.19s), overshoot past centre stays under 1%
+    // of travel but remains perceptible, and it settles within 1s.
+    let mut min_x = start_x;
+    let mut x_at_200ms = None;
+    for step in 1..=120 {
+        motion.advance(1.0 / 120.0);
+        let x = motion.snapshot().content_slide_x;
+        min_x = min_x.min(x);
+        if step == 24 {
+            x_at_200ms = Some(x);
+        }
+    }
+    assert!(
+        x_at_200ms.is_some_and(|x| x > 0.0),
+        "slide crossed centre before 0.2s: {x_at_200ms:?}"
+    );
+    let overshoot = -min_x;
+    assert!(
+        overshoot > 0.0 && overshoot < travel * 0.01,
+        "overshoot {overshoot}px of {travel}px travel"
+    );
+    assert!(
+        motion.snapshot().content_slide_x.abs() < 0.3,
+        "slide not settled after 1s: {}",
+        motion.snapshot().content_slide_x
+    );
+
+    // Reduced motion path (MotionState snaps after sync): a tab switch
+    // lands settled with no outgoing body, never mid-slide.
+    let mut reduced = LauncherMotion::new();
+    reduced.sync(&model, &look);
+    model.mode = LauncherMode::Clipboard;
+    reduced.sync(&model, &look);
+    reduced.snap();
+    let settled = reduced.snapshot();
+    assert_eq!(settled.content_slide_x, 0.0);
+    assert!(settled.outgoing.is_none());
+}
