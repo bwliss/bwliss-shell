@@ -4,65 +4,538 @@
 
 use super::*;
 
-/// Pure geometry for the scrolling lyrics page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LyricsWordBox {
+    pub text: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub rect: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LyricsRowBox {
+    pub rect: Rect,
+    pub words: Vec<LyricsWordBox>,
+    pub fade: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LyricsLineBox {
     pub index: usize,
+    pub start_ms: u64,
     pub rect: Rect,
     pub current: bool,
+    pub opposite_voice: bool,
+    pub rows: Vec<LyricsRowBox>,
+    pub sub_rows: Vec<LyricsRowBox>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LyricsInterludeBox {
+    pub rect: Rect,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub current: bool,
+    pub fade: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LyricsViewGeometry {
     pub area: Rect,
     pub line_height: f32,
+    pub sub_line_height: f32,
     pub rows: usize,
     pub start_index: usize,
     pub lines: Vec<LyricsLineBox>,
+    pub interludes: Vec<LyricsInterludeBox>,
+    pub font_size: f32,
+    pub sub_font_size: f32,
+    pub scroll: f32,
 }
 
-/// Computes the visible lyric line boxes. Synced lyrics keep the current line
-/// anchored in the upper third; plain lyrics honour `scroll_override`.
+pub const LYRICS_WEIGHT: u16 = 700;
+pub const LYRICS_SUB_WEIGHT: u16 = 600;
+pub const LYRICS_FONT_DP: f32 = 25.0;
+const LYRICS_SUB_SCALE: f32 = 0.64;
+
+pub fn lyrics_font_size(area: Rect, look: &LookConfig) -> f32 {
+    let width_scale = (area.w / 368.0).clamp(0.8, 1.1);
+    let base = look.fs(LYRICS_FONT_DP * width_scale).max(look.fs(14.0));
+    let cap = (area.h * 0.21).max(look.fs(12.0));
+    base.min(cap).max(look.fs(12.0))
+}
+
+struct LyricsLineMetrics {
+    index: usize,
+    start_ms: u64,
+    rows: Vec<Vec<LyricWord>>,
+    sub_rows: Vec<Vec<LyricWord>>,
+    top: f32,
+    height: f32,
+    opposite_voice: bool,
+}
+
+struct LyricsInterludeMetrics {
+    start_ms: u64,
+    end_ms: u64,
+    top: f32,
+    height: f32,
+}
+
+struct LyricsMetricsLayout {
+    font_size: f32,
+    sub_font_size: f32,
+    row_h: f32,
+    sub_row_h: f32,
+    lines: Vec<LyricsLineMetrics>,
+    interludes: Vec<LyricsInterludeMetrics>,
+    line_tops: Vec<Option<f32>>,
+}
+
+fn wrap_lyrics_words(
+    words: Vec<LyricWord>,
+    font_size: f32,
+    weight: u16,
+    max_w: f32,
+    space_w: f32,
+) -> Vec<Vec<LyricWord>> {
+    let mut rows: Vec<Vec<LyricWord>> = Vec::new();
+    let mut cur: Vec<LyricWord> = Vec::new();
+    let mut cur_w = 0.0f32;
+    for word in words {
+        let ww = text_width_weighted(&word.text, font_size, weight);
+        let add = if cur.is_empty() {
+            ww
+        } else if cur.last().is_some_and(|prev: &LyricWord| prev.space_after) {
+            space_w + ww
+        } else {
+            ww
+        };
+        if !cur.is_empty() && cur_w + add > max_w {
+            rows.push(std::mem::take(&mut cur));
+            cur_w = ww;
+        } else {
+            cur_w += add;
+        }
+        cur.push(word);
+    }
+    if !cur.is_empty() {
+        rows.push(cur);
+    }
+    if rows.is_empty() {
+        rows.push(Vec::new());
+    }
+    rows
+}
+
+fn lyrics_metrics(
+    area: Rect,
+    state: &LyricsState,
+    look: &LookConfig,
+) -> LyricsMetricsLayout {
+    let font_size = lyrics_font_size(area, look);
+    let sub_font_size = (font_size * LYRICS_SUB_SCALE).max(look.fs(10.0));
+    let row_h = line_height(font_size);
+    let sub_row_h = line_height(sub_font_size);
+    let line_gap = look.dp(10.0) + font_size * 0.22;
+    let sub_gap = look.dp(2.0).max(1.0);
+    let inset = look.dp(2.0);
+    let max_w = (area.w - inset * 2.0).max(1.0);
+    let space_w = text_width_weighted(" ", font_size, LYRICS_WEIGHT).max(font_size * 0.22);
+    let sub_space_w =
+        text_width_weighted(" ", sub_font_size, LYRICS_SUB_WEIGHT).max(sub_font_size * 0.22);
+    let mut lines = Vec::with_capacity(state.lyrics.lines.len());
+    let mut line_tops = vec![None; state.lyrics.lines.len()];
+    let mut interludes = Vec::new();
+    let mut pending = if state.lyrics.synced {
+        std::collections::VecDeque::from(status::lyric_interludes(&state.lyrics.lines))
+    } else {
+        std::collections::VecDeque::new()
+    };
+    let mut top = 0.0f32;
+    for (index, line) in state.lyrics.lines.iter().enumerate() {
+        while let Some((start_ms, end_ms)) = pending
+            .front()
+            .copied()
+            .filter(|(_, end)| *end <= line.start_ms)
+        {
+            pending.pop_front();
+            let height = row_h;
+            interludes.push(LyricsInterludeMetrics {
+                start_ms,
+                end_ms,
+                top,
+                height,
+            });
+            top += height + line_gap;
+        }
+        if line.text.trim().is_empty() {
+            continue;
+        }
+        let rows = wrap_lyrics_words(
+            status::lyric_line_words(line),
+            font_size,
+            LYRICS_WEIGHT,
+            max_w,
+            space_w,
+        );
+        let sub_words = status::lyric_line_bg_words(line);
+        let sub_rows = if sub_words.is_empty() {
+            Vec::new()
+        } else {
+            wrap_lyrics_words(
+                sub_words,
+                sub_font_size,
+                LYRICS_SUB_WEIGHT,
+                max_w,
+                sub_space_w,
+            )
+        };
+        let height = rows.len() as f32 * row_h
+            + if sub_rows.is_empty() {
+                0.0
+            } else {
+                sub_gap + sub_rows.len() as f32 * sub_row_h
+            };
+        line_tops[index] = Some(top);
+        lines.push(LyricsLineMetrics {
+            index,
+            start_ms: line.start_ms,
+            rows,
+            sub_rows,
+            top,
+            height,
+            opposite_voice: line.opposite_voice,
+        });
+        top += height + line_gap;
+    }
+    while let Some((start_ms, end_ms)) = pending.pop_front() {
+        let height = row_h;
+        interludes.push(LyricsInterludeMetrics {
+            start_ms,
+            end_ms,
+            top,
+            height,
+        });
+        top += height + line_gap;
+    }
+    LyricsMetricsLayout {
+        font_size,
+        sub_font_size,
+        row_h,
+        sub_row_h,
+        lines,
+        interludes,
+        line_tops,
+    }
+}
+
+fn lyrics_fade_zone(area: Rect, look: &LookConfig) -> f32 {
+    look.dp(46.0).min(area.h * 0.22).max(1.0)
+}
+
+fn centered_scroll(area: Rect, top: f32, height: f32, look: &LookConfig) -> f32 {
+    let zone = lyrics_fade_zone(area, look);
+    let anchor = area.h * 0.42;
+    let mut center = anchor;
+    if height <= (area.h - 2.0 * zone).max(0.0) {
+        center = anchor.clamp(zone + height * 0.5, area.h - zone - height * 0.5);
+    }
+    top + height * 0.5 - center
+}
+
+fn lyrics_scroll_for_metrics(
+    area: Rect,
+    state: &LyricsState,
+    scroll_override: Option<usize>,
+    metrics: &LyricsMetricsLayout,
+    look: &LookConfig,
+) -> f32 {
+    if state.lyrics.synced {
+        if let Some((start_ms, end_ms)) = state.current_interlude {
+            if let Some(interlude) = metrics
+                .interludes
+                .iter()
+                .find(|interlude| interlude.start_ms == start_ms && interlude.end_ms == end_ms)
+            {
+                return centered_scroll(area, interlude.top, interlude.height, look);
+            }
+        }
+        let index = state
+            .current_index
+            .unwrap_or(0)
+            .min(state.lyrics.lines.len().saturating_sub(1));
+        let line = metrics
+            .lines
+            .iter()
+            .find(|line| line.index == index)
+            .or_else(|| metrics.lines.first());
+        let Some(line) = line else {
+            return 0.0;
+        };
+        centered_scroll(area, line.top, line.height, look)
+    } else {
+        let index = scroll_override
+            .unwrap_or(0)
+            .min(state.lyrics.lines.len().saturating_sub(1));
+        let top = metrics.line_tops.get(index).copied().flatten().unwrap_or(0.0);
+        let total_h = metrics
+            .lines
+            .last()
+            .map_or(0.0, |line| line.top + line.height);
+        let max_scroll = (total_h - area.h).max(0.0);
+        top.min(max_scroll)
+    }
+}
+
+pub fn lyrics_scroll_target(
+    area: Rect,
+    state: &LyricsState,
+    scroll_override: Option<usize>,
+    look: &LookConfig,
+) -> f32 {
+    let metrics = lyrics_metrics(area, state, look);
+    lyrics_scroll_for_metrics(area, state, scroll_override, &metrics, look)
+}
+
+pub fn lyrics_scroll_target_for(
+    model: &MediaDialogModel,
+    state: &LyricsState,
+    scroll_lines: usize,
+    look: &LookConfig,
+) -> f32 {
+    let layout = media_dialog_layout(model, look);
+    let body = page_body_rect(&layout, look);
+    let plain = if state.lyrics.synced {
+        None
+    } else {
+        Some(scroll_lines)
+    };
+    lyrics_scroll_target(body, state, plain, look)
+}
+
+fn lyrics_edge_fade(row: Rect, area: Rect, look: &LookConfig) -> f32 {
+    let zone = lyrics_fade_zone(area, look);
+    let top = (row.y - area.y) / zone;
+    let bottom = (area.bottom() - row.bottom()) / zone;
+    let t = top.min(bottom).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn row_word_boxes(
+    words: &[LyricWord],
+    row_y: f32,
+    row_h: f32,
+    area: Rect,
+    inset: f32,
+    max_w: f32,
+    font_size: f32,
+    weight: u16,
+    space_w: f32,
+    align_end: bool,
+) -> Vec<LyricsWordBox> {
+    let row_w: f32 = words
+        .iter()
+        .enumerate()
+        .map(|(index, word)| {
+            text_width_weighted(&word.text, font_size, weight)
+                + if index > 0 && words[index - 1].space_after {
+                    space_w
+                } else {
+                    0.0
+                }
+        })
+        .sum();
+    let mut x = if align_end {
+        (area.x + inset + max_w - row_w).max(area.x + inset)
+    } else {
+        area.x + inset
+    };
+    let mut boxes = Vec::with_capacity(words.len());
+    for word in words {
+        let ww = text_width_weighted(&word.text, font_size, weight);
+        boxes.push(LyricsWordBox {
+            text: word.text.clone(),
+            start_ms: word.start_ms,
+            end_ms: word.end_ms,
+            rect: Rect {
+                x,
+                y: row_y,
+                w: ww,
+                h: row_h,
+            },
+        });
+        x += ww + if word.space_after { space_w } else { 0.0 };
+    }
+    boxes
+}
+
 pub fn lyrics_view_geometry(
     area: Rect,
     state: &LyricsState,
     scroll_override: Option<usize>,
     look: &LookConfig,
 ) -> LyricsViewGeometry {
-    let font_size = look.fs(16.0).max(12.0);
-    let line_height = (line_height(font_size) + look.dp(6.0).max(4.0)).max(1.0);
-    let rows = ((area.h / line_height).floor() as usize).max(1);
-    let total = state.lyrics.lines.len();
-    let start_index = if total == 0 {
-        0
-    } else if state.lyrics.synced {
-        state.scroll_start(rows, (rows / 3).max(1))
-    } else {
-        scroll_override
-            .unwrap_or(0)
-            .min(total.saturating_sub(rows))
-    };
-    let end = total.min(start_index.saturating_add(rows));
-    let mut lines = Vec::with_capacity(end.saturating_sub(start_index));
-    for index in start_index..end {
-        let slot = index - start_index;
+    lyrics_view_geometry_with_scroll(area, state, scroll_override, None, look)
+}
+
+pub fn lyrics_view_geometry_with_scroll(
+    area: Rect,
+    state: &LyricsState,
+    scroll_override: Option<usize>,
+    scroll_px: Option<f32>,
+    look: &LookConfig,
+) -> LyricsViewGeometry {
+    let metrics = lyrics_metrics(area, state, look);
+    let font_size = metrics.font_size;
+    let sub_font_size = metrics.sub_font_size;
+    let row_h = metrics.row_h;
+    let sub_row_h = metrics.sub_row_h;
+    let target = lyrics_scroll_for_metrics(area, state, scroll_override, &metrics, look);
+    let scroll = scroll_px.filter(|v| v.is_finite()).unwrap_or(target);
+    let inset = look.dp(2.0);
+    let max_w = (area.w - inset * 2.0).max(1.0);
+    let space_w = text_width_weighted(" ", font_size, LYRICS_WEIGHT).max(font_size * 0.22);
+    let sub_space_w =
+        text_width_weighted(" ", sub_font_size, LYRICS_SUB_WEIGHT).max(sub_font_size * 0.22);
+    let sub_gap = look.dp(2.0).max(1.0);
+    let mut lines = Vec::new();
+    let mut interludes = Vec::new();
+    let mut start_index = 0usize;
+    let mut first = true;
+    for (index, line) in metrics.lines.iter().enumerate() {
+        let screen_top = area.y + line.top - scroll;
+        let full = Rect {
+            x: area.x + inset,
+            y: screen_top,
+            w: max_w,
+            h: line.height,
+        };
+        let vis_x0 = full.x.max(area.x);
+        let vis_y0 = full.y.max(area.y);
+        let vis_x1 = full.right().min(area.right());
+        let vis_y1 = full.bottom().min(area.bottom());
+        if vis_x1 <= vis_x0 || vis_y1 <= vis_y0 {
+            continue;
+        }
+        if first {
+            start_index = index;
+            first = false;
+        }
+        let mut rows = Vec::with_capacity(line.rows.len());
+        for (r, words) in line.rows.iter().enumerate() {
+            let row_y = screen_top + r as f32 * row_h;
+            let row_rect = Rect {
+                x: area.x + inset,
+                y: row_y,
+                w: max_w,
+                h: row_h,
+            };
+            rows.push(LyricsRowBox {
+                rect: row_rect,
+                words: row_word_boxes(
+                    words,
+                    row_y,
+                    row_h,
+                    area,
+                    inset,
+                    max_w,
+                    font_size,
+                    LYRICS_WEIGHT,
+                    space_w,
+                    line.opposite_voice,
+                ),
+                fade: lyrics_edge_fade(row_rect, area, look),
+            });
+        }
+        let sub_top = screen_top + line.rows.len() as f32 * row_h + sub_gap;
+        let mut sub_rows = Vec::with_capacity(line.sub_rows.len());
+        for (r, words) in line.sub_rows.iter().enumerate() {
+            let row_y = sub_top + r as f32 * sub_row_h;
+            let row_rect = Rect {
+                x: area.x + inset,
+                y: row_y,
+                w: max_w,
+                h: sub_row_h,
+            };
+            sub_rows.push(LyricsRowBox {
+                rect: row_rect,
+                words: row_word_boxes(
+                    words,
+                    row_y,
+                    sub_row_h,
+                    area,
+                    inset,
+                    max_w,
+                    sub_font_size,
+                    LYRICS_SUB_WEIGHT,
+                    sub_space_w,
+                    line.opposite_voice,
+                ),
+                fade: lyrics_edge_fade(row_rect, area, look),
+            });
+        }
+        let current = state.lyrics.synced
+            && state.current_interlude.is_none()
+            && state
+                .current_index
+                .is_some_and(|cur| state.lyrics.line_group(cur).contains(&line.index));
         lines.push(LyricsLineBox {
-            index,
+            index: line.index,
+            start_ms: line.start_ms,
             rect: Rect {
-                x: area.x,
-                y: area.y + slot as f32 * line_height,
-                w: area.w,
-                h: line_height,
+                x: vis_x0,
+                y: vis_y0,
+                w: vis_x1 - vis_x0,
+                h: vis_y1 - vis_y0,
             },
-            current: state.lyrics.synced && state.current_index == Some(index),
+            current,
+            opposite_voice: line.opposite_voice,
+            rows,
+            sub_rows,
         });
     }
+    for interlude in &metrics.interludes {
+        let screen_top = area.y + interlude.top - scroll;
+        let full = Rect {
+            x: area.x + inset,
+            y: screen_top,
+            w: max_w,
+            h: interlude.height,
+        };
+        let vis_x0 = full.x.max(area.x);
+        let vis_y0 = full.y.max(area.y);
+        let vis_x1 = full.right().min(area.right());
+        let vis_y1 = full.bottom().min(area.bottom());
+        if vis_x1 <= vis_x0 || vis_y1 <= vis_y0 {
+            continue;
+        }
+        let current = state.current_interlude == Some((interlude.start_ms, interlude.end_ms));
+        interludes.push(LyricsInterludeBox {
+            rect: Rect {
+                x: vis_x0,
+                y: vis_y0,
+                w: vis_x1 - vis_x0,
+                h: vis_y1 - vis_y0,
+            },
+            start_ms: interlude.start_ms,
+            end_ms: interlude.end_ms,
+            current,
+            fade: lyrics_edge_fade(full, area, look),
+        });
+    }
+    let rows = lines.len().max(1);
     LyricsViewGeometry {
         area,
-        line_height,
+        line_height: row_h,
+        sub_line_height: sub_row_h,
         rows,
         start_index,
         lines,
+        interludes,
+        font_size,
+        sub_font_size,
+        scroll,
     }
 }
 
@@ -158,20 +631,85 @@ pub fn visualizer_bar_rects(area: Rect, levels: &[f32], count: usize) -> Vec<Rec
     bars
 }
 
-/// Page-switch buttons drawn left of the close button on the player page.
+/// Vertically centered dots/bars for the Lucid viz strip. Silent bands render
+/// as `bar_w × bar_w` dots so the strip reads cleanly at rest.
+pub fn visualizer_centered_bar_rects(
+    area: Rect,
+    levels: &[f32],
+    count: usize,
+    bar_w: f32,
+) -> Vec<Rect> {
+    if count == 0 || area.w <= 0.0 || area.h <= 0.0 {
+        return Vec::new();
+    }
+    let bar_w = bar_w.max(1.0).min(area.h).min(area.w);
+    let spacing = if count > 1 {
+        ((area.w - count as f32 * bar_w) / (count - 1) as f32).max(0.0)
+    } else {
+        0.0
+    };
+    let cy = area.cy();
+    let mut bars = Vec::with_capacity(count);
+    for index in 0..count {
+        let peak = if levels.is_empty() {
+            0.0
+        } else {
+            let start = index * levels.len() / count;
+            let end = (((index + 1) * levels.len() / count).max(start + 1)).min(levels.len());
+            levels[start..end]
+                .iter()
+                .copied()
+                .filter(|value| value.is_finite())
+                .fold(0.0f32, f32::max)
+                .clamp(0.0, 1.0)
+        };
+        let height = (peak * area.h).clamp(bar_w, area.h);
+        bars.push(Rect {
+            x: area.x + index as f32 * (bar_w + spacing),
+            y: cy - height * 0.5,
+            w: bar_w,
+            h: height,
+        });
+    }
+    bars
+}
+
+/// Evenly spaced progress-ring dots with a minimum gap at any scale.
+pub fn vinyl_ring_dots(area: Rect, look: &LookConfig) -> Vec<(f32, f32, f32)> {
+    let dot = look.dp(2.0).max(0.5);
+    let gap = look.dp(1.5).max(0.5);
+    let radius = (area.w.min(area.h) * 0.5 - dot).max(0.0);
+    if radius <= dot { return Vec::new(); }
+    // Chord distance, rather than arc length, guarantees the visible gap.
+    let minimum = 2.0 * dot + gap;
+    let angle = 2.0 * (minimum / (2.0 * radius)).clamp(0.0, 1.0).asin();
+    let count = (std::f32::consts::TAU / angle).floor().clamp(1.0, 120.0) as usize;
+    (0..count).map(|i| {
+        let a = i as f32 * std::f32::consts::TAU / count as f32 - std::f32::consts::FRAC_PI_2;
+        (area.cx() + radius * a.cos(), area.cy() + radius * a.sin(), dot)
+    }).collect()
+}
+
+/// Page-switch buttons stacked vertically below the close button along the
+/// right edge (matching Lucid's Mpris header so titles keep full width).
 pub fn player_page_buttons(layout: &MediaDialogLayout, look: &LookConfig) -> (Rect, Rect) {
-    let size = look.dp(30.0).max(24.0);
+    let size = layout.close.w;
     let gap = look.dp(4.0);
-    let y = layout.close.y + (layout.close.h - size) * 0.5;
-    let queue = Rect {
-        x: layout.close.x - gap - size,
-        y,
+    if layout.hero_area.is_some() {
+        let queue = Rect { x: layout.close.x - gap - size, y: layout.close.y, w: size, h: size };
+        let lyrics = Rect { x: queue.x - gap - size, y: layout.close.y, w: size, h: size };
+        return (lyrics, queue);
+    }
+    let x = layout.close.x;
+    let lyrics = Rect {
+        x,
+        y: layout.close.bottom() + gap,
         w: size,
         h: size,
     };
-    let lyrics = Rect {
-        x: queue.x - gap - size,
-        y,
+    let queue = Rect {
+        x,
+        y: lyrics.bottom() + gap,
         w: size,
         h: size,
     };
@@ -222,8 +760,31 @@ pub fn hit_media_dialog_extras(
 ) -> MediaDialogExtraAction {
     match extras.page {
         MediaDialogPage::Player => {
-            if extras.players.len() > 1 && layout.source_chip.contains(x, y) {
-                return MediaDialogExtraAction::CyclePlayer;
+            if extras.players.len() > 1 {
+                let chip = if let Some(identity) = extras
+                    .controls
+                    .identity
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let source_size = look.fs(12.0).max(9.5);
+                    let pad_x = look.dp(SOURCE_PAD_X).max(4.0);
+                    let icon_reserve = look.dp(SOURCE_ICON_GAP + SOURCE_ICON_SIZE);
+                    let label_w = text_width_weighted(identity, source_size, 560);
+                    let max_w = (layout.header_w + pad_x * 2.0).max(20.0);
+                    Rect {
+                        x: layout.source_chip.x,
+                        y: layout.source_chip.y,
+                        w: (pad_x * 2.0 + label_w + icon_reserve).min(max_w),
+                        h: layout.source_chip.h,
+                    }
+                } else {
+                    layout.source_chip
+                };
+                if chip.contains(x, y) {
+                    return MediaDialogExtraAction::CyclePlayer;
+                }
             }
             let (lyrics, queue) = player_page_buttons(layout, look);
             if lyrics.contains(x, y) {
@@ -244,12 +805,23 @@ pub fn hit_media_dialog_extras(
                     return MediaDialogExtraAction::None;
                 };
                 if state.lyrics.synced {
-                    let geometry = lyrics_view_geometry(body, state, None, look);
+                    let geometry = lyrics_view_geometry_with_scroll(
+                        body,
+                        state,
+                        None,
+                        extras.lyrics_scroll_px,
+                        look,
+                    );
                     for line in geometry.lines {
                         if line.rect.contains(x, y) {
                             if let Some(entry) = state.lyrics.lines.get(line.index) {
                                 return MediaDialogExtraAction::SeekLyricMs(entry.start_ms);
                             }
+                        }
+                    }
+                    for interlude in geometry.interludes {
+                        if interlude.rect.contains(x, y) {
+                            return MediaDialogExtraAction::SeekLyricMs(interlude.start_ms);
                         }
                     }
                 }
@@ -291,6 +863,9 @@ pub struct MediaDialogLayout {
     pub content_w: f32,
     pub cover: Rect,
     pub cover_radius: f32,
+    pub header_y: f32,
+    pub hero_area: Option<Rect>,
+    pub style: MediaPanelStyle,
     pub close: Rect,
     pub info_x: f32,
     pub info_w: f32,
@@ -298,11 +873,18 @@ pub struct MediaDialogLayout {
     pub progress: Rect,
     pub time_y: f32,
     pub transport: Rect,
+    pub shuffle: Rect,
     pub previous: Rect,
     pub play: Rect,
     pub next: Rect,
+    pub repeat: Rect,
+    pub volume_mute: Rect,
+    pub volume_slider: Rect,
+    pub remaining_label: Rect,
     /// Source-player chip under the track header; clicking cycles player.
     pub source_chip: Rect,
+    /// Lucid viz strip between header and progress, when shown.
+    pub viz_strip: Option<Rect>,
 }
 
 /// Computes the dialog panel and controls from the bar pill anchor. The panel
@@ -313,7 +895,11 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
     let screen_h = finite_positive(model.screen_h).unwrap_or(800.0);
     let side = look.dp(17.0).max(8.0);
     let panel_w = look
-        .dp(PANEL_MAX_WIDTH)
+        .dp(if model.panel_style == MediaPanelStyle::Mini {
+            320.0
+        } else {
+            PANEL_MAX_WIDTH
+        })
         .min((screen_w - side * 2.0).max(200.0))
         .max(160.0);
     let pad = look.dp(16.0).max(12.0);
@@ -328,7 +914,27 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
     let track_area_h = look.dp(22.0).max(18.0);
     let progress_h = track_area_h + look.dp(2.0) + line_height(time_size);
     let transport_h = look.dp(52.0).max(44.0);
-    let panel_h = pad * 2.0 + cover_size + gap + progress_h + gap + transport_h;
+    let viz_h = if model.show_viz_strip {
+        gap + look.dp(24.0)
+    } else {
+        0.0
+    };
+    let hero = model.panel_style.hero() && model.media.is_some();
+    let hero_h = if hero {
+        (content_w_limit
+            * if model.panel_style == MediaPanelStyle::Cover {
+                0.56
+            } else {
+                0.62
+            })
+        .round()
+        .min((screen_h - pad * 2.0 - look.dp(46.0) - viz_h - gap * 3.0 - progress_h - transport_h - look.dp(16.0)).max(look.dp(32.0)))
+    } else {
+        0.0
+    };
+    let header_h = if hero { look.dp(46.0) } else { cover_size };
+    let content_header_h = header_h + if hero { hero_h + gap } else { 0.0 };
+    let panel_h = pad * 2.0 + content_header_h + viz_h + gap + progress_h + gap + transport_h;
 
     let metrics = crate::render::paint::bar_surface_metrics(look, false);
     // The panel hangs off the pill by the configured pop-up gap (flush in
@@ -354,7 +960,13 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
         ),
     };
     let max_x = (screen_w - side - panel_w).max(side);
-    let panel_x = (anchor_cx - panel_w * 0.5).clamp(side, max_x.max(side));
+    let panel_x = match model.anchor {
+        // Left-aligned to the pill's left edge (Lucid's default popup
+        // alignment), so a track-change width spring on the pill does
+        // not drag the panel sideways.
+        Some(rect) => rect.x.clamp(side, max_x.max(side)),
+        None => (anchor_cx - panel_w * 0.5).clamp(side, max_x.max(side)),
+    };
     let desired_y = if look.bar.position == "bottom" {
         anchor_edge - popup_gap - panel_h
     } else {
@@ -372,25 +984,66 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
     let content_x = panel.x + pad;
     let content_w = content_w_limit;
     let content_top = panel.y + pad;
-    let cover_radius = look.rad(16.0).min(cover_size * 0.5);
-    let cover = Rect {
+    let hero_area = hero.then_some(Rect {
         x: content_x,
         y: content_top,
-        w: cover_size,
-        h: cover_size,
+        w: content_w,
+        h: hero_h,
+    });
+    let header_y = content_top + if hero { hero_h + gap } else { 0.0 };
+    let cover = if model.panel_style == MediaPanelStyle::Mini {
+        Rect {
+            x: content_x,
+            y: content_top,
+            w: 0.0,
+            h: 0.0,
+        }
+    } else if model.panel_style == MediaPanelStyle::Vinyl && hero {
+        let size = (hero_h - look.dp(24.0)).max(1.0);
+        Rect {
+            x: panel.cx() - size * 0.5,
+            y: content_top + (hero_h - size) * 0.5,
+            w: size,
+            h: size,
+        }
+    } else if hero {
+        hero_area.unwrap()
+    } else {
+        Rect {
+            x: content_x,
+            y: content_top,
+            w: cover_size,
+            h: cover_size,
+        }
+    };
+    let cover_radius = if model.panel_style == MediaPanelStyle::Vinyl && hero {
+        cover.w * 0.5
+    } else {
+        look.rad(16.0).min(cover.h * 0.5)
     };
     let close_size = look.dp(28.0).max(24.0);
     let close = Rect {
         x: panel.right() - pad - close_size,
-        y: content_top,
+        y: header_y,
         w: close_size,
         h: close_size,
     };
-    let info_x = cover.right() + look.dp(14.0).max(10.0);
+    let info_x = if hero || model.panel_style == MediaPanelStyle::Mini {
+        content_x
+    } else {
+        cover.right() + look.dp(14.0).max(10.0)
+    };
     let info_w = (panel.right() - pad - info_x).max(40.0);
-    let header_w = (close.x - look.dp(4.0) - info_x).max(40.0);
+    let header_w = (close.x - look.dp(8.0) - info_x - if hero { 3.0 * close_size + look.dp(8.0) } else { 0.0 }).max(20.0);
+    let header_bottom = header_y + header_h;
 
-    let progress_top = cover.bottom() + gap;
+    let viz_strip = model.show_viz_strip.then(|| Rect {
+        x: content_x,
+        y: header_bottom + gap,
+        w: content_w,
+        h: look.dp(24.0),
+    });
+    let progress_top = header_bottom + viz_h + gap;
     let track_h = look.dp(4.0).max(3.0);
     let progress = Rect {
         x: content_x,
@@ -407,9 +1060,18 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
         h: transport_h,
     };
     let base_play_h = look.dp(52.0).min(transport_h).max(36.0);
-    let base_side = look.dp(40.0).max(34.0);
-    let base_gap = look.dp(12.0).max(8.0);
-    let natural_transport = js_round(base_play_h * 1.3) + 2.0 * base_side + 2.0 * base_gap;
+    // Lucid `Mpris.qml`: bare `IconButton` size "s" (36dp) with 8dp gap around the wide play pill,
+    // and `xs` (30dp) shuffle/repeat anchored to the outer edges with -6dp bleed.
+    let base_side = look.dp(36.0).max(30.0);
+    let base_gap = look.dp(8.0).max(4.0);
+    let base_outer = look.dp(30.0).max(24.0);
+    let outer_bleed = look.dp(6.0);
+    let outer_edge_pad = (pad - outer_bleed).max(look.dp(4.0));
+    let natural_transport = js_round(base_play_h * 1.3)
+        + 2.0 * base_side
+        + 2.0 * base_gap
+        + 2.0 * base_outer
+        + look.dp(8.0);
     let fit = (content_w / natural_transport.max(1.0)).clamp(0.35, 1.0);
     let play_h = (base_play_h * fit).max(24.0);
     let play_w = js_round(base_play_h * 1.3 * fit).max(play_h);
@@ -434,6 +1096,55 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
         w: side_button,
         h: side_button,
     };
+    let outer_size = (base_outer * fit).max(20.0).min(transport_h);
+    let outer_y = transport_y + (transport_h - outer_size) * 0.5;
+    let shuffle = Rect {
+        x: (panel.x + outer_edge_pad).min((previous.x - outer_size - look.dp(2.0)).max(panel.x)),
+        y: outer_y,
+        w: outer_size,
+        h: outer_size,
+    };
+    let repeat = Rect {
+        x: (panel.right() - outer_edge_pad - outer_size)
+            .max((next.right() + look.dp(2.0)).min(panel.right() - outer_size)),
+        y: outer_y,
+        w: outer_size,
+        h: outer_size,
+    };
+
+    let vol_h = look.dp(30.0).max(24.0).min(header_h);
+    let vol_y = header_bottom - vol_h;
+    let vol_x = if hero {
+        (close.x - close_size * 3.0 - look.dp(12.0)).max(info_x)
+    } else if model.panel_style == MediaPanelStyle::Mini {
+        info_x
+    } else {
+        (info_x - look.dp(6.0)).max(cover.right() + look.dp(2.0))
+    };
+    let vol_right = if hero { vol_x + vol_h } else { (close.x - look.dp(6.0)).max(vol_x + vol_h) };
+    let vol_mute_size = vol_h.min((vol_right - vol_x).max(16.0));
+    let volume_mute = Rect {
+        x: vol_x,
+        y: vol_y,
+        w: vol_mute_size,
+        h: vol_h,
+    };
+    let vol_gap = look.dp(4.0);
+    let volume_slider = Rect {
+        x: volume_mute.right() + vol_gap,
+        y: vol_y,
+        w: (vol_right - (volume_mute.right() + vol_gap)).max(0.0),
+        h: vol_h,
+    };
+
+    let rem_w = look.dp(48.0).min(content_w * 0.35);
+    let rem_pad = look.dp(6.0);
+    let remaining_label = Rect {
+        x: progress.right() - rem_w - rem_pad,
+        y: time_y - rem_pad,
+        w: rem_w + rem_pad * 2.0,
+        h: line_height(time_size) + rem_pad * 2.0,
+    };
 
     let source_chip = {
         let (has_artist, player_name) = match model.media.as_ref() {
@@ -451,31 +1162,45 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
             None => (false, String::new()),
         };
         if player_name.is_empty() {
-            Rect { x: info_x, y: cover.y, w: 0.0, h: 0.0 }
-        } else {
-            let title_size = look.fs(18.0).max(14.0);
-            let artist_size = look.fs(13.0).max(10.5);
-            let source_size = look.fs(11.0).max(9.0);
-            let line_gap = look.dp(3.0).max(2.0);
-            let mut stack_h = line_height(title_size);
-            if has_artist {
-                stack_h += line_gap + line_height(artist_size);
+            Rect {
+                x: info_x,
+                y: cover.y,
+                w: 0.0,
+                h: 0.0,
             }
-            stack_h += line_gap + line_height(source_size);
-            let stack_y = cover.y + ((cover.h - stack_h) * 0.5).max(0.0);
-            let source_y = stack_y
+        } else {
+            let title_size = look.fs(16.0).max(13.0);
+            let artist_size = look.fs(13.0).max(10.5);
+            let source_size = look.fs(12.0).max(9.5);
+            let line_gap = look.dp(1.0).max(1.0);
+            let stack_y = header_y + look.dp(2.0);
+            let source_h = look.dp(22.0).max(line_height(source_size) + look.dp(4.0));
+            let source_y = (stack_y
                 + line_height(title_size)
                 + if has_artist {
                     line_gap + line_height(artist_size)
                 } else {
-                    line_gap
-                };
-            let chip_w = text_width(&player_name, source_size) + look.dp(28.0).max(18.0);
+                    0.0
+                }
+                + line_gap)
+                .min((vol_y - source_h - look.dp(1.0)).max(stack_y));
+            let pad_x = look.dp(SOURCE_PAD_X).max(4.0);
+            let icon_reserve = look.dp(SOURCE_ICON_GAP + SOURCE_ICON_SIZE);
+            let label_w = text_width_weighted(&player_name, source_size, 560);
+            let max_w = (header_w + pad_x * 2.0).max(20.0);
             Rect {
-                x: info_x,
-                y: source_y - look.dp(3.0).max(2.0),
-                w: chip_w.min(info_w.max(20.0)),
-                h: line_height(source_size) + look.dp(6.0).max(4.0),
+                x: if hero {
+                    content_x + look.dp(10.0)
+                } else {
+                    info_x - pad_x
+                },
+                y: if hero {
+                    content_top + look.dp(10.0)
+                } else {
+                    source_y
+                },
+                w: (pad_x * 2.0 + label_w + icon_reserve).min(max_w),
+                h: source_h,
             }
         }
     };
@@ -487,6 +1212,9 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
         content_w,
         cover,
         cover_radius,
+        header_y,
+        hero_area,
+        style: model.panel_style,
         close,
         info_x,
         info_w,
@@ -494,10 +1222,16 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
         progress,
         time_y,
         transport,
+        shuffle,
         previous,
         play,
         next,
+        repeat,
+        volume_mute,
+        volume_slider,
+        remaining_label,
         source_chip,
+        viz_strip,
     }
 }
 
@@ -528,26 +1262,121 @@ pub fn hit_media_dialog(layout: &MediaDialogLayout, x: f32, y: f32) -> MediaDial
     MediaDialogAction::Noop
 }
 
-/// Returns the bounds of the bar pill's dedicated play/pause button for the
-/// full bar style, or `None` when that button is not painted. The pill itself
-/// still opens the dialog when its row or cover is clicked.
+/// Capability-aware hit-testing matching `Mpris.qml`: disabled or unsupported
+/// controls fall through to `Noop` instead of triggering actions.
+pub fn hit_media_dialog_with_controls(
+    layout: &MediaDialogLayout,
+    controls: &MediaControls,
+    look: &LookConfig,
+    x: f32,
+    y: f32,
+) -> MediaDialogAction {
+    if !layout.panel.contains(x, y) {
+        return MediaDialogAction::Outside;
+    }
+    if layout.close.contains(x, y) {
+        return MediaDialogAction::Close;
+    }
+    if controls.volume_supported() {
+        if layout.volume_mute.contains(x, y) {
+            return if controls.can_set_volume() {
+                MediaDialogAction::VolumeMute
+            } else {
+                MediaDialogAction::Noop
+            };
+        }
+        let vol_pad = look.dp(6.0);
+        let vol_hit = Rect {
+            x: layout.volume_slider.x,
+            y: layout.volume_slider.y - vol_pad,
+            w: layout.volume_slider.w,
+            h: layout.volume_slider.h + vol_pad * 2.0,
+        };
+        if layout.volume_slider.w > 4.0 && vol_hit.contains(x, y) {
+            return if controls.can_set_volume() {
+                MediaDialogAction::VolumeSlider
+            } else {
+                MediaDialogAction::Noop
+            };
+        }
+    }
+    if layout.cover.w > 0.0 && layout.cover.h > 0.0 && layout.cover.contains(x, y) {
+        return if (layout.style != MediaPanelStyle::Vinyl && controls.can_raise)
+            || controls.can_toggle_playing()
+        {
+            MediaDialogAction::Cover
+        } else {
+            MediaDialogAction::Noop
+        };
+    }
+    let hit_half = (layout.progress.h * 2.75).max(11.0);
+    if x >= layout.progress.x
+        && x <= layout.progress.right()
+        && (y - layout.progress.cy()).abs() <= hit_half
+    {
+        return if controls.can_seek_now() {
+            MediaDialogAction::Seek
+        } else {
+            MediaDialogAction::Noop
+        };
+    }
+    if layout.remaining_label.contains(x, y) {
+        return MediaDialogAction::ToggleRemaining;
+    }
+    if layout.play.contains(x, y) {
+        return if controls.can_toggle_playing() {
+            MediaDialogAction::PlayPause
+        } else {
+            MediaDialogAction::Noop
+        };
+    }
+    if layout.previous.contains(x, y) {
+        return if controls.can_go_previous_now() {
+            MediaDialogAction::Previous
+        } else {
+            MediaDialogAction::Noop
+        };
+    }
+    if layout.next.contains(x, y) {
+        return if controls.can_go_next_now() {
+            MediaDialogAction::Next
+        } else {
+            MediaDialogAction::Noop
+        };
+    }
+    if controls.shuffle_supported() && layout.shuffle.contains(x, y) {
+        return if controls.can_set_shuffle() {
+            MediaDialogAction::Shuffle
+        } else {
+            MediaDialogAction::Noop
+        };
+    }
+    if controls.loop_supported() && layout.repeat.contains(x, y) {
+        return if controls.can_set_loop() {
+            MediaDialogAction::Repeat
+        } else {
+            MediaDialogAction::Noop
+        };
+    }
+    MediaDialogAction::Noop
+}
+
+/// Playback hit regions for the bar media module. Controls are always
+/// present in the transport style and precede the track title.
 pub fn full_bar_media_play_rect(media_pill: Rect, look: &LookConfig) -> Option<Rect> {
-    if !look.bar_full() || !look.bar.media_play_button {
+    let transport = look.bar.media_style == "controls";
+    if !look.bar.media_play_button && !transport {
         return None;
     }
-    let button_w = js_round(look.bar_dp(24.0) * 1.3);
-    let button_h = look.bar_dp(24.0);
-    if button_w <= 0.0 || button_h <= 0.0 {
-        return None;
-    }
-    // `full_media_spec` centers `row_w` inside `module_w = row_w + bar_dp(20)`,
-    // so the play button's trailing edge sits half that padding from the pill.
-    let right = media_pill.right() - look.bar_dp(20.0) * 0.5;
-    let rect = Rect {
-        x: right - button_w,
-        y: media_pill.cy() - button_h * 0.5,
-        w: button_w,
-        h: button_h,
+    let w = js_round(look.bar_dp(24.0) * 1.3);
+    let h = look.bar_dp(24.0);
+    let pad = look.bar_dp(10.0);
+    let x = if transport {
+        media_pill.x + pad + look.bar_dp(24.0) + look.bar_dp(2.0)
+    } else {
+        media_pill.right() - pad - w
     };
-    (rect.w <= media_pill.w && rect.x >= media_pill.x).then_some(rect)
+    (w > 0.0 && h > 0.0 && x >= media_pill.x && x + w <= media_pill.right()).then_some(Rect {
+        x, y: media_pill.cy() - h * 0.5, w, h,
+    })
 }

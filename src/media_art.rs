@@ -12,6 +12,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::icons::{decode_raster_asset, IconAsset, MAX_ICON_SIZE, MIN_ICON_SIZE};
+use glint::desktop_widgets::{
+    hsl_of, lucid_at_tone, lucid_container_fill, lucid_tone_of, lucid_with_hue, rgb_of_hsl,
+};
+use glint::theme::{Rgb, ThemePalette};
+
 
 /// Maximum accepted `art_url` length (the status parser caps at 2048 chars).
 pub const MAX_MEDIA_ART_URL_LEN: usize = 4096;
@@ -27,8 +32,7 @@ pub const MAX_REMOTE_ART_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_REMOTE_CACHE_ENTRIES: usize = 64;
 pub const MAX_REMOTE_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MEDIA_ART_FAILURES: usize = 64;
-const MAX_REMOTE_FETCH_QUEUE: usize = 8;
-const REMOTE_RETRY_DELAY: Duration = Duration::from_secs(30);
+const REMOTE_RETRY_DELAY: Duration = Duration::from_secs(10);
 const REMOTE_CURL_MAX_TIME_SECS: u32 = 5;
 const REMOTE_ART_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"];
 static NEXT_REMOTE_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -310,8 +314,16 @@ impl RemoteFetcher {
                 }
                 state.failed_until.remove(art_url);
             }
-            if state.queued.contains(art_url) || state.queue.len() >= MAX_REMOTE_FETCH_QUEUE {
+            if state.queued.contains(art_url) {
                 return;
+            }
+            let stale: Vec<String> = state
+                .queue
+                .drain(..)
+                .map(|request| request.url)
+                .collect();
+            for url in stale {
+                state.queued.remove(&url);
             }
             state.queued.insert(art_url.to_owned());
             state.queue.push_back(RemoteRequest {
@@ -491,10 +503,10 @@ pub struct MediaArtResolver {
     max_entries: usize,
     max_bytes: usize,
     /// Failure cache keyed by raw `art_url`. `None` means the URL/path was
-    /// missing, rejected or unparseable and is not retried until
-    /// [`Self::clear_failures`] / [`Self::clear`]. `Some(signature)` means an
-    /// existing regular file failed to read/decode; it is retried when its
-    /// length or mtime changes.
+    /// rejected or unparseable. `Some(signature)` means an existing regular
+    /// file failed to read/decode; it is retried when its length or mtime
+    /// changes. Missing files are not cached so late-written artwork resolves
+    /// on a later poll.
     failures: HashMap<String, Option<FileSignature>>,
     remote_cache_dir: Option<PathBuf>,
     remote_fetcher: RemoteFetcher,
@@ -591,10 +603,7 @@ impl MediaArtResolver {
         };
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
-            Err(_) => {
-                self.remember_failure(art_url, None);
-                return None;
-            }
+            Err(_) => return None,
         };
         if meta.file_type().is_symlink() || !meta.is_file() {
             self.remember_failure(art_url, None);
@@ -870,6 +879,291 @@ fn read_regular_bounded(path: &Path, expected: &fs::Metadata) -> Option<Vec<u8>>
     Some(bytes)
 }
 
+
+/// Picks a seed colour from album artwork.
+///
+/// Colour must earn its place: a pixel only counts as chromatic when its
+/// channel spread is wide enough to survive JPEG chroma noise around edges
+/// (anti-aliased black text on white rings green/yellow at low chroma), and
+/// a hue family only wins when it covers a real share of the cover with a
+/// solid average chroma. Covers that fail both tests (black-and-white
+/// photography, cream paper, small tinted artefacts) get an exact grey seed
+/// at the cover's mean luminance, which `media_palette` turns into a fully
+/// neutral scheme instead of inventing a hue. Returns None only for blank
+/// or fully transparent art.
+pub fn accent_from_asset(asset: &IconAsset) -> Option<[u8; 3]> {
+    // A pixel is chromatic only past this RGB channel spread (of 255).
+    // JPEG ringing on monochrome art sits below ~0.12; muted real colours
+    // (dusty blue, pastel) sit above ~0.15.
+    const MIN_CHROMA: f32 = 0.14;
+    const MIN_BUCKET_CHROMA: f32 = 0.16;
+    const MIN_BUCKET_SHARE: f32 = 0.05;
+    const FALLBACK_SHARE: f32 = 0.015;
+
+    let width = asset.width as usize;
+    let height = asset.height as usize;
+    if width == 0 || height == 0 || asset.pixels.len() < width * height * 4 {
+        return None;
+    }
+    let step = (width.max(height) / 64).max(1);
+    // 24 hue buckets (15 degrees each): count, summed rgb, chroma, lightness.
+    let mut buckets = [[0.0f32; 6]; 24];
+    let mut total = 0.0f32;
+    let mut neutral_count = 0.0f32;
+    let mut neutral_luma = 0.0f32;
+    let mut y = 0;
+    while y < height {
+        let mut x = 0;
+        while x < width {
+            let index = (y * width + x) * 4;
+            let alpha = asset.pixels[index + 3];
+            if alpha >= 48 {
+                let inv = 255.0 / f32::from(alpha);
+                let r = (f32::from(asset.pixels[index]) * inv).clamp(0.0, 255.0);
+                let g = (f32::from(asset.pixels[index + 1]) * inv).clamp(0.0, 255.0);
+                let b = (f32::from(asset.pixels[index + 2]) * inv).clamp(0.0, 255.0);
+                let rgb = [
+                    r.round().clamp(0.0, 255.0) as u8,
+                    g.round().clamp(0.0, 255.0) as u8,
+                    b.round().clamp(0.0, 255.0) as u8,
+                ];
+                let chroma = (f32::from(*rgb.iter().max().unwrap())
+                    - f32::from(*rgb.iter().min().unwrap()))
+                    / 255.0;
+                let (hue, sat, lightness) = hsl_of(rgb);
+                total += 1.0;
+                if chroma < MIN_CHROMA || sat < 0.12 || !(0.06..=0.94).contains(&lightness) {
+                    neutral_count += 1.0;
+                    neutral_luma += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                } else if let Some(hue) = hue {
+                    let bucket = &mut buckets[(hue * 24.0) as usize % 24];
+                    bucket[0] += 1.0;
+                    bucket[1] += r;
+                    bucket[2] += g;
+                    bucket[3] += b;
+                    bucket[4] += chroma;
+                    bucket[5] += lightness;
+                }
+            }
+            x += step;
+        }
+        y += step;
+    }
+    if total <= 0.0 {
+        return None;
+    }
+    let score = |bucket: &[f32; 6]| -> Option<([u8; 3], f32, f32)> {
+        let count = bucket[0];
+        if count <= 0.0 {
+            return None;
+        }
+        let mean_chroma = bucket[4] / count;
+        let mean_lightness = bucket[5] / count;
+        let share = count / total;
+        let light_weight = (-((mean_lightness - 0.55) / 0.35).powi(2)).exp();
+        let score = share.sqrt() * (mean_chroma * 2.5).min(1.0) * light_weight;
+        let rgb = [
+            (bucket[1] / count).round().clamp(0.0, 255.0) as u8,
+            (bucket[2] / count).round().clamp(0.0, 255.0) as u8,
+            (bucket[3] / count).round().clamp(0.0, 255.0) as u8,
+        ];
+        Some((rgb, score, mean_chroma))
+    };
+    // First pass: hue families with real coverage. Second pass (collage
+    // covers where every hue is small): the strongest bucket past a lower
+    // share floor, still requiring solid chroma.
+    for min_share in [MIN_BUCKET_SHARE, FALLBACK_SHARE] {
+        let mut best: Option<([u8; 3], f32)> = None;
+        for bucket in &buckets {
+            let Some((rgb, bucket_score, mean_chroma)) = score(bucket) else {
+                continue;
+            };
+            if mean_chroma < MIN_BUCKET_CHROMA || bucket[0] / total < min_share {
+                continue;
+            }
+            if best.is_none_or(|(_, current)| bucket_score > current) {
+                best = Some((rgb, bucket_score));
+            }
+        }
+        if let Some((rgb, _)) = best {
+            return Some(rgb);
+        }
+    }
+    // Monochrome cover: exact grey at the mean luminance of the neutral
+    // pixels (or of the whole cover when nothing classified neutral).
+    let (count, luma) = if neutral_count > 0.0 {
+        (neutral_count, neutral_luma)
+    } else {
+        let mut sum = 0.0f32;
+        for bucket in &buckets {
+            sum += 0.2126 * bucket[1] + 0.7152 * bucket[2] + 0.0722 * bucket[3];
+        }
+        (total, sum)
+    };
+    if count <= 0.0 {
+        return None;
+    }
+    let grey = (luma / count).round().clamp(0.0, 255.0) as u8;
+    Some([grey, grey, grey])
+}
+
+fn mix_rgb(base: Rgb, tint: Rgb, amount: f32) -> Rgb {
+    let t = amount.clamp(0.0, 1.0);
+    let channel = |a: u8, b: u8| {
+        (f32::from(a) + (f32::from(b) - f32::from(a)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    [
+        channel(base[0], tint[0]),
+        channel(base[1], tint[1]),
+        channel(base[2], tint[2]),
+    ]
+}
+
+/// Builds a full Material palette around a cover-derived seed, keeping the
+/// current light/dark scheme and contrast roles from the shell theme.
+pub fn media_palette(base: &ThemePalette, seed: [u8; 3]) -> ThemePalette {
+    let is_light = base.is_light();
+    let (hue, sat, _) = hsl_of(seed);
+    // A near-achromatic seed stays neutral: never amplify a faint tint
+    // (scanner warmth, JPEG residue) into a full-strength hue. HSL
+    // saturation alone is not enough here (it inflates near white), so
+    // require a real channel spread as well.
+    let seed_chroma = (f32::from(*seed.iter().max().unwrap())
+        - f32::from(*seed.iter().min().unwrap()))
+        / 255.0;
+    let vivid = match hue {
+        Some(hue) if sat >= 0.14 && seed_chroma >= 0.14 => {
+            rgb_of_hsl(hue, (sat * 1.35).clamp(0.28, 1.0), 0.5)
+        }
+        _ => {
+            let grey = (0.2126 * f32::from(seed[0]) + 0.7152 * f32::from(seed[1])
+                + 0.0722 * f32::from(seed[2]))
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            [grey, grey, grey]
+        }
+    };
+    let primary_tone = if is_light { 40.0 } else { 80.0 };
+    let container_tone = if is_light { 90.0 } else { 30.0 };
+    let on_container_tone = if is_light { 10.0 } else { 90.0 };
+    let on_primary_tone = if is_light { 100.0 } else { 20.0 };
+    let secondary_seed = lucid_with_hue(vivid, -20.0);
+    let tertiary_seed = lucid_with_hue(vivid, 14.0);
+    let mut palette = *base;
+    palette.source_color = seed;
+    palette.primary = lucid_at_tone(vivid, primary_tone);
+    palette.on_primary = lucid_at_tone(vivid, on_primary_tone);
+    palette.primary_container = lucid_at_tone(vivid, container_tone);
+    palette.on_primary_container = lucid_at_tone(vivid, on_container_tone);
+    palette.inverse_primary = lucid_at_tone(vivid, if is_light { 80.0 } else { 40.0 });
+    palette.secondary = lucid_container_fill(secondary_seed, lucid_tone_of(base.secondary), 0.24);
+    palette.on_secondary = lucid_at_tone(secondary_seed, on_primary_tone);
+    palette.secondary_container =
+        lucid_container_fill(secondary_seed, if is_light { 90.0 } else { 30.0 }, 0.24);
+    palette.on_secondary_container = lucid_at_tone(secondary_seed, on_container_tone);
+    palette.tertiary = lucid_container_fill(
+        tertiary_seed,
+        if is_light { 42.0 } else { 80.0 },
+        0.24,
+    );
+    palette.on_tertiary = lucid_at_tone(tertiary_seed, on_primary_tone);
+    palette.tertiary_container =
+        lucid_container_fill(tertiary_seed, if is_light { 90.0 } else { 30.0 }, 0.24);
+    palette.on_tertiary_container = lucid_at_tone(tertiary_seed, on_container_tone);
+    palette.surface_tint = palette.primary;
+    let surface_tint_amount = if hue.is_some() && sat >= 0.14 && seed_chroma >= 0.14 {
+        0.14
+    } else {
+        0.0
+    };
+    let tint_role = |role: Rgb| -> Rgb {
+        let toned = lucid_container_fill(vivid, lucid_tone_of(role), 0.08);
+        mix_rgb(role, toned, surface_tint_amount)
+    };
+    palette.surface = tint_role(base.surface);
+    palette.surface_dim = tint_role(base.surface_dim);
+    palette.surface_bright = tint_role(base.surface_bright);
+    palette.surface_container_lowest = tint_role(base.surface_container_lowest);
+    palette.surface_container_low = tint_role(base.surface_container_low);
+    palette.surface_container = tint_role(base.surface_container);
+    palette.surface_container_high = tint_role(base.surface_container_high);
+    palette.surface_container_highest = tint_role(base.surface_container_highest);
+    palette.outline = mix_rgb(
+        base.outline,
+        lucid_container_fill(vivid, lucid_tone_of(base.outline), 0.14),
+        0.5,
+    );
+    palette.outline_variant = mix_rgb(
+        base.outline_variant,
+        lucid_container_fill(vivid, lucid_tone_of(base.outline_variant), 0.14),
+        0.5,
+    );
+    palette
+}
+
+/// Per-role colour wash between two palettes for track-change transitions:
+/// every role (accents, containers, surfaces, outlines) travels together
+/// so the whole dialog shifts hue smoothly instead of snapping.
+pub fn lerp_media_palettes(a: &ThemePalette, b: &ThemePalette, t: f32) -> ThemePalette {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: Rgb, y: Rgb| -> Rgb {
+        [
+            (f32::from(x[0]) + (f32::from(y[0]) - f32::from(x[0])) * t)
+                .round()
+                .clamp(0.0, 255.0) as u8,
+            (f32::from(x[1]) + (f32::from(y[1]) - f32::from(x[1])) * t)
+                .round()
+                .clamp(0.0, 255.0) as u8,
+            (f32::from(x[2]) + (f32::from(y[2]) - f32::from(x[2])) * t)
+                .round()
+                .clamp(0.0, 255.0) as u8,
+        ]
+    };
+    ThemePalette {
+        source_color: mix(a.source_color, b.source_color),
+        primary: mix(a.primary, b.primary),
+        on_primary: mix(a.on_primary, b.on_primary),
+        primary_container: mix(a.primary_container, b.primary_container),
+        on_primary_container: mix(a.on_primary_container, b.on_primary_container),
+        inverse_primary: mix(a.inverse_primary, b.inverse_primary),
+        secondary: mix(a.secondary, b.secondary),
+        on_secondary: mix(a.on_secondary, b.on_secondary),
+        secondary_container: mix(a.secondary_container, b.secondary_container),
+        on_secondary_container: mix(a.on_secondary_container, b.on_secondary_container),
+        tertiary: mix(a.tertiary, b.tertiary),
+        on_tertiary: mix(a.on_tertiary, b.on_tertiary),
+        tertiary_container: mix(a.tertiary_container, b.tertiary_container),
+        on_tertiary_container: mix(a.on_tertiary_container, b.on_tertiary_container),
+        error: mix(a.error, b.error),
+        on_error: mix(a.on_error, b.on_error),
+        error_container: mix(a.error_container, b.error_container),
+        on_error_container: mix(a.on_error_container, b.on_error_container),
+        surface: mix(a.surface, b.surface),
+        on_surface: mix(a.on_surface, b.on_surface),
+        surface_variant: mix(a.surface_variant, b.surface_variant),
+        on_surface_variant: mix(a.on_surface_variant, b.on_surface_variant),
+        surface_dim: mix(a.surface_dim, b.surface_dim),
+        surface_bright: mix(a.surface_bright, b.surface_bright),
+        surface_tint: mix(a.surface_tint, b.surface_tint),
+        surface_container_lowest: mix(a.surface_container_lowest, b.surface_container_lowest),
+        surface_container_low: mix(a.surface_container_low, b.surface_container_low),
+        surface_container: mix(a.surface_container, b.surface_container),
+        surface_container_high: mix(a.surface_container_high, b.surface_container_high),
+        surface_container_highest: mix(
+            a.surface_container_highest,
+            b.surface_container_highest,
+        ),
+        outline: mix(a.outline, b.outline),
+        outline_variant: mix(a.outline_variant, b.outline_variant),
+        inverse_surface: mix(a.inverse_surface, b.inverse_surface),
+        inverse_on_surface: mix(a.inverse_on_surface, b.inverse_on_surface),
+        shadow: mix(a.shadow, b.shadow),
+        scrim: mix(a.scrim, b.scrim),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1079,14 +1373,11 @@ mod tests {
         let repaired = resolver.resolve(&corrupt_url).unwrap();
         assert_eq!(pixel(&repaired, 0, 0), [5, 6, 7, 255]);
 
-        // Missing paths stay remembered until failures are cleared.
         let late_path = dir.path.join("late.png");
         let late_url = format!("file://{}", percent_encode_path(&late_path));
         assert!(resolver.resolve(&late_url).is_none());
         fs::write(&late_path, solid_png(4, 4, [9, 8, 7, 255])).unwrap();
-        assert!(resolver.resolve(&late_url).is_none());
-        resolver.clear_failures();
-        let late = resolver.resolve(&late_url).unwrap();
+        let late = resolver.resolve(&late_url).expect("late local cover resolves once written");
         assert_eq!(pixel(&late, 0, 0), [9, 8, 7, 255]);
 
         // Oversized regular files are rejected by metadata before any read.
@@ -1228,6 +1519,81 @@ mod tests {
             .map(|entry| entry.metadata().unwrap().len())
             .sum();
         assert!(total <= 150);
+    }
+
+    #[test]
+    fn cover_accent_and_palette_follow_artwork() {
+        let red = IconAsset::from_premultiplied_rgba(2, 2, vec![220, 40, 30, 255, 220, 40, 30, 255, 220, 40, 30, 255, 220, 40, 30, 255]).unwrap();
+        let blue = IconAsset::from_premultiplied_rgba(2, 2, vec![30, 60, 220, 255, 30, 60, 220, 255, 30, 60, 220, 255, 30, 60, 220, 255]).unwrap();
+        let red_seed = accent_from_asset(&red).expect("red seed");
+        let blue_seed = accent_from_asset(&blue).expect("blue seed");
+        assert!(red_seed[0] > red_seed[1] && red_seed[0] > red_seed[2]);
+        assert!(blue_seed[2] > blue_seed[0] && blue_seed[2] > blue_seed[1]);
+        let transparent = IconAsset::from_premultiplied_rgba(1, 1, vec![0, 0, 0, 0]).unwrap();
+        assert!(accent_from_asset(&transparent).is_none());
+
+        let base = ThemePalette::default();
+        let warm = media_palette(&base, red_seed);
+        let cool = media_palette(&base, blue_seed);
+        assert_ne!(warm.primary, base.primary);
+        assert_ne!(warm.primary, cool.primary);
+        assert_ne!(warm.surface_container, base.surface_container);
+        assert_eq!(warm.is_light(), base.is_light());
+        let light_base = ThemePalette::default().overlay(&serde_json::json!({"surface": "#f2ecf4"}));
+        let light = media_palette(&light_base, red_seed);
+        assert!(light.is_light());
+    }
+
+    #[test]
+    fn monochrome_cover_with_jpeg_tint_stays_neutral() {
+        // White cover, black lettering, and the faint green-yellow ringing
+        // JPEG compression leaves around the letters. The old scorer picked
+        // that ringing as the accent; it must classify as achromatic.
+        let mut pixels = Vec::new();
+        for y in 0..16 {
+            for x in 0..16 {
+                let px = match (x, y) {
+                    (3, 3) | (4, 3) | (3, 4) | (4, 4) => [210, 205, 180, 255],
+                    (8, 8) | (9, 8) => [170, 178, 165, 255],
+                    (5, 10) | (10, 5) | (6, 12) => [15, 15, 15, 255],
+                    _ => [250, 248, 246, 255],
+                };
+                pixels.extend_from_slice(&px);
+            }
+        }
+        let art = IconAsset::from_premultiplied_rgba(16, 16, pixels).unwrap();
+        let seed = accent_from_asset(&art).expect("monochrome seed");
+        assert_eq!(seed[0], seed[1], "seed must be exact grey: {seed:?}");
+        assert_eq!(seed[1], seed[2], "seed must be exact grey: {seed:?}");
+        assert!(seed[0] > 180, "mostly-white cover -> light grey: {seed:?}");
+
+        let palette = media_palette(&ThemePalette::default(), seed);
+        assert_eq!(palette.primary[0], palette.primary[1]);
+        assert_eq!(palette.primary[1], palette.primary[2]);
+
+        // A faint warm tint on a monochrome seed must not be amplified
+        // into a hue by the palette builder either.
+        let tinted = media_palette(&ThemePalette::default(), [240, 232, 205]);
+        assert_eq!(tinted.primary[0], tinted.primary[1]);
+        assert_eq!(tinted.primary[1], tinted.primary[2]);
+    }
+
+    #[test]
+    fn colourful_cover_wins_over_minority_tint() {
+        // Mostly dusty blue with a small warm-white corner: blue must win.
+        let mut pixels = Vec::new();
+        for y in 0..10 {
+            for x in 0..10 {
+                if x < 2 && y < 2 {
+                    pixels.extend_from_slice(&[245, 240, 225, 255]);
+                } else {
+                    pixels.extend_from_slice(&[110, 140, 170, 255]);
+                }
+            }
+        }
+        let art = IconAsset::from_premultiplied_rgba(10, 10, pixels).unwrap();
+        let seed = accent_from_asset(&art).expect("blue seed");
+        assert!(seed[2] > seed[0] && seed[2] > seed[1], "expected blue seed: {seed:?}");
     }
 
     #[test]
