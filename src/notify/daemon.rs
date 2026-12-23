@@ -101,18 +101,23 @@ impl NotificationHandle {
 
     /// Close notification `id` with an explicit freedesktop close reason.
     /// Emits `NotificationClosed` on the bus plus `Closed` and `StoreChanged`
-    /// events on success.
+    /// events on success. An entry whose popup already expired already
+    /// emitted `NotificationClosed(EXPIRED)`, so removing it from history
+    /// does not emit a second close signal/event.
     pub fn close_with_reason(&self, id: u32, reason: u32) -> bool {
         let now = now_ms();
-        let snapshot = {
+        let (snapshot, emit_closed) = {
             let mut store = lock_state(&self.state);
+            let already_expired = store.expired_at(id).is_some();
             if !store.close(id, reason, now) {
                 return false;
             }
-            Arc::new(store.snapshot())
+            (Arc::new(store.snapshot()), !already_expired)
         };
-        self.emit_closed_signal(id, reason);
-        let _ = self.events.send(NotifyEvent::Closed { id, reason });
+        if emit_closed {
+            self.emit_closed_signal(id, reason);
+            let _ = self.events.send(NotifyEvent::Closed { id, reason });
+        }
         self.publish_store_changed(snapshot);
         true
     }
@@ -282,10 +287,17 @@ impl NotificationHandle {
         self.publish_store_changed(snapshot);
     }
 
-    /// Expire timed-out notifications at `now`. For each expired notification
-    /// emits D-Bus `NotificationClosed` plus `Closed { id, reason: 1 }`, then
-    /// one `StoreChanged`. Returns the expired `(id, reason)` pairs oldest
-    /// first.
+    /// Freeze or resume active popup expiry clocks at `now`. Preserves the
+    /// remaining timeout for each popup and emits no snapshot change.
+    pub fn set_popup_expiry_paused(&self, paused: bool, now: u64) {
+        let mut store = lock_state(&self.state);
+        store.set_popup_expiry_paused(paused, now);
+    }
+
+    /// Expire timed-out popups at `now`. Each newly expired notification
+    /// emits D-Bus `NotificationClosed` plus `Closed { id, reason: 1 }` once,
+    /// then one `StoreChanged`; the entry stays in history and unread.
+    /// Returns the expired `(id, reason)` pairs oldest first.
     pub fn tick_expired(&self, now: u64) -> Vec<(u32, u32)> {
         let (expired, snapshot) = {
             let mut store = lock_state(&self.state);
@@ -575,36 +587,41 @@ impl NotificationsInterface {
     }
 
     /// freedesktop `CloseNotification` method. Emits `NotificationClosed`
-    /// with reason 3 when an active notification was closed.
+    /// with reason 3 when an active notification was closed. An already
+    /// expired entry already emitted `NotificationClosed(EXPIRED)`, so it
+    /// is removed from history without a duplicate signal.
     async fn close_notification(&self, id: u32, #[zbus(connection)] connection: &zbus::Connection) {
         let now = now_ms();
-        let snapshot = {
+        let (snapshot, emit_closed) = {
             let mut store = lock_state(&self.state);
+            let already_expired = store.expired_at(id).is_some();
             if !store.close(id, NotificationCloseReason::CLOSED_BY_CALL, now) {
                 return;
             }
-            Arc::new(store.snapshot())
+            (Arc::new(store.snapshot()), !already_expired)
         };
-        if let Err(error) = connection
-            .emit_signal(
-                None::<()>,
-                NOTIFICATIONS_OBJECT_PATH,
-                NOTIFICATIONS_INTERFACE,
-                "NotificationClosed",
-                &(id, NotificationCloseReason::CLOSED_BY_CALL),
-            )
-            .await
-        {
-            send_error_once(
-                &self.events,
-                &self.last_error,
-                format!("failed to emit NotificationClosed: {error}"),
-            );
+        if emit_closed {
+            if let Err(error) = connection
+                .emit_signal(
+                    None::<()>,
+                    NOTIFICATIONS_OBJECT_PATH,
+                    NOTIFICATIONS_INTERFACE,
+                    "NotificationClosed",
+                    &(id, NotificationCloseReason::CLOSED_BY_CALL),
+                )
+                .await
+            {
+                send_error_once(
+                    &self.events,
+                    &self.last_error,
+                    format!("failed to emit NotificationClosed: {error}"),
+                );
+            }
+            let _ = self.events.send(NotifyEvent::Closed {
+                id,
+                reason: NotificationCloseReason::CLOSED_BY_CALL,
+            });
         }
-        let _ = self.events.send(NotifyEvent::Closed {
-            id,
-            reason: NotificationCloseReason::CLOSED_BY_CALL,
-        });
         let _ = self.events.send(NotifyEvent::StoreChanged(snapshot));
     }
 
@@ -642,4 +659,145 @@ impl NotificationsInterface {
         id: u32,
         text: String,
     ) -> zbus::Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_handle() -> (
+        NotificationHandle,
+        Receiver<NotifyEvent>,
+        Receiver<ControlMessage>,
+    ) {
+        let (events_tx, events_rx) = mpsc::channel();
+        let (shutdown_tx, shutdown_rx) = mpsc::channel();
+        let handle = NotificationHandle {
+            state: Arc::new(Mutex::new(NotificationStore::new())),
+            events: events_tx,
+            conn: Arc::new(Mutex::new(None)),
+            shutdown: shutdown_tx,
+            last_error: Arc::new(Mutex::new(None)),
+        };
+        (handle, events_rx, shutdown_rx)
+    }
+
+    #[test]
+    fn tick_expired_emits_closed_once_and_retains_history_unread() {
+        let (handle, events_rx, _shutdown_rx) = test_handle();
+        let outcome = handle.notify(
+            NotificationInput::new(
+                "app",
+                0,
+                "",
+                "title",
+                "body",
+                Vec::new(),
+                NotificationHints::default(),
+                750,
+            ),
+            1_000,
+        );
+        // Drain the arrival StoreChanged.
+        while events_rx.try_recv().is_ok() {}
+        assert_eq!(
+            handle.tick_expired(1_749),
+            Vec::new()
+        );
+        assert_eq!(
+            handle.tick_expired(1_750),
+            vec![(outcome.id, NotificationCloseReason::EXPIRED)]
+        );
+        assert!(handle.tick_expired(1_751).is_empty());
+        assert!(handle.tick_expired(99_999).is_empty());
+
+        let mut closed_events = 0;
+        let mut snapshots = 0;
+        while let Ok(event) = events_rx.try_recv() {
+            match event {
+                NotifyEvent::Closed { id, reason } => {
+                    assert_eq!(id, outcome.id);
+                    assert_eq!(reason, NotificationCloseReason::EXPIRED);
+                    closed_events += 1;
+                }
+                NotifyEvent::StoreChanged(snapshot) => {
+                    assert!(snapshot.popups.is_empty());
+                    assert_eq!(snapshot.history.len(), 1);
+                    assert_eq!(snapshot.history[0].id, outcome.id);
+                    assert_eq!(snapshot.unread_count, 1);
+                    snapshots += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(closed_events, 1, "expiry emitted exactly once");
+        assert_eq!(snapshots, 1, "one StoreChanged for the expiry tick");
+        let snapshot = handle.snapshot();
+        assert_eq!(snapshot.history.len(), 1);
+        assert_eq!(snapshot.unread_count, 1);
+        assert!(snapshot.popups.is_empty());
+    }
+
+    #[test]
+    fn dismissing_expired_entry_removes_it_without_second_closed_event() {
+        let (handle, events_rx, _shutdown_rx) = test_handle();
+        let outcome = handle.notify(
+            NotificationInput::new(
+                "app",
+                0,
+                "",
+                "title",
+                "body",
+                Vec::new(),
+                NotificationHints::default(),
+                500,
+            ),
+            1_000,
+        );
+        assert_eq!(
+            handle.tick_expired(1_500),
+            vec![(outcome.id, NotificationCloseReason::EXPIRED)]
+        );
+        while events_rx.try_recv().is_ok() {}
+        assert!(handle.close_with_reason(outcome.id, NotificationCloseReason::DISMISSED));
+        assert!(handle.snapshot().history.is_empty());
+        let mut closed_events = 0;
+        let mut snapshots = 0;
+        while let Ok(event) = events_rx.try_recv() {
+            match event {
+                NotifyEvent::Closed { .. } => closed_events += 1,
+                NotifyEvent::StoreChanged(_) => snapshots += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(closed_events, 0, "no duplicate close after expiry");
+        assert_eq!(snapshots, 1, "dismissal still publishes the removal");
+        assert!(!handle.close_with_reason(outcome.id, NotificationCloseReason::DISMISSED));
+    }
+
+    #[test]
+    fn handle_pause_preserves_remaining_popup_time() {
+        let (handle, _events_rx, _shutdown_rx) = test_handle();
+        let outcome = handle.notify(
+            NotificationInput::new(
+                "app",
+                0,
+                "",
+                "title",
+                "body",
+                Vec::new(),
+                NotificationHints::default(),
+                600,
+            ),
+            2_000,
+        );
+        handle.set_popup_expiry_paused(true, 2_250);
+        assert!(handle.tick_expired(50_000).is_empty());
+        handle.set_popup_expiry_paused(false, 50_000);
+        assert!(handle.tick_expired(50_349).is_empty());
+        assert_eq!(
+            handle.tick_expired(50_350),
+            vec![(outcome.id, NotificationCloseReason::EXPIRED)]
+        );
+    }
 }

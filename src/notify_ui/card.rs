@@ -3,6 +3,124 @@
 
 use super::*;
 
+/// Largest `(w, h)` with the asset's aspect ratio that fits inside
+/// `(max_w, max_h)` — the app avatar is contain-fitted, never stretched.
+pub(super) fn fit_within(asset_w: u32, asset_h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
+    if asset_w == 0 || asset_h == 0 || max_w <= 0.0 || max_h <= 0.0 {
+        return (max_w.max(0.0), max_h.max(0.0));
+    }
+    let aspect = asset_w as f32 / asset_h as f32;
+    if max_w / max_h > aspect {
+        (max_h * aspect, max_h)
+    } else {
+        (max_w, max_w / aspect)
+    }
+}
+
+/// Shared card corner radius matching Lucid (`radiusLg` popups, `shapeLg` shade)
+/// while clamping against capsule bloat on short cards at high `cornerScale`.
+pub(super) fn card_corner_radius(look: &LookConfig, shade: bool, height: f32) -> f32 {
+    if shade {
+        look.rad(16.0)
+            .clamp(look.dp(8.0), (height * 0.34).max(look.dp(12.0)))
+    } else {
+        look.rad(20.0)
+            .clamp(look.dp(10.0), (height * 0.36).max(look.dp(14.0)))
+    }
+}
+
+struct PlacedChip {
+    label: String,
+    hit: NotifyHit,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    is_reply: bool,
+}
+
+/// Measured wrapping flow layout for action chips so buttons wrap cleanly
+/// onto a second row instead of silently disappearing on narrow cards.
+#[allow(clippy::too_many_arguments)]
+fn layout_action_chips(
+    notification_id: u32,
+    can_reply: bool,
+    actions: &[&bwliss_shell::notify::NotificationAction],
+    start_x: f32,
+    start_y: f32,
+    max_w: f32,
+    action_size: f32,
+    look: &LookConfig,
+) -> (Vec<PlacedChip>, f32) {
+    let chip_h = look.dp(26.0).max(22.0);
+    let gap_x = look.dp(6.0);
+    let gap_y = look.dp(6.0);
+    let icon_size = look.dp(14.0).max(12.0);
+    let reply_pad_l = look.dp(10.0);
+    let reply_pad_r = look.dp(12.0);
+    let icon_gap = look.dp(4.0);
+    let chip_pad_x = look.dp(11.0);
+    let max_rows = 2usize;
+
+    let mut chips: Vec<PlacedChip> = Vec::new();
+    let mut x = start_x;
+    let mut y = start_y;
+    let mut row = 0usize;
+    let mut pushed = 0usize;
+
+    let mut place = |raw_label: &str, hit: NotifyHit, is_reply: bool| {
+        if pushed >= 4 {
+            return;
+        }
+        let chrome_w = if is_reply {
+            reply_pad_l + icon_size + icon_gap + reply_pad_r
+        } else {
+            chip_pad_x * 2.0
+        };
+        let label_budget = (max_w - chrome_w).max(20.0);
+        let label = single_line(raw_label, label_budget, action_size, 640);
+        let text_w = measure_text(&label, action_size, 640);
+        let pill_w = (chrome_w + text_w).min(max_w).max(look.dp(40.0));
+        if x > start_x && x + pill_w > start_x + max_w + 0.5 {
+            if row + 1 >= max_rows {
+                return;
+            }
+            row += 1;
+            x = start_x;
+            y += chip_h + gap_y;
+        }
+        chips.push(PlacedChip {
+            label,
+            hit,
+            x,
+            y,
+            w: pill_w,
+            h: chip_h,
+            is_reply,
+        });
+        x += pill_w + gap_x;
+        pushed += 1;
+    };
+
+    if can_reply {
+        place("Reply", NotifyHit::ReplyOpen(notification_id), true);
+    }
+    for action in actions {
+        place(
+            &action.label,
+            NotifyHit::Invoke(notification_id, action.key.clone()),
+            false,
+        );
+    }
+
+    let total_h = if chips.is_empty() {
+        0.0
+    } else {
+        (row + 1) as f32 * chip_h + row as f32 * gap_y
+    };
+    (chips, total_h)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_card(
     scene: &mut Scene,
@@ -19,64 +137,100 @@ pub fn draw_card(
     now_ms: u64,
 ) -> CardPaint {
     let shade = options.shade;
-    let pad_x = look.dp(14.0);
-    let pad_y = look.dp(11.0);
+    let pad_x = if shade { look.dp(13.0) } else { look.dp(14.0) };
+    let pad_y = if shade { look.dp(11.0) } else { look.dp(12.0) };
     let inner_w = (width - pad_x * 2.0).max(40.0);
     let close_size = look.dp(22.0).max(20.0);
-    let app_size = look.fs(10.0).max(8.5);
-    let summary_size = look.fs(12.0).max(9.5);
-    let body_size = look.fs(11.0).max(9.0);
-    let action_size = look.fs(10.0).max(8.0);
+    let app_size = look.fs(10.0).max(9.0);
+    let summary_size = look.fs(12.5).max(10.5);
+    let body_size = reply_body_size(look);
+    let action_size = look.fs(10.5).max(9.0);
     let show_icons = prefs.notif_show_icons && options.show_avatar;
-    let avatar = look.dp(28.0).max(20.0);
-    let text_indent = if show_icons {
-        avatar + look.dp(10.0)
+    let avatar = look.dp(28.0).max(22.0);
+    let avatar_gap = look.dp(11.0);
+    let text_indent = if show_icons { avatar + avatar_gap } else { 0.0 };
+    let text_x = x + pad_x + text_indent;
+    let text_col_w = (inner_w - text_indent).max(40.0);
+    let group_trailing = options.group_count > 1;
+    let urgent = notification.urgency == Urgency::Critical;
+
+    let app = notification.app_name.trim();
+    let app_label = if app.is_empty() { "Unknown" } else { app };
+    let header_label = if options.show_app_name {
+        let age = if prefs.notif_timestamps {
+            relative_age_label(notification.timestamp_ms, now_ms)
+        } else {
+            String::new()
+        };
+        if age.is_empty() {
+            app_label.to_owned()
+        } else {
+            format!("{app_label} · {age}")
+        }
+    } else if prefs.notif_timestamps {
+        relative_age_label(notification.timestamp_ms, now_ms)
+    } else {
+        String::new()
+    };
+
+    let has_header = !header_label.is_empty();
+    let has_trailing_ctrl = group_trailing || options.show_close;
+    let count_text = options.group_count.to_string();
+    let count_size = look.fs(10.0).max(9.0);
+    let count_h = look.dp(18.0).max(16.0);
+    let count_w = if group_trailing {
+        look.dp(18.0).max(measure_text(&count_text, count_size, 640) + look.dp(12.0))
     } else {
         0.0
     };
-    let text_col_w = (inner_w - text_indent).max(40.0);
-    let group_trailing = options.group_count > 1;
+    let trailing_reserve = if group_trailing {
+        count_w + look.dp(4.0) + close_size + look.dp(6.0)
+    } else if options.show_close {
+        close_size + look.dp(6.0)
+    } else {
+        0.0
+    };
 
-    let summary_lines = wrap_text(&notification.summary, text_col_w, summary_size, 2);
+    // Inside expanded groups with timestamps off, let the summary sit beside
+    // the close button instead of leaving an empty header strip above it.
+    let summary_first_w = if !has_header && has_trailing_ctrl {
+        (text_col_w - trailing_reserve).max(40.0)
+    } else {
+        text_col_w
+    };
+    let summary_lines = wrap_text(&notification.summary, summary_first_w, summary_size, 650, 2);
     let body_lines = if prefs.toast_show_body && !notification.body.trim().is_empty() {
         wrap_text(
             &notification.body,
             text_col_w,
             body_size,
+            430,
             if shade { 6 } else { prefs.body_lines() },
         )
     } else {
         Vec::new()
     };
-    let body_h = if body_lines.is_empty() {
-        0.0
-    } else {
-        body_lines.len() as f32 * line_height(body_size) + look.dp(2.0)
-    };
-    let thumbnail = options
-        .thumbnail
-        .filter(|_| !shade || prefs.notif_progress || true);
-    let thumb_w = inner_w;
-    let thumb_h = thumbnail.map_or(0.0, |asset| {
-        let aspect = if asset.width > 0 {
-            asset.height as f32 / asset.width as f32
-        } else {
-            0.5
-        };
-        (thumb_w * aspect).clamp(look.dp(56.0), look.dp(168.0))
-    });
-    let thumb_gap = if thumbnail.is_some() {
-        look.dp(8.0)
+
+    let header_row_h = if has_header {
+        line_height(app_size).max(look.dp(16.0))
     } else {
         0.0
     };
+    let header_to_summary = if has_header { look.dp(3.0) } else { 0.0 };
+    let summary_h = summary_lines.len() as f32 * line_height(summary_size);
+    let body_gap = if body_lines.is_empty() { 0.0 } else { look.dp(2.5) };
+    let body_h = body_lines.len() as f32 * line_height(body_size);
+
+    // Rich `image-data` / `image-path` payloads have no card slot: only the
+    // small circular app avatar is rendered so profile pics never inflate height.
     let show_progress = prefs.notif_progress && notification.progress.is_some();
-    let progress_gap = if show_progress { look.dp(6.0) } else { 0.0 };
+    let progress_gap = if show_progress { look.dp(7.0) } else { 0.0 };
     let progress_h = if show_progress {
-        look.dp(4.0).max(2.0)
+        look.dp(4.0).max(3.0)
     } else {
         0.0
     };
+
     let actions: Vec<_> = if prefs.toast_show_actions {
         notification
             .actions
@@ -92,52 +246,66 @@ pub fn draw_card(
         Vec::new()
     };
     let can_reply = options.inline_reply && inline_reply_action(notification).is_some();
-    let has_action_row = !actions.is_empty() || can_reply;
-    let action_h = if options.reply_open && can_reply {
-        look.dp(32.0).max(28.0)
+    let (placed_chips, chips_h) = if !(options.reply_open && can_reply) {
+        layout_action_chips(
+            notification.id,
+            can_reply,
+            &actions,
+            text_x,
+            0.0,
+            text_col_w,
+            action_size,
+            look,
+        )
     } else {
-        look.dp(26.0).max(22.0)
+        (Vec::new(), 0.0)
     };
-    let action_gap = look.dp(6.0);
-    let header_h = if show_icons {
-        avatar.max(close_size.max(line_height(app_size)))
-    } else if group_trailing {
-        close_size.max(line_height(app_size))
+    let reply_row_h = look.dp(32.0).max(28.0);
+    let has_action_row = (options.reply_open && can_reply) || !placed_chips.is_empty();
+    let action_block_h = if options.reply_open && can_reply {
+        reply_row_h
     } else {
-        close_size.max(line_height(app_size))
+        chips_h
     };
+    let action_gap = if has_action_row { look.dp(8.0) } else { 0.0 };
 
-    let text_stack_h = header_h
-        + look.dp(3.0)
-        + summary_lines.len() as f32 * line_height(summary_size)
+    let text_stack_h = header_row_h
+        + header_to_summary
+        + summary_h
+        + body_gap
         + body_h
-        + thumb_gap
-        + thumb_h
         + progress_gap
         + progress_h
-        + if has_action_row {
-            look.dp(6.0) + action_h
-        } else {
-            0.0
-        };
-    let min_avatar_h = if show_icons { avatar } else { 0.0 };
-    let height = pad_y + text_stack_h.max(min_avatar_h) + pad_y;
-
-    let radius = if shade {
-        look.rad(22.0).max(12.0)
+        + action_gap
+        + action_block_h;
+    let min_left_h = if show_icons { avatar } else { 0.0 };
+    let min_ctrl_h = if has_trailing_ctrl && !has_header {
+        close_size
     } else {
-        look.rad(24.0).max(14.0)
+        0.0
     };
+    let content_h = text_stack_h.max(min_left_h).max(min_ctrl_h);
+    let height = pad_y + content_h + pad_y;
+
+    let radius = card_corner_radius(look, shade, height);
     let hovered = card_hovered(&options, notification.id);
     let mut fill = card_surface(theme, look, shade);
+    if urgent {
+        fill = mix(
+            fill,
+            rgba(theme.error_container, 1.0),
+            if theme.is_light() { 0.22 } else { 0.14 },
+        );
+    }
     if hovered {
         fill = mix(fill, rgba(theme.on_surface, 1.0), 0.045);
     }
-    if (shade && !options.reply_open) || !shade {
-        scene.outlined_round_rect(x, y, width, height, radius, 1.0, fill, card_outline(theme));
+    let border_color = if urgent {
+        rgba(theme.error, if theme.is_light() { 0.45 } else { 0.55 })
     } else {
-        scene.outlined_round_rect(x, y, width, height, radius, 1.0, fill, card_outline(theme));
-    }
+        card_outline(theme)
+    };
+    scene.outlined_round_rect(x, y, width, height, radius, 1.0, fill, border_color);
 
     let card_hit = if group_trailing {
         NotifyHit::ToggleGroup(
@@ -163,28 +331,37 @@ pub fn draw_card(
         card_hit,
     ));
 
-    let urgent = notification.urgency == Urgency::Critical;
-    let avatar_bg = if urgent {
-        rgba(theme.error_container, 0.95)
+    let header_cy = if has_header {
+        y + pad_y + header_row_h * 0.5
     } else {
-        color_alpha(rgba(theme.surface_container_highest, 1.0), 0.95)
+        y + pad_y + line_height(summary_size) * 0.5
     };
-    let avatar_fg = if urgent {
-        rgba(theme.on_error_container, 1.0)
-    } else {
-        accent(theme)
-    };
-    let avatar_x = x + pad_x;
-    let avatar_y = y + pad_y + (avatar - avatar).max(0.0);
-    let app = notification.app_name.trim();
+
     if show_icons {
+        let avatar_x = x + pad_x;
+        let avatar_y = if !has_action_row && !show_progress && content_h <= avatar + look.dp(10.0) {
+            y + (height - avatar) * 0.5
+        } else {
+            y + pad_y + look.dp(1.0)
+        };
+        let avatar_bg = if urgent {
+            rgba(theme.error_container, 0.95)
+        } else {
+            rgba(theme.surface_container_highest, 0.95)
+        };
+        let avatar_fg = if urgent {
+            rgba(theme.on_error_container, 1.0)
+        } else {
+            accent(theme)
+        };
         if let Some(asset) = icons.get(&notification.id) {
+            let (aw, ah) = fit_within(asset.width, asset.height, avatar, avatar);
             scene.image_rounded(
-                avatar_x,
-                avatar_y,
-                avatar,
-                avatar,
-                avatar * 0.5,
+                avatar_x + (avatar - aw) * 0.5,
+                avatar_y + (avatar - ah) * 0.5,
+                aw,
+                ah,
+                aw.min(ah) * 0.5,
                 Arc::clone(asset),
                 1.0,
             );
@@ -195,68 +372,50 @@ pub fn draw_card(
                 avatar * 0.5,
                 avatar_bg,
             );
-            let initial: String = app
-                .chars()
-                .next()
-                .map(|ch| ch.to_uppercase().collect())
-                .unwrap_or_else(|| "?".to_owned());
-            let avatar_fs = (avatar * 0.45).max(8.0);
-            scene.text_anchored(
-                avatar_x + avatar * 0.5,
-                avatar_y + (avatar - avatar_fs * 1.22) * 0.5,
-                initial,
-                avatar_fs,
-                640,
-                avatar_fg,
-                FontFamily::Sans,
-                TextAnchor::Center,
-            );
+            if urgent {
+                let icon_sz = (avatar * 0.56).max(12.0);
+                scene.text_anchored(
+                    avatar_x + avatar * 0.5,
+                    icon_vcenter(avatar_y + avatar * 0.5, icon_sz),
+                    "notifications_active",
+                    icon_sz,
+                    400,
+                    avatar_fg,
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
+            } else {
+                let initial: String = app
+                    .chars()
+                    .next()
+                    .map(|ch| ch.to_uppercase().collect())
+                    .unwrap_or_else(|| "?".to_owned());
+                let avatar_fs = (avatar * 0.44).max(9.0);
+                scene.text_anchored(
+                    avatar_x + avatar * 0.5,
+                    text_vcenter(avatar_y + avatar * 0.5, avatar_fs),
+                    initial,
+                    avatar_fs,
+                    650,
+                    avatar_fg,
+                    FontFamily::Sans,
+                    TextAnchor::Center,
+                );
+            }
         }
     }
 
-    let text_x = x + pad_x + text_indent;
-    let app_label = if app.is_empty() { "Unknown" } else { app };
-    let mut header_label = String::new();
-    if options.show_app_name {
-        let age = if prefs.notif_timestamps {
-            relative_age_label(notification.timestamp_ms, now_ms)
-        } else {
-            String::new()
-        };
-        header_label = if age.is_empty() {
-            app_label.to_owned()
-        } else {
-            format!("{app_label} · {age}")
-        };
-    } else if prefs.notif_timestamps {
-        header_label = relative_age_label(notification.timestamp_ms, now_ms);
-    }
-    let close_x = x + width - pad_x - close_size;
-    let trailing_w = if group_trailing {
-        let count_w = look.dp(18.0).max(
-            options.group_count.to_string().chars().count() as f32 * look.fs(10.0) * 0.6
-                + look.dp(12.0),
-        );
-        count_w + look.dp(2.0) + close_size
-    } else if options.show_close {
-        close_size
-    } else {
-        0.0
-    };
-    let right_limit = close_x
-        - if trailing_w > 0.0 {
-            trailing_w - close_size + look.dp(6.0)
-        } else {
-            0.0
-        };
-    let app_w = (right_limit - text_x).max(20.0);
-    if !header_label.is_empty() {
+    let close_x = x + width - pad_x - close_size + look.dp(2.0);
+    let close_y = (header_cy - close_size * 0.5).max(y + look.dp(5.0));
+
+    if has_header {
+        let app_w = (text_col_w - trailing_reserve).max(20.0);
         scene.text(
             text_x,
-            y + pad_y + (header_h.min(avatar) - app_size * 1.2) * 0.5,
-            single_line(&header_label, app_w, app_size),
+            text_vcenter(header_cy, app_size),
+            single_line(&header_label, app_w, app_size, 450),
             app_size,
-            430,
+            450,
             if urgent {
                 rgba(theme.error, 1.0)
             } else {
@@ -267,12 +426,6 @@ pub fn draw_card(
     }
 
     if group_trailing {
-        let count_text = options.group_count.to_string();
-        let count_w = look
-            .dp(18.0)
-            .max(count_text.chars().count() as f32 * look.fs(10.0) * 0.6 + look.dp(12.0));
-        let toggle_x = close_x;
-        let toggle_y = y + pad_y;
         let toggle_hit = NotifyHit::ToggleGroup(
             options
                 .group_key
@@ -281,39 +434,38 @@ pub fn draw_card(
         );
         let hover = hit_hovered(&options, &toggle_hit) || hovered;
         let pressed = hit_pressed(&options, &toggle_hit);
-        let count_x = toggle_x - look.dp(2.0) - count_w;
-        let count_bg = rgba(theme.surface_container_highest, 0.95);
-        scene.round_rect(
-            count_x,
-            toggle_y + (close_size - look.dp(18.0)) * 0.5,
-            count_w,
-            look.dp(18.0),
-            look.dp(9.0),
-            count_bg,
+        let count_x = close_x - look.dp(4.0) - count_w;
+        let count_y = close_y + (close_size - count_h) * 0.5;
+        let count_bg = mix(
+            rgba(theme.surface_container_highest, 1.0),
+            text_primary(theme),
+            if hover { 0.08 } else { 0.0 },
         );
+        scene.round_rect(count_x, count_y, count_w, count_h, count_h * 0.5, count_bg);
         scene.text_anchored(
             count_x + count_w * 0.5,
-            toggle_y + (close_size - look.fs(10.0) * 1.22) * 0.5,
+            text_vcenter(count_y + count_h * 0.5, count_size),
             count_text,
-            look.fs(10.0),
-            650,
+            count_size,
+            640,
             text_secondary(theme),
             FontFamily::Sans,
             TextAnchor::Center,
         );
         if hover || pressed {
             scene.circle(
-                toggle_x + close_size * 0.5,
-                toggle_y + close_size * 0.5,
+                close_x + close_size * 0.5,
+                close_y + close_size * 0.5,
                 close_size * 0.5,
                 state_layer(text_primary(theme), if pressed { 0.12 } else { 0.07 }),
             );
         }
+        let icon_sz = look.dp(15.0).max(12.0);
         scene.text_anchored(
-            toggle_x + close_size * 0.5,
-            toggle_y + (close_size - look.dp(15.0)) * 0.5,
+            close_x + close_size * 0.5,
+            icon_vcenter(close_y + close_size * 0.5, icon_sz),
             "expand_more",
-            look.dp(15.0).max(12.0),
+            icon_sz,
             400,
             if hover {
                 text_primary(theme)
@@ -326,35 +478,35 @@ pub fn draw_card(
         hits.push((
             HitBox {
                 x: count_x,
-                y: toggle_y,
-                w: toggle_x + close_size - count_x,
+                y: close_y,
+                w: close_x + close_size - count_x,
                 h: close_size,
             },
             toggle_hit,
         ));
     } else if options.show_close {
-        let close_y = y + pad_y;
         let close_hit = NotifyHit::Close(notification.id);
         let close_hover = hit_hovered(&options, &close_hit);
         let close_pressed = hit_pressed(&options, &close_hit);
-        if hovered || close_hover || close_pressed {
+        if close_hover || close_pressed {
             scene.circle(
                 close_x + close_size * 0.5,
                 close_y + close_size * 0.5,
                 close_size * 0.5,
-                state_layer(text_primary(theme), if close_pressed { 0.12 } else { 0.06 }),
+                state_layer(text_primary(theme), if close_pressed { 0.14 } else { 0.08 }),
             );
         }
+        let icon_sz = look.dp(15.0).max(12.0);
         scene.text_anchored(
             close_x + close_size * 0.5,
-            close_y + (close_size - look.dp(15.0)) * 0.5,
+            icon_vcenter(close_y + close_size * 0.5, icon_sz),
             "close",
-            look.dp(15.0).max(12.0),
+            icon_sz,
             400,
             if close_hover || hovered {
                 text_primary(theme)
             } else {
-                state_layer(text_secondary(theme), 0.55)
+                state_layer(text_secondary(theme), 0.62)
             },
             FontFamily::Icons,
             TextAnchor::Center,
@@ -370,29 +522,24 @@ pub fn draw_card(
         ));
     }
 
-    let mut cursor_y = y + pad_y + header_h + look.dp(3.0);
-    let content_x = x + pad_x;
+    let mut cursor_y = y + pad_y + header_row_h + header_to_summary;
     for line in &summary_lines {
         scene.text(
-            content_x + text_indent,
+            text_x,
             cursor_y,
             line.clone(),
             summary_size,
-            600,
-            if urgent {
-                rgba(theme.error, 1.0)
-            } else {
-                text_primary(theme)
-            },
+            650,
+            text_primary(theme),
             FontFamily::Sans,
         );
         cursor_y += line_height(summary_size);
     }
     if !body_lines.is_empty() {
-        cursor_y += look.dp(2.0);
+        cursor_y += body_gap;
         for line in &body_lines {
             scene.text(
-                content_x + text_indent,
+                text_x,
                 cursor_y,
                 line.clone(),
                 body_size,
@@ -403,142 +550,135 @@ pub fn draw_card(
             cursor_y += line_height(body_size);
         }
     }
-    if let Some(asset) = thumbnail {
-        cursor_y += thumb_gap;
-        let image_x = content_x;
-        let image_y = cursor_y;
-        scene.image_rounded(
-            image_x,
-            image_y,
-            thumb_w,
-            thumb_h,
-            look.dp(12.0).min(thumb_h * 0.25),
-            Arc::clone(asset),
-            1.0,
-        );
-        cursor_y += thumb_h;
-    }
     if show_progress {
         if let Some(percent) = notification.progress {
             cursor_y += progress_gap;
-            let bar_x = content_x + text_indent;
-            let bar_w = (x + width - pad_x - bar_x).max(1.0);
+            let bar_w = (x + width - pad_x - text_x).max(1.0);
             let frac = f32::from(percent.min(100)) / 100.0;
-            let dot = look.dp(4.0).max(2.0);
-            let gap = look.dp(4.0);
-            let active_w = (frac * (bar_w - dot - gap).max(0.0)).max(0.0);
+            let dot = look.dp(4.0).max(3.0);
+            let seg_gap = look.dp(4.0);
+            let usable = (bar_w - dot - seg_gap).max(0.0);
             let tint = if urgent {
                 rgba(theme.error, 1.0)
             } else {
                 accent(theme)
             };
-            scene.round_rect(
-                bar_x,
-                cursor_y,
-                active_w,
-                progress_h,
-                progress_h * 0.5,
-                tint,
+            let track_color = mix(
+                rgba(theme.surface_container_highest, 1.0),
+                text_primary(theme),
+                if theme.is_light() { 0.08 } else { 0.14 },
             );
-            let track_x = bar_x + active_w + gap;
-            let track_w = (bar_w - active_w - dot - gap * 2.0).max(0.0);
-            if track_w > 0.0 {
+            if frac <= 0.001 {
+                if usable > 1.0 {
+                    scene.round_rect(text_x, cursor_y, usable, progress_h, progress_h * 0.5, track_color);
+                }
+            } else {
+                let active_w = (frac * usable).max(progress_h).min(usable);
                 scene.round_rect(
-                    track_x,
+                    text_x,
                     cursor_y,
-                    track_w,
+                    active_w,
                     progress_h,
                     progress_h * 0.5,
-                    color_alpha(rgba(theme.surface_container_highest, 1.0), 0.95),
+                    tint,
                 );
+                let track_x = text_x + active_w + seg_gap;
+                let track_w = (usable - active_w - seg_gap).max(0.0);
+                if track_w > 1.0 {
+                    scene.round_rect(
+                        track_x,
+                        cursor_y,
+                        track_w,
+                        progress_h,
+                        progress_h * 0.5,
+                        track_color,
+                    );
+                }
             }
-            let dot_x = bar_x + bar_w - dot * 0.5;
-            let dot_y = cursor_y + progress_h * 0.5;
-            scene.circle(dot_x, dot_y, dot * 0.5, tint);
+            scene.circle(
+                text_x + bar_w - dot * 0.5,
+                cursor_y + progress_h * 0.5,
+                dot * 0.5,
+                tint,
+            );
         }
     }
 
     if has_action_row {
-        let ay = y + height - pad_y - action_h;
+        let ay = y + height - pad_y - action_block_h;
         if options.reply_open && can_reply {
-            let row_x = content_x + text_indent;
-            let row_w = (x + width - pad_x - row_x).max(60.0);
-            let send_size = look.dp(32.0).max(28.0);
-            let box_w = (row_w - send_size - action_gap).max(30.0);
+            let gap = look.dp(6.0);
+            let send_size = reply_row_h;
+            let box_w = (text_col_w - send_size - gap).max(30.0);
+            let pad_in = reply_input_pad_x(look);
             let send_hit = NotifyHit::ReplySend(notification.id);
             let has_text = !options.reply_text.is_empty();
             scene.outlined_round_rect(
-                row_x,
+                text_x,
                 ay,
                 box_w,
-                action_h,
-                action_h * 0.5,
+                reply_row_h,
+                reply_row_h * 0.5,
                 1.0,
-                rgba(theme.surface_container_highest, 0.95),
-                if has_text {
-                    accent(theme)
-                } else {
-                    rgba(theme.outline_variant, 0.55)
-                },
+                rgba(theme.surface_container_highest, 0.96),
+                accent(theme),
             );
-            if options.reply_text.is_empty() {
-                scene.text(
-                    row_x + look.dp(12.0),
-                    ay + (action_h - body_size * 1.22) * 0.5,
-                    "Message…",
-                    body_size,
-                    430,
-                    text_dim(theme),
-                    FontFamily::Sans,
-                );
-            } else {
-                let label = single_line(
-                    options.reply_text,
-                    (box_w - look.dp(24.0)).max(10.0),
-                    body_size,
-                );
-                scene.text(
-                    row_x + look.dp(12.0),
-                    ay + (action_h - body_size * 1.22) * 0.5,
-                    label,
-                    body_size,
-                    430,
-                    text_primary(theme),
-                    FontFamily::Sans,
-                );
-            }
+            crate::render::paint::paint_inline_text_edit(
+                scene,
+                options.reply_text,
+                options.reply_cursor,
+                options.reply_anchor,
+                text_x + pad_in,
+                ay + reply_row_h * 0.5,
+                body_size,
+                430,
+                (box_w - pad_in * 2.0).max(10.0),
+                "Message…",
+                text_primary(theme),
+                text_dim(theme),
+                with_alpha(accent(theme), 0.35),
+                accent(theme),
+                options.reply_caret_visible,
+            );
             hits.push((
                 HitBox {
-                    x: row_x,
+                    x: text_x,
                     y: ay,
                     w: box_w,
-                    h: action_h,
+                    h: reply_row_h,
                 },
-                NotifyHit::Noop,
+                NotifyHit::ReplyInput(notification.id),
             ));
-            let send_x = row_x + box_w + action_gap;
+            let send_x = text_x + box_w + gap;
             let pressed = hit_pressed(&options, &send_hit);
+            let send_hover = hit_hovered(&options, &send_hit);
+            let send_bg = if has_text {
+                mix(accent(theme), text_primary(theme), if pressed { 0.12 } else if send_hover { 0.06 } else { 0.0 })
+            } else {
+                mix(
+                    rgba(theme.surface_container_highest, 1.0),
+                    text_primary(theme),
+                    if send_hover { 0.07 } else { 0.0 },
+                )
+            };
             scene.round_rect(
                 send_x,
                 ay,
                 send_size,
-                action_h,
+                reply_row_h,
                 if pressed {
                     look.rad(10.0)
                 } else {
-                    action_h * 0.5
+                    reply_row_h * 0.5
                 },
-                if has_text {
-                    accent(theme)
-                } else {
-                    rgba(theme.surface_container_highest, 0.95)
-                },
+                send_bg,
             );
+            let send_icon = look.dp(17.0).max(13.0);
             scene.text_anchored(
                 send_x + send_size * 0.5,
-                ay + (action_h - look.dp(17.0)) * 0.5,
+                icon_vcenter(ay + reply_row_h * 0.5, send_icon),
                 "send",
-                look.dp(17.0).max(13.0),
+                send_icon,
                 400,
                 if has_text {
                     on_accent(theme)
@@ -553,135 +693,82 @@ pub fn draw_card(
                     x: send_x,
                     y: ay,
                     w: send_size,
-                    h: action_h,
+                    h: reply_row_h,
                 },
                 send_hit,
             ));
-            if hit_pressed(&options, &NotifyHit::ReplyCancel) {
-                // ReplyCancel is keyboard/programmatic; no visible button here.
-            }
         } else {
-            let mut ax = content_x + text_indent;
-            let chips_h = look.dp(26.0).max(22.0);
-            let chip_y = ay + (action_h - chips_h).max(0.0) * 0.5;
-            let mut pushed = 0usize;
-            if can_reply {
-                let reply_hit = NotifyHit::ReplyOpen(notification.id);
-                let label = "Reply";
-                let icon = look.dp(14.0);
-                let text_w = label.chars().count() as f32 * action_size * 0.58;
-                let pill_w = (look.dp(10.0) + icon + look.dp(4.0) + text_w + look.dp(10.0))
-                    .min(inner_w - text_indent)
-                    .max(look.dp(40.0));
-                let hovered = hit_hovered(&options, &reply_hit);
-                let pressed = hit_pressed(&options, &reply_hit);
+            let reply_icon = look.dp(14.0).max(12.0);
+            let reply_pad_l = look.dp(10.0);
+            let icon_gap = look.dp(4.0);
+            for chip in placed_chips {
+                let chip_y = ay + chip.y;
+                let hovered = hit_hovered(&options, &chip.hit);
+                let pressed = hit_pressed(&options, &chip.hit);
                 let fill = if pressed {
-                    mix(chip_surface(theme), chip_ink(theme), 0.12)
+                    mix(chip_surface(theme), chip_ink(theme), 0.14)
                 } else if hovered {
                     mix(chip_surface(theme), chip_ink(theme), 0.07)
                 } else {
                     chip_surface(theme)
                 };
                 scene.round_rect(
-                    ax,
+                    chip.x,
                     chip_y,
-                    pill_w,
-                    chips_h,
+                    chip.w,
+                    chip.h,
                     if pressed {
                         look.rad(8.0)
                     } else {
-                        chips_h * 0.5
+                        chip.h * 0.5
                     },
                     fill,
                 );
-                scene.text_anchored(
-                    ax + look.dp(10.0) + icon * 0.5,
-                    chip_y + (chips_h - look.dp(14.0)) * 0.5,
-                    "reply",
-                    icon,
-                    400,
-                    chip_ink(theme),
-                    FontFamily::Icons,
-                    TextAnchor::Center,
-                );
-                scene.text(
-                    ax + look.dp(10.0) + icon + look.dp(4.0),
-                    chip_y + (chips_h - action_size * 1.22) * 0.5,
-                    label,
-                    action_size,
-                    640,
-                    chip_ink(theme),
-                    FontFamily::Sans,
-                );
-                hits.push((
-                    HitBox {
-                        x: ax,
-                        y: chip_y,
-                        w: pill_w,
-                        h: chips_h,
-                    },
-                    reply_hit,
-                ));
-                ax += pill_w + action_gap;
-                pushed += 1;
-            }
-            for action in actions {
-                if pushed >= 4 {
-                    break;
-                }
-                let label = single_line(&action.label, inner_w * 0.45, action_size);
-                let text_w = (label.chars().count() as f32 * action_size * 0.58).max(12.0);
-                let pill_w = (text_w + look.dp(20.0))
-                    .min(inner_w * 0.62)
-                    .max(look.dp(40.0));
-                if ax + pill_w > x + width - pad_x + 0.5 {
-                    break;
-                }
-                let action_hit = NotifyHit::Invoke(notification.id, action.key.clone());
-                let hovered = hit_hovered(&options, &action_hit);
-                let pressed = hit_pressed(&options, &action_hit);
-                let fill = if pressed {
-                    mix(chip_surface(theme), chip_ink(theme), 0.12)
-                } else if hovered {
-                    mix(chip_surface(theme), chip_ink(theme), 0.07)
+                let cy = chip_y + chip.h * 0.5;
+                if chip.is_reply {
+                    scene.text_anchored(
+                        chip.x + reply_pad_l + reply_icon * 0.5,
+                        icon_vcenter(cy, reply_icon),
+                        "reply",
+                        reply_icon,
+                        400,
+                        chip_ink(theme),
+                        FontFamily::Icons,
+                        TextAnchor::Center,
+                    );
+                    scene.text(
+                        chip.x + reply_pad_l + reply_icon + icon_gap,
+                        text_vcenter(cy, action_size),
+                        chip.label,
+                        action_size,
+                        640,
+                        chip_ink(theme),
+                        FontFamily::Sans,
+                    );
                 } else {
-                    chip_surface(theme)
-                };
-                scene.round_rect(
-                    ax,
-                    chip_y,
-                    pill_w,
-                    chips_h,
-                    if pressed {
-                        look.rad(8.0)
-                    } else {
-                        chips_h * 0.5
-                    },
-                    fill,
-                );
-                scene.text_anchored(
-                    ax + pill_w * 0.5,
-                    chip_y + (chips_h - action_size * 1.22) * 0.5,
-                    label,
-                    action_size,
-                    640,
-                    chip_ink(theme),
-                    FontFamily::Sans,
-                    TextAnchor::Center,
-                );
+                    scene.text_anchored(
+                        chip.x + chip.w * 0.5,
+                        text_vcenter(cy, action_size),
+                        chip.label,
+                        action_size,
+                        640,
+                        chip_ink(theme),
+                        FontFamily::Sans,
+                        TextAnchor::Center,
+                    );
+                }
                 hits.push((
                     HitBox {
-                        x: ax,
+                        x: chip.x,
                         y: chip_y,
-                        w: pill_w,
-                        h: chips_h,
+                        w: chip.w,
+                        h: chip.h,
                     },
-                    action_hit,
+                    chip.hit,
                 ));
-                ax += pill_w + action_gap;
-                pushed += 1;
             }
         }
     }
+
     CardPaint { height }
 }

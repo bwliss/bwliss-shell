@@ -300,7 +300,16 @@ pub struct ClosedInfo {
 
 pub struct Entry {
     pub notification: Notification,
+    /// Explicit dismissal / D-Bus close state. Expiry deliberately does not
+    /// set this: timed-out popups remain in history and stay unread.
     pub closed: Option<ClosedInfo>,
+    /// Wall-clock deadline (ms) while this active popup's timeout is running.
+    pub popup_deadline_ms: Option<u64>,
+    /// Frozen remaining timeout (ms) while popup expiry is paused.
+    pub popup_remaining_ms: Option<u32>,
+    /// One-shot marker set when the popup timeout fired, so repeated ticks
+    /// never emit the same expiry twice.
+    pub expired_at_ms: Option<u64>,
     pub unread: bool,
 }
 
@@ -325,6 +334,8 @@ pub struct NotificationStore {
     pub toast_timeout_ms: u32,
     pub toast_use_app_timeout: bool,
     pub toast_critical_sticky: bool,
+    /// Whether active popup expiry clocks are frozen (hover / inline reply).
+    pub popup_expiry_paused: bool,
 }
 
 impl Default for NotificationStore {
@@ -370,6 +381,7 @@ impl NotificationStore {
             toast_timeout_ms: prefs.timeout_ms(),
             toast_use_app_timeout: prefs.toast_use_app_timeout,
             toast_critical_sticky: prefs.toast_critical_sticky,
+            popup_expiry_paused: false,
         }
     }
 
@@ -494,6 +506,8 @@ impl NotificationStore {
             .find(|entry| entry.notification.id == id)
         {
             entry.notification.popup = false;
+            entry.popup_deadline_ms = None;
+            entry.popup_remaining_ms = None;
         }
     }
 
@@ -534,8 +548,11 @@ impl NotificationStore {
                 popup: false,
             };
         }
-        let summary = sanitize_string(&input.summary, MAX_SUMMARY_LEN);
-        let body = sanitize_string(&input.body, MAX_BODY_LEN);
+        let summary = sanitize_string(
+            &strip_notification_markup(&input.summary),
+            MAX_SUMMARY_LEN,
+        );
+        let body = sanitize_string(&strip_notification_markup(&input.body), MAX_BODY_LEN);
         let app_icon = optional_sanitized(&input.app_icon, MAX_APP_ICON_LEN);
         let category = input
             .hints
@@ -581,6 +598,17 @@ impl NotificationStore {
         self.next_sequence = self.next_sequence.wrapping_add(1);
 
         let visible_popup = self.popup_delivery_allowed(urgency);
+        let (popup_deadline_ms, popup_remaining_ms) =
+            if visible_popup && timeout_ms > 0 && !self.popup_expiry_paused {
+                (
+                    Some(now.saturating_add(u64::from(timeout_ms))),
+                    None,
+                )
+            } else if visible_popup && timeout_ms > 0 {
+                (None, Some(timeout_ms))
+            } else {
+                (None, None)
+            };
         let notification = Notification {
             id,
             app_name,
@@ -605,6 +633,9 @@ impl NotificationStore {
         self.entries.push_front(Entry {
             notification,
             closed: None,
+            popup_deadline_ms,
+            popup_remaining_ms,
+            expired_at_ms: None,
             unread: true,
         });
         if visible_popup {
@@ -630,6 +661,8 @@ impl NotificationStore {
             if entry.notification.id == id && entry.closed.is_none() {
                 entry.closed = Some(ClosedInfo { reason, at_ms: now });
                 entry.notification.popup = false;
+                entry.popup_deadline_ms = None;
+                entry.popup_remaining_ms = None;
                 changed = true;
                 break;
             }
@@ -640,40 +673,83 @@ impl NotificationStore {
         changed
     }
 
-    /// Expire notifications whose nonzero timeout has elapsed at `now`.
+    /// Freeze or resume popup expiry clocks at `now`, preserving each
+    /// popup's remaining lifetime. Freezing does not restart timeouts and
+    /// never modifies `Notification::timestamp_ms` (the card's arrival age).
+    pub fn set_popup_expiry_paused(&mut self, paused: bool, now: u64) {
+        if self.popup_expiry_paused == paused {
+            return;
+        }
+        self.popup_expiry_paused = paused;
+        for entry in self.entries.iter_mut() {
+            if entry.closed.is_some()
+                || entry.expired_at_ms.is_some()
+                || !entry.notification.popup
+                || entry.notification.timeout_ms == 0
+            {
+                continue;
+            }
+            if paused {
+                let remaining = entry
+                    .popup_deadline_ms
+                    .take()
+                    .map(|deadline| {
+                        deadline
+                            .saturating_sub(now)
+                            .min(u64::from(entry.notification.timeout_ms))
+                            as u32
+                    })
+                    .or(entry.popup_remaining_ms)
+                    .unwrap_or(entry.notification.timeout_ms);
+                entry.popup_remaining_ms = Some(remaining);
+            } else {
+                let remaining = entry
+                    .popup_remaining_ms
+                    .take()
+                    .unwrap_or(entry.notification.timeout_ms);
+                entry.popup_deadline_ms = Some(now.saturating_add(u64::from(remaining)));
+            }
+        }
+    }
+
+    /// Expire active popups whose nonzero timeout elapsed at `now`.
     ///
-    /// Marks them closed with [`NotificationCloseReason::EXPIRED`], removes
-    /// them from the popup list (they stay in history), and returns
-    /// `(id, reason)` pairs oldest first. Never-expiring notifications and
-    /// already closed entries are ignored.
+    /// Expiry is separate from dismissal: it removes the entry from the
+    /// popup list and returns `(id, EXPIRED)` once, but the notification
+    /// stays active in history and keeps its unread state. A one-shot
+    /// marker prevents repeated emissions; dismissed/closed entries,
+    /// never-expiring notifications, hidden non-popups and paused timers
+    /// are ignored.
     pub fn tick(&mut self, now: u64) -> Vec<(u32, u32)> {
+        if self.popup_expiry_paused {
+            return Vec::new();
+        }
         let mut expired = Vec::new();
         // Collect first to avoid holding mutable iteration while touching
         // popup bookkeeping.
         let mut expired_ids = Vec::new();
         for entry in self.entries.iter().rev() {
             if entry.closed.is_none()
+                && entry.expired_at_ms.is_none()
+                && entry.notification.popup
                 && entry.notification.timeout_ms > 0
-                && now
-                    >= entry
-                        .notification
-                        .timestamp_ms
-                        .saturating_add(entry.notification.timeout_ms as u64)
+                && entry
+                    .popup_deadline_ms
+                    .is_some_and(|deadline| now >= deadline)
             {
                 expired_ids.push(entry.notification.id);
             }
         }
         for id in expired_ids {
-            if let Some(entry) = self
-                .entries
-                .iter_mut()
-                .find(|entry| entry.notification.id == id)
-            {
-                entry.closed = Some(ClosedInfo {
-                    reason: NotificationCloseReason::EXPIRED,
-                    at_ms: now,
-                });
+            if let Some(entry) = self.entries.iter_mut().find(|entry| {
+                entry.notification.id == id
+                    && entry.closed.is_none()
+                    && entry.expired_at_ms.is_none()
+            }) {
+                entry.expired_at_ms = Some(now);
                 entry.notification.popup = false;
+                entry.popup_deadline_ms = None;
+                entry.popup_remaining_ms = None;
                 expired.push((id, NotificationCloseReason::EXPIRED));
             }
         }
@@ -820,24 +896,50 @@ impl NotificationStore {
         }
     }
 
-    /// Close reason for a closed notification, if it is closed and retained.
+    /// Close reason for a closed or expired notification, if it is retained.
+    /// Dismissal/close reasons take precedence over a prior popup expiry.
     pub fn close_reason(&self, id: u32) -> Option<u32> {
         self.entries
             .iter()
             .find(|entry| entry.notification.id == id)
-            .and_then(|entry| entry.closed.map(|closed| closed.reason))
+            .and_then(|entry| {
+                entry
+                    .closed
+                    .map(|closed| closed.reason)
+                    .or_else(|| entry.expired_at_ms.map(|_| NotificationCloseReason::EXPIRED))
+            })
     }
 
     /// Time (milliseconds passed to `close`/`tick`) at which notification
-    /// `id` was closed, if it is closed and retained.
+    /// `id` was closed or its popup expired, if retained.
     pub fn closed_at(&self, id: u32) -> Option<u64> {
         self.entries
             .iter()
             .find(|entry| entry.notification.id == id)
-            .and_then(|entry| entry.closed.map(|closed| closed.at_ms))
+            .and_then(|entry| {
+                entry
+                    .closed
+                    .map(|closed| closed.at_ms)
+                    .or(entry.expired_at_ms)
+            })
     }
 
-    /// Whether notification `id` is active (stored and not closed).
+    /// Whether notification `id`'s popup has timed out. Expired entries
+    /// remain active in history and unread.
+    pub fn is_expired(&self, id: u32) -> bool {
+        self.expired_at(id).is_some()
+    }
+
+    /// Time at which notification `id`'s popup expired, if it ever did.
+    pub fn expired_at(&self, id: u32) -> Option<u64> {
+        self.entries
+            .iter()
+            .find(|entry| entry.notification.id == id)
+            .and_then(|entry| entry.expired_at_ms)
+    }
+
+    /// Whether notification `id` is active (stored and not dismissed or
+    /// closed by a D-Bus call). Expired notifications stay active in history.
     pub fn is_active(&self, id: u32) -> bool {
         self.entries
             .iter()
@@ -872,9 +974,11 @@ impl NotificationStore {
         }
     }
 
-    /// Build an immutable snapshot for the shell. Closed entries stay in the
-    /// model for D-Bus close-reason tracking, but the UI only sees active
-    /// history entries so dismissed notifications disappear from the shade.
+    /// Build an immutable snapshot for the shell. Dismissed/closed entries
+    /// stay in the model for D-Bus close-reason tracking, but the UI only
+    /// sees active history entries so dismissed notifications disappear from
+    /// the shade. Expired popups are not closed, so they stay in history and
+    /// unread while leaving the popup stack.
     pub fn snapshot(&self) -> NotificationStoreSnapshot {
         let active: Vec<&Entry> = self
             .entries
@@ -891,6 +995,95 @@ impl NotificationStore {
             dnd: self.dnd,
         }
     }
+}
+
+/// Strips the freedesktop notification markup subset (Pango-style
+/// `<b>`/`<i>`/`<a …>` tags) from summary/body text and decodes the
+/// standard XML entities. The card renderer draws single-style wrapped
+/// lines, so inline styling cannot be honoured; without this pass a
+/// body such as `Dear Bekarys, <b>Brother</b>` shows the tags literally
+/// (KDE Connect WhatsApp notifications). `<br>` becomes a newline so
+/// `wrap_text` keeps the author's paragraph break; a `<` that does not
+/// open a plausible tag is kept literally.
+pub fn strip_notification_markup(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        match chars[i] {
+            '<' => {
+                let mut j = i + 1;
+                let closing = chars.get(j) == Some(&'/');
+                if closing {
+                    j += 1;
+                }
+                let name_start = j;
+                while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '-') {
+                    j += 1;
+                }
+                let name: String = chars[name_start..j].iter().collect();
+                let is_tag = !name.is_empty()
+                    && chars
+                        .get(j)
+                        .is_some_and(|c| *c == '>' || c.is_whitespace() || *c == '/');
+                if is_tag {
+                    while j < chars.len() && chars[j] != '>' {
+                        j += 1;
+                    }
+                    if j < chars.len() {
+                        if !closing && name.eq_ignore_ascii_case("br") {
+                            out.push('\n');
+                        }
+                        i = j + 1;
+                        continue;
+                    }
+                }
+                out.push('<');
+                i += 1;
+            }
+            '&' => {
+                let mut j = i + 1;
+                while j < chars.len() && j - i <= 10 && chars[j] != ';' {
+                    if !(chars[j].is_ascii_alphanumeric() || chars[j] == '#') {
+                        break;
+                    }
+                    j += 1;
+                }
+                if j < chars.len() && chars[j] == ';' && j > i + 1 {
+                    let entity: String = chars[i + 1..j].iter().collect();
+                    let decoded = match entity.as_str() {
+                        "amp" => Some('&'),
+                        "lt" => Some('<'),
+                        "gt" => Some('>'),
+                        "quot" => Some('"'),
+                        "apos" => Some('\''),
+                        _ => {
+                            let code = entity.strip_prefix("#x").and_then(|hex| {
+                                u32::from_str_radix(hex, 16).ok()
+                            }).or_else(|| {
+                                entity
+                                    .strip_prefix('#')
+                                    .and_then(|dec| dec.parse::<u32>().ok())
+                            });
+                            code.and_then(char::from_u32)
+                        }
+                    };
+                    if let Some(ch) = decoded {
+                        out.push(ch);
+                        i = j + 1;
+                        continue;
+                    }
+                }
+                out.push('&');
+                i += 1;
+            }
+            ch => {
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 pub fn sanitize_string(input: &str, max_chars: usize) -> String {
@@ -1180,4 +1373,55 @@ pub fn parse_image_data_value(value: &Value<'_>) -> Option<NotificationImage> {
         premultiplied_rgba: has_alpha && bits_per_sample == 8 && channels == 4,
         data,
     })
+}
+
+#[cfg(test)]
+mod markup_tests {
+    use super::*;
+
+    #[test]
+    fn strips_pango_tags_and_decodes_entities() {
+        // KDE Connect WhatsApp body from the field report.
+        assert_eq!(
+            strip_notification_markup("Family <b>Brother </b>\nDear <b>Bekarys,</b> &amp; welcome"),
+            "Family Brother \nDear Bekarys, & welcome"
+        );
+        assert_eq!(
+            strip_notification_markup("<i>a</i> <a href=\"https://x\">link</a> &#128512; &#x1F600;"),
+            "a link \u{1F600} \u{1F600}"
+        );
+        assert_eq!(strip_notification_markup("one<br>two<br/>three"), "one\ntwo\nthree");
+    }
+
+    #[test]
+    fn keeps_literal_angle_brackets_and_ampersands() {
+        assert_eq!(strip_notification_markup("1 < 2 & 3 > 2"), "1 < 2 & 3 > 2");
+        assert_eq!(strip_notification_markup("a <b"), "a <b");
+        assert_eq!(strip_notification_markup("AT&T real"), "AT&T real");
+    }
+
+    #[test]
+    fn ingest_strips_markup_from_summary_and_body() {
+        let mut store = NotificationStore::default();
+        let outcome = store.notify(
+            NotificationInput::new(
+                "KDE Connect",
+                0,
+                "",
+                "<b>WhatsApp</b>",
+                "Dear <b>Bekarys,</b>",
+                Vec::new(),
+                NotificationHints::default(),
+                -1,
+            ),
+            1_000,
+        );
+        let entry = store
+            .entries
+            .iter()
+            .find(|entry| entry.notification.id == outcome.id)
+            .expect("stored entry");
+        assert_eq!(entry.notification.summary, "WhatsApp");
+        assert_eq!(entry.notification.body, "Dear Bekarys,");
+    }
 }

@@ -382,7 +382,11 @@ mod tests {
             store.tick(1100),
             vec![(expiring.id, NotificationCloseReason::EXPIRED)]
         );
-        assert!(!store.is_active(expiring.id));
+        // Expiry only pops the popup: the entry stays active in history and
+        // unread, and the expiry marker makes the event one-shot.
+        assert!(store.is_active(expiring.id));
+        assert!(store.is_expired(expiring.id));
+        assert_eq!(store.expired_at(expiring.id), Some(1100));
         assert_eq!(
             store.close_reason(expiring.id),
             Some(NotificationCloseReason::EXPIRED)
@@ -392,6 +396,140 @@ mod tests {
         assert!(store.is_active(critical.id));
         assert_eq!(store.active_popups().len(), 2);
         assert_eq!(store.history().len(), 3);
+        let snapshot = store.snapshot();
+        assert_eq!(snapshot.history.len(), 3);
+        assert_eq!(snapshot.unread_count, 3);
+        assert_eq!(snapshot.popups.len(), 2);
+        assert!(!snapshot
+            .history
+            .iter()
+            .find(|n| n.id == expiring.id)
+            .unwrap()
+            .popup);
+    }
+
+    #[test]
+    fn expiry_is_separate_from_dismissal_and_emits_once() {
+        let mut store = NotificationStore::new();
+        let expiring = store.notify(input("app", "expiring", "body", 250), 1_000);
+        let sticky = store.notify(input("app", "sticky", "body", 0), 1_000);
+        assert_eq!(store.tick(1_249).len(), 0);
+        assert_eq!(
+            store.tick(1_250),
+            vec![(expiring.id, NotificationCloseReason::EXPIRED)]
+        );
+        // Repeated ticks must not re-emit or drop the expired item.
+        assert!(store.tick(1_251).is_empty());
+        assert!(store.tick(99_999).is_empty());
+        let snapshot = store.snapshot();
+        let ids: Vec<u32> = snapshot.history.iter().map(|n| n.id).collect();
+        assert_eq!(ids, vec![sticky.id, expiring.id]);
+        assert_eq!(snapshot.unread_count, 2);
+        assert_eq!(snapshot.popups.len(), 1);
+        assert_eq!(snapshot.popups[0].id, sticky.id);
+
+        // Dismissing the expired history card removes it from the shade and
+        // unread count, and records the dismissal reason instead of expiry.
+        assert!(store.close(expiring.id, NotificationCloseReason::DISMISSED, 2_000));
+        let snapshot = store.snapshot();
+        assert_eq!(snapshot.history.len(), 1);
+        assert_eq!(snapshot.history[0].id, sticky.id);
+        assert_eq!(snapshot.unread_count, 1);
+        assert_eq!(
+            store.close_reason(expiring.id),
+            Some(NotificationCloseReason::DISMISSED)
+        );
+        assert_eq!(store.closed_at(expiring.id), Some(2_000));
+        assert!(store.tick(2_001).is_empty());
+    }
+
+    #[test]
+    fn popup_pause_freezes_remaining_time_without_resetting_arrival_age() {
+        let mut store = NotificationStore::new();
+        let first = store.notify(input("app", "first", "body", 1_000), 10_000);
+        assert_eq!(store.get(first.id).unwrap().timestamp_ms, 10_000);
+        assert!(store.tick(10_500).is_empty());
+
+        store.set_popup_expiry_paused(true, 10_500);
+        // Idempotent pause must not recompute the frozen remaining time.
+        store.set_popup_expiry_paused(true, 18_000);
+        assert_eq!(store.get(first.id).unwrap().timestamp_ms, 10_000);
+        assert!(store.tick(60_000).is_empty());
+        // A notification arriving while paused gets its full timeout back.
+        let second = store.notify(input("app", "second", "body", 1_000), 11_000);
+        store.set_popup_expiry_paused(false, 20_000);
+        assert_eq!(store.get(first.id).unwrap().timestamp_ms, 10_000);
+        assert_eq!(store.get(second.id).unwrap().timestamp_ms, 11_000);
+
+        // First had 500ms left at pause; second restarts from full 1000ms.
+        assert!(store.tick(20_499).is_empty());
+        assert_eq!(
+            store.tick(20_500),
+            vec![(first.id, NotificationCloseReason::EXPIRED)]
+        );
+        assert!(store.tick(20_999).is_empty());
+        assert_eq!(
+            store.tick(21_000),
+            vec![(second.id, NotificationCloseReason::EXPIRED)]
+        );
+        let snapshot = store.snapshot();
+        assert_eq!(snapshot.history.len(), 2);
+        assert_eq!(snapshot.unread_count, 2);
+        assert!(snapshot.popups.is_empty());
+    }
+
+    #[test]
+    fn expired_entries_stay_invokable_until_dismissed() {
+        let mut store = NotificationStore::new();
+        let mut payload = input("app", "expiring", "body", 100);
+        payload.actions = vec!["default".to_string(), "Open".to_string()];
+        let expiring = store.notify(payload, 0);
+        assert_eq!(
+            store.tick(100),
+            vec![(expiring.id, NotificationCloseReason::EXPIRED)]
+        );
+        // Expiry drops only the popup: the shade card keeps working actions.
+        assert!(store.invoke_action(expiring.id, "default"));
+        assert!(store.close(expiring.id, NotificationCloseReason::DISMISSED, 200));
+        assert!(!store.invoke_action(expiring.id, "default"));
+    }
+
+    #[test]
+    fn repeated_pause_cycles_preserve_remaining_time() {
+        let mut store = NotificationStore::new();
+        let note = store.notify(input("app", "paused twice", "body", 1_000), 0);
+        // Run 300ms, pause 5s, run 300ms, pause again: 400ms must remain.
+        store.set_popup_expiry_paused(true, 300);
+        store.set_popup_expiry_paused(false, 5_300);
+        assert!(store.tick(5_599).is_empty());
+        store.set_popup_expiry_paused(true, 5_600);
+        assert!(store.tick(99_999).is_empty());
+        store.set_popup_expiry_paused(false, 100_000);
+        assert!(store.tick(100_399).is_empty());
+        assert_eq!(
+            store.tick(100_400),
+            vec![(note.id, NotificationCloseReason::EXPIRED)]
+        );
+        // Arrival age never moved through either pause.
+        assert_eq!(store.get(note.id).unwrap().timestamp_ms, 0);
+    }
+
+    #[test]
+    fn hidden_non_popup_notifications_do_not_expire() {
+        let mut store = NotificationStore::new();
+        store.set_dnd(true);
+        let hidden = store.notify(input("app", "held", "body", 100), 0);
+        assert!(!hidden.popup);
+        assert!(store.tick(10_000).is_empty());
+        assert!(!store.is_expired(hidden.id));
+        assert_eq!(store.snapshot().history.len(), 1);
+
+        store.set_dnd(false);
+        let dropped = store.notify(input("app", "dropped", "body", 100), 0);
+        assert!(store.drop_popup(dropped.id));
+        assert!(store.tick(10_000).is_empty());
+        assert!(!store.is_expired(dropped.id));
+        assert_eq!(store.snapshot().history.len(), 2);
     }
 
     #[test]
@@ -444,6 +582,10 @@ mod tests {
             Some(NotificationCloseReason::EXPIRED)
         );
         assert_eq!(store.history().len(), 2);
+        assert_eq!(store.snapshot().history.len(), 2);
+        assert_eq!(store.snapshot().unread_count, 2);
+        assert!(store.popups(1_000).iter().all(|n| n.id != a.id));
+        assert_eq!(store.tick(1_001), Vec::new());
     }
 
     #[test]

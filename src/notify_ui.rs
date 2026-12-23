@@ -12,15 +12,37 @@ use bwliss_shell::notify::{
 use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widgets::{local_utc_offset_minutes, DateTime};
 
-use crate::render::{with_alpha, FontFamily, Rgba, Scene, TextAnchor};
+use crate::render::{icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 
 mod motion;
 
 /// Hard upper bound for simultaneously visible popups (`toastMaxVisible` 1..=6).
 pub const MAX_VISIBLE_POPUPS: usize = 6;
-const CARD_GAP: f32 = 8.0;
-const GROUP_GAP: f32 = 6.0;
 const DEFAULT_ACTION_KEY: &str = "default";
+
+/// Shared body text size used by both card painting and inline-reply caret hit-testing.
+pub fn reply_body_size(look: &LookConfig) -> f32 {
+    look.fs(11.0).max(9.5)
+}
+
+/// Shared horizontal text inset inside the inline-reply pill.
+pub fn reply_input_pad_x(look: &LookConfig) -> f32 {
+    look.dp(12.0)
+}
+
+/// Vertical spacing between stacked popup cards.
+fn card_gap(look: &LookConfig) -> f32 {
+    look.dp(8.0)
+}
+
+/// Vertical spacing between shade rows/cards.
+fn group_gap(look: &LookConfig) -> f32 {
+    look.dp(6.0)
+}
+
+fn measure_text(text: &str, size: f32, weight: u16) -> f32 {
+    glint::desktop_widgets::text_width(text, size, weight)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HitBox {
@@ -71,6 +93,7 @@ pub enum NotifyHit {
     ExpandAll,
     ReplyOpen(u32),
     ReplySend(u32),
+    ReplyInput(u32),
     ReplyCancel,
     Noop,
 }
@@ -84,7 +107,7 @@ pub struct LeavingPopup {
 }
 
 /// Mutable interaction/animation state owned by the Wayland shell.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct NotifyUiState {
     pub hover: Option<NotifyHit>,
     pub pressed: Option<NotifyHit>,
@@ -93,12 +116,66 @@ pub struct NotifyUiState {
     pub expanded_groups: HashSet<String>,
     pub reply_open: Option<u32>,
     pub reply_text: String,
+    /// Shared edit caret/anchor byte indices into `reply_text`.
+    pub reply_cursor: usize,
+    pub reply_anchor: usize,
+    pub reply_history: glint::text_input::TextEditHistory,
     /// Popup arrival progress 0..=1; missing entries are settled.
     pub popup_enter: HashMap<u32, f32>,
     /// Cards that just left the popup stack.
     pub leaving: Vec<LeavingPopup>,
-    /// Optional image thumbnail assets keyed by notification id.
-    pub thumbnails: HashMap<u32, Arc<IconAsset>>,
+}
+
+impl Default for NotifyUiState {
+    fn default() -> Self {
+        Self {
+            hover: None,
+            pressed: None,
+            scroll_px: 0.0,
+            expanded_groups: HashSet::new(),
+            reply_open: None,
+            reply_text: String::new(),
+            reply_cursor: 0,
+            reply_anchor: 0,
+            reply_history: glint::text_input::TextEditHistory::default(),
+            popup_enter: HashMap::new(),
+            leaving: Vec::new(),
+        }
+    }
+}
+
+impl NotifyUiState {
+    pub fn reply_edit(&self) -> glint::text_input::TextEdit {
+        glint::text_input::TextEdit::from_parts_with_history(
+            self.reply_text.clone(),
+            self.reply_cursor,
+            self.reply_anchor,
+            self.reply_history.clone(),
+        )
+    }
+
+    pub fn store_reply_edit(&mut self, edit: glint::text_input::TextEdit) -> bool {
+        let history = edit.history();
+        let (text, cursor, anchor) = edit.into_parts();
+        let changed = text != self.reply_text;
+        self.reply_text = text;
+        self.reply_cursor = cursor;
+        self.reply_anchor = anchor;
+        self.reply_history = history;
+        changed
+    }
+
+    pub fn reset_reply_blink(&mut self, now_ms: u64) {
+        self.reply_history.reset_blink(now_ms);
+    }
+
+    pub fn clear_reply(&mut self) {
+        self.reply_open = None;
+        self.reply_text.clear();
+        self.reply_cursor = 0;
+        self.reply_anchor = 0;
+        self.reply_history = glint::text_input::TextEditHistory::default();
+    }
 }
 
 pub struct NotificationsUi {
@@ -155,6 +232,15 @@ impl NotificationsUi {
         self.hits.iter().map(|(rect, hit)| (*rect, hit))
     }
 
+    /// Rectangle of the topmost matching hit target, if present.
+    pub fn hit_box(&self, target: &NotifyHit) -> Option<HitBox> {
+        self.hits
+            .iter()
+            .rev()
+            .find(|(_, hit)| hit == target)
+            .map(|(rect, _)| *rect)
+    }
+
     pub fn popup_rect(&self, id: u32) -> Option<HitBox> {
         self.popup_rects
             .iter()
@@ -177,40 +263,76 @@ fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
 }
 
 fn line_height(size: f32) -> f32 {
-    size * 1.15
+    size * 1.26
 }
 
-fn wrap_text(text: &str, max_width: f32, size: f32, max_lines: usize) -> Vec<String> {
+/// Wrap width with a small safety reserve so measured lines never touch
+/// the card's rounded edge (the per-char table still approximates the
+/// rendered Sans advances).
+fn wrap_budget(max_width: f32, size: f32) -> f32 {
+    (max_width - size * 0.18).max(size)
+}
+
+fn wrap_text(
+    text: &str,
+    max_width: f32,
+    size: f32,
+    weight: u16,
+    max_lines: usize,
+) -> Vec<String> {
     if max_lines == 0 {
         return Vec::new();
     }
-    let char_w = (size * 0.56).max(1.0);
-    let max_chars = ((max_width / char_w).floor() as usize).max(1);
+    let budget = wrap_budget(max_width, size);
+    let measure = |s: &str| glint::desktop_widgets::text_width(s, size, weight);
+    let ellipsis_w = measure("…");
     let mut lines: Vec<String> = Vec::new();
     for paragraph in text.lines() {
         let mut current = String::new();
+        let mut current_w = 0.0_f32;
+        let space_w = measure(" ");
         for word in paragraph.split_whitespace() {
-            if word.chars().count() > max_chars {
+            let word_w = measure(word);
+            if word_w > budget {
+                // Long unbroken word/URL: break by measured prefixes so no
+                // chunk can cross the card padding.
                 if !current.is_empty() {
                     lines.push(std::mem::take(&mut current));
+                    current_w = 0.0;
                 }
-                let chars: Vec<char> = word.chars().collect();
-                for chunk in chars.chunks(max_chars) {
-                    lines.push(chunk.iter().collect());
+                let mut chunk = String::new();
+                let mut chunk_w = 0.0_f32;
+                for ch in word.chars() {
+                    let cw = measure(&ch.to_string());
+                    if !chunk.is_empty() && chunk_w + cw > budget {
+                        lines.push(std::mem::take(&mut chunk));
+                        chunk_w = 0.0;
+                    }
+                    chunk.push(ch);
+                    chunk_w += cw;
+                }
+                if !chunk.is_empty() {
+                    lines.push(chunk);
                 }
                 continue;
             }
-            let extra = if current.is_empty() { 0 } else { 1 };
-            if current.chars().count() + extra + word.chars().count() <= max_chars {
-                if extra == 1 {
+            let trial_w = if current.is_empty() {
+                word_w
+            } else {
+                current_w + space_w + word_w
+            };
+            if trial_w <= budget {
+                if !current.is_empty() {
                     current.push(' ');
                 }
                 current.push_str(word);
+                current_w = trial_w;
             } else {
                 if !current.is_empty() {
                     lines.push(std::mem::take(&mut current));
                 }
                 current.push_str(word);
+                current_w = word_w;
             }
         }
         if !current.is_empty() {
@@ -224,29 +346,31 @@ fn wrap_text(text: &str, max_width: f32, size: f32, max_lines: usize) -> Vec<Str
     lines.truncate(max_lines);
     if hidden {
         if let Some(last) = lines.last_mut() {
-            let mut chars: Vec<char> = last.chars().collect();
-            if chars.len() >= max_chars && max_chars > 0 {
-                chars.truncate(max_chars.saturating_sub(1));
+            while !last.is_empty() && measure(last) + ellipsis_w > budget {
+                last.pop();
             }
-            chars.push('…');
-            *last = chars.into_iter().collect();
+            last.push('…');
         }
     }
     lines
 }
 
-fn single_line(text: &str, max_width: f32, size: f32) -> String {
-    let mut out = wrap_text(text, max_width, size, 1)
-        .pop()
-        .unwrap_or_default();
-    let char_w = (size * 0.56).max(1.0);
-    let cap = ((max_width / char_w).floor() as usize).max(1);
-    if out.chars().count() > cap {
-        let mut chars: Vec<char> = out.chars().collect();
-        chars.truncate(cap.saturating_sub(1));
-        chars.push('…');
-        out = chars.into_iter().collect();
+fn single_line(text: &str, max_width: f32, size: f32, weight: u16) -> String {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let budget = wrap_budget(max_width, size);
+    let measure = |s: &str| glint::desktop_widgets::text_width(s, size, weight);
+    if measure(&flat) <= budget {
+        return flat;
     }
+    let ellipsis_w = measure("…");
+    let mut out = String::new();
+    for ch in flat.chars() {
+        if measure(&out) + measure(&ch.to_string()) + ellipsis_w > budget {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('…');
     out
 }
 
@@ -296,18 +420,16 @@ fn card_outline(theme: &ThemePalette) -> Rgba {
 }
 
 fn panel_surface(theme: &ThemePalette, look: &LookConfig) -> Rgba {
+    // Same glass level as the Control Centre panel (no raised floor):
+    // the shade reads at the shared panel opacity.
     rgba(theme.surface_container, glass_alpha(look))
 }
 
-fn card_surface(theme: &ThemePalette, look: &LookConfig, shade: bool) -> Rgba {
-    if shade {
-        rgba(theme.surface_container_high, glass_alpha(look))
-    } else {
-        rgba(
-            theme.surface_container_high,
-            (glass_alpha(look) + 0.05).clamp(0.0, 1.0),
-        )
-    }
+fn card_surface(theme: &ThemePalette, look: &LookConfig, _shade: bool) -> Rgba {
+    // Same glass level as Control Centre faces — no opaque clamp.
+    // (Shade cards composite over the shade panel, popups float
+    // directly over the desktop; both read at the shared alpha.)
+    rgba(theme.surface_container_high, glass_alpha(look))
 }
 
 fn text_primary(theme: &ThemePalette) -> Rgba {
@@ -354,8 +476,10 @@ pub struct CardOptions<'a> {
     pressed: Option<&'a NotifyHit>,
     reply_open: bool,
     reply_text: &'a str,
+    reply_cursor: usize,
+    reply_anchor: usize,
+    reply_caret_visible: bool,
     inline_reply: bool,
-    thumbnail: Option<&'a Arc<IconAsset>>,
 }
 
 impl<'a> Default for CardOptions<'a> {
@@ -371,8 +495,10 @@ impl<'a> Default for CardOptions<'a> {
             pressed: None,
             reply_open: false,
             reply_text: "",
+            reply_cursor: 0,
+            reply_anchor: 0,
+            reply_caret_visible: true,
             inline_reply: false,
-            thumbnail: None,
         }
     }
 }
@@ -386,7 +512,9 @@ fn card_hovered(options: &CardOptions<'_>, id: u32) -> bool {
         NotifyHit::Close(card) | NotifyHit::Default(card) | NotifyHit::ReplyOpen(card) => {
             *card == id
         }
-        NotifyHit::Invoke(card, _) | NotifyHit::ReplySend(card) => *card == id,
+        NotifyHit::Invoke(card, _)
+        | NotifyHit::ReplySend(card)
+        | NotifyHit::ReplyInput(card) => *card == id,
         _ => false,
     })
 }
@@ -501,7 +629,7 @@ pub fn build_notifications_ui_animated(
 ) -> NotificationsUi {
     let width = width.max(1.0);
     let height = height.max(1.0);
-    let side = look.dp(17.0);
+    let side = look.dp(17.0).min(width * 0.06);
     let top = top_offset.max(look.dp(8.0));
 
     if open {
@@ -527,8 +655,10 @@ pub fn build_notifications_ui_animated(
             popup_rects: Vec::new(),
         };
     }
-    let card_w = look.dp(344.0).min(width - side * 2.0).max(220.0);
-    let card_x = width - side - card_w;
+    let avail_w = (width - side * 2.0).max(1.0);
+    let card_w = look.dp(344.0).min(avail_w).max(avail_w.min(200.0)).min(width);
+    let card_x = (width - side - card_w).max(0.0);
+    let gap = card_gap(look);
     let mut y = top;
     let mut popup_rects = Vec::new();
 
@@ -545,7 +675,6 @@ pub fn build_notifications_ui_animated(
             hover: None,
             pressed: None,
             inline_reply: prefs.notif_inline_reply,
-            thumbnail: state.thumbnails.get(&leaving.notification.id),
             ..CardOptions::default()
         };
         draw_card(
@@ -586,7 +715,8 @@ pub fn build_notifications_ui_animated(
         let eased = if enter_t >= 1.0 {
             1.0
         } else {
-            crate::render::paint::cubic_bezier_ease(enter_t, 0.05, 0.7, 0.1, 1.0)
+            // Dynamic overshoot entry, matching the panel morphs.
+            crate::render::paint::cubic_bezier_ease(enter_t, 0.05, 0.7, 0.1, 1.12)
         };
         let mut scratch = Scene::new([0.0; 4]);
         let mut scratch_hits = Vec::new();
@@ -597,7 +727,9 @@ pub fn build_notifications_ui_animated(
             inline_reply: prefs.notif_inline_reply,
             reply_open: state.reply_open == Some(notification.id),
             reply_text: &state.reply_text,
-            thumbnail: state.thumbnails.get(&notification.id),
+            reply_cursor: state.reply_cursor,
+            reply_anchor: state.reply_anchor,
+            reply_caret_visible: state.reply_history.blink_visible_at(now_ms),
             ..CardOptions::default()
         };
         let paint = draw_card(
@@ -614,6 +746,9 @@ pub fn build_notifications_ui_animated(
             icons,
             now_ms,
         );
+        if !popup_rects.is_empty() && y + paint.height > height - look.dp(6.0) {
+            break;
+        }
         if y >= height {
             break;
         }
@@ -636,40 +771,59 @@ pub fn build_notifications_ui_animated(
             scene.append_transformed(&scratch, (0.0, 0.0), 1.0);
             hits.extend(scratch_hits);
         }
-        y += paint.height + CARD_GAP;
+        y += paint.height + gap;
     }
 
-    let overflow = snapshot.history.len().saturating_sub(visible);
+    let overflow = snapshot.history.len().saturating_sub(popup_rects.len());
     if !snapshot.popups.is_empty() && overflow > 0 {
-        let pill_h = look.dp(26.0);
+        let pill_h = look.dp(26.0).max(22.0);
         let text = format!("{overflow} more");
-        let text_size = look.fs(10.0).max(8.0);
-        let text_w = text.chars().count() as f32 * text_size * 0.58;
-        let pill_w = (text_w + look.dp(4.0) + look.dp(13.0) + look.dp(22.0)).max(look.dp(60.0));
+        let text_size = look.fs(10.5).max(9.0);
+        let icon_size = look.dp(14.0).max(12.0);
+        let pad_l = look.dp(12.0);
+        let pad_r = look.dp(8.0);
+        let icon_gap = look.dp(3.0);
+        let text_w = measure_text(&text, text_size, 640);
+        let pill_w = (pad_l + text_w + icon_gap + icon_size + pad_r)
+            .min(card_w)
+            .max(look.dp(68.0));
         let pill_x = card_x + (card_w - pill_w) * 0.5;
         let pill_y = y;
         if pill_y + pill_h <= height {
             let hover = state.hover == Some(NotifyHit::OpenCenter);
-            let fill = if hover {
-                rgba(theme.surface_container_highest, 0.92)
+            let pressed = state.pressed == Some(NotifyHit::OpenCenter);
+            let fill = if pressed {
+                mix(panel_surface(theme, look), text_primary(theme), 0.12)
+            } else if hover {
+                mix(panel_surface(theme, look), text_primary(theme), 0.07)
             } else {
                 panel_surface(theme, look)
             };
-            scene.round_rect(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, fill);
+            scene.outlined_round_rect(
+                pill_x,
+                pill_y,
+                pill_w,
+                pill_h,
+                pill_h * 0.5,
+                1.0,
+                fill,
+                card_outline(theme),
+            );
+            let cy = pill_y + pill_h * 0.5;
             scene.text(
-                pill_x + look.dp(11.0),
-                pill_y + (pill_h - text_size * 1.22) * 0.5,
+                pill_x + pad_l,
+                text_vcenter(cy, text_size),
                 text,
                 text_size,
-                650,
+                640,
                 text_secondary(theme),
                 FontFamily::Sans,
             );
             scene.text_anchored(
-                pill_x + pill_w - look.dp(11.0) - look.dp(13.0) * 0.5,
-                pill_y + (pill_h - look.dp(13.0)) * 0.5,
+                pill_x + pill_w - pad_r - icon_size * 0.5,
+                icon_vcenter(cy, icon_size),
                 "expand_more",
-                look.dp(13.0),
+                icon_size,
                 400,
                 text_secondary(theme),
                 FontFamily::Icons,
@@ -776,6 +930,48 @@ mod tests {
         );
         assert!(!last.history_has_more);
         assert!(last.hit_boxes().any(|(_, hit)| *hit == NotifyHit::Close(1)));
+    }
+
+    #[test]
+    fn rich_image_payloads_add_no_card_height() {
+        // Lucid cards have no thumbnail slot: an `image-data` / `image-path`
+        // payload must not resurrect the full-width picture block, so a
+        // rich notification lays out exactly like the same text without one.
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let icons = HashMap::new();
+        let card_h = |n: Notification| {
+            let ui = build_notifications_ui(
+                &NotificationStoreSnapshot {
+                    popups: vec![n.clone()],
+                    history: vec![n],
+                    unread_count: 1,
+                    dnd: false,
+                },
+                false,
+                &theme,
+                &look,
+                960.0,
+                600.0,
+                46.0,
+                &icons,
+            );
+            ui.popup_rects[0].1.h
+        };
+        let plain = card_h(notification(1, "Chat", "Photo", "A picture arrived"));
+        let mut rich = notification(1, "Chat", "Photo", "A picture arrived");
+        rich.image = Some(bwliss_shell::notify::NotificationImage {
+            width: 2,
+            height: 2,
+            stride: 8,
+            has_alpha: true,
+            bits_per_sample: 8,
+            channels: 4,
+            premultiplied_rgba: true,
+            data: vec![7u8; 16],
+        });
+        rich.image_path = Some("/tmp/photo.png".to_owned());
+        assert_eq!(card_h(rich), plain);
     }
 
     #[test]
@@ -1001,8 +1197,8 @@ mod tests {
             .exit_frame(anchor, true, 0.0, &look)
             .expect("shade exit frame at t=0");
         assert!(start.rects[0].w > 200.0, "panel face kept: {:?}", start.rects[0]);
-        // The shade exit (220ms) outlasts the popup exit (190ms).
-        let late = look.bar_ms(200.0);
+        // The unified exit morph runs 200ms for shade and popups.
+        let late = look.bar_ms(190.0);
         assert!(shade.exit_frame(anchor, true, late, &look).is_some());
 
         let popup = build_notifications_ui(
@@ -1062,13 +1258,13 @@ mod tests {
             .texts
             .iter()
             .find(|text| text.text == "42% done")
-            .map(|text| text.y + line_height(text.size) + look.dp(6.0))
+            .map(|text| text.y + line_height(text.size) + look.dp(7.0))
             .unwrap();
         let bar_rects: Vec<_> = ui
             .scene
             .rects
             .iter()
-            .filter(|rect| (rect.y - bar_y).abs() < 0.01 && rect.h <= look.dp(4.0).max(2.0) + 0.2)
+            .filter(|rect| (rect.y - bar_y).abs() < 0.01 && rect.h <= look.dp(4.0).max(3.0) + 0.2)
             .collect();
         assert!(
             bar_rects.len() >= 3,
@@ -1091,7 +1287,7 @@ mod tests {
             .any(|text| text.text == "D" && text.family == FontFamily::Sans));
         let bar_rects = ui.scene.rects.iter().filter(|rect| {
             (rect.y - bar_y).abs() < 0.01
-                && rect.h <= look.dp(4.0).max(2.0) + 0.2
+                && rect.h <= look.dp(4.0).max(3.0) + 0.2
                 && rect.w < rect.h * 2.0
         });
         assert_eq!(bar_rects.count(), 0, "progress hidden when pref off");
@@ -1255,6 +1451,21 @@ mod tests {
         );
         assert!(open.scene.texts.iter().any(|t| t.text == "hello"));
         assert!(open.hits.iter().any(|(_, h)| *h == NotifyHit::ReplySend(9)));
+        let reply_input = open
+            .hits
+            .iter()
+            .find(|(_, h)| *h == NotifyHit::ReplyInput(9))
+            .map(|(rect, _)| *rect)
+            .expect("reply input hit region");
+        assert_eq!(open.hit_box(&NotifyHit::ReplyInput(9)), Some(reply_input));
+        assert_eq!(
+            open.hit(reply_input.x + 20.0, reply_input.y + reply_input.h * 0.5),
+            Some(NotifyHit::ReplyInput(9))
+        );
+        assert_eq!(
+            open.hit(reply_input.x + reply_input.w * 0.5, reply_input.y + reply_input.h * 0.5),
+            Some(NotifyHit::ReplyInput(9))
+        );
     }
 
     #[test]
@@ -1320,4 +1531,551 @@ mod tests {
         assert!(scrolled.max_scroll > 0.0);
         assert!(scrolled.content_clip.is_some());
     }
+    #[test]
+    fn reply_edit_tracks_selection_cursor_and_blink_state() {
+        let mut state = NotifyUiState::default();
+        state.reply_open = Some(9);
+        state.reset_reply_blink(100);
+        let mut edit = state.reply_edit();
+        edit.apply_paste("hello world");
+        assert!(state.store_reply_edit(edit));
+        assert_eq!(state.reply_text, "hello world");
+        assert_eq!(state.reply_cursor, 11);
+        let mut edit = state.reply_edit();
+        edit.apply_key(
+            &glint::text_input::TextInputKey::Insert("a".into()),
+            false,
+            true,
+        );
+        assert!(edit.has_selection());
+        assert_eq!(edit.selected_text(), "hello world");
+        assert!(!state.store_reply_edit(edit));
+        assert_eq!(state.reply_text, "hello world");
+        assert!(state.reply_edit().has_selection());
+        state.reset_reply_blink(200);
+        assert!(state.reply_history.blink_visible_at(200));
+        assert!(!state.reply_history.blink_visible_at(700));
+        state.clear_reply();
+        assert!(state.reply_open.is_none());
+        assert!(state.reply_text.is_empty());
+        assert_eq!(state.reply_cursor, 0);
+        assert_eq!(state.reply_anchor, 0);
+        assert!(state.reply_history.blink_visible_at(0));
+    }
+
+    #[test]
+    fn card_radii_follow_lucid_and_clamp_against_capsule_bloat() {
+        let theme = ThemePalette::default();
+        let mut look = LookConfig::default();
+        look.corner_scale = 1.5;
+        let item = notification(1, "Mail", "Short", "Hi");
+        let snapshot = NotificationStoreSnapshot {
+            popups: vec![item.clone()],
+            history: vec![item],
+            unread_count: 1,
+            dnd: false,
+        };
+        let popup = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            false,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &NotifyUiState::default(),
+            1_000,
+            false,
+        );
+        let card = &popup.scene.rects[0];
+        assert!(
+            card.radii[0] <= card.h * 0.36 + 0.01,
+            "popup radius should not bloat into a capsule: r={} h={}",
+            card.radii[0],
+            card.h
+        );
+        let shade = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &NotifyUiState::default(),
+            1_000,
+            false,
+        );
+        let shade_card = shade
+            .content
+            .as_ref()
+            .expect("shade content")
+            .rects
+            .first()
+            .expect("shade card rect");
+        assert!(
+            shade_card.radii[0] < card.radii[0],
+            "shade card radius ({}) should be tighter than popup radius ({})",
+            shade_card.radii[0],
+            card.radii[0]
+        );
+    }
+
+    #[test]
+    fn header_and_summary_stay_tight_and_avatar_is_contain_fitted() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let item = notification(1, "Discord", "Maya sent a photo", "Check this out");
+        let mut icons = HashMap::new();
+        icons.insert(
+            1,
+            Arc::new(IconAsset {
+                width: 320,
+                height: 200,
+                pixels: vec![255u8; 320 * 200 * 4].into(),
+                key: bwliss_shell::icons::IconKey {
+                    path: std::path::PathBuf::from("/fixture/discord-wide.png"),
+                    size: 320,
+                    mtime_ns: 0,
+                    hash: 42,
+                },
+            }),
+        );
+        let snapshot = NotificationStoreSnapshot {
+            popups: vec![item.clone()],
+            history: vec![item],
+            unread_count: 1,
+            dnd: false,
+        };
+        let ui = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            false,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &icons,
+            &NotifyUiState::default(),
+            1_000,
+            false,
+        );
+        let header = ui
+            .scene
+            .texts
+            .iter()
+            .find(|t| t.text.starts_with("Discord"))
+            .expect("header text");
+        let summary = ui
+            .scene
+            .texts
+            .iter()
+            .find(|t| t.text.contains("Maya"))
+            .expect("summary text");
+        let gap = summary.y - (header.y + header.size);
+        assert!(
+            gap < look.dp(10.0),
+            "summary should sit close beneath header label, got gap={gap}"
+        );
+        assert_eq!(ui.scene.images.len(), 1, "only the small avatar image is drawn");
+        let img = &ui.scene.images[0];
+        let avatar_max = look.dp(28.0).max(22.0);
+        assert!(img.w <= avatar_max + 0.01 && img.h <= avatar_max + 0.01);
+        assert!(
+            (img.w / img.h - 1.6).abs() < 0.05,
+            "wide avatar should stay contain-fitted: {}x{}",
+            img.w,
+            img.h
+        );
+    }
+
+    #[test]
+    fn action_chips_wrap_onto_second_row_instead_of_dropping() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let mut many = notification(5, "Discord", "Design thread", "Checking chip wrap");
+        many.actions = vec![
+            action("inline-reply", "Reply"),
+            action("mark", "Mark as read"),
+            action("archive", "Archive thread"),
+            action("mute", "Mute channel"),
+        ];
+        let mut one = many.clone();
+        one.actions = vec![action("inline-reply", "Reply")];
+        let build = |n: Notification| {
+            build_notifications_ui_animated(
+                &NotificationStoreSnapshot {
+                    popups: vec![n.clone()],
+                    history: vec![n],
+                    unread_count: 1,
+                    dnd: false,
+                },
+                &NotificationPrefs::default(),
+                false,
+                &theme,
+                &look,
+                960.0,
+                600.0,
+                46.0,
+                &HashMap::new(),
+                &NotifyUiState::default(),
+                1_000,
+                false,
+            )
+        };
+        let ui_many = build(many);
+        let ui_one = build(one);
+        let reply = ui_many.hit_box(&NotifyHit::ReplyOpen(5)).expect("reply chip");
+        let mute = ui_many
+            .hit_box(&NotifyHit::Invoke(5, "mute".to_owned()))
+            .expect("mute chip");
+        assert!(
+            mute.y > reply.y,
+            "long action set should wrap onto a second row: reply={reply:?} mute={mute:?}"
+        );
+        let card = ui_many.popup_rects[0].1;
+        assert!(
+            mute.x + mute.w <= card.x + card.w && mute.y + mute.h <= card.y + card.h,
+            "wrapped chip must stay inside card bounds: mute={mute:?} card={card:?}"
+        );
+        assert!(
+            card.h > ui_one.popup_rects[0].1.h + look.dp(20.0),
+            "card height should grow for wrapped chip row"
+        );
+    }
+
+    #[test]
+    fn progress_bar_zero_percent_has_no_leading_gap_and_critical_uses_alert_icon() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let mut dl = notification(2, "Downloads", "archive.tar", "Starting");
+        dl.progress = Some(0);
+        let mut crit = notification(3, "System", "Low battery", "Plug in charger");
+        crit.urgency = Urgency::Critical;
+        let snapshot = NotificationStoreSnapshot {
+            popups: vec![dl, crit],
+            history: Vec::new(),
+            unread_count: 2,
+            dnd: false,
+        };
+        let ui = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            false,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &NotifyUiState::default(),
+            1_000,
+            false,
+        );
+        let dl_text = ui
+            .scene
+            .texts
+            .iter()
+            .find(|t| t.text == "Starting")
+            .expect("body text");
+        let bar_y = dl_text.y + line_height(dl_text.size) + look.dp(7.0);
+        let track = ui
+            .scene
+            .rects
+            .iter()
+            .find(|r| (r.y - bar_y).abs() < 0.01 && r.h <= look.dp(4.0).max(3.0) + 0.2 && r.w > 20.0)
+            .expect("0% empty track");
+        assert!(
+            (track.x - dl_text.x).abs() < 0.01,
+            "0% track should start flush at text_x ({}), got {}",
+            dl_text.x,
+            track.x
+        );
+        assert!(
+            ui.scene
+                .texts
+                .iter()
+                .any(|t| t.text == "notifications_active" && t.family == FontFamily::Icons),
+            "critical notification without image should show alert icon"
+        );
+    }
+
+    #[test]
+    fn shade_hides_expand_all_for_single_items_and_flips_to_collapse_all() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let prefs = NotificationPrefs::default();
+        let solo = NotificationStoreSnapshot {
+            popups: Vec::new(),
+            history: vec![notification(1, "Mail", "Only one", "Hi")],
+            unread_count: 1,
+            dnd: false,
+        };
+        let solo_ui = build_notifications_ui_animated(
+            &solo,
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &NotifyUiState::default(),
+            1_000,
+            false,
+        );
+        assert!(
+            !solo_ui
+                .scene
+                .texts
+                .iter()
+                .any(|t| t.text == "Expand all" || t.text == "Collapse all"),
+            "no expand/collapse toggle when no group has multiple items"
+        );
+        let grouped = NotificationStoreSnapshot {
+            popups: Vec::new(),
+            history: vec![
+                notification(2, "Discord", "Second", "b"),
+                notification(1, "Discord", "First", "a"),
+            ],
+            unread_count: 2,
+            dnd: false,
+        };
+        let collapsed = build_notifications_ui_animated(
+            &grouped,
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &NotifyUiState::default(),
+            1_000,
+            false,
+        );
+        assert!(collapsed.scene.texts.iter().any(|t| t.text == "Expand all"));
+        let mut state = NotifyUiState::default();
+        state.expanded_groups.insert("discord".to_owned());
+        let expanded = build_notifications_ui_animated(
+            &grouped,
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &state,
+            1_000,
+            false,
+        );
+        assert!(expanded.scene.texts.iter().any(|t| t.text == "Collapse all"));
+        assert!(expanded.scene.texts.iter().any(|t| t.text == "Discord · 2"));
+    }
+
+    #[test]
+    fn shade_clips_scrolled_hits_to_viewport_and_stays_in_narrow_outputs() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let prefs = NotificationPrefs::default();
+        let snapshot = NotificationStoreSnapshot {
+            popups: Vec::new(),
+            history: (1..=12)
+                .rev()
+                .map(|id| notification(id, &format!("App{id}"), &format!("Title {id}"), "Body"))
+                .collect(),
+            unread_count: 12,
+            dnd: false,
+        };
+        let mut state = NotifyUiState::default();
+        state.scroll_px = 120.0;
+        let ui = build_notifications_ui_animated(
+            &snapshot,
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            460.0,
+            46.0,
+            &HashMap::new(),
+            &state,
+            1_000,
+            false,
+        );
+        let clip = ui.content_clip.expect("viewport clip");
+        for (rect, hit) in ui.hit_boxes() {
+            if matches!(
+                hit,
+                NotifyHit::Close(_)
+                    | NotifyHit::Invoke(_, _)
+                    | NotifyHit::Default(_)
+                    | NotifyHit::ReplyOpen(_)
+                    | NotifyHit::ClearGroup(_)
+                    | NotifyHit::ToggleGroup(_)
+            ) {
+                assert!(
+                    rect.y >= clip.y - 0.01 && rect.y + rect.h <= clip.y + clip.h + 0.01,
+                    "content hit {hit:?} escaped viewport clip {clip:?}: {rect:?}"
+                );
+            }
+        }
+        // Ultra-narrow output: popup and shade stay within [0, width].
+        for w in [260.0_f32, 180.0_f32] {
+            let popup = build_notifications_ui_animated(
+                &NotificationStoreSnapshot {
+                    popups: vec![notification(1, "Mail", "Long title here", "Long body text here")],
+                    history: vec![notification(1, "Mail", "Long title here", "Long body text here")],
+                    unread_count: 1,
+                    dnd: false,
+                },
+                &prefs,
+                false,
+                &theme,
+                &look,
+                w,
+                500.0,
+                46.0,
+                &HashMap::new(),
+                &NotifyUiState::default(),
+                1_000,
+                false,
+            );
+            let card = popup.popup_rects[0].1;
+            assert!(
+                card.x >= -0.01 && card.x + card.w <= w + 0.01,
+                "popup overflowed width={w}: {card:?}"
+            );
+            let shade = build_notifications_ui_animated(
+                &NotificationStoreSnapshot::default(),
+                &prefs,
+                true,
+                &theme,
+                &look,
+                w,
+                500.0,
+                46.0,
+                &HashMap::new(),
+                &NotifyUiState::default(),
+                1_000,
+                false,
+            );
+            let panel = &shade.scene.rects[0];
+            assert!(
+                panel.x >= -0.01 && panel.x + panel.w <= w + 0.01,
+                "shade overflowed width={w}: {panel:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn expanded_group_truncates_long_app_name_and_keeps_avatar_fallback() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let prefs = NotificationPrefs::default();
+        let long_app = "Visual Studio Code Insiders Edition With A Very Long Name";
+        let snapshot = NotificationStoreSnapshot {
+            popups: Vec::new(),
+            history: vec![
+                notification(2, long_app, "Build done", "All ok"),
+                notification(1, long_app, "Lint done", "0 warnings"),
+            ],
+            unread_count: 2,
+            dnd: false,
+        };
+        let mut state = NotifyUiState::default();
+        state.expanded_groups.insert(long_app.to_lowercase());
+        let ui = build_notifications_ui_animated(
+            &snapshot,
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &state,
+            1_000,
+            false,
+        );
+        let clear = ui
+            .hit_box(&NotifyHit::ClearGroup(long_app.to_lowercase()))
+            .expect("group clear button");
+        let heading = ui
+            .scene
+            .texts
+            .iter()
+            .find(|t| t.text.starts_with("Visual Studio"))
+            .expect("truncated heading");
+        assert!(
+            heading.text.ends_with('…'),
+            "long group heading should elide: {:?}",
+            heading.text
+        );
+        assert!(heading.x < clear.x);
+        assert!(
+            ui.scene
+                .texts
+                .iter()
+                .any(|t| t.text == "V" && t.family == FontFamily::Sans),
+            "expanded group heading without icon should render initial fallback"
+        );
+    }
+
+    #[test]
+    fn expanded_group_without_timestamps_places_summary_beside_close() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let mut prefs = NotificationPrefs::default();
+        prefs.notif_timestamps = false;
+        let snapshot = NotificationStoreSnapshot {
+            popups: Vec::new(),
+            history: vec![
+                notification(2, "Chat", "Top message", "Body two"),
+                notification(1, "Chat", "Older message", "Body one"),
+            ],
+            unread_count: 2,
+            dnd: false,
+        };
+        let mut state = NotifyUiState::default();
+        state.expanded_groups.insert("chat".to_owned());
+        let ui = build_notifications_ui_animated(
+            &snapshot,
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &state,
+            1_000,
+            false,
+        );
+        let summary = ui
+            .scene
+            .texts
+            .iter()
+            .find(|t| t.text == "Top message")
+            .expect("expanded card summary");
+        let close = ui.hit_box(&NotifyHit::Close(2)).expect("close button");
+        assert!(
+            (summary.y - close.y).abs() < look.dp(6.0),
+            "summary should share top row with close when header is empty: summary_y={} close_y={}",
+            summary.y,
+            close.y
+        );
+    }
+
 }

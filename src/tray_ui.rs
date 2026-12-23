@@ -12,7 +12,9 @@ use bwliss_shell::tray::{
     tray_menu_label, TrayItem, TrayMenu, TrayMenuEntry,
 };
 
-use crate::render::{text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
+use crate::render::{
+    icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrayBox {
@@ -116,6 +118,8 @@ pub struct TrayUiState {
     pub hidden_count: usize,
     /// Vertical scroll offset for the panel list / standalone menu page.
     pub scroll: f32,
+    /// Fractional-notch remainder for per-item wheel stepping.
+    pub axis_accum: f32,
     pub hover: Option<TrayHit>,
     pub pressed: Option<TrayHit>,
 }
@@ -147,9 +151,7 @@ impl TrayUi {
     }
 }
 
-const HOVER_ALPHA: f32 = 0.08;
-const PRESSED_ALPHA: f32 = 0.10;
-const DISABLED_ALPHA: f32 = 0.38;
+const DISABLED_ALPHA: f32 = glint::design::STATE_DISABLED;
 
 fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
     [
@@ -173,13 +175,13 @@ fn glass_alpha(look: &LookConfig) -> f32 {
 }
 
 fn panel_surface(theme: &ThemePalette, look: &LookConfig) -> Rgba {
-    // The overlay has no compositor blur behind it, keep the card legible even
-    // when Lucid's glass setting is heavily blurred.
-    rgba(theme.surface_container_high, glass_alpha(look).clamp(0.86, 0.98))
+    // Match the control centre panel shell (surface_container at the
+    // shared glass level) so tray panels don't read lighter/different.
+    rgba(theme.surface_container, glass_alpha(look))
 }
 
 fn card_surface(theme: &ThemePalette, look: &LookConfig) -> Rgba {
-    rgba(theme.surface_container_high, glass_alpha(look).clamp(0.88, 0.99))
+    rgba(theme.surface_container, glass_alpha(look))
 }
 
 fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
@@ -251,13 +253,7 @@ fn push_hit(
 }
 
 fn state_fill(theme: &ThemePalette, hovered: bool, pressed: bool) -> Rgba {
-    if pressed {
-        color_alpha(text_primary(theme), PRESSED_ALPHA)
-    } else if hovered {
-        color_alpha(text_primary(theme), HOVER_ALPHA)
-    } else {
-        [0.0, 0.0, 0.0, 0.0]
-    }
+    glint::widgets::state_layer_color(text_primary(theme), hovered, pressed)
 }
 
 fn draw_icon_button(
@@ -283,7 +279,7 @@ fn draw_icon_button(
     }
     scene.text_anchored(
         x + size * 0.5,
-        text_vcenter(y + size * 0.5, icon_size),
+        icon_vcenter(y + size * 0.5, icon_size),
         icon,
         icon_size,
         400,
@@ -387,7 +383,7 @@ fn resolve_menu<'a>(
     look: &LookConfig,
     icons: &HashMap<String, Arc<IconAsset>>,
 ) -> ResolvedMenu<'a> {
-    let row_h = look.dp(38.0).max(28.0);
+    let row_h = look.dp(look.context_menu.row_height).max(20.0);
     let divider_h = look.dp(9.0).max(5.0);
     let pad = look.dp(6.0).max(3.0);
     let Some(menu) = menu else {
@@ -527,7 +523,7 @@ fn draw_bare_open(
     let cy = row_y + row_h * 0.5;
     scene.text_anchored(
         row_x + look.dp(10.0) + look.dp(10.0),
-        text_vcenter(cy, icon_size),
+        icon_vcenter(cy, icon_size),
         "open_in_new",
         icon_size,
         400,
@@ -625,7 +621,7 @@ fn draw_menu_page(
         let cy = row_y + page.row_h * 0.5;
         scene.text_anchored(
             inner_x + look.dp(10.0) + look.dp(10.0),
-            text_vcenter(cy, lead_size),
+            icon_vcenter(cy, lead_size),
             "arrow_back",
             lead_size,
             400,
@@ -693,7 +689,11 @@ fn draw_menu_page(
         let lit = !off && (hover == Some(&hit) || pressed == Some(&hit));
         let down = !off && pressed == Some(&hit);
         let highlight = TrayBox::new(inner_x, row_y + 2.0, inner_w, (page.row_h - 4.0).max(1.0));
-        let radius = look.dp(if lit { 10.0 } else { 6.0 });
+        let radius = look.dp(if lit || checked {
+            look.context_menu.pill_radius
+        } else {
+            6.0
+        });
         if checked {
             scene.round_rect(
                 highlight.x,
@@ -704,8 +704,13 @@ fn draw_menu_page(
                 secondary_container(theme),
             );
         }
-        let state = state_fill(theme, lit, down);
-        if state[3] > 0.0 && !checked {
+        let state_base = if checked {
+            on_secondary_container(theme)
+        } else {
+            text_primary(theme)
+        };
+        let state = glint::widgets::state_layer_color(state_base, lit, down);
+        if state[3] > 0.0 {
             scene.round_rect(
                 highlight.x,
                 highlight.y,
@@ -733,7 +738,7 @@ fn draw_menu_page(
             if checked {
                 scene.text_anchored(
                     icon_center_x,
-                    text_vcenter(cy, lead_size),
+                    icon_vcenter(cy, lead_size),
                     "check",
                     lead_size,
                     400,
@@ -785,7 +790,7 @@ fn draw_menu_page(
         if has_children {
             scene.text_anchored(
                 inner_x + inner_w - look.dp(6.0) - look.dp(9.0),
-                text_vcenter(cy, lead_size),
+                icon_vcenter(cy, lead_size),
                 "chevron_right",
                 lead_size,
                 400,
@@ -959,7 +964,7 @@ pub fn build_tray_panel(
     let header_cy = panel_y + pad + header_h * 0.5;
     let title_size = look.fs(16.0).max(12.0);
     scene.text(
-        inner_x + look.dp(6.0),
+        inner_x + look.dp(14.0),
         text_vcenter(header_cy, title_size),
         "Tray",
         title_size,
@@ -1058,20 +1063,37 @@ pub fn build_tray_panel(
                 || matches!(state.hover.as_ref(), Some(TrayHit::More { item_key }) if item_key == &item.key);
             let pressed = state.pressed.as_ref() == Some(&row_hit)
                 || matches!(state.pressed.as_ref(), Some(TrayHit::More { item_key }) if item_key == &item.key);
-            let state_layer = state_fill(theme, hovered, pressed);
-            if state_layer[3] > 0.0 {
+            if hovered || open_t > 0.01 {
+                let border_alpha = if open_t > 0.01 {
+                    0.14 * open_t
+                } else {
+                    0.10
+                };
+                scene.outlined_round_rect_radii(
+                    row_rect.x,
+                    row_rect.y,
+                    row_rect.w,
+                    *card_h,
+                    radii,
+                    1.0,
+                    [0.0; 4],
+                    color_alpha(text_primary(theme), border_alpha),
+                );
+            }
+            let layer_opacity =
+                glint::widgets::slot_state_layer_opacity(hovered, pressed, open_t > 0.01);
+            if layer_opacity > 0.0 {
                 let layer_radii = if open_t > 0.01 {
                     [radii[0], radii[1], 0.0, 0.0]
                 } else {
                     radii
                 };
-                scene.round_rect_radii(
-                    row_rect.x,
-                    row_rect.y,
-                    row_rect.w,
-                    row_head_h,
+                glint::widgets::state_layer(
+                    &mut scene,
+                    crate::render::Rect::new(row_rect.x, row_rect.y, row_rect.w, row_head_h),
                     layer_radii,
-                    state_layer,
+                    text_primary(theme),
+                    layer_opacity,
                 );
             }
 
@@ -1164,7 +1186,7 @@ pub fn build_tray_panel(
                     more_x,
                     more_y,
                     more_size,
-                    if open { "expand_less" } else { "more_vert" },
+                    if open { "expand_less" } else { "expand_more" },
                     more_icon,
                     theme,
                     look,
@@ -1311,7 +1333,7 @@ pub fn build_tray_panel(
         let eye_size = look.dp(18.0);
         scene.text_anchored(
             inner_x + look.dp(14.0) + eye_size * 0.5,
-            text_vcenter(foot_cy, eye_size),
+            icon_vcenter(foot_cy, eye_size),
             "visibility_off",
             eye_size,
             400,
@@ -1428,7 +1450,8 @@ pub fn build_tray_menu_card(
     let card_w = desired_w
         .min(look.dp(320.0))
         .min((width - look.dp(20.0)).max(120.0));
-    let radius = look.rad(22.0).max(12.0);
+    let in_submenu = !state.menu_path.is_empty();
+    let radius = look.rad(if in_submenu { 24.0 } else { 20.0 }).max(12.0);
     let max_card_x = (width - card_w).max(0.0);
     let edge_pad = side_pad.min(max_card_x * 0.5);
     let card_x = if let Some(anchor) = anchor {
@@ -1534,24 +1557,95 @@ pub fn build_tray_menu_card(
     );
 
     let menu_clip = TrayBox::new(card_x, menu_top, card_w, menu_viewport_h);
-    draw_menu_page(
-        &mut scene,
-        &mut hits,
-        &item.key,
-        item.menu.as_ref(),
-        &state.menu_path,
-        card_x,
-        menu_top,
-        card_w,
-        scroll,
-        menu_clip,
-        menu_icons,
-        state.hover.as_ref(),
-        state.pressed.as_ref(),
-        true,
-        theme,
-        look,
-    );
+    let slide_t = if state.prev_menu_path.is_some() {
+        state.menu_slide.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    if state.prev_menu_path.is_some() && slide_t < 0.99 {
+        let mut menu_scene = Scene::new([0.0; 4]);
+        let mut scratch_hits = Vec::new();
+        let slide_dx = (1.0 - slide_t) * card_w * state.menu_slide_dir;
+        if let Some(prev) = state.prev_menu_path.as_deref() {
+            let mut prev_scene = Scene::new([0.0; 4]);
+            draw_menu_page(
+                &mut prev_scene,
+                &mut scratch_hits,
+                &item.key,
+                item.menu.as_ref(),
+                prev,
+                card_x,
+                menu_top,
+                card_w,
+                0.0,
+                menu_clip,
+                menu_icons,
+                None,
+                None,
+                true,
+                theme,
+                look,
+            );
+            let out_dx = -slide_t * card_w * state.menu_slide_dir;
+            menu_scene.append_scaled_transformed(
+                &prev_scene,
+                (card_x, menu_top),
+                1.0,
+                (out_dx, 0.0),
+                1.0 - slide_t,
+            );
+        }
+        let mut cur_scene = Scene::new([0.0; 4]);
+        draw_menu_page(
+            &mut cur_scene,
+            if slide_t > 0.55 {
+                &mut hits
+            } else {
+                &mut scratch_hits
+            },
+            &item.key,
+            item.menu.as_ref(),
+            &state.menu_path,
+            card_x,
+            menu_top,
+            card_w,
+            scroll,
+            menu_clip,
+            menu_icons,
+            state.hover.as_ref(),
+            state.pressed.as_ref(),
+            true,
+            theme,
+            look,
+        );
+        menu_scene.append_scaled_transformed(
+            &cur_scene,
+            (card_x, menu_top),
+            1.0,
+            (slide_dx, 0.0),
+            slide_t,
+        );
+        scene.append_scaled_transformed(&menu_scene, (card_x, menu_top), 1.0, (0.0, 0.0), 1.0);
+    } else {
+        draw_menu_page(
+            &mut scene,
+            &mut hits,
+            &item.key,
+            item.menu.as_ref(),
+            &state.menu_path,
+            card_x,
+            menu_top,
+            card_w,
+            scroll,
+            menu_clip,
+            menu_icons,
+            state.hover.as_ref(),
+            state.pressed.as_ref(),
+            true,
+            theme,
+            look,
+        );
+    }
     let _ = pad;
     TrayUi {
         scene,
@@ -1871,5 +1965,159 @@ mod tests {
         entry.icon_pixmap = Some(pixmap);
         let asset = entry_icon_asset(&entry, &HashMap::new());
         assert!(asset.is_some());
+    }
+
+    #[test]
+    fn checked_entry_keeps_rounded_radius_and_renders_hover_layer() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let mut check = entry(2, "Mute");
+        check.toggle_type = Some("checkmark".to_owned());
+        check.toggle_state = 1;
+        let mut item = item(":1.1/StatusNotifierItem", "Sound", "Active");
+        item.menu_path = Some("/MenuBar".to_owned());
+        item.menu = Some(menu(vec![check]));
+        let hit = TrayHit::MenuEntry {
+            item_key: item.key.clone(),
+            entry_id: 2,
+            has_children: false,
+        };
+        let rest_ui = build_tray_menu_card(
+            &item,
+            None,
+            &HashMap::new(),
+            &TrayUiState::default(),
+            &theme,
+            &look,
+            960.0,
+            700.0,
+            None,
+            44.0,
+        );
+        let hover_ui = build_tray_menu_card(
+            &item,
+            None,
+            &HashMap::new(),
+            &TrayUiState {
+                hover: Some(hit),
+                ..TrayUiState::default()
+            },
+            &theme,
+            &look,
+            960.0,
+            700.0,
+            None,
+            44.0,
+        );
+        assert!(hover_ui.scene.rects.len() > rest_ui.scene.rects.len());
+    }
+
+    #[test]
+    fn panel_uses_expand_icons_and_highlights_hovered_row() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let mut app = item(":1.1/StatusNotifierItem", "App", "Active");
+        app.menu_path = Some("/MenuBar".to_owned());
+        app.menu = Some(menu(vec![entry(1, "Open")]));
+        let rest_ui = build_tray_panel(
+            &[app.clone()],
+            &HashMap::new(),
+            &HashMap::new(),
+            &TrayUiState::default(),
+            &theme,
+            &look,
+            1280.0,
+            800.0,
+            None,
+            44.0,
+        );
+        assert!(rest_ui
+            .scene
+            .texts
+            .iter()
+            .any(|text| text.text == "expand_more" && text.family == FontFamily::Icons));
+        let hover_ui = build_tray_panel(
+            &[app.clone()],
+            &HashMap::new(),
+            &HashMap::new(),
+            &TrayUiState {
+                hover: Some(TrayHit::Row {
+                    item_key: app.key.clone(),
+                }),
+                ..TrayUiState::default()
+            },
+            &theme,
+            &look,
+            1280.0,
+            800.0,
+            None,
+            44.0,
+        );
+        assert!(hover_ui.scene.rects.len() > rest_ui.scene.rects.len());
+        let open_ui = build_tray_panel(
+            &[app.clone()],
+            &HashMap::new(),
+            &HashMap::new(),
+            &TrayUiState {
+                open_row: Some(app.key),
+                row_reveal: 1.0,
+                ..TrayUiState::default()
+            },
+            &theme,
+            &look,
+            1280.0,
+            800.0,
+            None,
+            44.0,
+        );
+        assert!(open_ui
+            .scene
+            .texts
+            .iter()
+            .any(|text| text.text == "expand_less" && text.family == FontFamily::Icons));
+    }
+
+    #[test]
+    fn menu_card_morphs_radius_in_submenu_and_slides() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let mut sub = entry(2, "More");
+        sub.children = vec![entry(3, "Nested")];
+        let mut app = item(":1.1/StatusNotifierItem", "App", "Active");
+        app.menu_path = Some("/MenuBar".to_owned());
+        app.menu = Some(menu(vec![entry(1, "Root"), sub]));
+        let root_ui = build_tray_menu_card(
+            &app,
+            None,
+            &HashMap::new(),
+            &TrayUiState::default(),
+            &theme,
+            &look,
+            960.0,
+            700.0,
+            None,
+            44.0,
+        );
+        let slide_ui = build_tray_menu_card(
+            &app,
+            None,
+            &HashMap::new(),
+            &TrayUiState {
+                menu_path: vec![2],
+                prev_menu_path: Some(Vec::new()),
+                menu_slide: 0.7,
+                menu_slide_dir: 1.0,
+                ..TrayUiState::default()
+            },
+            &theme,
+            &look,
+            960.0,
+            700.0,
+            None,
+            44.0,
+        );
+        assert!(slide_ui.scene.rects[0].radii[0] > root_ui.scene.rects[0].radii[0]);
+        assert!(slide_ui.scene.texts.iter().any(|text| text.text == "Root"));
+        assert!(slide_ui.scene.texts.iter().any(|text| text.text == "Nested"));
     }
 }

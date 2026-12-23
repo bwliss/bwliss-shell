@@ -3,14 +3,19 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
 
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::shapes::MaterialShape;
-use bwliss_shell::status::AudioStatus;
+use bwliss_shell::status::{AudioStatus, BluetoothStatus, NetworkKind, NetworkStatus};
 use bwliss_shell::theme::ThemePalette;
 
 use crate::render::paint::cubic_bezier_ease;
-use crate::render::{text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
+use crate::render::{
+    icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
+};
 
 pub const OSD_HOLD_SECS: f32 = 1.6;
 pub const OSD_ENTER_MS: f32 = 320.0;
@@ -23,13 +28,24 @@ pub enum OsdKind {
     Brightness,
     CapsLock,
     NumLock,
+    KeyboardLayout,
+    Bluetooth,
+    Wifi,
     #[allow(dead_code)]
     KbdBacklight,
 }
 
 impl OsdKind {
     pub fn is_toggle(self) -> bool {
-        matches!(self, Self::Microphone | Self::CapsLock | Self::NumLock)
+        matches!(
+            self,
+            Self::Microphone
+                | Self::CapsLock
+                | Self::NumLock
+                | Self::KeyboardLayout
+                | Self::Bluetooth
+                | Self::Wifi
+        )
     }
 
     pub fn is_settable(self) -> bool {
@@ -67,7 +83,15 @@ impl OsdKind {
             }
             Self::CapsLock => "keyboard_capslock",
             Self::NumLock => "dialpad",
-            Self::KbdBacklight => "keyboard",
+            Self::KeyboardLayout | Self::KbdBacklight => "keyboard",
+            Self::Bluetooth => "bluetooth",
+            Self::Wifi => {
+                if muted && value <= 0.0 {
+                    "wifi_off"
+                } else {
+                    "wifi"
+                }
+            }
         }
     }
 
@@ -78,7 +102,10 @@ impl OsdKind {
             Self::Brightness => "Brightness",
             Self::CapsLock => "Caps Lock",
             Self::NumLock => "Num Lock",
+            Self::KeyboardLayout => "Keyboard",
             Self::KbdBacklight => "Keyboard light",
+            Self::Bluetooth => "Bluetooth",
+            Self::Wifi => "Wi-Fi",
         }
     }
 
@@ -88,7 +115,9 @@ impl OsdKind {
             Self::Microphone => ("Muted", "Unmuted"),
             Self::CapsLock => ("abc", "ABC"),
             Self::NumLock => ("Arrows", "123"),
+            Self::KeyboardLayout => ("", ""),
             Self::KbdBacklight => ("Off", "On"),
+            Self::Bluetooth | Self::Wifi => ("Disconnected", "Connected"),
             Self::Volume | Self::Brightness => ("Off", "On"),
         }
     }
@@ -101,6 +130,12 @@ pub struct OsdModel {
     pub muted: bool,
     /// Keyboard backlight steps for the segmented face (`0` = level slider).
     pub kbd_max: u8,
+    /// Inline UTF-8 label for layout OSDs, kept fixed-size so `OsdModel` stays `Copy`.
+    pub label_buf: [u8; 32],
+    pub label_len: u8,
+    /// Optional per-model icon override (e.g. Bluetooth device glyphs).
+    pub icon_buf: [u8; 24],
+    pub icon_len: u8,
 }
 
 impl OsdModel {
@@ -114,7 +149,67 @@ impl OsdModel {
             },
             muted,
             kbd_max: 0,
+            label_buf: [0; 32],
+            label_len: 0,
+            icon_buf: [0; 24],
+            icon_len: 0,
         }
+    }
+
+    /// Sets the big state-line text (device/network name), truncated to
+    /// the fixed buffer on a char boundary.
+    pub fn with_custom_label(mut self, label: &str) -> Self {
+        let bytes = label.trim().as_bytes();
+        let len = bytes.len().min(self.label_buf.len());
+        let mut valid_len = len;
+        while valid_len > 0 && std::str::from_utf8(&bytes[..valid_len]).is_err() {
+            valid_len -= 1;
+        }
+        self.label_buf[..valid_len].copy_from_slice(&bytes[..valid_len]);
+        self.label_len = valid_len as u8;
+        self
+    }
+
+    /// Overrides the badge glyph (Material Symbols name).
+    pub fn with_icon(mut self, icon: &str) -> Self {
+        let bytes = icon.trim().as_bytes();
+        let len = bytes.len().min(self.icon_buf.len());
+        self.icon_buf[..len].copy_from_slice(&bytes[..len]);
+        self.icon_len = len as u8;
+        self
+    }
+
+    /// Per-model icon when set, otherwise the kind's default glyph.
+    pub fn icon_name(&self) -> &str {
+        let len = usize::from(self.icon_len).min(self.icon_buf.len());
+        if len == 0 {
+            return self.kind.icon(self.value, self.muted);
+        }
+        match std::str::from_utf8(&self.icon_buf[..len]) {
+            Ok(name) if !name.is_empty() => name,
+            _ => self.kind.icon(self.value, self.muted),
+        }
+    }
+
+    pub fn keyboard_layout(label: &str) -> Self {
+        let mut model = Self::new(OsdKind::KeyboardLayout, 100.0, false);
+        let bytes = label.trim().as_bytes();
+        let len = bytes.len().min(model.label_buf.len());
+        let mut valid_len = len;
+        while valid_len > 0 && std::str::from_utf8(&bytes[..valid_len]).is_err() {
+            valid_len -= 1;
+        }
+        model.label_buf[..valid_len].copy_from_slice(&bytes[..valid_len]);
+        model.label_len = valid_len as u8;
+        model
+    }
+
+    pub fn custom_label(&self) -> Option<&str> {
+        let len = usize::from(self.label_len).min(self.label_buf.len());
+        if len == 0 {
+            return None;
+        }
+        std::str::from_utf8(&self.label_buf[..len]).ok()
     }
 
     pub fn with_kbd_max(mut self, max: u8) -> Self {
@@ -134,7 +229,9 @@ impl OsdModel {
     pub fn toggle_active(self) -> bool {
         match self.kind {
             OsdKind::Microphone => !self.muted,
-            OsdKind::CapsLock | OsdKind::NumLock => !self.muted && self.value > 0.0,
+            OsdKind::CapsLock | OsdKind::NumLock | OsdKind::KeyboardLayout => {
+                !self.muted && self.value > 0.0
+            }
             _ => !self.muted && self.value > 0.0,
         }
     }
@@ -306,16 +403,50 @@ fn back_out(t: f32, overshoot: f32) -> f32 {
 }
 
 fn toggle_card_width(kind: OsdKind, look: &LookConfig) -> f32 {
+    toggle_card_width_for(kind, None, look)
+}
+
+fn toggle_card_width_for(kind: OsdKind, custom_label: Option<&str>, look: &LookConfig) -> f32 {
     if kind == OsdKind::KbdBacklight {
         return look.dp(260.0);
     }
     let (off_label, on_label) = kind.toggle_texts();
     let label_chars = kind.label().chars().count() as f32;
-    let state_chars = off_label.chars().count().max(on_label.chars().count()) as f32;
+    let mut state_chars = off_label.chars().count().max(on_label.chars().count()) as f32;
+    if let Some(custom) = custom_label {
+        state_chars = state_chars.max(custom.chars().count() as f32);
+    }
     let text_w = (label_chars * look.fs(11.0) * 0.58)
         .max(state_chars * look.fs(16.0) * 0.62)
         .ceil();
     (look.dp(76.0) + text_w).max(look.dp(172.0))
+}
+
+/// Card geometry for a full model (toggle width follows its custom label).
+pub fn osd_card_rect_for_model(
+    model: &OsdModel,
+    screen_w: f32,
+    screen_h: f32,
+    look: &LookConfig,
+) -> crate::render::paint::Rect {
+    if !model.kind.is_toggle() {
+        return osd_card_rect_for(model.kind, screen_w, screen_h, look);
+    }
+    let width = toggle_card_width_for(model.kind, model.custom_label(), look);
+    let height = look.dp(56.0);
+    let notch = look.osd_style == "notch";
+    let y = if notch {
+        (screen_h - height).max(0.0)
+    } else {
+        let center_y = screen_h - look.dp(96.0) - height * 0.5;
+        (center_y - height * 0.5).max(look.dp(16.0))
+    };
+    crate::render::paint::Rect {
+        x: ((screen_w - width) * 0.5).round(),
+        y: y.round(),
+        w: width.round(),
+        h: height.round(),
+    }
 }
 
 /// Card geometry for a specific OSD kind, screen size and look.
@@ -417,17 +548,111 @@ pub fn read_lock_leds_from(leds_dir: &Path) -> (Option<bool>, Option<bool>) {
     (caps, num)
 }
 
-/// Writes display brightness through Systematics' replaceable async
-/// brightness service (backed by `brightnessctl` without invoking a shell).
+struct BrightnessWorker {
+    pending: Arc<Mutex<Option<u8>>>,
+    wake: Option<SyncSender<()>>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl BrightnessWorker {
+    fn spawn(apply: impl Fn(u8) + Send + 'static) -> Option<Self> {
+        let (wake, wake_rx) = mpsc::sync_channel::<()>(1);
+        let pending: Arc<Mutex<Option<u8>>> = Arc::new(Mutex::new(None));
+        let thread_pending = Arc::clone(&pending);
+        let join = thread::Builder::new()
+            .name("bwliss-brightness".to_owned())
+            .spawn(move || {
+                while wake_rx.recv().is_ok() {
+                    let value = {
+                        let mut guard = thread_pending
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        guard.take()
+                    };
+                    if let Some(value) = value {
+                        apply(value);
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            pending,
+            wake: Some(wake),
+            join: Some(join),
+        })
+    }
+
+    fn send(&self, percent: u8) -> bool {
+        let Some(wake) = self.wake.as_ref() else {
+            return false;
+        };
+        {
+            let mut guard = self
+                .pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = Some(percent);
+        }
+        match wake.try_send(()) {
+            Ok(()) | Err(TrySendError::Full(())) => true,
+            Err(TrySendError::Disconnected(())) => false,
+        }
+    }
+}
+
+impl Drop for BrightnessWorker {
+    fn drop(&mut self) {
+        self.wake.take();
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+static BRIGHTNESS_WORKER: OnceLock<Option<BrightnessWorker>> = OnceLock::new();
+
+fn brightness_worker() -> Option<&'static BrightnessWorker> {
+    BRIGHTNESS_WORKER
+        .get_or_init(|| {
+            BrightnessWorker::spawn(|percent| {
+                use systematics::{BrightnessService, SysfsBrightness};
+                if let Err(err) =
+                    pollster::block_on(SysfsBrightness::default().set_display(percent))
+                {
+                    eprintln!("Bwliss: brightness: {err}");
+                }
+            })
+        })
+        .as_ref()
+}
+
+/// Queues a display-brightness write on a background worker so the render
+/// thread never blocks in `brightnessctl`; rapid changes coalesce to the
+/// latest percentage.
 pub fn send_brightness_percent(percent: u8) -> bool {
-    use systematics::{BrightnessService, SysfsBrightness};
     let clamped = percent.clamp(1, 100);
-    pollster::block_on(SysfsBrightness::default().set_display(clamped)).is_ok()
+    brightness_worker().is_some_and(|worker| worker.send(clamped))
+}
+
+/// Settled Wi-Fi state worth announcing (Lucid `ToastEvents`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WifiAnnounced {
+    Connected(String),
+    Disconnected,
+    Off,
+}
+
+/// Bluetooth device identity kept for disconnect announcements.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BtDeviceSnap {
+    mac: String,
+    name: String,
+    icon: String,
 }
 
 /// Tracks status transitions so only real changes after the initial snapshot
 /// trigger the OSD.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct OsdStatusTracker {
     audio_seen: bool,
     audio: Option<(u8, bool)>,
@@ -437,6 +662,40 @@ pub struct OsdStatusTracker {
     locks_seen: bool,
     capslock: Option<bool>,
     numlock: Option<bool>,
+    /// Preference gates (Lucid `toastOnBluetooth` / `toastOnWifi`).
+    pub toast_bluetooth: bool,
+    pub toast_wifi: bool,
+    bt_seeded_at_ms: Option<u64>,
+    bt_announced: Vec<BtDeviceSnap>,
+    bt_pending: Option<(Vec<BtDeviceSnap>, u64)>,
+    bt_info: std::collections::HashMap<String, (String, String)>,
+    wifi_seeded_at_ms: Option<u64>,
+    wifi_announced: Option<WifiAnnounced>,
+    wifi_pending: Option<(WifiAnnounced, u64)>,
+}
+
+impl Default for OsdStatusTracker {
+    fn default() -> Self {
+        Self {
+            audio_seen: false,
+            audio: None,
+            mic: None,
+            brightness_seen: false,
+            brightness: None,
+            locks_seen: false,
+            capslock: None,
+            numlock: None,
+            toast_bluetooth: true,
+            toast_wifi: true,
+            bt_seeded_at_ms: None,
+            bt_announced: Vec::new(),
+            bt_pending: None,
+            bt_info: std::collections::HashMap::new(),
+            wifi_seeded_at_ms: None,
+            wifi_announced: None,
+            wifi_pending: None,
+        }
+    }
 }
 
 impl OsdStatusTracker {
@@ -517,6 +776,149 @@ impl OsdStatusTracker {
         trigger
     }
 
+    /// Bluetooth connect/disconnect announcements, Lucid-style: changes
+    /// settle for 1500ms (a connection's battery/profile lands in that
+    /// window), then each joined/left device announces once. Nothing is
+    /// announced until 4s after the first observation (startup state is
+    /// the baseline, not news), and turning the radio off drops every
+    /// device at once — one action, not news.
+    pub fn observe_bluetooth(
+        &mut self,
+        status: Option<&BluetoothStatus>,
+        now_ms: u64,
+    ) -> Vec<OsdModel> {
+        const ARM_MS: u64 = 4_000;
+        const SETTLE_MS: u64 = 1_500;
+        if !self.toast_bluetooth {
+            self.bt_seeded_at_ms = Some(now_ms);
+            self.bt_announced = bt_connected_snaps(status);
+            self.bt_pending = None;
+            return Vec::new();
+        }
+        let Some(seeded_at) = self.bt_seeded_at_ms else {
+            self.bt_seeded_at_ms = Some(now_ms);
+            self.bt_announced = bt_connected_snaps(status);
+            return Vec::new();
+        };
+        let current = bt_connected_snaps(status);
+        for device in &current {
+            self.bt_info
+                .insert(device.mac.clone(), (device.name.clone(), device.icon.clone()));
+        }
+        if now_ms.saturating_sub(seeded_at) < ARM_MS {
+            self.bt_announced = current;
+            self.bt_pending = None;
+            return Vec::new();
+        }
+        let powered = status.is_some_and(|s| s.powered);
+        let same_macs = |a: &[BtDeviceSnap], b: &[BtDeviceSnap]| {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b.iter())
+                    .all(|(left, right)| left.mac == right.mac)
+        };
+        if self
+            .bt_pending
+            .as_ref()
+            .is_none_or(|(pending, _)| !same_macs(pending, &current))
+        {
+            self.bt_pending = Some((current.clone(), now_ms + SETTLE_MS));
+            return Vec::new();
+        }
+        let Some((pending, due)) = self.bt_pending.clone() else {
+            return Vec::new();
+        };
+        if now_ms < due {
+            return Vec::new();
+        }
+        self.bt_pending = None;
+        let before = std::mem::replace(&mut self.bt_announced, pending.clone());
+        let mut models = Vec::new();
+        for device in &pending {
+            if !before.iter().any(|old| old.mac == device.mac) {
+                models.push(bt_osd_model(device, true));
+            }
+        }
+        if powered {
+            for device in &before {
+                if !pending.iter().any(|now| now.mac == device.mac) {
+                    let named = self
+                        .bt_info
+                        .get(&device.mac)
+                        .map(|(name, icon)| BtDeviceSnap {
+                            mac: device.mac.clone(),
+                            name: name.clone(),
+                            icon: icon.clone(),
+                        })
+                        .unwrap_or_else(|| device.clone());
+                    models.push(bt_osd_model(&named, false));
+                }
+            }
+        }
+        models
+    }
+
+    /// Wi-Fi connect/disconnect announcements: waking from sleep or
+    /// roaming drops and rejoins within seconds, so only the network
+    /// settled on after 4000ms counts (Lucid `wifiSettle`).
+    pub fn observe_wifi(
+        &mut self,
+        network: Option<&NetworkStatus>,
+        wifi_enabled: Option<bool>,
+        now_ms: u64,
+    ) -> Vec<OsdModel> {
+        const ARM_MS: u64 = 4_000;
+        const SETTLE_MS: u64 = 4_000;
+        let live = wifi_live_state(network, wifi_enabled);
+        if !self.toast_wifi {
+            self.wifi_seeded_at_ms = Some(now_ms);
+            self.wifi_announced = Some(live);
+            self.wifi_pending = None;
+            return Vec::new();
+        }
+        let Some(seeded_at) = self.wifi_seeded_at_ms else {
+            self.wifi_seeded_at_ms = Some(now_ms);
+            self.wifi_announced = Some(live);
+            return Vec::new();
+        };
+        if now_ms.saturating_sub(seeded_at) < ARM_MS {
+            self.wifi_announced = Some(live);
+            self.wifi_pending = None;
+            return Vec::new();
+        }
+        if self
+            .wifi_pending
+            .as_ref()
+            .is_none_or(|(pending, _)| pending != &live)
+        {
+            self.wifi_pending = Some((live, now_ms + SETTLE_MS));
+            return Vec::new();
+        }
+        let Some((pending, due)) = self.wifi_pending.clone() else {
+            return Vec::new();
+        };
+        if now_ms < due {
+            return Vec::new();
+        }
+        self.wifi_pending = None;
+        if self.wifi_announced.as_ref() == Some(&pending) {
+            return Vec::new();
+        }
+        self.wifi_announced = Some(pending.clone());
+        let model = match &pending {
+            WifiAnnounced::Connected(name) => {
+                OsdModel::new(OsdKind::Wifi, 100.0, false).with_custom_label(name)
+            }
+            WifiAnnounced::Disconnected => {
+                OsdModel::new(OsdKind::Wifi, 100.0, true).with_custom_label("Disconnected")
+            }
+            WifiAnnounced::Off => {
+                OsdModel::new(OsdKind::Wifi, 0.0, true).with_custom_label("Wi-Fi off")
+            }
+        };
+        vec![model]
+    }
+
     /// Records an optimistic audio value we just sent to wpctl so the next
     /// status snapshot does not trigger a duplicate OSD.
     pub fn record_audio(&mut self, kind: OsdKind, percent: u8, muted: bool) {
@@ -525,9 +927,97 @@ impl OsdStatusTracker {
             OsdKind::Volume => self.audio = entry,
             OsdKind::Microphone => self.mic = entry,
             OsdKind::Brightness => self.brightness = Some(percent.min(100)),
-            OsdKind::CapsLock | OsdKind::NumLock | OsdKind::KbdBacklight => {}
+            OsdKind::CapsLock
+            | OsdKind::NumLock
+            | OsdKind::KeyboardLayout
+            | OsdKind::KbdBacklight
+            | OsdKind::Bluetooth
+            | OsdKind::Wifi => {}
         }
     }
+}
+
+fn bt_connected_snaps(status: Option<&BluetoothStatus>) -> Vec<BtDeviceSnap> {
+    let Some(status) = status else {
+        return Vec::new();
+    };
+    if !status.powered {
+        return Vec::new();
+    }
+    let mut snaps: Vec<BtDeviceSnap> = status
+        .devices
+        .iter()
+        .map(|device| BtDeviceSnap {
+            mac: device.mac.clone(),
+            name: {
+                let name = device.name.trim();
+                if name.is_empty() {
+                    device.mac.clone()
+                } else {
+                    name.to_owned()
+                }
+            },
+            icon: bt_glyph_for(&device.name).to_owned(),
+        })
+        .collect();
+    snaps.sort_by(|a, b| a.mac.cmp(&b.mac));
+    snaps
+}
+
+fn bt_osd_model(device: &BtDeviceSnap, connected: bool) -> OsdModel {
+    let model = OsdModel::new(
+        OsdKind::Bluetooth,
+        if connected { 100.0 } else { 0.0 },
+        !connected,
+    )
+    .with_custom_label(&device.name);
+    if device.icon.is_empty() {
+        model
+    } else {
+        model.with_icon(&device.icon)
+    }
+}
+
+/// Device glyph from its name, mirroring Lucid's `DeviceGlyph` kinds.
+fn bt_glyph_for(name: &str) -> &'static str {
+    let haystack = name.to_ascii_lowercase();
+    if haystack.contains("headphone") || haystack.contains("headset") || haystack.contains("earbud") {
+        "headphones"
+    } else if haystack.contains("phone") || haystack.contains("tablet") {
+        "smartphone"
+    } else if haystack.contains("laptop") || haystack.contains("computer") {
+        "laptop_chromebook"
+    } else if haystack.contains("keyboard") {
+        "keyboard"
+    } else if haystack.contains("mouse") {
+        "mouse"
+    } else if haystack.contains("watch") {
+        "watch"
+    } else if haystack.contains("gamepad")
+        || haystack.contains("controller")
+        || haystack.contains("dualsense")
+    {
+        "sports_esports"
+    } else if haystack.contains("speaker") {
+        "speaker"
+    } else {
+        "bluetooth"
+    }
+}
+
+fn wifi_live_state(network: Option<&NetworkStatus>, wifi_enabled: Option<bool>) -> WifiAnnounced {
+    if wifi_enabled == Some(false) {
+        return WifiAnnounced::Off;
+    }
+    if let Some(network) = network {
+        if network.connected && network.kind == NetworkKind::Wifi {
+            let name = network.label.trim();
+            if !name.is_empty() {
+                return WifiAnnounced::Connected(name.to_owned());
+            }
+        }
+    }
+    WifiAnnounced::Disconnected
 }
 
 fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
@@ -576,7 +1066,7 @@ pub fn osd_scene_with_state(
     screen_h: f32,
     visual: &OsdVisualState,
 ) -> Option<Scene> {
-    let card = osd_card_rect_for(model.kind, screen_w, screen_h, look);
+    let card = osd_card_rect_for_model(model, screen_w, screen_h, look);
     let frame = OsdFrame::at_for_height(elapsed, look, card.h)?;
     // Never return None during the enter phase even at elapsed == 0; callers
     // rely on None to detect end-of-lifecycle and dismiss the OSD.
@@ -584,7 +1074,7 @@ pub fn osd_scene_with_state(
         return Some(Scene::new([0.0; 4]));
     }
     let mut local = Scene::new([0.0; 4]);
-    let glass = look.glass_alpha.clamp(0.84, 0.98);
+    let glass = look.glass_alpha.clamp(0.0, 1.0);
     let notch = look.osd_style == "notch";
     let radius = look.pill(card.h);
     let card_radii = if notch {
@@ -592,28 +1082,20 @@ pub fn osd_scene_with_state(
     } else {
         [radius; 4]
     };
-    local.round_rect_radii(
-        card.x,
-        card.y,
-        card.w,
-        card.h,
-        card_radii,
-        rgba(theme.surface_container, glass),
-    );
-    if look.bar.outline_width > 0.0 {
+    if look.bar.outline_width > 0.0 && !notch {
         let stroke = rgba(theme.outline_variant, look.bar.outline_opacity.clamp(0.15, 0.6));
-        if !notch {
-            local.outlined_round_rect(
-                card.x,
-                card.y,
-                card.w,
-                card.h,
-                radius,
-                look.dp(look.bar.outline_width).max(1.0),
-                [0.0; 4],
-                stroke,
-            );
-        }
+        // Draw the fill and border in one antialiased primitive so their
+        // partially covered edge pixels aren't blended twice.
+        local.outlined_round_rect_radii(
+            card.x, card.y, card.w, card.h, card_radii,
+            look.dp(look.bar.outline_width).max(1.0),
+            rgba(theme.surface_container, glass), stroke,
+        );
+    } else {
+        local.round_rect_radii(
+            card.x, card.y, card.w, card.h, card_radii,
+            rgba(theme.surface_container, glass),
+        );
     }
 
     if model.segment_face() {
@@ -721,7 +1203,7 @@ fn paint_level_face(
     };
     scene.text_anchored(
         icon_x,
-        text_vcenter(track.cy(), icon_size * 1.18),
+        icon_vcenter(track.cy(), icon_size * 1.18),
         model.kind.icon(model.value, model.muted),
         icon_size,
         400,
@@ -761,9 +1243,12 @@ fn paint_level_face(
         label_size,
         640,
         label_ink,
-        FontFamily::Mono,
+        FontFamily::Sans,
         TextAnchor::End,
     );
+    if let Some(last) = scene.texts.last_mut() {
+        last.tabular = true;
+    }
 }
 
 fn paint_segment_face(
@@ -787,7 +1272,7 @@ fn paint_segment_face(
     let cy = card.cy();
     scene.text_anchored(
         icon_x,
-        text_vcenter(cy, icon_size * 1.16),
+        icon_vcenter(cy, icon_size * 1.16),
         "keyboard",
         icon_size,
         400,
@@ -799,9 +1284,7 @@ fn paint_segment_face(
         FontFamily::Icons,
         TextAnchor::Center,
     );
-    if let Some(last) = scene.texts.last_mut() {
-        last.symbol_filled = lit;
-    }
+    scene.icon_fill(visual.badge_active_t.clamp(0.0, 1.0));
     let readout = if lit {
         format!("{level}/{max}")
     } else {
@@ -821,9 +1304,12 @@ fn paint_segment_face(
         } else {
             rgba(theme.on_surface_variant, 0.72)
         },
-        FontFamily::Mono,
+        FontFamily::Sans,
         TextAnchor::End,
     );
+    if let Some(last) = scene.texts.last_mut() {
+        last.tabular = true;
+    }
     let blocks_left = card.x + look.dp(16.0) + icon_size + look.dp(12.0);
     let blocks_right = readout_x - readout_w - look.dp(12.0);
     let blocks_w = (blocks_right - blocks_left).max(12.0);
@@ -859,7 +1345,7 @@ fn paint_segment_face(
             );
         }
     }
-    let _ = (ink, active_h, visual);
+    let _ = (ink, active_h);
 }
 
 fn paint_toggle_face(
@@ -893,17 +1379,15 @@ fn paint_toggle_face(
     let icon_ink = mix_rgba(rgba(theme.on_surface, 1.0), rgba(theme.on_primary, 1.0), active_t);
     scene.text_anchored(
         badge_x + badge_size * 0.5,
-        text_vcenter(card.cy(), icon_size * 1.14),
-        model.kind.icon(model.value, model.muted),
+        icon_vcenter(card.cy(), icon_size * 1.14),
+        model.icon_name(),
         icon_size,
         400,
         icon_ink,
         FontFamily::Icons,
         TextAnchor::Center,
     );
-    if let Some(last) = scene.texts.last_mut() {
-        last.symbol_filled = active;
-    }
+    scene.icon_fill(active_t);
 
     let text_x = badge_x + badge_size + look.dp(10.0);
     let label_size = look.fs(11.0).max(9.0);
@@ -920,7 +1404,9 @@ fn paint_toggle_face(
         FontFamily::Sans,
     );
     let (off_text, on_text) = model.kind.toggle_texts();
-    let state_text = if active { on_text } else { off_text };
+    let state_text = model
+        .custom_label()
+        .unwrap_or(if active { on_text } else { off_text });
     let state_color = if active {
         rgba(theme.primary, 1.0)
     } else if model.kind == OsdKind::Microphone {
@@ -943,6 +1429,23 @@ fn paint_toggle_face(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn osd_card_uses_glass_alpha_and_one_outlined_primitive() {
+        let mut look = LookConfig::default();
+        look.osd_style = "island".to_owned();
+        look.glass_alpha = 0.32;
+        look.bar.outline_width = 1.0;
+        let timing = OsdTiming::for_look(&look);
+        let model = OsdModel::new(OsdKind::Volume, 64.0, false);
+        let scene = osd_scene(&model, &ThemePalette::default(), &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
+        assert!((scene.rects[0].fill[3] - 0.32).abs() < 0.001);
+        assert!(scene.rects[0].border.is_some());
+        look.glass_alpha = 1.0;
+        let scene = osd_scene(&model, &ThemePalette::default(), &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
+        assert!((scene.rects[0].fill[3] - 1.0).abs() < 0.001);
+    }
 
     #[test]
     fn timing_follows_look_motion_and_emits_enter_hold_exit() {
@@ -1041,6 +1544,11 @@ mod tests {
         let vol = OsdModel::new(OsdKind::Volume, 64.0, false);
         let scene = osd_scene(&vol, &theme, &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
         assert!(scene.texts.iter().any(|text| text.text == "64%"));
+        // OSD read-outs use the interface font, never monospace.
+        assert!(scene
+            .texts
+            .iter()
+            .all(|text| text.family != FontFamily::Mono));
         assert!(scene.texts.iter().any(|text| text.text == "volume_down"));
 
         let mic = OsdModel::new(OsdKind::Microphone, 50.0, true);
@@ -1053,5 +1561,230 @@ mod tests {
         let scene = osd_scene(&caps, &theme, &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
         assert!(scene.texts.iter().any(|text| text.text == "Caps Lock"));
         assert!(scene.texts.iter().any(|text| text.text == "ABC"));
+    }
+
+    #[test]
+    fn active_osd_icons_morph_with_badge_transition() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let timing = OsdTiming::for_look(&look);
+
+        // Toggle OSD: the existing badge_active_t tween drives the icon FILL axis.
+        let mic = OsdModel::new(OsdKind::Microphone, 50.0, false);
+        let mid = OsdVisualState { badge_active_t: 0.42, ..OsdVisualState::default() };
+        let scene = osd_scene_with_state(
+            &mic,
+            &theme,
+            &look,
+            timing.enter + 0.1,
+            960.0,
+            600.0,
+            &mid,
+        )
+        .unwrap();
+        let icon = scene.texts.iter().find(|text| text.text == "mic").unwrap();
+        assert!((icon.icon_fill.unwrap() - 0.42).abs() < 1e-4);
+        assert!(!icon.symbol_filled);
+
+        // Static/settled toggle remains exactly filled, muted exactly outlined.
+        let on = OsdVisualState { badge_active_t: 1.0, ..OsdVisualState::default() };
+        let scene = osd_scene_with_state(
+            &mic,
+            &theme,
+            &look,
+            timing.enter + 0.1,
+            960.0,
+            600.0,
+            &on,
+        )
+        .unwrap();
+        assert_eq!(
+            scene.texts.iter().find(|text| text.text == "mic").unwrap().icon_fill,
+            Some(1.0)
+        );
+        let muted = OsdModel::new(OsdKind::Microphone, 0.0, true);
+        let off = OsdVisualState::default();
+        let scene = osd_scene_with_state(
+            &muted,
+            &theme,
+            &look,
+            timing.enter + 0.1,
+            960.0,
+            600.0,
+            &off,
+        )
+        .unwrap();
+        assert_eq!(
+            scene.texts.iter().find(|text| text.text == "mic_off").unwrap().icon_fill,
+            Some(0.0)
+        );
+
+        // Keyboard-backlight segment face shares the same lit tween.
+        let kbd = OsdModel::new(OsdKind::KbdBacklight, 50.0, false).with_kbd_max(3);
+        let mid = OsdVisualState { badge_active_t: 0.5, ..OsdVisualState::default() };
+        let scene = osd_scene_with_state(
+            &kbd,
+            &theme,
+            &look,
+            timing.enter + 0.1,
+            960.0,
+            600.0,
+            &mid,
+        )
+        .unwrap();
+        let icon = scene.texts.iter().find(|text| text.text == "keyboard").unwrap();
+        assert!((icon.icon_fill.unwrap() - 0.5).abs() < 1e-4);
+
+        // The slider-face main icon stays a static filled icon (unchanged).
+        let vol = OsdModel::new(OsdKind::Volume, 64.0, false);
+        let scene = osd_scene(&vol, &theme, &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
+        let icon = scene.texts.iter().find(|text| text.text == "volume_down").unwrap();
+        assert!(icon.symbol_filled);
+        assert_eq!(icon.icon_fill, None);
+    }
+
+    #[test]
+    fn brightness_worker_queues_without_blocking_and_coalesces_latest() {
+        let (started_tx, started_rx) = mpsc::channel::<u8>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        struct ReleaseOnDrop(mpsc::Sender<()>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let release_guard = ReleaseOnDrop(release_tx.clone());
+        let applied: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+        let thread_applied = Arc::clone(&applied);
+        let worker = BrightnessWorker::spawn(move |value| {
+            let _ = started_tx.send(value);
+            if value == 10 {
+                let _ = release_rx.recv();
+            }
+            thread_applied
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(value);
+        })
+        .expect("spawn brightness worker");
+        let queued = Instant::now();
+        assert!(worker.send(10));
+        assert!(queued.elapsed() < Duration::from_millis(100));
+        assert_eq!(
+            started_rx
+                .recv_timeout(Duration::from_secs(1))
+                .expect("worker should start applying first value"),
+            10
+        );
+        let queued = Instant::now();
+        for value in [20, 30, 40] {
+            assert!(worker.send(value));
+        }
+        assert!(
+            queued.elapsed() < Duration::from_millis(100),
+            "queueing brightness updates must not wait for the slow apply"
+        );
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let values = applied
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if values.last() == Some(&40) {
+                assert_eq!(values.as_slice(), &[10u8, 40][..]);
+                break;
+            }
+            drop(values);
+            assert!(
+                Instant::now() < deadline,
+                "worker did not apply the coalesced latest brightness"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(release_guard);
+    }
+
+    #[test]
+    fn bluetooth_and_wifi_events_settle_then_announce_once() {
+        use bwliss_shell::status::{BluetoothDevice, NetworkKind, NetworkStatus};
+        let dev = |name: &str, mac: &str| BluetoothDevice {
+            mac: mac.to_owned(),
+            name: name.to_owned(),
+            connected: true,
+            paired: true,
+        };
+        let st = |devs: Vec<BluetoothDevice>| BluetoothStatus {
+            powered: true,
+            connected: devs.len(),
+            devices: devs,
+        };
+        let mut tracker = OsdStatusTracker::default();
+        // Seed at t=0: startup state is baseline, never announced.
+        assert!(tracker.observe_bluetooth(Some(&st(vec![])), 0).is_empty());
+        // Connect after arming: settles 1500ms, then announces once.
+        assert!(tracker
+            .observe_bluetooth(Some(&st(vec![dev("Headphones", "AA:BB")])), 5_000)
+            .is_empty());
+        assert!(tracker
+            .observe_bluetooth(Some(&st(vec![dev("Headphones", "AA:BB")])), 6_000)
+            .is_empty());
+        let joined = tracker.observe_bluetooth(Some(&st(vec![dev("Headphones", "AA:BB")])), 6_600);
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[0].kind, OsdKind::Bluetooth);
+        assert_eq!(joined[0].custom_label(), Some("Headphones"));
+        assert_eq!(joined[0].icon_name(), "headphones");
+        assert!(joined[0].toggle_active());
+        // Disconnect announces with the remembered name, inactive badge.
+        assert!(tracker.observe_bluetooth(Some(&st(vec![])), 8_000).is_empty());
+        let left = tracker.observe_bluetooth(Some(&st(vec![])), 9_600);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].custom_label(), Some("Headphones"));
+        assert!(!left[0].toggle_active());
+        // Radio off drops everything at once: not news.
+        tracker.observe_bluetooth(Some(&st(vec![dev("Mouse", "CC:DD")])), 11_000);
+        assert_eq!(
+            tracker
+                .observe_bluetooth(Some(&st(vec![dev("Mouse", "CC:DD")])), 12_600)
+                .len(),
+            1
+        );
+        let off = BluetoothStatus { powered: false, connected: 0, devices: Vec::new() };
+        tracker.observe_bluetooth(Some(&off), 13_000);
+        assert!(tracker.observe_bluetooth(Some(&off), 14_600).is_empty());
+
+        // Wi-Fi: 4000ms settle on the network it ends up on.
+        let net = |label: &str, connected: bool| NetworkStatus {
+            connected,
+            label: label.to_owned(),
+            kind: NetworkKind::Wifi,
+            signal: 80,
+        };
+        let mut tracker = OsdStatusTracker::default();
+        assert!(tracker
+            .observe_wifi(Some(&net("Home", true)), Some(true), 0)
+            .is_empty());
+        assert!(tracker
+            .observe_wifi(Some(&net("Cafe", true)), Some(true), 5_000)
+            .is_empty());
+        assert!(tracker
+            .observe_wifi(Some(&net("Cafe", true)), Some(true), 8_000)
+            .is_empty());
+        let joined = tracker.observe_wifi(Some(&net("Cafe", true)), Some(true), 9_100);
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[0].kind, OsdKind::Wifi);
+        assert_eq!(joined[0].custom_label(), Some("Cafe"));
+        assert!(joined[0].toggle_active());
+        assert!(tracker
+            .observe_wifi(Some(&net("", false)), Some(true), 10_000)
+            .is_empty());
+        let disc = tracker.observe_wifi(Some(&net("", false)), Some(true), 14_100);
+        assert_eq!(disc.len(), 1);
+        assert_eq!(disc[0].custom_label(), Some("Disconnected"));
+        assert!(!disc[0].toggle_active());
+        tracker.observe_wifi(None, Some(false), 15_000);
+        let off = tracker.observe_wifi(None, Some(false), 19_100);
+        assert_eq!(off.len(), 1);
+        assert_eq!(off[0].custom_label(), Some("Wi-Fi off"));
+        assert_eq!(off[0].value, 0.0);
     }
 }

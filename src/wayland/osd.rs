@@ -3,6 +3,21 @@
 
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LauncherOsdRestack {
+    NoOsd,
+    DropIdle,
+    RecreateActive,
+}
+
+fn launcher_osd_restack(active: Option<bool>) -> LauncherOsdRestack {
+    match active {
+        None => LauncherOsdRestack::NoOsd,
+        Some(false) => LauncherOsdRestack::DropIdle,
+        Some(true) => LauncherOsdRestack::RecreateActive,
+    }
+}
+
 impl App {
 
     pub(super) fn precreate_osd_surface(&mut self) -> Result<(), String> {
@@ -43,6 +58,27 @@ impl App {
     }
 
     pub(super) fn show_osd(&mut self, model: OsdModel) {
+        // Event OSDs (Bluetooth/Wi-Fi) queue behind whatever is showing
+        // instead of replacing it mid-view; bursts play in order.
+        if let Some(surface) = self.osd.as_ref() {
+            if surface.active {
+                let current = surface.model;
+                let same_event = current.kind == model.kind
+                    && current.custom_label() == model.custom_label()
+                    && current.icon_name() == model.icon_name();
+                let event_osd = matches!(model.kind, OsdKind::Bluetooth | OsdKind::Wifi)
+                    || matches!(current.kind, OsdKind::Bluetooth | OsdKind::Wifi);
+                if event_osd && !same_event {
+                    self.osd_queue
+                        .retain(|queued| queued.custom_label() != model.custom_label());
+                    if self.osd_queue.len() < 4 {
+                        self.osd_queue.push_back(model);
+                    }
+                    self.dirty_osd = true;
+                    return;
+                }
+            }
+        }
         let now = Instant::now();
         if self.osd.is_none() {
             if let Err(err) = self.ensure_osd_surface(model, now, true) {
@@ -79,6 +115,59 @@ impl App {
                 surface.started = started;
                 surface.drag = None;
             }
+        }
+        self.dirty_osd = true;
+    }
+
+    /// Keep an active OSD above a launcher that has just been mapped.
+    /// KitWM draws surfaces in creation order within the Overlay band, so
+    /// remapping the OSD puts it back above the new launcher. An idle OSD is
+    /// discarded; its next trigger creates it at the correct stack position.
+    pub(super) fn raise_osd_above_launcher(&mut self) {
+        let action = launcher_osd_restack(self.osd.as_ref().map(|surface| surface.active));
+        if action == LauncherOsdRestack::NoOsd {
+            return;
+        }
+        let Some(mut old) = self.osd.take() else {
+            return;
+        };
+        if action == LauncherOsdRestack::DropIdle {
+            drop(old.target.take());
+            drop(old.layer);
+            self.dirty_osd = false;
+            return;
+        }
+
+        let model = old.model;
+        let started = old.started;
+        let display_value = old.display_value;
+        let value_from = old.value_from;
+        let value_to = old.value_to;
+        let value_elapsed = old.value_elapsed;
+        let visual = old.visual;
+        let pulse_elapsed = old.pulse_elapsed;
+        let hover = old.hover;
+        let drag = old.drag.take();
+        drop(old.target.take());
+        drop(old.layer);
+
+        if let Err(err) = self.ensure_osd_surface(model, started, true) {
+            eprintln!("Bwliss: could not raise OSD above launcher: {err}");
+            self.dirty_osd = false;
+            return;
+        }
+        if let Some(surface) = self.osd.as_mut() {
+            surface.display_value = display_value;
+            surface.value_from = value_from;
+            surface.value_to = value_to;
+            surface.value_elapsed = value_elapsed;
+            surface.visual = visual;
+            surface.pulse_elapsed = pulse_elapsed;
+            surface.hover = hover;
+            surface.drag = drag;
+            // The new surface starts with an empty input region. Let the
+            // next render install the current OSD hit rectangle.
+            surface.input_rect = None;
         }
         self.dirty_osd = true;
     }
@@ -181,15 +270,9 @@ impl App {
         }
         self.dirty_osd = false;
         self.osd_error = None;
-    }
-
-    pub(super) fn close_osd(&mut self) {
-        if let Some(mut surface) = self.osd.take() {
-            drop(surface.target.take());
-            drop(surface.layer);
+        if let Some(next) = self.osd_queue.pop_front() {
+            self.show_osd(next);
         }
-        self.dirty_osd = false;
-        self.osd_error = None;
     }
 
     pub(super) fn tick_osd(&mut self, now: Instant, dt: f32) {
@@ -398,7 +481,11 @@ impl App {
                 }
                 return;
             }
-            OsdKind::CapsLock | OsdKind::NumLock => return,
+            OsdKind::CapsLock
+            | OsdKind::NumLock
+            | OsdKind::KeyboardLayout
+            | OsdKind::Bluetooth
+            | OsdKind::Wifi => return,
         };
         let percent = value.min(100);
         if !status::send_audio_command(status::AudioCommand::SetVolume { target, percent }) {
@@ -564,5 +651,17 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_mapping_recreates_only_an_active_osd() {
+        assert_eq!(launcher_osd_restack(None), LauncherOsdRestack::NoOsd);
+        assert_eq!(launcher_osd_restack(Some(false)), LauncherOsdRestack::DropIdle);
+        assert_eq!(launcher_osd_restack(Some(true)), LauncherOsdRestack::RecreateActive);
     }
 }

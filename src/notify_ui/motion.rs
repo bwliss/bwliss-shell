@@ -16,14 +16,17 @@ pub(super) fn entry_frame(
     look: &LookConfig,
 ) -> Option<Scene> {
     let face = settled.rects.first()?;
-    let morph_ms = look.bar_ms(320.0);
-    let delay_ms = if shade { look.bar_ms(150.0) } else { 0.0 };
-    let fade_ms = look.bar_ms(if shade { 220.0 } else { 200.0 });
+    // The dynamic Control Centre morph: 360ms entry with a slight
+    // overshoot past the settled rect, content fading in behind a
+    // short delay (popups fade immediately).
+    let morph_ms = look.bar_ms(360.0);
+    let delay_ms = if shade { look.bar_ms(70.0) } else { 0.0 };
+    let fade_ms = look.bar_ms(180.0);
     if elapsed_ms >= morph_ms.max(delay_ms + fade_ms) {
         return None;
     }
 
-    let morph = cubic_bezier_ease(fraction(elapsed_ms, morph_ms), 0.05, 0.7, 0.1, 1.0);
+    let morph = cubic_bezier_ease(fraction(elapsed_ms, morph_ms), 0.05, 0.7, 0.1, 1.12).max(0.0);
     let opacity = 1.0 - (1.0 - fraction(elapsed_ms - delay_ms, fade_ms)).powi(3);
     let mix = |from, to| from + (to - from) * morph;
     let w = mix(anchor.w, face.w);
@@ -43,9 +46,9 @@ pub(super) fn entry_frame(
         content.rects.remove(0);
         frame.append_transformed(&content, (0.0, 0.0), opacity);
     }
-    if morph < 1.0 {
-        frame.clip = Some([x, y, w, h]);
-    }
+    // Clip to the morphing rect for the whole flight, overshoot
+    // included, so unscaled content never spills past the panel.
+    frame.clip = Some([x, y, w, h]);
     Some(frame)
 }
 
@@ -59,7 +62,7 @@ pub(super) fn exit_frame(
     look: &LookConfig,
 ) -> Option<Scene> {
     let face = settled.rects.first()?;
-    let duration_ms = look.bar_ms(if shade { 220.0 } else { 190.0 });
+    let duration_ms = look.bar_ms(200.0);
     if elapsed_ms >= duration_ms {
         return None;
     }
@@ -86,7 +89,12 @@ pub(super) fn exit_frame(
         }
         frame.append_transformed(&content, (0.0, 0.0), alpha);
     }
-    let blur = look.dp(if shade { 26.0 } else { 22.0 }) * accel;
+    // Shade exit clips content to the shrinking panel, like the
+    // shared panel morphs; popup stacks keep their full-card fade.
+    if shade {
+        frame.clip = Some([x, y, w, h]);
+    }
+    let blur = look.dp(16.0) * accel;
     if blur > 0.05 {
         frame = frame.blurred(blur);
     }
@@ -130,9 +138,9 @@ mod tests {
         assert_eq!(start.clip, Some([810.0, 4.0, 30.0, 28.0]));
         assert_eq!(start.rects.len(), 1);
         assert!(start.texts.is_empty());
-        let delayed = entry_frame(&settled, anchor, true, look.bar_ms(150.0), &look).unwrap();
+        let delayed = entry_frame(&settled, anchor, true, look.bar_ms(70.0), &look).unwrap();
         assert!(delayed.texts.is_empty());
-        let entering = entry_frame(&settled, anchor, true, look.bar_ms(200.0), &look).unwrap();
+        let entering = entry_frame(&settled, anchor, true, look.bar_ms(120.0), &look).unwrap();
         assert!(entering.texts[0].color[3] > 0.0 && entering.texts[0].color[3] < 1.0);
         assert!(entry_frame(&settled, anchor, true, 2_000.0, &look).is_none());
     }
