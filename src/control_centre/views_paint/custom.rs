@@ -86,7 +86,7 @@ pub fn paint_custom_main(
             }
             ControlCentreBlockKind::Power => {
                 paint_block_surface(scene, model, theme, look, block, ControlCentreBlockKind::Power);
-                paint_power_buttons(scene, model, block, theme, look);
+                paint_power_buttons(scene, model, block, theme, look, anim);
             }
             ControlCentreBlockKind::Agenda => {
                 paint_block_surface(scene, model, theme, look, block, ControlCentreBlockKind::Agenda);
@@ -138,7 +138,7 @@ pub fn paint_custom_sliders(
         let muted = model.slider_is_muted(entry.slider).unwrap_or(false);
         let glyph = slider_glyph(model, entry.slider, percent, muted);
         if entry.vertical {
-            paint_vertical_slider(scene, model, theme, look, entry, percent, muted, glyph);
+            paint_vertical_slider(scene, model, anim, theme, look, entry, percent, muted, glyph);
         } else if let Some(kind) = entry.slider.as_kind() {
             draw_slider(
                 scene,
@@ -163,6 +163,7 @@ pub fn paint_custom_sliders(
             paint_generic_horizontal_slider(
                 scene,
                 model,
+                anim,
                 theme,
                 look,
                 &entry.layout,
@@ -665,6 +666,7 @@ pub fn paint_power_buttons(
     block: &CustomBlockLayout,
     theme: &ThemePalette,
     look: &LookConfig,
+    anim: &ControlCentreAnim,
 ) {
     let area = block.sub_rect;
     let style = model
@@ -715,10 +717,12 @@ pub fn paint_power_buttons(
     let count = profiles.len().max(1);
     for (i, (profile, btn)) in block.power_buttons.iter().enumerate() {
         let on = *profile == model.power_profile;
+        let sel_t = anim.power_sel_for(*profile, on);
         let pill = btn.h * 0.5;
         let tight = look.dp(8.0).max(5.0);
-        let lead = if on || i == 0 { pill } else { tight };
-        let tail = if on || i + 1 == count { pill } else { tight };
+        let grown = tight + (pill - tight) * sel_t;
+        let lead = if i == 0 { pill } else { grown };
+        let tail = if i + 1 == count { pill } else { grown };
         let radii = [lead, tail, tail, lead];
         scene.round_rect_radii(
             btn.x,
@@ -726,11 +730,11 @@ pub fn paint_power_buttons(
             btn.w,
             btn.h,
             radii,
-            if on {
-                rgba(theme.primary, 1.0)
-            } else {
-                color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88)
-            },
+            mix_rgba(
+                color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88),
+                rgba(theme.primary, 1.0),
+                sel_t,
+            ),
         );
         let target = ControlCentreTarget::PowerProfile(*profile);
         if let Some(alpha) = target_state(model, &target) {
@@ -747,11 +751,11 @@ pub fn paint_power_buttons(
             );
         }
         focus_outline(scene, *btn, &target, model, theme, pill);
-        let fg = if on {
-            rgba(theme.on_primary, 1.0)
-        } else {
-            rgba(theme.on_surface, 1.0)
-        };
+        let fg = mix_rgba(
+            rgba(theme.on_surface, 1.0),
+            rgba(theme.on_primary, 1.0),
+            sel_t,
+        );
         let named = !bare && style != "list" && btn.w >= look.dp(92.0).max(64.0);
         let icon_size = look.dp(20.0).max(15.0);
         if named {

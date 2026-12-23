@@ -1,11 +1,245 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Control Centre scene painting and view transitions.
 
+use crate::render::icon_vcenter;
 use super::*;
+
+/// Lucid `Theme.outlineStrong` stand-in for a muted slider fill:
+/// the outline nudged toward the palette's accent hue (no theme mutation).
+pub fn outline_strong(theme: &ThemePalette) -> Rgba {
+    mix_rgba(rgba(theme.outline, 1.0), rgba(theme.primary, 1.0), 0.22)
+}
+
+/// Paints a Lucid `lucidui/Slider.qml` (size `m`, plain look) horizontally.
+///
+/// Geometry and motion are taken straight from the QML: 38dp track growing to
+/// 40dp when hot, 50dp handle growing to 54dp, handle thickness 4dp → 6dp hot
+/// → 2dp pressed, 5dp gap, 12dp outer / 2dp inner radii, a 4dp stop dot at the
+/// end of the empty track, an inset icon that steps across the handle when
+/// the active fill is too short, and a value bubble that fades/scales in while
+/// dragging instead of a persistent inline percentage.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_lucid_horizontal_slider(
+    scene: &mut Scene,
+    model: &ControlCentreModel,
+    anim: &CcSliderAnim,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    row: Rect,
+    track: Rect,
+    glyph: &str,
+    muted: bool,
+    icon_slider: Option<ControlCentreSlider>,
+) {
+    let track_x = track.x;
+    let track_w = track.w.max(1.0);
+    let cy = row.cy();
+    let track_h_base = look.dp(38.0).max(16.0);
+    let handle_h_base = look.dp(50.0).max(32.0);
+    let outer_r = look.dp(12.0).max(4.0);
+    let inner_r = look.dp(2.0).max(1.0);
+    let gap = look.dp(5.0).max(2.0);
+    let hover_grow = look.dp(2.0).max(1.0);
+
+    let grow = anim.grow.value();
+    let track_h_now = (track_h_base + grow * hover_grow).max(2.0);
+    let handle_h_now = (handle_h_base + grow * hover_grow * 2.0).max(4.0);
+    let outer_r_now = if outer_r >= track_h_base * 0.5 {
+        track_h_now * 0.5
+    } else {
+        outer_r
+    };
+    let handle_w_now = look.dp(anim.width.value().clamp(1.0, 12.0)).max(1.0);
+    let state_alpha = anim.state.value().clamp(0.0, 1.0) * STATE_HOVER;
+    let frac = (anim.value.value() / 100.0).clamp(0.0, 1.0);
+    let handle_rel = handle_w_now * 0.5 + frac * (track_w - handle_w_now);
+    let handle_x = track_x + handle_rel;
+
+    let active = if muted {
+        outline_strong(theme)
+    } else {
+        rgba(theme.primary, 1.0)
+    };
+    let inactive = color_alpha(
+        rgba(theme.surface_container_highest, 1.0),
+        glass_alpha(look),
+    );
+
+    let left_end = handle_rel - handle_w_now * 0.5 - gap;
+    let right_start = handle_rel + handle_w_now * 0.5 + gap;
+    let y = cy - track_h_now * 0.5;
+    let active_w = left_end.max(0.0);
+    if active_w > 0.5 {
+        scene.round_rect_radii(
+            track_x,
+            y,
+            active_w,
+            track_h_now,
+            [outer_r_now, inner_r, inner_r, outer_r_now],
+            active,
+        );
+    }
+    let inactive_x = track_x + right_start;
+    let inactive_w = (track_x + track_w) - inactive_x;
+    if inactive_w > 0.5 {
+        scene.round_rect_radii(
+            inactive_x,
+            y,
+            inactive_w,
+            track_h_now,
+            [inner_r, outer_r_now, outer_r_now, inner_r],
+            inactive,
+        );
+        if state_alpha > 0.001 {
+            scene.round_rect_radii(
+                inactive_x,
+                y,
+                inactive_w,
+                track_h_now,
+                [inner_r, outer_r_now, outer_r_now, inner_r],
+                color_alpha(rgba(theme.on_surface, 1.0), state_alpha),
+            );
+        }
+        if inactive_w > look.dp(14.0) {
+            let dot = look.dp(4.0).max(2.0);
+            let margin = look.dp(3.0).max((track_h_now - dot) * 0.5);
+            let dot_x = track_x + track_w - margin - dot;
+            scene.round_rect(dot_x, cy - dot * 0.5, dot, dot, dot * 0.5, active);
+        }
+    }
+
+    // Handle (thumb): a thin vertical bar that thickens on hover and thins
+    // into a hairline while dragged, like Lucid's `handle`.
+    scene.round_rect(
+        handle_x - handle_w_now * 0.5,
+        cy - handle_h_now * 0.5,
+        handle_w_now,
+        handle_h_now,
+        handle_w_now * 0.5,
+        active,
+    );
+
+    // Inset icon: rides the active fill when it fits, otherwise steps over to
+    // the start of the empty segment.
+    if !glyph.is_empty() && track_h_base >= look.dp(28.0) {
+        let icon_size = look.dp(20.0).max(12.0);
+        let fits_active = active_w >= track_h_base + look.dp(8.0);
+        let nudge = if outer_r >= track_h_base * 0.5 {
+            0.0
+        } else {
+            look.dp(2.0)
+        };
+        let base_x = if fits_active { track_x } else { inactive_x };
+        let icon_x = base_x + ((track_h_base - icon_size) * 0.5).round() + nudge;
+        let icon = Rect {
+            x: icon_x,
+            y: cy - icon_size * 0.5,
+            w: icon_size,
+            h: icon_size,
+        };
+        if let Some(icon_slider) = icon_slider {
+            let target = ControlCentreTarget::SliderIcon(icon_slider);
+            if let Some(alpha) =
+                super::views_paint::target_state(model, &target)
+            {
+                // CcLyingSlider's clickable icon wears a 32dp circle state layer.
+                let layer = look.dp(32.0).max(icon_size);
+                scene.circle(
+                    icon.x + icon.w * 0.5,
+                    cy,
+                    layer * 0.5,
+                    rgba(theme.on_surface, alpha),
+                );
+            }
+        }
+        let ink = if fits_active {
+            if muted {
+                rgba(theme.on_surface, 1.0)
+            } else {
+                rgba(theme.on_primary, 1.0)
+            }
+        } else {
+            rgba(theme.on_secondary_container, 1.0)
+        };
+        draw_icon(scene, icon, glyph, icon_size, ink);
+    }
+
+    // Drag bubble: only while pressed, bottom-anchored above the handle.
+    let bubble_alpha = anim.bubble_opacity.value().clamp(0.0, 1.0);
+    if bubble_alpha > 0.001 {
+        let text = format!(
+            "{}%",
+            anim.value.value().round().clamp(0.0, 100.0) as i32
+        );
+        let label_size = look.fs(13.0).max(10.0);
+        let text_w = text_width(&text, label_size);
+        let full_w = look.dp(36.0).max(text_w + look.dp(20.0));
+        let full_h = look.dp(30.0).max(22.0);
+        let scale = anim.bubble_scale.value().clamp(0.3, 1.4);
+        let bw = full_w * scale;
+        let bh = full_h * scale;
+        let bottom = row.y - look.dp(8.0);
+        let bx = handle_x - bw * 0.5;
+        let by = bottom - bh;
+        scene.round_rect(
+            bx,
+            by,
+            bw,
+            bh,
+            bh * 0.5,
+            color_alpha(rgba(theme.inverse_surface, 1.0), bubble_alpha),
+        );
+        scene.text_anchored(
+            handle_x,
+            text_vcenter(by + bh * 0.5, label_size),
+            text,
+            label_size,
+            500,
+            color_alpha(rgba(theme.inverse_on_surface, 1.0), bubble_alpha),
+            FontFamily::Sans,
+            TextAnchor::Center,
+        );
+    }
+}
+
+/// Paints the trailing picker/foot button (Lucid `CcLyingSlider` foot).
+pub fn paint_slider_foot(
+    scene: &mut Scene,
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    foot: Rect,
+    glyph: &str,
+) {
+    let radius = look.rad(12.0).min(foot.h * 0.5);
+    let fill = color_alpha(
+        rgba(theme.surface_container_highest, 1.0),
+        glass_alpha(look),
+    );
+    scene.round_rect(foot.x, foot.y, foot.w, foot.h, radius, fill);
+    let target = ControlCentreTarget::OpenView(ControlCentreView::Audio);
+    if let Some(alpha) = super::views_paint::target_state(model, &target) {
+        scene.round_rect(
+            foot.x,
+            foot.y,
+            foot.w,
+            foot.h,
+            radius,
+            rgba(theme.on_surface, alpha),
+        );
+    }
+    draw_icon(
+        scene,
+        foot,
+        glyph,
+        look.dp(20.0).max(14.0).min(foot.h * 0.62),
+        rgba(theme.on_surface_variant, 1.0),
+    );
+}
 
 pub fn draw_slider(
     scene: &mut Scene,
-    _model: &ControlCentreModel,
+    model: &ControlCentreModel,
     anim: &ControlCentreAnim,
     slider: &SliderLayout,
     kind: SliderKind,
@@ -14,8 +248,14 @@ pub fn draw_slider(
     theme: &ThemePalette,
     look: &LookConfig,
 ) {
+    let _ = percent;
     let glyph = match kind {
         SliderKind::Brightness => {
+            let percent = anim.sliders[ControlCentreAnim::slider_index(kind)]
+                .value
+                .value()
+                .round()
+                .clamp(0.0, 100.0) as u8;
             if percent < 34 {
                 "brightness_low"
             } else if percent < 67 {
@@ -25,6 +265,11 @@ pub fn draw_slider(
             }
         }
         SliderKind::Volume => {
+            let percent = anim.sliders[ControlCentreAnim::slider_index(kind)]
+                .value
+                .value()
+                .round()
+                .clamp(0.0, 100.0) as u8;
             if muted || percent == 0 {
                 "volume_off"
             } else if percent < 34 {
@@ -36,124 +281,23 @@ pub fn draw_slider(
             }
         }
     };
-
-    let inactive = color_alpha(rgba(theme.surface_container_highest, 1.0), 0.92);
-    let active = if muted {
-        rgba(theme.outline, 1.0)
-    } else {
-        rgba(theme.primary, 1.0)
-    };
     let s = anim.sliders[ControlCentreAnim::slider_index(kind)];
-    let progress = (s.value / 100.0).clamp(0.0, 1.0);
-    // Smoothly interpolate handle width (4 -> 6 on hover, 6 -> 2 on drag) and
-    // height (50 -> 54 on hover) instead of snapping.
-    let base_w = 4.0 + (6.0 - 4.0) * s.hot;
-    let handle_w_dp = base_w + (2.0 - base_w) * s.drag;
-    let handle_h_dp = 50.0 + (54.0 - 50.0) * s.hot;
-    let painter = crate::render::slider::Slider {
-        track: Rect { x: slider.track.x, w: slider.track.w, ..slider.bar },
-        handle_w: look.dp(handle_w_dp),
-        handle_h: look.dp(handle_h_dp),
-        gap: look.dp(5.),
-        active,
-        inactive,
-    };
-    painter.paint(scene, progress, None);
-
-    let center = painter.center(progress);
-    let inactive_x = center + painter.handle_w * 0.5 + painter.gap;
-    let inactive_w = painter.track.right() - inactive_x;
-    if inactive_w > look.dp(14.0) {
-        let dot_r = look.dp(2.0).max(1.0);
-        let margin = look.dp(3.0).max((slider.bar.h - look.dp(4.0)) * 0.5);
-        scene.circle(
-            painter.track.right() - margin - dot_r,
-            painter.track.cy(),
-            dot_r,
-            active,
-        );
-    }
-
-    // Persistent value readout inside the track, on whichever side of the
-    // handle has room for it.
-    {
-        let value_text = format!("{}%", s.value.round().clamp(0.0, 100.0) as i32);
-        let value_size = look.fs(12.5).max(10.0);
-        let text_w = value_text.chars().count() as f32 * value_size * 0.58;
-        let pad = look.dp(10.0).max(6.0);
-        let active_w_pre = (center - painter.handle_w * 0.5 - painter.gap) - slider.track.x;
-        let fits_pre = active_w_pre >= slider.bar.h + look.dp(8.0);
-        // When the icon sits on the empty segment it occupies the first
-        // track-height of it, so the readout starts after it.
-        let icon_room = if fits_pre { 0.0 } else { slider.bar.h };
-        let (x, ink, anchor) = if inactive_w >= text_w + pad * 2.0 + icon_room {
-            (
-                inactive_x + icon_room + pad,
-                rgba(theme.on_secondary_container, 1.0),
-                TextAnchor::Start,
-            )
-        } else {
-            let active_end = center - painter.handle_w * 0.5 - painter.gap;
-            let on_color = if muted {
-                rgba(theme.on_surface, 1.0)
-            } else {
-                rgba(theme.on_primary, 1.0)
-            };
-            (active_end - pad, on_color, TextAnchor::End)
-        };
-        scene.text_anchored(
-            x,
-            text_vcenter(painter.track.cy(), value_size),
-            value_text,
-            value_size,
-            640,
-            ink,
-            FontFamily::Sans,
-            anchor,
-        );
-    }
-
-    // The icon is inset in the track: on the active fill when it fits,
-    // otherwise at the start of the empty segment (Lucid Slider inset).
-    let track_h = slider.bar.h;
-    let icon_size = look.dp(20.0).max(14.0);
-    let active_w = (center - painter.handle_w * 0.5 - painter.gap) - slider.track.x;
-    let fits_active = active_w >= track_h + look.dp(8.0);
-    let base_x = if fits_active { slider.track.x } else { inactive_x };
-    let icon_cx = base_x + ((track_h - icon_size) * 0.5).round() + look.dp(2.0);
-    let ink = if fits_active {
-        if muted {
-            rgba(theme.on_surface, 1.0)
-        } else {
-            rgba(theme.on_primary, 1.0)
-        }
-    } else {
-        rgba(theme.on_secondary_container, 1.0)
-    };
-    let icon_rect = Rect {
-        x: icon_cx - icon_size * 0.5,
-        y: slider.row.cy() - icon_size * 0.5,
-        w: icon_size,
-        h: icon_size,
-    };
-    draw_icon(scene, icon_rect, glyph, icon_size, ink);
-
+    let icon_slider = (kind == SliderKind::Volume)
+        .then(|| ControlCentreSlider::from_kind(kind));
+    paint_lucid_horizontal_slider(
+        scene,
+        model,
+        &s,
+        theme,
+        look,
+        slider.row,
+        slider.track,
+        glyph,
+        muted,
+        icon_slider,
+    );
     if let Some(foot) = slider.foot {
-        scene.round_rect(
-            foot.x,
-            foot.y,
-            foot.w,
-            foot.h,
-            look.rad(12.0).min(foot.h * 0.5),
-            color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88),
-        );
-        draw_icon(
-            scene,
-            foot,
-            "speaker",
-            look.dp(20.0).max(15.0).min(foot.h * 0.6),
-            rgba(theme.on_surface_variant, 1.0),
-        );
+        paint_slider_foot(scene, model, theme, look, foot, "speaker");
     }
 }
 
@@ -328,6 +472,7 @@ pub fn draw_media(
     theme: &ThemePalette,
     look: &LookConfig,
 ) {
+    let theme = model.media_palette.as_ref().unwrap_or(theme);
     scene.round_rect(
         layout.bg.x,
         layout.bg.y,
@@ -360,7 +505,7 @@ pub fn draw_media(
             let glyph = layout.art.w * 0.42;
             scene.text_anchored(
                 layout.art.cx(),
-                text_vcenter(layout.art.cy(), glyph),
+                icon_vcenter(layout.art.cy(), glyph),
                 "music_note",
                 glyph,
                 400,
@@ -381,7 +526,7 @@ pub fn draw_media(
         let glyph = layout.art.w * 0.42;
         scene.text_anchored(
             layout.art.cx(),
-            text_vcenter(layout.art.cy(), glyph),
+            icon_vcenter(layout.art.cy(), glyph),
             "music_note",
             glyph,
             400,
@@ -484,7 +629,7 @@ pub fn draw_media(
                 progress,
                 Some(crate::render::slider::WaveSpec {
                     phase: anim.wave_phase,
-                    amplitude: if playing { look.dp(3.5) } else { 0.0 },
+                    amplitude: look.dp(anim.wave_amp),
                     wavelength: look.dp(26.0).max(12.0),
                     stop: Some((look.dp(4.0).max(2.0), 0.55)),
                 }),
@@ -540,46 +685,6 @@ pub fn draw_media(
             color_alpha(rgba(theme.on_primary, 1.0), 0.45)
         },
     );
-}
-
-pub fn ring_arc(value: f32, thickness: f32) -> Option<Arc<ShapeGeometry>> {
-    let value = value.clamp(0.0, 1.0);
-    if value <= 0.001 || !value.is_finite() {
-        return None;
-    }
-    let sweep = TAU * value;
-    let start = -PI * 0.5;
-    let steps = ((sweep / (TAU / 72.0)).ceil() as usize).clamp(3, 96);
-    let outer_r = 0.44;
-    let inner_r = (outer_r - thickness.clamp(0.02, 0.4)).max(0.05);
-    let mut points = Vec::with_capacity((steps + 1) * 2 + 1);
-    for index in 0..=steps {
-        let angle = start + sweep * index as f32 / steps as f32;
-        points.push([
-            0.5 + outer_r * angle.cos(),
-            0.5 + outer_r * angle.sin(),
-        ]);
-    }
-    for index in (0..=steps).rev() {
-        let angle = start + sweep * index as f32 / steps as f32;
-        points.push([
-            0.5 + inner_r * angle.cos(),
-            0.5 + inner_r * angle.sin(),
-        ]);
-    }
-    points.push(points[0]);
-    let mut cubics = Vec::with_capacity(points.len());
-    for pair in points.windows(2) {
-        let a = pair[0];
-        let b = pair[1];
-        if (a[0] - b[0]).abs() > 1e-6 || (a[1] - b[1]).abs() > 1e-6 {
-            cubics.push(Cubic::straight_line(a[0], a[1], b[0], b[1]));
-        }
-    }
-    if cubics.is_empty() {
-        return None;
-    }
-    Some(Arc::new(ShapeGeometry::new(cubics, [0.5, 0.5])))
 }
 
 pub struct GaugeReading {
@@ -683,8 +788,17 @@ pub fn paint_gauge(
         [0.0; 4],
         track_color,
     );
-    if let Some(arc) = ring_arc(reading.value, thickness / ring.w.max(1.0)) {
-        scene.shape_outline(ring.x, ring.y, ring.w, ring.h, arc, rgba(tone, 1.0));
+    if reading.value.is_finite() && reading.value > 0.001 {
+        scene.ring_arc(
+            ring.x,
+            ring.y,
+            ring.w,
+            ring.h,
+            thickness,
+            -PI * 0.5,
+            TAU * reading.value.clamp(0.0, 1.0),
+            rgba(tone, 1.0),
+        );
     }
     let center_size = look.fs(13.0).max(10.0).min(ring.w * 0.38);
     scene.text_anchored(
@@ -750,22 +864,88 @@ pub fn control_centre_content_scene(
     if progress >= 0.999 || from == to {
         return paint_view_scene(model, theme, look, anim, layout);
     }
-    let from_pos = if from == ControlCentreView::Main { 0.0 } else { 1.0 };
-    let to_pos = if to == ControlCentreView::Main { 0.0 } else { 1.0 };
-    let pos = from_pos + (to_pos - from_pos) * progress;
+    // Lucid System.qml: mainView and subView sit one panel width apart and
+    // trade places on the emphasized-deceleration curve. Nothing scales:
+    // each page keeps its intrinsic layout size and is clipped by the panel.
+    let eased = anim.view_eased();
+    let slide_w = layout.panel.w.max(1.0);
+    let from_main = from == ControlCentreView::Main;
+    let to_main = to == ControlCentreView::Main;
+    let (from_start, from_end) = if from_main {
+        (0.0, -slide_w)
+    } else if to_main {
+        (0.0, slide_w)
+    } else {
+        (0.0, -slide_w)
+    };
+    let (to_start, to_end) = if to_main {
+        (-slide_w, 0.0)
+    } else {
+        (slide_w, 0.0)
+    };
+    let from_x = from_start + (from_end - from_start) * eased;
+    let to_x = to_start + (to_end - to_start) * eased;
     let mut scene = Scene::new([0.0; 4]);
-    for (view, view_pos) in [(from, from_pos), (to, to_pos)] {
-        let offset = (view_pos - pos) * layout.panel.w;
-        if offset.abs() >= layout.panel.w {
+    for (view, offset_x) in [(from, from_x), (to, to_x)] {
+        if offset_x.abs() >= slide_w {
             continue;
         }
-        let mut view_model = model.clone();
-        view_model.view = view;
-        let view_layout = control_centre_layout(&view_model, look);
-        let page = paint_view_scene(&view_model, theme, look, anim, &view_layout);
-        scene.append_transformed(&page, (offset, 0.0), 1.0);
+        let (page, view_layout) = if view == to {
+            (
+                paint_view_scene(model, theme, look, anim, layout),
+                layout.clone(),
+            )
+        } else {
+            let mut view_model = model.clone();
+            view_model.view = view;
+            let view_layout = control_centre_layout(&view_model, look);
+            let page = paint_view_scene(&view_model, theme, look, anim, &view_layout);
+            (page, view_layout)
+        };
+        // Normalize to the target panel origin, then offset horizontally so
+        // the two pages sit cleanly side by side during the slide.
+        let dx = layout.panel.x - view_layout.panel.x + offset_x;
+        let dy = layout.panel.y - view_layout.panel.y;
+        scene.append_transformed(&page, (dx, dy), 1.0);
     }
     scene
+}
+
+/// Paints the in-flight press ripple into its parent element (Lucid
+/// `StateLayer`): the rect/radius are re-resolved from the current layout
+/// by (target, candidate index) every frame and the wave grows from the
+/// press point recorded local to that rect, so it tracks the parent
+/// through reflow and the panel morph instead of floating as an overlay.
+/// Suppressed mid-subview-slide, when the owning page is not at rest.
+fn paint_target_ripple(
+    scene: &mut Scene,
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    anim: &ControlCentreAnim,
+    layout: &ControlCentreLayout,
+) {
+    if anim.view_progress() < 0.999 {
+        return;
+    }
+    let Some((target, index, local, tween)) = &anim.ripple else {
+        return;
+    };
+    let candidates = views::ripple_rect_candidates(model, layout, target, look);
+    let Some((rect, radius)) = candidates.get(*index) else {
+        return;
+    };
+    let (grow, fade) = tween.progress();
+    glint::widgets::press_ripple(
+        scene,
+        *rect,
+        [*radius; 4],
+        *local,
+        grow,
+        fade,
+        0.12,
+        rgba(theme.on_surface, 1.0),
+    );
 }
 
 pub fn paint_view_scene(
@@ -778,6 +958,7 @@ pub fn paint_view_scene(
     let mut scene = Scene::new([0.0; 4]);
     if model.view != ControlCentreView::Main {
         views::paint_subview_scene(&mut scene, model, theme, look, layout, anim);
+        paint_target_ripple(&mut scene, model, theme, look, anim, layout);
         return scene;
     }
 
@@ -853,6 +1034,7 @@ pub fn paint_view_scene(
 
     if layout.custom.is_some() {
         views::paint_custom_main_scene(&mut scene, model, theme, look, layout, anim);
+        paint_target_ripple(&mut scene, model, theme, look, anim, layout);
         return scene;
     }
 
@@ -1004,8 +1186,9 @@ pub fn paint_view_scene(
         paint_gauge(&mut scene, gauge_layout, reading, model, theme, look);
     }
 
-    paint_power_block(&mut scene, model, layout, theme, look);
+    paint_power_block(&mut scene, model, layout, theme, look, anim);
 
+    paint_target_ripple(&mut scene, model, theme, look, anim, layout);
     scene
 }
 
@@ -1015,6 +1198,7 @@ pub fn paint_power_block(
     layout: &ControlCentreLayout,
     theme: &ThemePalette,
     look: &LookConfig,
+    anim: &ControlCentreAnim,
 ) {
     let Some(head) = layout.power_head else {
         return;
@@ -1051,21 +1235,27 @@ pub fn paint_power_block(
     let count = layout.power_profile_buttons.len();
     for (index, (profile, rect)) in layout.power_profile_buttons.iter().enumerate() {
         let on = *profile == current;
+        // Corner radii morph with the selection blend: inner corners
+        // grow from tight to pill as a segment becomes current (and
+        // shrink back as it loses selection), fills/inks crossfade.
+        let sel_t = anim.power_sel_for(*profile, on);
         let pill = rect.h * 0.5;
-        let lead = if on || index == 0 { pill } else { look.dp(8.0) };
-        let tail = if on || index + 1 == count { pill } else { look.dp(8.0) };
+        let tight = look.dp(8.0);
+        let grown = tight + (pill - tight) * sel_t;
+        let lead = if index == 0 { pill } else { grown };
+        let tail = if index + 1 == count { pill } else { grown };
         let radii = [lead, tail, tail, lead];
-        let fill = if on {
-            rgba(theme.primary, 1.0)
-        } else {
-            color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88)
-        };
+        let fill = mix_rgba(
+            color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88),
+            rgba(theme.primary, 1.0),
+            sel_t,
+        );
         scene.round_rect_radii(rect.x, rect.y, rect.w, rect.h, radii, fill);
-        let ink = if on {
-            rgba(theme.on_primary, 1.0)
-        } else {
-            rgba(theme.on_surface, 1.0)
-        };
+        let ink = mix_rgba(
+            rgba(theme.on_surface, 1.0),
+            rgba(theme.on_primary, 1.0),
+            sel_t,
+        );
         let label = match profile {
             PowerProfile::PowerSaver => "Saver",
             PowerProfile::Balanced => "Balanced",
@@ -1094,7 +1284,7 @@ pub fn paint_power_block(
             text_vcenter(rect.cy(), text_size),
             label,
             text_size,
-            if on { 650 } else { 550 },
+            (550.0 + 100.0 * sel_t).round() as u16,
             ink,
             FontFamily::Sans,
         );
@@ -1155,14 +1345,19 @@ pub fn control_centre_scene_morph(
         let mut from_model = model.clone();
         from_model.view = anim.view_from();
         let from_layout = control_centre_layout(&from_model, look);
-        let t = anim.view_progress();
-        morph.panel.h = from_layout.panel.h + (layout.panel.h - from_layout.panel.h) * t;
-        morph.panel.y = from_layout.panel.y + (layout.panel.y - from_layout.panel.y) * t;
+        let t = anim.view_eased();
+        let lerp = |a: f32, b: f32| a + (b - a) * t;
+        morph.panel = Rect {
+            x: lerp(from_layout.panel.x, layout.panel.x),
+            y: lerp(from_layout.panel.y, layout.panel.y),
+            w: lerp(from_layout.panel.w, layout.panel.w),
+            h: lerp(from_layout.panel.h, layout.panel.h),
+        };
     }
     let mut frame = views::apply_morph_scene(content, &layout, theme, look, &morph);
-    if sliding {
-        frame.clip = Some([morph.panel.x, morph.panel.y, morph.panel.w, morph.panel.h]);
-    }
+    // Lucid's panel shell has `clip: true`: content is always clipped to the
+    // panel, and during a slide that also keeps the pages inside its bounds.
+    frame.clip = Some([morph.panel.x, morph.panel.y, morph.panel.w, morph.panel.h]);
     frame
 }
 

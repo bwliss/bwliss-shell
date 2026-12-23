@@ -3,6 +3,7 @@
 
 use super::*;
 use super::super::capped_text;
+use crate::render::paint::paint_inline_text_edit;
 use super::controls::{paint_icon_button, paint_text_button};
 
 pub fn paint_wifi(
@@ -19,6 +20,7 @@ pub fn paint_wifi(
     if let Some(scan) = sub.scan {
         let target = ControlCentreTarget::WifiScan;
         let scanning = model.wifi_scanning;
+        let busy = scanning || model.wifi_loading;
         let radius = scan.h * 0.5;
         scene.round_rect(
             scan.x,
@@ -26,7 +28,7 @@ pub fn paint_wifi(
             scan.w,
             scan.h,
             radius,
-            if scanning {
+            if busy {
                 color_alpha(rgba(theme.secondary_container, 1.0), 0.9)
             } else {
                 color_alpha(rgba(theme.surface_container_high, 1.0), 0.88)
@@ -43,7 +45,7 @@ pub fn paint_wifi(
             );
         }
         focus_outline(scene, scan, &target, model, theme, radius);
-        if scanning {
+        if busy {
             scene.loading_indicator(
                 scan.x + look.dp(19.0),
                 scan.cy(),
@@ -71,12 +73,14 @@ pub fn paint_wifi(
             text_vcenter(scan.cy(), look.fs(11.5).max(9.5)),
             if scanning {
                 "Scanning…"
+            } else if model.wifi_loading {
+                "Loading networks…"
             } else {
                 "Scan for networks"
             },
             look.fs(11.5).max(9.5),
             550,
-            if scanning {
+            if busy {
                 rgba(theme.on_secondary_container, 1.0)
             } else {
                 rgba(theme.on_surface, 1.0)
@@ -117,6 +121,8 @@ pub fn paint_wifi(
                 "Wi-Fi is off"
             } else if model.wifi_scanning {
                 "Scanning for networks…"
+            } else if model.wifi_loading {
+                "Loading networks…"
             } else {
                 "No networks found"
             },
@@ -128,6 +134,14 @@ pub fn paint_wifi(
         );
     }
     for row in &sub.rows {
+        // Cull rows far outside the panel: shaping/rasterizing every
+        // discovered network on first paint froze the panel for
+        // seconds in busy RF environments (once per session).
+        if row.rect.bottom() < layout.panel.y - 80.0
+            || row.rect.y > layout.panel.bottom() + 80.0
+        {
+            continue;
+        }
         let Some(network) = model.wifi_networks.get(row.index) else {
             continue;
         };
@@ -189,11 +203,10 @@ pub fn paint_wifi(
             .unwrap_or(row.rect.right() - look.dp(8.0));
         let name_w = (right_limit - name_x - look.dp(6.0)).max(30.0);
         let name_size = look.fs(12.5).max(10.0);
-        let row_name = if model.wifi_hide_name && network.connected {
-            "Connected".to_owned()
-        } else {
-            network.ssid.clone()
-        };
+        // Inside the Wi-Fi tab the network name is always shown (the
+        // hide-name preference only applies outside this tab: home
+        // tile, widgets, lockscreen).
+        let row_name = network.ssid.clone();
         scene.text(
             name_x,
             row.rect.cy() - line_height(name_size) * 0.75,
@@ -205,8 +218,6 @@ pub fn paint_wifi(
         );
         let subtitle = if network.connecting {
             "Connecting…".to_owned()
-        } else if network.connected && model.wifi_hide_name {
-            network.strength_label().to_owned()
         } else if network.connected {
             format!(
                 "Connected · {} · {}%",
@@ -299,24 +310,37 @@ pub fn paint_password(
         },
     );
     let field_size = look.fs(11.5).max(9.5);
-    let shown = match prompt {
-        Some(p) if p.reveal => p.input.clone(),
-        Some(p) => p.masked(),
-        None => String::new(),
+    let (shown, cursor, anchor) = match prompt {
+        Some(p) if p.reveal => (p.input.clone(), p.input_cursor, p.input_anchor),
+        Some(p) => {
+            let bullet = "•".len();
+            let masked_idx = |idx: usize| {
+                let mut i = idx.min(p.input.len());
+                while i > 0 && !p.input.is_char_boundary(i) {
+                    i -= 1;
+                }
+                p.input[..i].chars().count().min(32) * bullet
+            };
+            (p.masked(), masked_idx(p.input_cursor), masked_idx(p.input_anchor))
+        }
+        None => (String::new(), 0, 0),
     };
-    let placeholder = shown.is_empty();
-    scene.text(
+    paint_inline_text_edit(
+        scene,
+        &shown,
+        cursor,
+        anchor,
         password.input.x + look.dp(10.0),
-        text_vcenter(password.input.cy(), field_size),
-        if placeholder { "Enter password" } else { &shown },
+        password.input.cy(),
         field_size,
         500,
-        if placeholder {
-            rgba(theme.on_surface_variant, 0.7)
-        } else {
-            rgba(theme.on_surface, 1.0)
-        },
-        FontFamily::Mono,
+        (password.input.w - look.dp(20.0)).max(20.0),
+        "Enter password",
+        rgba(theme.on_surface, 1.0),
+        rgba(theme.on_surface_variant, 0.7),
+        color_alpha(rgba(theme.primary, 1.0), 0.35),
+        rgba(theme.primary, 1.0),
+        model.caret_visible && focused(model, &field_target),
     );
     let reveal_target = ControlCentreTarget::WifiPasswordReveal;
     if let Some(alpha) = target_state(model, &reveal_target) {
@@ -388,6 +412,7 @@ pub fn paint_bluetooth(
     if let Some(scan) = sub.scan {
         let target = ControlCentreTarget::BluetoothScan;
         let scanning = model.bluetooth_discovering;
+        let busy = scanning || model.bluetooth_loading;
         let radius = scan.h * 0.5;
         scene.round_rect(
             scan.x,
@@ -395,7 +420,7 @@ pub fn paint_bluetooth(
             scan.w,
             scan.h,
             radius,
-            if scanning {
+            if busy {
                 color_alpha(rgba(theme.secondary_container, 1.0), 0.9)
             } else {
                 color_alpha(rgba(theme.surface_container_high, 1.0), 0.88)
@@ -412,7 +437,7 @@ pub fn paint_bluetooth(
             );
         }
         focus_outline(scene, scan, &target, model, theme, radius);
-        if scanning {
+        if busy {
             scene.loading_indicator(
                 scan.x + look.dp(19.0),
                 scan.cy(),
@@ -440,12 +465,14 @@ pub fn paint_bluetooth(
             text_vcenter(scan.cy(), look.fs(11.5).max(9.5)),
             if scanning {
                 "Scanning…"
+            } else if model.bluetooth_loading {
+                "Loading devices…"
             } else {
                 "Scan for devices"
             },
             look.fs(11.5).max(9.5),
             550,
-            if scanning {
+            if busy {
                 rgba(theme.on_secondary_container, 1.0)
             } else {
                 rgba(theme.on_surface, 1.0)
@@ -465,6 +492,8 @@ pub fn paint_bluetooth(
                 "Bluetooth is off"
             } else if model.bluetooth_discovering {
                 "Scanning for devices…"
+            } else if model.bluetooth_loading {
+                "Loading devices…"
             } else {
                 "No Bluetooth devices"
             },
@@ -476,6 +505,13 @@ pub fn paint_bluetooth(
         );
     }
     for row in &sub.rows {
+        // Cull rows far outside the panel (see the Wi-Fi list): first
+        // Bluetooth paint shaped/rasterized every discovered device.
+        if row.rect.bottom() < layout.panel.y - 80.0
+            || row.rect.y > layout.panel.bottom() + 80.0
+        {
+            continue;
+        }
         let Some(device) = model.bluetooth_devices.get(row.index) else {
             continue;
         };

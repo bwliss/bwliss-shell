@@ -135,6 +135,7 @@ pub struct ControlCentreModel {
     pub recording_active: bool,
     pub media: Option<MediaStatus>,
     pub media_art: Option<Arc<IconAsset>>,
+    pub media_palette: Option<ThemePalette>,
     pub system: SystemInfo,
     pub battery: Option<BatteryStatus>,
     pub hover: Option<ControlCentreHit>,
@@ -151,15 +152,27 @@ pub struct ControlCentreModel {
     pub dragging_ext: Option<ControlCentreSlider>,
     pub wifi_networks: Vec<WifiNetwork>,
     pub wifi_scanning: bool,
+    /// A Wi-Fi query is in flight in the background worker.
+    pub wifi_loading: bool,
     pub wifi_connecting: Option<String>,
     pub wifi_password: Option<WifiPasswordPrompt>,
+    /// Blink phase for the focused password input (set by the shell each
+    /// frame; defaults to visible for model-only paint tests).
+    pub caret_visible: bool,
     pub wifi_error: Option<String>,
     pub bluetooth_devices: Vec<BluetoothDevice>,
     pub bluetooth_discovering: bool,
+    /// A Bluetooth device query is in flight in the background worker.
+    pub bluetooth_loading: bool,
     pub bluetooth_error: Option<String>,
     pub audio_outputs: Vec<AudioSink>,
+    pub output_meter: Option<u8>,
     pub audio_streams: Vec<AudioStream>,
+    /// An audio device/stream query is in flight in the background worker.
+    pub audio_loading: bool,
     pub audio_error: Option<String>,
+    /// A power-profile query is in flight in the background worker.
+    pub power_loading: bool,
     pub brightness_percent: u8,
     pub brightness_available: bool,
     pub power_profile: PowerProfile,
@@ -203,7 +216,7 @@ impl ControlCentreModel {
             mic_muted: false,
             mic_available: false,
             wifi_enabled: Some(false),
-            wifi_hide_name: false,
+            wifi_hide_name: true,
             wifi_label: String::new(),
             wifi_signal: 0,
             wifi_wired: false,
@@ -217,6 +230,7 @@ impl ControlCentreModel {
             recording_active: false,
             media: None,
             media_art: None,
+            media_palette: None,
             system: SystemInfo::default(),
             battery: None,
             hover: None,
@@ -230,15 +244,21 @@ impl ControlCentreModel {
             dragging_ext: None,
             wifi_networks: Vec::new(),
             wifi_scanning: false,
+            wifi_loading: false,
             wifi_connecting: None,
             wifi_password: None,
+            caret_visible: true,
             wifi_error: None,
             bluetooth_devices: Vec::new(),
             bluetooth_discovering: false,
+            bluetooth_loading: false,
             bluetooth_error: None,
             audio_outputs: Vec::new(),
+            output_meter: None,
             audio_streams: Vec::new(),
+            audio_loading: false,
             audio_error: None,
+            power_loading: false,
             brightness_percent: 0,
             brightness_available: false,
             power_profile: PowerProfile::Balanced,
@@ -284,12 +304,13 @@ impl ControlCentreModel {
             if self.wifi_connecting.is_some() {
                 return "Connecting".to_owned();
             }
+            if self.wifi_wired {
+                return "Connected".to_owned();
+            }
             return match self.wifi_enabled {
-                Some(true) if self.wifi_wired || !self.wifi_label.trim().is_empty() => {
-                    "Connected".to_owned()
-                }
-                Some(false) => "Disconnected".to_owned(),
+                Some(true) if !self.wifi_label.trim().is_empty() => "Connected".to_owned(),
                 Some(true) => "Disconnected".to_owned(),
+                Some(false) => "Off".to_owned(),
                 None => "Unavailable".to_owned(),
             };
         }

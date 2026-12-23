@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bwliss_shell::design::{STATE_HOVER, STATE_PRESSED};
 use bwliss_shell::icons::IconAsset;
 use bwliss_shell::look::LookConfig;
-use bwliss_shell::shapes::{Cubic, MaterialShape, ShapeGeometry};
+use bwliss_shell::shapes::MaterialShape;
 use bwliss_shell::status::{BatteryStatus, MediaStatus, PlaybackState};
 use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widgets::SystemInfo;
@@ -96,9 +96,41 @@ mod tests {
     }
 
     #[test]
+    fn gauge_arc_shares_track_bounds_and_uses_analytic_mask() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let model = sample_model();
+        let readings = gauge_readings(&model);
+        let layout = GaugeLayout {
+            cell: Rect { x: 10.0, y: 10.0, w: 200.0, h: 80.0 },
+            ring: Rect { x: 90.0, y: 10.0, w: 42.0, h: 42.0 },
+        };
+        let mut scene = Scene::new([0.0; 4]);
+        paint_gauge(&mut scene, &layout, &readings[0], &model, &theme, &look);
+        let track = &scene.rects[0];
+        let arc = &scene.rects[1];
+        assert_eq!(
+            (arc.x, arc.y, arc.w, arc.h),
+            (track.x, track.y, track.w, track.h),
+            "filled arc must share the track's outer bounds"
+        );
+        let (track_w, _) = track.border.expect("track stroke");
+        let (arc_w, _) = arc.border.expect("arc stroke");
+        assert!((track_w - arc_w).abs() < 1e-6, "track {track_w} vs arc {arc_w}");
+        match arc.mask {
+            glint::render::RectMask::RingArc { start, sweep } => {
+                assert!((start + PI * 0.5).abs() < 1e-5);
+                assert!((sweep - TAU * readings[0].value).abs() < 1e-5);
+            }
+            other => panic!("expected analytic RingArc, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn layout_hangs_below_anchor_and_stays_inside_output() {
         let look = LookConfig::default();
-        let model = sample_model();
+        let mut model = sample_model();
+        model.wifi_hide_name = false;
         let layout = control_centre_layout(&model, &look);
         assert!((layout.panel.w - look.dp(PANEL_MAX_WIDTH).min(1280.0 - look.dp(17.0) * 2.0)).abs() < 0.01);
         assert!(layout.panel.x >= look.dp(17.0).max(8.0));
@@ -150,7 +182,8 @@ mod tests {
     #[test]
     fn hit_testing_routes_every_control_and_barrier() {
         let look = LookConfig::default();
-        let model = sample_model();
+        let mut model = sample_model();
+        model.wifi_hide_name = false;
         let layout = control_centre_layout(&model, &look);
         let center = |rect: Rect| (rect.cx(), rect.cy());
 
@@ -234,7 +267,8 @@ mod tests {
     #[test]
     fn slider_value_maps_bar_edges_and_center() {
         let look = LookConfig::default();
-        let model = sample_model();
+        let mut model = sample_model();
+        model.wifi_hide_name = false;
         let layout = control_centre_layout(&model, &look);
         for kind in [SliderKind::Brightness, SliderKind::Volume] {
             let bar = match kind {
@@ -253,7 +287,8 @@ mod tests {
     fn scene_paints_default_blocks_and_expressive_shapes() {
         let look = LookConfig::default();
         let theme = ThemePalette::default();
-        let model = sample_model();
+        let mut model = sample_model();
+        model.wifi_hide_name = false;
         let scene = control_centre_scene(&model, &theme, &look);
         let texts: Vec<&str> = scene.texts.iter().map(|text| text.text.as_str()).collect();
         for expected in [
@@ -278,10 +313,22 @@ mod tests {
             "lock",
             "edit",
             "power_settings_new",
-            "0%",
         ] {
             assert!(texts.contains(&expected), "missing scene text {expected:?}");
         }
+        // Plain Lucid sliders show no persistent percentage; the value
+        // appears in the drag bubble while pressed (CcLyingSlider).
+        assert!(
+            !texts.contains(&"0%"),
+            "plain sliders must not paint a persistent percentage"
+        );
+        let mut dragging_model = sample_model();
+        dragging_model.dragging = Some(SliderKind::Brightness);
+        let dragging_scene = control_centre_scene(&dragging_model, &theme, &look);
+        assert!(
+            dragging_scene.texts.iter().any(|text| text.text == "0%"),
+            "dragging the brightness slider must show its value bubble"
+        );
         assert!(!scene.shapes.is_empty(), "tile morphs use Material shapes");
         assert!(scene
             .texts
@@ -337,6 +384,8 @@ mod tests {
         assert_eq!(model.wifi_subtitle(), "Disconnected");
         model.wifi_label = "Cafe".to_owned();
         model.wifi_signal = 140;
+        assert_eq!(model.wifi_subtitle(), "Connected");
+        model.wifi_hide_name = false;
         assert_eq!(model.wifi_subtitle(), "Cafe");
         model.wifi_wired = true;
         model.wifi_enabled = Some(false);
@@ -755,6 +804,34 @@ mod tests {
     }
 
     #[test]
+    fn wifi_name_shown_in_wifi_tab_but_hidden_on_home_tile() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let mut model = sample_model();
+        model.wifi_hide_name = true;
+        model.wifi_enabled = Some(true);
+        model.wifi_label = "HomeNet".to_owned();
+        let mut connected = WifiNetwork::new("HomeNet", 80, true);
+        connected.connected = true;
+        model.wifi_networks = vec![connected];
+
+        // Home tile: SSID hidden behind the bare status.
+        let home = control_centre_scene(&model, &theme, &look);
+        assert!(
+            !home.texts.iter().any(|t| t.text == "HomeNet"),
+            "home tile must not show the SSID when hide-name is on"
+        );
+
+        // Wi-Fi tab: the connected network's name is always visible.
+        model.open_view(ControlCentreView::Wifi);
+        let tab = control_centre_scene(&model, &theme, &look);
+        assert!(
+            tab.texts.iter().any(|t| t.text == "HomeNet"),
+            "wifi tab must show the SSID even with hide-name on"
+        );
+    }
+
+    #[test]
     fn weather_network_and_agenda_subviews_paint_and_back_navigates() {
         let look = LookConfig::default();
         let theme = ThemePalette::default();
@@ -974,7 +1051,19 @@ mod tests {
         let scene = control_centre_scene(&model, &theme, &look);
         let texts: Vec<&str> = scene.texts.iter().map(|t| t.text.as_str()).collect();
         assert!(texts.iter().any(|t| t.contains("Lamp")), "custom tile painted");
-        assert!(texts.contains(&"40%"));
+        // Standing sliders show their value only in the drag bubble
+        // (CcStandingSlider), never as a persistent readout.
+        assert!(
+            !texts.contains(&"40%"),
+            "standing sliders must not paint a persistent percentage"
+        );
+        model.dragging_ext = Some(entry.slider);
+        let dragging_scene = control_centre_scene(&model, &theme, &look);
+        assert!(
+            dragging_scene.texts.iter().any(|text| text.text == "40%"),
+            "dragging the standing slider must show its value bubble"
+        );
+        model.dragging_ext = None;
         assert!(texts.contains(&"Silence")); // block order moved tiles upward
 
         // Toggle the custom tile and confirm a command is produced.
@@ -1054,7 +1143,8 @@ mod tests {
     #[test]
     fn default_tiles_lay_out_six_to_a_row() {
         let look = LookConfig::default();
-        let model = sample_model();
+        let mut model = sample_model();
+        model.wifi_hide_name = false;
         let layout = control_centre_layout(&model, &look);
         let custom = layout.custom.as_ref().expect("custom layout for defaults");
         let tiles = custom
@@ -1125,13 +1215,14 @@ mod tests {
     #[test]
     fn morph_differs_between_full_bar_and_floating_pill() {
         let look = LookConfig::default();
-        let model = sample_model();
+        let mut model = sample_model();
+        model.wifi_hide_name = false;
         let layout = control_centre_layout(&model, &look);
         let start = control_centre_morph(&model, &layout, &look, 0.0, false, false);
         let end = control_centre_morph(&model, &layout, &look, 5.0, false, false);
         assert!(start.panel.w < end.panel.w + 0.01);
         assert!(start.radius <= end.radius);
-        assert!(start.alpha < 0.01);
+        assert!(start.content_alpha < 0.01);
         assert!((end.progress - 1.0).abs() < 0.001);
         assert!((end.panel.x - layout.panel.x).abs() < 0.01);
         assert!((end.panel.y - layout.panel.y).abs() < 0.01);
@@ -1143,18 +1234,57 @@ mod tests {
 
         let mut full_look = LookConfig::default();
         full_look.bar.style = "full".to_owned();
+        full_look.bar.popup_mode = false;
         let full_layout = control_centre_layout(&model, &full_look);
         let full_start = control_centre_morph(&model, &full_layout, &full_look, 0.0, false, false);
         let full_end = control_centre_morph(&model, &full_layout, &full_look, 5.0, false, false);
-        assert!((full_start.panel.w - full_layout.panel.w).abs() < 0.01);
+        // Full bar morphs from the anchor pill too (right-pinned),
+        // like the notifications shade — not a full-width unfold.
+        assert!((full_start.panel.w - anchor.w).abs() < 0.01);
+        assert!((full_start.panel.x + full_start.panel.w - (anchor.x + anchor.w)).abs() < 0.01);
         assert!(full_start.panel.h < full_end.panel.h);
         assert!((full_end.panel.h - full_layout.panel.h).abs() < 0.01);
         assert!((full_end.radius - full_layout.radius).abs() < 0.01);
+
+        full_look.bar.popup_mode = true;
+        let popup_layout = control_centre_layout(&model, &full_look);
+        let popup_start = control_centre_morph(&model, &popup_layout, &full_look, 0.0, false, false);
+        assert!((popup_start.panel.w - anchor.w).abs() < 0.01);
+        assert!((popup_start.panel.h - anchor.h).abs() < 0.01);
 
         let theme = ThemePalette::default();
         let anim = ControlCentreAnim::snap(&model);
         let mid_morph = control_centre_morph(&model, &layout, &look, 0.08, false, false);
         assert!(mid_morph.progress > 0.0 && mid_morph.progress < 1.0);
+        // Content fade: held at zero through the 70ms delay, then
+        // 180ms cubic-out (snappier than the shade's by design).
+        let delay_s = look.bar_ms(70.0) / 1000.0;
+        let at_delay = control_centre_morph(&model, &layout, &look, delay_s, false, false);
+        assert_eq!(at_delay.content_alpha, 0.0);
+        let fade_mid = control_centre_morph(
+            &model,
+            &layout,
+            &look,
+            delay_s + look.bar_ms(90.0) / 1000.0,
+            false,
+            false,
+        );
+        assert!(
+            (fade_mid.content_alpha - 0.875).abs() < 0.02,
+            "cubic-out fade midpoint: {}",
+            fade_mid.content_alpha
+        );
+        // Exit mirrors the shade: (1-e)^1.4 fade on the accel curve.
+        let exit_mid = control_centre_morph(
+            &model,
+            &layout,
+            &look,
+            look.bar_ms(165.0) / 1000.0,
+            true,
+            false,
+        );
+        assert!(exit_mid.content_alpha > 0.0 && exit_mid.content_alpha < 0.5);
+        assert!(exit_mid.blur > look.dp(5.0));
         let mid = control_centre_scene_morph(&model, &theme, &look, &anim, 0.08, false, false);
         assert_eq!(mid.clear, [0.0; 4]);
         let done = control_centre_scene_morph(&model, &theme, &look, &anim, 5.0, false, false);
@@ -1194,4 +1324,123 @@ mod tests {
         assert!(active || reduced.view_progress() == 1.0);
         assert_eq!(reduced.view_progress(), 1.0);
     }
+    #[test]
+    fn power_profile_selection_blend_animates_between_segments() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.power_profiles = vec![
+            PowerProfile::PowerSaver,
+            PowerProfile::Balanced,
+            PowerProfile::Performance,
+        ];
+        let mut anim = ControlCentreAnim::snap(&model);
+        let before = model.power_profile;
+        assert_eq!(anim.power_sel_for(before, true), 1.0);
+        model.power_profile = PowerProfile::Performance;
+        assert!(anim.advance(&model, 0.016, &look, false));
+        let mid_new = anim.power_sel_for(PowerProfile::Performance, true);
+        let mid_old = anim.power_sel_for(before, false);
+        assert!(mid_new > 0.0 && mid_new < 1.0, "incoming blend {mid_new}");
+        assert!(mid_old > 0.0 && mid_old < 1.0, "outgoing blend {mid_old}");
+        for _ in 0..240 {
+            anim.advance(&model, 0.016, &look, false);
+        }
+        assert_eq!(anim.power_sel_for(PowerProfile::Performance, true), 1.0);
+        assert_eq!(anim.power_sel_for(before, false), 0.0);
+    }
+
+    #[test]
+    fn press_ripple_is_baked_into_parent_element() {
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let mut model = sample_model();
+        model.wifi_hide_name = false;
+        let layout = control_centre_layout(&model, &look);
+        let target = ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Wifi));
+        let candidates = ripple_rect_candidates(&model, &layout, &target, &look);
+        assert!(!candidates.is_empty(), "wifi tile must have a ripple candidate");
+        let (rect, _) = candidates[0];
+
+        let mut anim = ControlCentreAnim::snap(&model);
+        anim.start_ripple(target.clone(), 0, (5.0, 6.0), &look);
+        assert!(anim.ripple_active());
+        assert!(!anim.is_settled());
+
+        // Settled morph: ripple rect sits on the wifi tile bubble.
+        let scene = control_centre_scene_morph(&model, &theme, &look, &anim, 5.0, false, false);
+        let ripple = scene
+            .rects
+            .iter()
+            .find(|r| matches!(r.mask, glint::render::RectMask::Circle { center, .. } if center == (5.0, 6.0)))
+            .unwrap_or_else(|| {
+                let masks: Vec<String> = scene
+                    .rects
+                    .iter()
+                    .filter_map(|r| match r.mask {
+                        glint::render::RectMask::None => None,
+                        other => Some(format!("{other:?} at {},{} {}x{}", r.x, r.y, r.w, r.h)),
+                    })
+                    .collect();
+                panic!("baked wifi-tile ripple missing; masks={masks:?} ripple={:?}", anim.ripple)
+            });
+        assert!(
+            (ripple.x - rect.x).abs() < 0.01 && (ripple.y - rect.y).abs() < 0.01,
+            "ripple {ripple:?} must sit on parent {rect:?}"
+        );
+
+        // Tween advances with the anim tick and clears; reduced snaps all.
+        assert!(anim.advance(&model, 0.05, &look, false));
+        assert!(anim.ripple_active());
+        let _ = anim.advance(&model, 0.05, &look, true);
+        assert!(!anim.ripple_active(), "reduced advance must snap the ripple off");
+        // Candidate resolution is stable/priority-ordered for press reuse.
+        let via_point = ripple_rect_for_target(
+            &model,
+            &layout,
+            &target,
+            (rect.x + 1.0, rect.y + 1.0),
+            &look,
+        );
+        assert_eq!(via_point.map(|(r, _)| r), Some(rect));
+    }
+
+    #[test]
+    fn password_edit_caret_selection_and_limit() {
+        let mut model = ControlCentreModel::new(1280.0, 800.0);
+        model.wifi_enabled = Some(true);
+        model.wifi_networks = vec![WifiNetwork::new("Secret", 55, true)];
+        model.open_view(ControlCentreView::Wifi);
+        assert_eq!(
+            model.activate_target(ControlCentreTarget::WifiNetwork(0)),
+            None
+        );
+        let mut edit = model.password_edit().expect("password prompt open");
+        edit.apply_paste("secret");
+        assert!(model.store_password_edit(edit));
+        assert_eq!(model.wifi_password.as_ref().unwrap().input, "secret");
+        let mut edit = model.password_edit().unwrap();
+        edit.set_cursor(2, false);
+        assert!(!model.store_password_edit(edit));
+        assert_eq!(model.wifi_password.as_ref().unwrap().input_cursor, 2);
+        let mut edit = model.password_edit().unwrap();
+        edit.select_all();
+        let out = edit.apply_key(
+            &glint::text_input::TextInputKey::Insert("x".into()),
+            false,
+            false,
+        );
+        assert!(out.changed);
+        assert!(model.store_password_edit(edit));
+        assert_eq!(model.wifi_password.as_ref().unwrap().input, "x");
+        assert_eq!(model.wifi_password.as_ref().unwrap().input_cursor, 1);
+        assert!(model.wifi_password.as_ref().unwrap().error.is_none());
+        // Clearing / setting input keeps cursor at the end.
+        assert!(model.set_password_input("abc"));
+        assert_eq!(model.password_edit().unwrap().cursor(), 3);
+        assert!(model.push_password_char('d'));
+        assert_eq!(model.password_edit().unwrap().cursor(), 4);
+        assert!(model.pop_password_char());
+        assert_eq!(model.password_edit().unwrap().cursor(), 3);
+    }
+
 }

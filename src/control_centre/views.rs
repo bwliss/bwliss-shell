@@ -374,7 +374,7 @@ pub fn build_subview(
             }
             if !model.audio_streams.is_empty() {
                 y += gap + section_h;
-                let slider_h = look.dp(42.0).max(34.0);
+                let slider_h = look.dp(50.0).max(36.0);
                 let label_h = line_height(look.fs(11.0).max(9.0)) + look.dp(2.0);
                 for _stream in &model.audio_streams {
                     y += label_h;
@@ -702,6 +702,37 @@ fn build_studio(
 // Hit routing
 // ---------------------------------------------------------------------------
 
+/// Click area of a standing slider's inset icon, mirroring the rotated Lucid
+/// `Slider.qml` placement (bottom of the active fill, or just above the handle).
+fn dynamic_vertical_icon_rect(
+    model: &ControlCentreModel,
+    layout: &super::SliderLayout,
+    target: ControlCentreSlider,
+) -> Rect {
+    let frac = model.slider_value(target).unwrap_or(0) as f32 / 100.0;
+    let bar = layout.bar;
+    let track_h = bar.w.max(16.0);
+    let handle_thick = 4.0;
+    let gap = (5.0 * (track_h / 38.0).max(0.5)).max(2.0);
+    let handle_y = bar.bottom() - (handle_thick * 0.5 + frac * (bar.h - handle_thick));
+    let active_h = ((bar.bottom() - handle_y) - handle_thick * 0.5 - gap).max(0.0);
+    let fits = active_h >= track_h + 8.0 * (track_h / 38.0).max(0.5);
+    let start_from_bottom = if fits {
+        0.0
+    } else {
+        (bar.bottom() - handle_y) + handle_thick * 0.5 + gap
+    };
+    let icon_size = (20.0 * (track_h / 38.0)).max(12.0);
+    let center_from_bottom = start_from_bottom + ((track_h - icon_size) * 0.5).max(0.0) + icon_size * 0.5;
+    let cy = bar.bottom() - center_from_bottom;
+    Rect {
+        x: bar.cx() - icon_size * 0.5 - 6.0,
+        y: cy - icon_size * 0.5 - 6.0,
+        w: icon_size + 12.0,
+        h: icon_size + 12.0,
+    }
+}
+
 /// Click area of a slider's inset icon: it sits on the active fill when the
 /// fill fits it, otherwise at the start of the empty segment (Lucid Slider).
 fn dynamic_slider_icon_rect(
@@ -820,14 +851,30 @@ pub fn ripple_rect_for_target(
     point: (f32, f32),
     look: &LookConfig,
 ) -> Option<(Rect, f32)> {
-    let (x, y) = point;
-    let valid = |rect: Rect, radius: f32| {
-        (rect.w > 0.0 && rect.h > 0.0 && rect.contains(x, y))
-            .then_some((rect, radius.min(rect.h * 0.5).max(0.0)))
-    };
-    let pill = |rect: Rect| valid(rect, rect.h * 0.5);
-    let row_radius = |rect: Rect| valid(rect, look.rad(12.0));
-    let slider_icon = |slider: &ControlCentreSlider| {
+    ripple_rect_candidates(model, layout, target, look)
+        .into_iter()
+        .find(|(rect, _)| rect.contains(point.0, point.1))
+}
+
+fn push_ripple_rect(out: &mut Vec<(Rect, f32)>, rect: Rect, radius: f32) {
+    if rect.w > 0.0 && rect.h > 0.0 {
+        out.push((rect, radius.min(rect.h * 0.5).max(0.0)));
+    }
+}
+
+/// All ripple-candidate parent rects for `target` in `layout`, in press
+/// priority order (first containing candidate wins at press time). The
+/// baked ripple stores the chosen candidate index at press and re-resolves
+/// it against the current layout every frame, so the wave stays glued to
+/// its parent through reflow, morphs and slides.
+pub fn ripple_rect_candidates(
+    model: &ControlCentreModel,
+    layout: &ControlCentreLayout,
+    target: &ControlCentreTarget,
+    look: &LookConfig,
+) -> Vec<(Rect, f32)> {
+    let mut out: Vec<(Rect, f32)> = Vec::new();
+    let slider_icon = |slider: &ControlCentreSlider, out: &mut Vec<(Rect, f32)>| {
         let found = match slider {
             ControlCentreSlider::Brightness => {
                 Some(dynamic_slider_icon_rect(model, &layout.brightness, *slider))
@@ -839,33 +886,42 @@ pub fn ripple_rect_for_target(
             ControlCentreSlider::Sink(index) => layout.subview.sliders.get(*index).map(|s| s.icon),
             _ => layout.custom.as_ref().and_then(|custom| custom.blocks.iter().flat_map(|block| &block.sliders).find(|entry| entry.slider == *slider).map(|entry| entry.layout.icon)),
         };
-        found.and_then(|rect| pill(rect))
+        if let Some(rect) = found {
+            if rect.w > 0.0 && rect.h > 0.0 {
+                out.push((rect, rect.h * 0.5));
+            }
+        }
     };
-    let custom_tile = |index: usize| {
-        let custom = layout.custom.as_ref()?;
+    let custom_tile = |index: usize, out: &mut Vec<(Rect, f32)>| {
+        let Some(custom) = layout.custom.as_ref() else { return };
         for block in &custom.blocks {
             for (tile, big) in &block.big_tiles {
                 if tile.tile_index == index {
-                    return if big.bubble.contains(x, y) {
-                        pill(big.bubble)
-                    } else {
-                        pill(big.rect)
-                    };
+                    // Bubble first: a press inside it ripples the bubble.
+                    for rect in [big.bubble, big.rect] {
+                        if rect.w > 0.0 && rect.h > 0.0 {
+                            out.push((rect, rect.h * 0.5));
+                        }
+                    }
+                    return;
                 }
             }
             for (tile, small) in &block.small_tiles {
                 if tile.tile_index == index {
-                    return pill(small.shape_rect);
+                    let rect = small.shape_rect;
+                    if rect.w > 0.0 && rect.h > 0.0 {
+                        out.push((rect, rect.h * 0.5));
+                    }
+                    return;
                 }
             }
         }
-        None
     };
-    let custom_open_view = |view: ControlCentreView| {
-        let custom = layout.custom.as_ref()?;
+    let custom_open_view = |view: ControlCentreView, out: &mut Vec<(Rect, f32)>| {
+        let Some(custom) = layout.custom.as_ref() else { return };
         for block in &custom.blocks {
             for (tile, big) in &block.big_tiles {
-                let config = model.panel.tiles.get(tile.tile_index)?;
+                let Some(config) = model.panel.tiles.get(tile.tile_index) else { continue };
                 let key_view = match config.key.as_str() {
                     "wifi" => ControlCentreView::Wifi,
                     "bluetooth" => ControlCentreView::Bluetooth,
@@ -874,11 +930,15 @@ pub fn ripple_rect_for_target(
                     _ => continue,
                 };
                 if key_view == view {
-                    return pill(big.rect);
+                    let rect = big.rect;
+                    if rect.w > 0.0 && rect.h > 0.0 {
+                        out.push((rect, rect.h * 0.5));
+                    }
+                    return;
                 }
             }
             for (tile, small) in &block.small_tiles {
-                let config = model.panel.tiles.get(tile.tile_index)?;
+                let Some(config) = model.panel.tiles.get(tile.tile_index) else { continue };
                 let key_view = match config.key.as_str() {
                     "wifi" => ControlCentreView::Wifi,
                     "bluetooth" => ControlCentreView::Bluetooth,
@@ -887,115 +947,208 @@ pub fn ripple_rect_for_target(
                     _ => continue,
                 };
                 if key_view == view {
-                    return pill(small.shape_rect);
+                    let rect = small.shape_rect;
+                    if rect.w > 0.0 && rect.h > 0.0 {
+                        out.push((rect, rect.h * 0.5));
+                    }
+                    return;
                 }
             }
         }
-        None
     };
 
     match target {
         ControlCentreTarget::Main(hit) => match hit {
-            ControlCentreHit::Tile(tile) => match tile {
-                ControlTile::Wifi => pill(layout.wifi.bubble),
-                ControlTile::Bluetooth => pill(layout.bluetooth.bubble),
-                ControlTile::Dnd => pill(layout.dnd.shape_rect),
-                ControlTile::Mic => pill(layout.mic_tile.shape_rect),
-                ControlTile::Sound => pill(layout.sound_tile.shape_rect),
-            },
-            ControlCentreHit::SliderIcon(kind) => slider_icon(&ControlCentreSlider::from_kind(*kind)),
-            ControlCentreHit::MediaPrevious => pill(layout.media.previous),
-            ControlCentreHit::MediaPlayPause => pill(layout.media.play),
-            ControlCentreHit::MediaNext => pill(layout.media.next),
-            ControlCentreHit::MediaOpen => valid(layout.media.card, look.rad(16.0)),
-            ControlCentreHit::Quick(action) => layout
-                .quick
-                .iter()
-                .find(|quick| quick.action == *action)
-                .and_then(|quick| pill(quick.rect)),
-            ControlCentreHit::Close => pill(layout.close),
-            _ => None,
+            ControlCentreHit::Tile(tile) => {
+                let rect = match tile {
+                    ControlTile::Wifi => layout.wifi.bubble,
+                    ControlTile::Bluetooth => layout.bluetooth.bubble,
+                    ControlTile::Dnd => layout.dnd.shape_rect,
+                    ControlTile::Mic => layout.mic_tile.shape_rect,
+                    ControlTile::Sound => layout.sound_tile.shape_rect,
+                };
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+            ControlCentreHit::SliderIcon(kind) => {
+                slider_icon(&ControlCentreSlider::from_kind(*kind), &mut out)
+            }
+            ControlCentreHit::MediaPrevious => {
+                let rect = layout.media.previous;
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+            ControlCentreHit::MediaPlayPause => {
+                let rect = layout.media.play;
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+            ControlCentreHit::MediaNext => {
+                let rect = layout.media.next;
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+            ControlCentreHit::MediaOpen => push_ripple_rect(&mut out, layout.media.card, look.rad(16.0)),
+            ControlCentreHit::Quick(action) => {
+                if let Some(quick) = layout.quick.iter().find(|quick| quick.action == *action) {
+                    let rect = quick.rect;
+                    push_ripple_rect(&mut out, rect, rect.h * 0.5);
+                }
+            }
+            ControlCentreHit::Close => {
+                let rect = layout.close;
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+            _ => {}
         },
         ControlCentreTarget::OpenView(view) => match view {
             ControlCentreView::Wifi => {
-                if layout.custom.is_some() { custom_open_view(*view) } else { pill(layout.wifi.rect) }
+                if layout.custom.is_some() {
+                    custom_open_view(*view, &mut out);
+                } else {
+                    let rect = layout.wifi.rect;
+                    push_ripple_rect(&mut out, rect, rect.h * 0.5);
+                }
             }
             ControlCentreView::Bluetooth => {
-                if layout.custom.is_some() { custom_open_view(*view) } else { pill(layout.bluetooth.rect) }
+                if layout.custom.is_some() {
+                    custom_open_view(*view, &mut out);
+                } else {
+                    let rect = layout.bluetooth.rect;
+                    push_ripple_rect(&mut out, rect, rect.h * 0.5);
+                }
             }
-            ControlCentreView::PowerProfile | ControlCentreView::NightLight => custom_open_view(*view),
-            ControlCentreView::Audio => layout
-                .volume
-                .foot
-                .and_then(|foot| pill(foot))
-                .or_else(|| {
-                    layout.custom.as_ref().and_then(|custom| {
-                        custom
-                            .blocks
-                            .iter()
-                            .flat_map(|block| &block.sliders)
-                            .find_map(|entry| entry.layout.foot.filter(|foot| foot.contains(x, y)))
-                    }).and_then(|foot| pill(foot))
-                }),
-            _ => None,
+            ControlCentreView::PowerProfile | ControlCentreView::NightLight => {
+                custom_open_view(*view, &mut out)
+            }
+            ControlCentreView::Audio => {
+                if let Some(foot) = layout.volume.foot {
+                    push_ripple_rect(&mut out, foot, foot.h * 0.5);
+                } else if let Some(custom) = layout.custom.as_ref() {
+                    for entry in custom.blocks.iter().flat_map(|block| &block.sliders) {
+                        if let Some(foot) = entry.layout.foot {
+                            push_ripple_rect(&mut out, foot, foot.h * 0.5);
+                        }
+                    }
+                }
+            }
+            _ => {}
         },
-        ControlCentreTarget::Back => pill(layout.subview.back),
-        ControlCentreTarget::SubviewToggle => layout.subview.toggle.and_then(|rect| pill(rect)),
-        ControlCentreTarget::SliderIcon(slider) => slider_icon(slider),
-        ControlCentreTarget::WifiScan | ControlCentreTarget::BluetoothScan => {
-            layout.subview.scan.and_then(|rect| pill(rect))
+        ControlCentreTarget::Back => {
+            let rect = layout.subview.back;
+            push_ripple_rect(&mut out, rect, rect.h * 0.5);
         }
-        ControlCentreTarget::WifiNetwork(index) => layout.subview.rows.get(*index).and_then(|row| row_radius(row.primary)),
-        ControlCentreTarget::WifiForget(index) => layout.subview.rows.get(*index).and_then(|row| row.secondary.and_then(|rect| pill(rect))),
-        ControlCentreTarget::WifiPasswordReveal => layout.subview.password.and_then(|p| pill(p.reveal)),
-        ControlCentreTarget::WifiPasswordSubmit => layout.subview.password.and_then(|p| pill(p.submit)),
-        ControlCentreTarget::WifiPasswordCancel => layout.subview.password.and_then(|p| pill(p.cancel)),
-        ControlCentreTarget::BluetoothDevice(index) => layout.subview.rows.get(*index).and_then(|row| row_radius(row.primary)),
+        ControlCentreTarget::SubviewToggle => {
+            if let Some(rect) = layout.subview.toggle {
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+        }
+        ControlCentreTarget::SliderIcon(slider) => slider_icon(slider, &mut out),
+        ControlCentreTarget::WifiScan | ControlCentreTarget::BluetoothScan => {
+            if let Some(rect) = layout.subview.scan {
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+        }
+        ControlCentreTarget::WifiNetwork(index) => {
+            if let Some(row) = layout.subview.rows.get(*index) {
+                push_ripple_rect(&mut out, row.primary, look.rad(12.0));
+            }
+        }
+        ControlCentreTarget::WifiForget(index) => {
+            if let Some(rect) = layout.subview.rows.get(*index).and_then(|row| row.secondary) {
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+        }
+        ControlCentreTarget::WifiPasswordReveal => {
+            if let Some(p) = &layout.subview.password {
+                let rect = p.reveal;
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+        }
+        ControlCentreTarget::WifiPasswordSubmit => {
+            if let Some(p) = &layout.subview.password {
+                let rect = p.submit;
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+        }
+        ControlCentreTarget::WifiPasswordCancel => {
+            if let Some(p) = &layout.subview.password {
+                let rect = p.cancel;
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+        }
+        ControlCentreTarget::BluetoothDevice(index) => {
+            if let Some(row) = layout.subview.rows.get(*index) {
+                push_ripple_rect(&mut out, row.primary, look.rad(12.0));
+            }
+        }
         ControlCentreTarget::BluetoothPair(index)
         | ControlCentreTarget::BluetoothConnect(index)
-        | ControlCentreTarget::BluetoothDisconnect(index) => layout.subview.rows.get(*index).and_then(|row| row.secondary.and_then(|rect| pill(rect))),
-        ControlCentreTarget::BluetoothForget(index) => layout.subview.rows.get(*index).and_then(|row| row.tertiary.and_then(|rect| pill(rect))),
-        ControlCentreTarget::AudioSink(index) => layout.subview.rows.get(*index).and_then(|row| row_radius(row.primary)),
-        ControlCentreTarget::PowerAction(_) => layout.subview.rows.iter().find(|row| row.primary.contains(x, y)).and_then(|row| row_radius(row.primary)),
-        ControlCentreTarget::PowerProfile(profile) => layout
-            .power_profile_buttons
-            .iter()
-            .chain(
-                layout
-                    .custom
-                    .as_ref()
-                    .into_iter()
-                    .flat_map(|custom| custom.blocks.iter().flat_map(|block| &block.power_buttons)),
-            )
-            .find(|(candidate, rect)| candidate == profile && rect.contains(x, y))
-            .and_then(|(_, rect)| pill(*rect))
-            .or_else(|| layout.subview.rows.iter().find_map(|row| {
-                if row.trailing.is_some_and(|rect| rect.contains(x, y)) {
-                    row.trailing.and_then(|rect| pill(rect))
-                } else if row.primary.contains(x, y) {
-                    row_radius(row.primary)
-                } else {
-                    None
-                }
-            })),
-        ControlCentreTarget::NightLightSchedule(_) => layout.subview.rows.iter().find_map(|row| {
-            if row.trailing.is_some_and(|rect| rect.contains(x, y)) {
-                row.trailing.and_then(|rect| pill(rect))
-            } else if row.primary.contains(x, y) {
-                row_radius(row.primary)
-            } else {
-                None
+        | ControlCentreTarget::BluetoothDisconnect(index) => {
+            if let Some(rect) = layout.subview.rows.get(*index).and_then(|row| row.secondary) {
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
             }
-        }),
-        ControlCentreTarget::OpenSettings => layout.subview.footer.and_then(|rect| row_radius(rect)),
-        ControlCentreTarget::CustomTile(index) => custom_tile(*index),
-        ControlCentreTarget::MainBlock(kind) => layout
-            .custom
-            .as_ref()
-            .and_then(|custom| custom.blocks.iter().find(|block| block.kind == *kind))
-            .and_then(|block| valid(block.rect, look.rad(16.0))),
-        _ => None,
+        }
+        ControlCentreTarget::BluetoothForget(index) => {
+            if let Some(rect) = layout.subview.rows.get(*index).and_then(|row| row.tertiary) {
+                push_ripple_rect(&mut out, rect, rect.h * 0.5);
+            }
+        }
+        ControlCentreTarget::AudioSink(index) => {
+            if let Some(row) = layout.subview.rows.get(*index) {
+                push_ripple_rect(&mut out, row.primary, look.rad(12.0));
+            }
+        }
+        ControlCentreTarget::PowerAction(_) => {
+            for row in &layout.subview.rows {
+                push_ripple_rect(&mut out, row.primary, look.rad(12.0));
+            }
+        }
+        ControlCentreTarget::PowerProfile(profile) => {
+            for (candidate, rect) in layout
+                .power_profile_buttons
+                .iter()
+                .chain(
+                    layout
+                        .custom
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|custom| custom.blocks.iter().flat_map(|block| &block.power_buttons)),
+                )
+            {
+                if candidate == profile {
+                    push_ripple_rect(&mut out, *rect, rect.h * 0.5);
+                }
+            }
+            for row in &layout.subview.rows {
+                if let Some(rect) = row.trailing {
+                    push_ripple_rect(&mut out, rect, rect.h * 0.5);
+                }
+                push_ripple_rect(&mut out, row.primary, look.rad(12.0));
+            }
+        }
+        ControlCentreTarget::NightLightSchedule(_) => {
+            for row in &layout.subview.rows {
+                if let Some(rect) = row.trailing {
+                    push_ripple_rect(&mut out, rect, rect.h * 0.5);
+                }
+                push_ripple_rect(&mut out, row.primary, look.rad(12.0));
+            }
+        }
+        ControlCentreTarget::OpenSettings => {
+            if let Some(rect) = layout.subview.footer {
+                push_ripple_rect(&mut out, rect, look.rad(12.0));
+            }
+        }
+        ControlCentreTarget::CustomTile(index) => custom_tile(*index, &mut out),
+        ControlCentreTarget::MainBlock(kind) => {
+            if let Some(block) = layout
+                .custom
+                .as_ref()
+                .and_then(|custom| custom.blocks.iter().find(|block| block.kind == *kind))
+            {
+                push_ripple_rect(&mut out, block.rect, look.rad(16.0));
+            }
+        }
+        _ => {}
     }
+    out
 }
 
 fn hit_custom_main(
@@ -1018,7 +1171,15 @@ fn hit_custom_main(
                     {
                         return ControlCentreTarget::OpenView(ControlCentreView::Audio);
                     }
-                    if dynamic_slider_icon_rect(model, &slider.layout, slider.slider).contains(x, y) {
+                    let icon_rect = if slider.vertical {
+                        dynamic_vertical_icon_rect(model, &slider.layout, slider.slider)
+                    } else {
+                        dynamic_slider_icon_rect(model, &slider.layout, slider.slider)
+                    };
+                    if match slider.slider {
+                        ControlCentreSlider::Brightness => false,
+                        _ => icon_rect.contains(x, y),
+                    } {
                         return ControlCentreTarget::SliderIcon(slider.slider);
                     }
                     if slider.layout.track.contains(x, y) || slider.layout.bar.contains(x, y) {
@@ -1691,31 +1852,51 @@ fn build_block_content(
                 for (i, role) in roles.iter().enumerate() {
                     let col_x = content_x + i as f32 * (col_w + gap);
                     let row_rect = rect(col_x, content_y, col_w, standing_h);
-                    let icon_size = look.dp(30.0).max(22.0).min(col_w * 0.5);
-                    let icon = rect(
-                        col_x + col_w * 0.5 - icon_size * 0.5,
-                        content_y + standing_h - icon_size,
-                        icon_size,
-                        icon_size,
-                    );
-                    let bar_w = look.dp(32.0).max(22.0).min(col_w * 0.65);
+                    // CcStandingSlider: a 38dp-wide track (rotated Slider size m)
+                    // spanning the room, with the volume picker foot beneath it.
+                    let foot_w = look.dp(50.0).max(32.0);
+                    let foot_h = look.dp(38.0).max(28.0);
+                    let has_foot = *role == SliderRole::Volume;
+                    let reserve = if has_foot {
+                        foot_h + look.dp(8.0).max(4.0)
+                    } else {
+                        0.0
+                    };
+                    let top_pad = look.dp(4.0).max(2.0);
+                    let bar_w = look.dp(38.0)
+                        .max(24.0)
+                        .min((col_w - look.dp(8.0).max(4.0)).max(24.0));
                     let bar = rect(
                         col_x + col_w * 0.5 - bar_w * 0.5,
-                        content_y + look.dp(6.0),
+                        content_y + top_pad,
                         bar_w,
-                        (standing_h - icon_size - look.dp(18.0)).max(30.0),
+                        (standing_h - top_pad - reserve).max(40.0),
                     );
-                    let track = rect(bar.x - 4.0, bar.y - 4.0, bar.w + 8.0, bar.h + 8.0);
+                    let icon_size = look.dp(20.0).max(14.0).min(bar_w);
+                    let icon = rect(
+                        col_x + col_w * 0.5 - icon_size * 0.5,
+                        bar.bottom() - icon_size - look.dp(6.0),
+                        icon_size,
+                        icon_size,
+                    );
+                    let foot = has_foot.then(|| {
+                        rect(
+                            col_x + col_w * 0.5 - foot_w * 0.5,
+                            content_y + standing_h - foot_h,
+                            foot_w,
+                            foot_h,
+                        )
+                    });
                     let value = rect(col_x, content_y, col_w, look.dp(14.0));
                     block.sliders.push(CustomSliderLayout {
                         slider: role.slider(),
                         layout: super::SliderLayout {
                             row: row_rect,
                             icon,
-                            track,
+                            track: bar,
                             bar,
                             value,
-                            foot: None,
+                            foot,
                         },
                         vertical: true,
                     });
@@ -2276,93 +2457,81 @@ pub fn control_centre_morph(
     closing: bool,
     reduced: bool,
 ) -> ControlCentreMorph {
+    // Mirrors the notifications shade entry (`notify_ui::motion`):
+    // the panel rect morphs from the anchor pill (right edge pinned)
+    // on the emphasized-decel curve while the unscaled content fades
+    // in behind a delay and is clipped to the morphing rect; a
+    // linear-decay blur overlay softens the first frames. Exit is
+    // the emphasized-accel reverse with a (1-t)^1.4 content fade.
     let panel = layout.panel;
-    let full = look.bar_full();
+    let morph_ms = look.bar_ms(360.0);
     let duration_ms = if closing {
-        look.bar_ms(190.0)
+        look.bar_ms(200.0)
     } else {
-        look.bar_ms(320.0)
+        morph_ms
     };
     let duration = (duration_ms / 1000.0).max(0.01);
+    let frac = |e_ms: f32, d_ms: f32| -> f32 {
+        if d_ms <= 0.0 {
+            if e_ms >= 0.0 { 1.0 } else { 0.0 }
+        } else {
+            (e_ms / d_ms).clamp(0.0, 1.0)
+        }
+    };
     let linear = (elapsed / duration).clamp(0.0, 1.0);
-    let progress = if reduced {
+    // Entry overshoots slightly (y2 > 1) and settles back; exit clamps.
+    let p = if reduced {
         if closing { 0.0 } else { 1.0 }
     } else if closing {
-        let eased = crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15);
-        1.0 - eased
+        (1.0 - crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15)).clamp(0.0, 1.0)
     } else {
-        crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.0)
+        crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.12).max(0.0)
     };
-    let anchor = model.anchor;
-    if full {
-        let strip_bottom = anchor.map(|a| a.bottom()).unwrap_or(panel.y);
-        let strip_h = anchor.map(|a| a.h).unwrap_or(look.dp(23.0)).max(look.dp(20.0));
-        let bottom = look.bar.position == "bottom";
-        let start = Rect {
-            x: panel.x,
-            y: if bottom { anchor.map_or(panel.bottom(), |a| a.y) - strip_h } else { strip_bottom },
-            w: panel.w,
-            h: strip_h,
-        };
-        let p = progress.clamp(0.0, 1.0);
-        let current = Rect {
-            x: start.x + (panel.x - start.x) * p,
-            y: start.y + (panel.y - start.y) * p,
-            w: start.w + (panel.w - start.w) * p,
-            h: start.h + (panel.h - start.h) * p,
-        };
-        let start_radius = look
-            .full_corner_px()
-            .min(start.h * 0.5)
-            .max(layout.radius.min(start.h * 0.5));
-        let radius = start_radius + (layout.radius - start_radius) * p;
-        let content_alpha = ((p - 0.2) / 0.8).clamp(0.0, 1.0);
-        let scale = 0.985 + 0.015 * p;
-        ControlCentreMorph {
-            progress: p,
-            panel: current,
-            radius,
-            origin: (panel.cx(), if bottom { panel.bottom() } else { panel.y }),
-            scale,
-            translate_x: 0.0,
-            translate_y: 0.0,
-            alpha: p.clamp(0.0, 1.0),
-            content_alpha,
-            blur: look.dp(28.0) * (1.0 - p),
-            backdrop_alpha: p,
-        }
+    let start = model.anchor.unwrap_or(Rect {
+        x: panel.cx() - panel.w * 0.5,
+        y: panel.y - look.dp(8.0),
+        w: panel.w,
+        h: look.dp(30.0),
+    });
+    let mix = |from: f32, to: f32| from + (to - from) * p;
+    let w = mix(start.w, panel.w);
+    let h = mix(start.h, panel.h);
+    let current = Rect {
+        x: mix(start.x + start.w, panel.x + panel.w) - w,
+        y: mix(start.y, panel.y),
+        w,
+        h,
+    };
+    let radius = mix((start.h * 0.5).min(layout.radius), layout.radius);
+    let content_alpha = if reduced {
+        if closing { 0.0 } else { 1.0 }
+    } else if closing {
+        p.powf(1.4)
     } else {
-        let start = anchor.unwrap_or(Rect {
-            x: panel.cx() - panel.w * 0.5,
-            y: panel.y - look.dp(8.0),
-            w: panel.w,
-            h: look.dp(30.0),
-        });
-        let p = progress.clamp(0.0, 1.0);
-        let current = Rect {
-            x: start.x + (panel.x - start.x) * p,
-            y: start.y + (panel.y - start.y) * p,
-            w: start.w + (panel.w - start.w) * p,
-            h: start.h + (panel.h - start.h) * p,
-        };
-        let start_radius = (start.h * 0.5).min(layout.radius);
-        let radius = start_radius + (layout.radius - start_radius) * p;
-        let collapse = 0.94_f32;
-        let scale = collapse + (1.0 - collapse) * p;
-        let content_alpha = ((p - 0.15) / 0.85).clamp(0.0, 1.0);
-        ControlCentreMorph {
-            progress: p,
-            panel: current,
-            radius,
-            origin: (panel.cx(), panel.bottom()),
-            scale,
-            translate_x: 0.0,
-            translate_y: 0.0,
-            alpha: p.clamp(0.0, 1.0),
-            content_alpha,
-            blur: look.dp(24.0) * (1.0 - p),
-            backdrop_alpha: p,
-        }
+        let delay_ms = look.bar_ms(70.0);
+        let fade_ms = look.bar_ms(180.0);
+        let t = frac(elapsed * 1000.0 - delay_ms, fade_ms);
+        1.0 - (1.0 - t).powi(3)
+    };
+    let blur = if reduced {
+        0.0
+    } else if closing {
+        look.dp(16.0) * (1.0 - p)
+    } else {
+        look.dp(16.0) * (1.0 - frac(elapsed * 1000.0, look.bar_ms(200.0)))
+    };
+    ControlCentreMorph {
+        progress: p,
+        panel: current,
+        radius,
+        origin: (panel.cx(), panel.y),
+        scale: 1.0,
+        translate_x: 0.0,
+        translate_y: 0.0,
+        alpha: 1.0,
+        content_alpha,
+        blur,
+        backdrop_alpha: p,
     }
 }
 
@@ -2392,13 +2561,11 @@ pub fn apply_morph_scene(
         border,
     );
     if morph.content_alpha > 0.001 {
-        let sx = (morph.panel.w / layout.panel.w.max(1.0)).clamp(0.05, 4.0);
-        let sy = (morph.panel.h / layout.panel.h.max(1.0)).clamp(0.05, 4.0);
-        let scale = sx.min(sy).min(morph.scale.max(0.5));
-        frame.append_scaled_transformed(
+        // Content stays unscaled (only faded); the caller clips to
+        // the morphing panel rect, like the notifications entry.
+        let _ = layout;
+        frame.append_transformed(
             &content,
-            morph.origin,
-            scale,
             (morph.translate_x, morph.translate_y),
             morph.content_alpha,
         );

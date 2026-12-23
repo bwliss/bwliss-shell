@@ -17,7 +17,8 @@ use super::views::{
 };
 use super::{
     color_alpha, draw_icon, draw_media, draw_shape_morph_tile, draw_slider, gauge_readings,
-    mix_rgba, paint_gauge, rgba, ControlCentreAnim, ControlCentreBlockKind, ControlCentreHit,
+    glass_alpha, mix_rgba, paint_gauge, paint_lucid_horizontal_slider, paint_slider_foot,
+    rgba, text_width, ControlCentreAnim, ControlCentreBlockKind, ControlCentreHit,
     ControlCentreLayout, ControlCentreModel, ControlCentreSlider, ControlCentreTarget,
     ControlCentreView, GaugeRole, NightLightSchedule, PowerActionKind, PowerProfile, WeatherReport,
 };
@@ -85,10 +86,10 @@ pub fn paint_subview(
     match model.view {
         ControlCentreView::Wifi => paint_wifi(&mut body, model, theme, look, layout, anim),
         ControlCentreView::Bluetooth => paint_bluetooth(&mut body, model, theme, look, layout, anim),
-        ControlCentreView::Audio => paint_audio(&mut body, model, theme, look, layout),
+        ControlCentreView::Audio => paint_audio(&mut body, model, theme, look, layout, anim),
         ControlCentreView::Power => paint_power(&mut body, model, theme, look, layout),
         ControlCentreView::PowerProfile => {
-            paint_power_profile(&mut body, model, theme, look, layout)
+            paint_power_profile(&mut body, model, theme, look, layout, anim)
         }
         ControlCentreView::NightLight => paint_night_light(&mut body, model, theme, look, layout),
         ControlCentreView::Weather => paint_weather_view(&mut body, model, theme, look, layout),

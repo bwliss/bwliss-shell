@@ -3,6 +3,105 @@
 
 use super::*;
 
+/// Optimistic radio overrides stay visible until the status poll reports the
+/// new state, or up to this long. BlueZ power transitions often take several
+/// seconds; the old 3.5 s window expired first and bounced the tile backwards.
+const RADIO_OVERRIDE_TIMEOUT: Duration = Duration::from_secs(8);
+/// Upper bound for a pair/connect/disconnect row spinner before it clears.
+const BLUETOOTH_ACTION_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// Last-known subview lists, kept across Control Centre opens so a view paints
+/// its devices immediately while a background query refreshes them.
+#[derive(Clone, Default)]
+struct CcQueryCache {
+    wifi_networks: Vec<WifiNetwork>,
+    bluetooth_devices: Vec<BluetoothDevice>,
+    audio_outputs: Vec<AudioSink>,
+    audio_streams: Vec<AudioStream>,
+    power_profiles: Vec<PowerProfile>,
+    power_profile: Option<PowerProfile>,
+}
+
+static CC_QUERY_CACHE: std::sync::Mutex<Option<CcQueryCache>> = std::sync::Mutex::new(None);
+
+fn remember_cc_query_state(state: &ControlCentreModel) {
+    let mut guard = CC_QUERY_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = Some(CcQueryCache {
+        wifi_networks: state.wifi_networks.clone(),
+        bluetooth_devices: state.bluetooth_devices.clone(),
+        audio_outputs: state.audio_outputs.clone(),
+        audio_streams: state.audio_streams.clone(),
+        power_profiles: state.power_profiles.clone(),
+        power_profile: Some(state.power_profile),
+    });
+}
+
+fn restore_cc_query_state(state: &mut ControlCentreModel) {
+    let cached = CC_QUERY_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    if let Some(cached) = cached {
+        if !cached.wifi_networks.is_empty() {
+            state.wifi_networks = cached.wifi_networks;
+        }
+        if !cached.bluetooth_devices.is_empty() {
+            state.bluetooth_devices = cached.bluetooth_devices;
+        }
+        if !cached.audio_outputs.is_empty() {
+            state.audio_outputs = cached.audio_outputs;
+        }
+        if !cached.audio_streams.is_empty() {
+            state.audio_streams = cached.audio_streams;
+        }
+        if !cached.power_profiles.is_empty() {
+            state.power_profiles = cached.power_profiles;
+        }
+        if let Some(profile) = cached.power_profile {
+            state.power_profile = profile;
+        }
+    }
+}
+
+fn mark_query_loading(state: &mut ControlCentreModel, query: ControlCentreQuery) {
+    match query {
+        ControlCentreQuery::WifiList | ControlCentreQuery::WifiKnown => state.wifi_loading = true,
+        ControlCentreQuery::BluetoothPaired
+        | ControlCentreQuery::BluetoothConnected
+        | ControlCentreQuery::BluetoothDevices => state.bluetooth_loading = true,
+        ControlCentreQuery::AudioSinks
+        | ControlCentreQuery::AudioDefaultSink
+        | ControlCentreQuery::AudioStreams => state.audio_loading = true,
+        ControlCentreQuery::PowerProfile => state.power_loading = true,
+    }
+}
+
+fn clear_query_loading(state: &mut ControlCentreModel, query: ControlCentreQuery) {
+    match query {
+        ControlCentreQuery::WifiList | ControlCentreQuery::WifiKnown => state.wifi_loading = false,
+        ControlCentreQuery::BluetoothPaired
+        | ControlCentreQuery::BluetoothConnected
+        | ControlCentreQuery::BluetoothDevices => state.bluetooth_loading = false,
+        ControlCentreQuery::AudioSinks
+        | ControlCentreQuery::AudioDefaultSink
+        | ControlCentreQuery::AudioStreams => state.audio_loading = false,
+        ControlCentreQuery::PowerProfile => state.power_loading = false,
+    }
+}
+
+fn reset_view_queries(surface: &mut ControlCentreSurface, now: Instant) {
+    surface.query_rx = None;
+    surface.query_inflight = None;
+    surface.last_query = None;
+    surface.next_query_at = now;
+    surface.state.wifi_loading = false;
+    surface.state.bluetooth_loading = false;
+    surface.state.audio_loading = false;
+    surface.state.power_loading = false;
+}
+
 impl App {
 
     pub(super) fn bar_rect_to_screen(&self, rect: Rect) -> Rect {
@@ -56,6 +155,12 @@ impl App {
         let control_system = self.control_system.clone();
         let media = self.status.media.clone();
         let media_art = self.media_art_asset.clone();
+        let media_palette = if self.pref_bool("mediaArtTint", true) {
+            self.media_accent_rgb
+                .map(|seed| bwliss_shell::media_art::media_palette(self.motion.theme(), seed))
+        } else {
+            None
+        };
         let battery = self.status.battery.clone();
         let reported_audio = self
             .status
@@ -73,7 +178,7 @@ impl App {
             .extra
             .get("wifiHideName")
             .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+            .unwrap_or(true);
         let network = self.status.network.clone();
         let reported_bluetooth = self.status.bluetooth.as_ref().map(|bt| bt.powered);
         let bluetooth_connected = self.status.bluetooth.as_ref().map_or(0, |bt| bt.connected);
@@ -99,6 +204,15 @@ impl App {
         let Some(surface) = self.control_centre.as_mut() else {
             return;
         };
+        if let Some(at) = surface.bluetooth_action_at {
+            if now.saturating_duration_since(at) >= BLUETOOTH_ACTION_TIMEOUT {
+                surface.bluetooth_action_at = None;
+                for device in &mut surface.state.bluetooth_devices {
+                    device.connecting = false;
+                    device.pairing = false;
+                }
+            }
+        }
         let s = &mut surface.state;
         s.screen_w = surface.logical_w as f32;
         s.screen_h = surface.logical_h as f32;
@@ -108,6 +222,7 @@ impl App {
         s.system = control_system;
         s.media = media;
         s.media_art = media_art;
+        s.media_palette = media_palette;
         s.battery = battery;
         s.wifi_hide_name = wifi_hide_name;
         s.keep_awake = keep_awake;
@@ -167,7 +282,7 @@ impl App {
 
         if let Some((enabled, at)) = surface.wifi_override {
             if reported_wifi == Some(enabled)
-                || now.saturating_duration_since(at) >= Duration::from_millis(3500)
+                || now.saturating_duration_since(at) >= RADIO_OVERRIDE_TIMEOUT
             {
                 surface.wifi_override = None;
             }
@@ -200,7 +315,7 @@ impl App {
 
         if let Some((enabled, at)) = surface.bluetooth_override {
             if reported_bluetooth == Some(enabled)
-                || now.saturating_duration_since(at) >= Duration::from_millis(3500)
+                || now.saturating_duration_since(at) >= RADIO_OVERRIDE_TIMEOUT
             {
                 surface.bluetooth_override = None;
             }
@@ -296,6 +411,7 @@ impl App {
         let mut state = ControlCentreModel::new(logical_w as f32, logical_h as f32);
         state.night_light_available = executable_in_path("hyprsunset");
         state.reload_panel_config();
+        restore_cc_query_state(&mut state);
         self.control_centre = Some(ControlCentreSurface {
             shown_at: now,
             closing_at: None,
@@ -313,6 +429,7 @@ impl App {
             mic_override: None,
             wifi_override: None,
             bluetooth_override: None,
+            bluetooth_action_at: None,
             brightness_override: None,
             dnd_override: None,
             power_armed_until: None,
@@ -324,13 +441,17 @@ impl App {
             weather_checked: now.checked_sub(Duration::from_secs(10)).unwrap_or(now),
             anim: None,
             presented_logged: false,
-            ripple: None,
+            caret_blink_at: now,
+            caret_visible: true,
+            password_text_drag: false,
+            last_password_click: None,
         });
         self.dirty_control_centre = true;
         Ok(())
     }
 
     pub(super) fn destroy_control_centre(&mut self) {
+        crate::control_centre::cancel_control_centre_queries();
         if let Some(mut surface) = self.control_centre.take() {
             drop(surface.target.take());
             drop(surface.layer);
@@ -348,6 +469,7 @@ impl App {
         }
         if let Some(surface) = self.control_centre.as_mut() {
             if surface.closing_at.is_none() {
+                crate::control_centre::cancel_control_centre_queries();
                 surface.closing_at = Some(Instant::now());
                 surface
                     .layer
@@ -389,16 +511,22 @@ impl App {
             }
         }
         self.control_system_at = Instant::now();
+        // Never sample `/proc`/`df` synchronously on the UI thread here: ask
+        // the background sampler and reuse the last completed snapshot.
+        if let Some(sample) = crate::control_centre::latest_control_centre_system_sample() {
+            self.control_system = sample;
+        }
+        let _ = crate::control_centre::request_control_centre_system_sample();
         self.close_notify_surface();
-        let sample = self.control_sampler.sample();
-        self.control_system = sample;
         let now = Instant::now();
+        crate::control_centre::cancel_control_centre_queries();
         if let Some(surface) = self.control_centre.as_mut() {
             surface.closing_at = None;
             surface.layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
             surface.layer.wl_surface().set_input_region(None);
             surface.layer.commit();
             surface.shown_at = now;
+            surface.presented_logged = false;
             surface.state.open_view(ControlCentreView::Main);
             surface.state.view = ControlCentreView::Main;
             surface.state.hover = None;
@@ -416,6 +544,10 @@ impl App {
             surface.state.audio_error = None;
             surface.state.power_error = None;
             surface.state.night_light_error = None;
+            surface.state.wifi_loading = false;
+            surface.state.bluetooth_loading = false;
+            surface.state.audio_loading = false;
+            surface.state.power_loading = false;
             surface.state.reload_panel_config();
             surface.state.night_light_available = executable_in_path("hyprsunset");
             surface.drag_slider = None;
@@ -424,6 +556,7 @@ impl App {
             surface.mic_override = None;
             surface.wifi_override = None;
             surface.bluetooth_override = None;
+            surface.bluetooth_action_at = None;
             surface.brightness_override = None;
             surface.dnd_override = None;
             surface.power_armed_until = None;
@@ -433,6 +566,27 @@ impl App {
             surface.next_query_at = now;
             surface.net_sample = None;
             surface.weather_checked = now.checked_sub(Duration::from_secs(10)).unwrap_or(now);
+        }
+        // Seed Wi-Fi/Bluetooth lists from the startup prefetch so the
+        // panes render instantly; the per-view tick queries still
+        // refresh them in the background.
+        let fresh: Vec<(ControlCentreQuery, String)> = [
+            ControlCentreQuery::WifiList,
+            ControlCentreQuery::WifiKnown,
+            ControlCentreQuery::BluetoothPaired,
+            ControlCentreQuery::BluetoothConnected,
+            ControlCentreQuery::BluetoothDevices,
+        ]
+        .iter()
+        .filter_map(|query| {
+            self.net_prefetch_cache.get(query).and_then(|(text, at)| {
+                (now.saturating_duration_since(*at) < Duration::from_secs(600))
+                    .then(|| (*query, text.clone()))
+            })
+        })
+        .collect();
+        for (query, text) in fresh {
+            self.apply_control_centre_query_result(query, Some(text));
         }
         self.dirty_control_centre = true;
         eprintln!("Bwliss: control centre opened");
@@ -444,11 +598,55 @@ impl App {
         }
     }
 
+    /// Pumps the background system sampler (CPU/RAM/disk/fans) off the UI
+    /// thread and publishes changed snapshots to the Control Centre.
+    pub(super) fn tick_control_centre_system(&mut self, now: Instant) {
+        if self.control_centre.is_none() {
+            return;
+        }
+        if now.saturating_duration_since(self.control_system_at) >= Duration::from_secs(2) {
+            self.control_system_at = now;
+            let _ = crate::control_centre::request_control_centre_system_sample();
+        }
+        if let Some(sample) = crate::control_centre::latest_control_centre_system_sample() {
+            if sample != self.control_system {
+                self.control_system = sample;
+                self.dirty_control_centre = true;
+            }
+        }
+        let editing_password = self.control_centre.as_ref().is_some_and(|surface| {
+            surface.closing_at.is_none()
+                && surface.state.view == ControlCentreView::Wifi
+                && surface.state.wifi_password.is_some()
+                && surface.state.focus == Some(ControlCentreTarget::WifiPasswordField)
+        });
+        let mut blink_dirty = false;
+        if let Some(surface) = self.control_centre.as_mut() {
+            if editing_password {
+                let visible = glint::widgets::caret_blink_visible(
+                    now.saturating_duration_since(surface.caret_blink_at)
+                        .as_secs_f32(),
+                );
+                if visible != surface.caret_visible {
+                    surface.caret_visible = visible;
+                    blink_dirty = true;
+                }
+            } else if !surface.caret_visible {
+                surface.caret_visible = true;
+                blink_dirty = true;
+            }
+        }
+        if blink_dirty {
+            self.dirty_control_centre = true;
+        }
+    }
+
     pub(super) fn poll_control_centre_queries(&mut self, now: Instant) {
         if self.control_centre.is_none() {
             return;
         }
         let mut result: Option<(ControlCentreQuery, Option<String>)> = None;
+        let mut abandoned: Option<ControlCentreQuery> = None;
         if let Some(surface) = self.control_centre.as_mut() {
             if let Some(rx) = surface.query_rx.as_ref() {
                 match rx.try_recv() {
@@ -459,10 +657,15 @@ impl App {
                     }
                     Err(TryRecvError::Empty) => {}
                     Err(TryRecvError::Disconnected) => {
+                        abandoned = surface.query_inflight.take();
                         surface.query_rx = None;
-                        surface.query_inflight = None;
                     }
                 }
+            }
+        }
+        if let Some(query) = abandoned {
+            if let Some(surface) = self.control_centre.as_mut() {
+                clear_query_loading(&mut surface.state, query);
             }
         }
         if let Some((query, output)) = result {
@@ -474,16 +677,21 @@ impl App {
                 let view = surface.state.view;
                 let previous = surface.last_query;
                 let query = match view {
-                    ControlCentreView::Wifi => Some(match previous {
+                    ControlCentreView::Wifi if surface.state.wifi_checked() => Some(match previous {
                         Some(ControlCentreQuery::WifiList) => ControlCentreQuery::WifiKnown,
                         _ => ControlCentreQuery::WifiList,
                     }),
-                    ControlCentreView::Bluetooth => Some(match previous {
-                        Some(ControlCentreQuery::BluetoothPaired) => {
-                            ControlCentreQuery::BluetoothDevices
-                        }
-                        _ => ControlCentreQuery::BluetoothPaired,
-                    }),
+                    ControlCentreView::Bluetooth if surface.state.bluetooth_checked() => {
+                        Some(match previous {
+                            Some(ControlCentreQuery::BluetoothPaired) => {
+                                ControlCentreQuery::BluetoothDevices
+                            }
+                            Some(ControlCentreQuery::BluetoothDevices) => {
+                                ControlCentreQuery::BluetoothConnected
+                            }
+                            _ => ControlCentreQuery::BluetoothPaired,
+                        })
+                    }
                     ControlCentreView::Audio => Some(match previous {
                         Some(ControlCentreQuery::AudioSinks) => {
                             ControlCentreQuery::AudioDefaultSink
@@ -502,13 +710,15 @@ impl App {
                 if let Some(query) = query {
                     let interval = match query {
                         ControlCentreQuery::BluetoothDevices
-                        | ControlCentreQuery::BluetoothPaired => Duration::from_secs(3),
+                        | ControlCentreQuery::BluetoothConnected
+                        | ControlCentreQuery::BluetoothPaired => Duration::from_secs(2),
                         ControlCentreQuery::PowerProfile => Duration::from_secs(8),
                         _ => Duration::from_secs(5),
                     };
                     surface.query_inflight = Some(query);
                     surface.last_query = Some(query);
                     surface.next_query_at = now + interval;
+                    mark_query_loading(&mut surface.state, query);
                     launch = Some(query);
                 } else {
                     surface.next_query_at = now + Duration::from_millis(400);
@@ -520,19 +730,219 @@ impl App {
             if let Some(surface) = self.control_centre.as_mut() {
                 surface.query_rx = Some(rx);
             }
-            let spawned = thread::Builder::new()
-                .name("bwliss-cc-query".to_owned())
-                .spawn(move || {
-                    let output = run_control_centre_query(query);
-                    let _ = tx.send((query, output));
-                });
-            if spawned.is_err() {
+            let queued = crate::control_centre::submit_control_centre_query(query, tx);
+            if !queued {
                 if let Some(surface) = self.control_centre.as_mut() {
                     surface.query_rx = None;
                     surface.query_inflight = None;
+                    clear_query_loading(&mut surface.state, query);
                 }
             }
         }
+    }
+
+    /// Startup prefetch (loading-screen window): runs the Wi-Fi and
+    /// Bluetooth list queries on a background thread so the Control
+    /// Centre panes open with data already in hand. Cached raw
+    /// outputs are replayed through the normal apply path on open
+    /// (fresh for 600s; per-view tick queries keep them current
+    /// afterwards); results arriving while the centre is open
+    /// apply live. No discovery scan is triggered — `devices` lists
+    /// known/paired hardware only.
+    pub(super) fn spawn_net_prefetch(&mut self) {
+        if self.net_prefetch_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.net_prefetch_rx = Some(rx);
+        // Wi-Fi and Bluetooth prefetch on parallel threads: nmcli's
+        // list can take seconds on some systems and must not delay
+        // the (fast) bluetoothctl queries behind it. The channel
+        // disconnects only when both threads finish, which is also
+        // the loading overlay's drained signal.
+        let run_query = |query: ControlCentreQuery, retries: u32| -> Option<String> {
+            let argv = query.argv();
+            let (program, args) = argv.split_first()?;
+            for attempt in 0..=retries {
+                let output = std::process::Command::new(program)
+                    .args(args)
+                    .env("LC_ALL", "C")
+                    .env("LANG", "C")
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|output| output.status.success())
+                    .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+                if output.is_some() {
+                    return output;
+                }
+                if attempt < retries {
+                    // bluetoothd may still be activating at login;
+                    // the first post-boot calls can fail transiently.
+                    thread::sleep(Duration::from_millis(400));
+                }
+            }
+            eprintln!("Bwliss: net prefetch {query:?} failed");
+            None
+        };
+        let wifi_tx = tx.clone();
+        let wifi = thread::Builder::new()
+            .name("bwliss-net-prefetch-wifi".to_owned())
+            .spawn(move || {
+                for query in [
+                    ControlCentreQuery::WifiList,
+                    ControlCentreQuery::WifiKnown,
+                ] {
+                    let output = run_query(query, 1);
+                    if wifi_tx.send((query, output)).is_err() {
+                        break;
+                    }
+                }
+            });
+        let bluetooth = thread::Builder::new()
+            .name("bwliss-net-prefetch-bluetooth".to_owned())
+            .spawn(move || {
+                for query in [
+                    ControlCentreQuery::BluetoothPaired,
+                    ControlCentreQuery::BluetoothConnected,
+                    ControlCentreQuery::BluetoothDevices,
+                ] {
+                    let output = run_query(query, 3);
+                    if tx.send((query, output)).is_err() {
+                        break;
+                    }
+                }
+            });
+        if wifi.is_err() && bluetooth.is_err() {
+            self.net_prefetch_rx = None;
+        }
+    }
+
+    pub(super) fn poll_net_prefetch(&mut self) {
+        let Some(rx) = self.net_prefetch_rx.take() else {
+            return;
+        };
+        let mut results = Vec::new();
+        let mut disconnected = false;
+        loop {
+            match rx.try_recv() {
+                Ok(value) => results.push(value),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        if !disconnected {
+            self.net_prefetch_rx = Some(rx);
+        }
+        let now = Instant::now();
+        let mut saw_bluetooth = false;
+        for (query, output) in results {
+            if matches!(
+                query,
+                ControlCentreQuery::BluetoothPaired
+                    | ControlCentreQuery::BluetoothConnected
+                    | ControlCentreQuery::BluetoothDevices
+            ) {
+                saw_bluetooth = true;
+            }
+            let Some(text) = output else {
+                continue;
+            };
+            self.net_prefetch_cache
+                .insert(query, (text.clone(), now));
+            if self.control_centre.is_some() {
+                self.apply_control_centre_query_result(query, Some(text));
+            }
+        }
+        if saw_bluetooth && !self.bt_warmup_done {
+            self.warm_bluetooth_paint();
+        }
+    }
+
+    /// Pays the Bluetooth pane's first-paint costs (text shaping —
+    /// including font-fallback searches for exotic device names —
+    /// and Material icon glyph rasterization) once, here during
+    /// startup, by rendering a synthetic Bluetooth pane offscreen.
+    /// Without this, first opening the tab hitches the UI thread
+    /// for ~half a second while the same work happens in paint.
+    pub(super) fn warm_bluetooth_paint(&mut self) {
+        self.bt_warmup_done = true;
+        let look = self.look.clone();
+        let mut devices = Vec::new();
+        for query in [
+            ControlCentreQuery::BluetoothPaired,
+            ControlCentreQuery::BluetoothDevices,
+        ] {
+            if let Some((text, _)) = self.net_prefetch_cache.get(&query) {
+                devices = BluetoothDevice::parse_bluetoothctl(text, true);
+                if !devices.is_empty() {
+                    break;
+                }
+            }
+        }
+        let mut scene = Scene::new([0.0; 4]);
+        let ink = [1.0; 4];
+        let mut y = 8.0f32;
+        let mut line = |scene: &mut Scene, text: &str, size: f32, weight: u16, family: FontFamily| {
+            scene.text(10.0, y, text, size, weight, ink, family);
+            y += size * 1.8;
+        };
+        for text in [
+            "Scan for devices",
+            "Loading devices…",
+            "Scanning…",
+            "No Bluetooth devices",
+            "Bluetooth is off",
+            "Pair",
+            "Connect",
+            "Disconnect",
+        ] {
+            line(&mut scene, text, look.fs(11.5).max(9.5), 550, FontFamily::Sans);
+        }
+        for glyph in [
+            "bluetooth_searching",
+            "bluetooth",
+            "bluetooth_connected",
+            "bluetooth_disabled",
+            "close",
+        ] {
+            line(
+                &mut scene,
+                glyph,
+                look.dp(18.0).max(13.0),
+                400,
+                FontFamily::Icons,
+            );
+        }
+        for device in &devices {
+            line(
+                &mut scene,
+                &device.display_name(),
+                look.fs(12.5).max(10.0),
+                600,
+                FontFamily::Sans,
+            );
+            line(
+                &mut scene,
+                &device.status_text(),
+                look.fs(9.5).max(8.0),
+                450,
+                FontFamily::Sans,
+            );
+            line(
+                &mut scene,
+                device.glyph(),
+                look.dp(17.0).max(13.0),
+                400,
+                FontFamily::Icons,
+            );
+        }
+        let scale = self.bar.scale.max(1.0) as f32;
+        self.renderer.spawn_text_warmup(&scene, scale);
     }
 
     pub(super) fn apply_control_centre_query_result(
@@ -544,13 +954,16 @@ impl App {
             return;
         };
         let s = &mut surface.state;
+        clear_query_loading(s, query);
         let Some(text) = output else {
             match query {
                 ControlCentreQuery::WifiList | ControlCentreQuery::WifiKnown => {
                     s.wifi_scanning = false;
                     s.wifi_error = Some("Wi-Fi is unavailable".to_owned());
                 }
-                ControlCentreQuery::BluetoothPaired | ControlCentreQuery::BluetoothDevices => {
+                ControlCentreQuery::BluetoothPaired
+                | ControlCentreQuery::BluetoothConnected
+                | ControlCentreQuery::BluetoothDevices => {
                     s.bluetooth_discovering = false;
                     s.bluetooth_error = Some("Bluetooth is unavailable".to_owned());
                 }
@@ -563,6 +976,7 @@ impl App {
                     s.power_error = Some("Power profiles are unavailable".to_owned());
                 }
             }
+            remember_cc_query_state(s);
             self.dirty_control_centre = true;
             return;
         };
@@ -620,6 +1034,7 @@ impl App {
                         .find(|existing| existing.address == device.address)
                     {
                         existing.paired = true;
+                        existing.pairing = false;
                     } else {
                         s.bluetooth_devices.push(device);
                     }
@@ -634,6 +1049,23 @@ impl App {
                                 .cmp(&b.display_name().to_lowercase())
                         })
                 });
+                s.bluetooth_discovering = false;
+                s.bluetooth_error = None;
+            }
+            ControlCentreQuery::BluetoothConnected => {
+                let connected = BluetoothDevice::parse_bluetoothctl(&text, false);
+                for device in &mut s.bluetooth_devices {
+                    if connected
+                        .iter()
+                        .any(|active| active.address == device.address)
+                    {
+                        device.connected = true;
+                        device.connecting = false;
+                        device.pairing = false;
+                    } else {
+                        device.connected = false;
+                    }
+                }
                 s.bluetooth_discovering = false;
                 s.bluetooth_error = None;
             }
@@ -732,6 +1164,7 @@ impl App {
                 s.power_error = None;
             }
         }
+        remember_cc_query_state(s);
         self.dirty_control_centre = true;
     }
 
@@ -798,15 +1231,23 @@ impl App {
             let closing = surface.closing_at.is_some();
             let elapsed = if let Some(closed) = surface.closing_at {
                 now.saturating_duration_since(closed).as_secs_f32()
+            } else if !surface.presented_logged {
+                0.0
             } else {
                 now.saturating_duration_since(surface.shown_at).as_secs_f32()
             };
-            (surface.state.clone(), fallback, elapsed, closing)
+            let mut model = surface.state.clone();
+            model.caret_visible = surface.caret_visible;
+            (model, fallback, elapsed, closing)
         };
         let duration = (if closing {
-            self.look.bar_ms(190.0)
+            self.look.bar_ms(200.0)
         } else {
-            self.look.bar_ms(320.0)
+            // Entry stays dirty until the delayed content fade
+            // (70+180) finishes, not just the 360ms morph.
+            self.look
+                .bar_ms(360.0)
+                .max(self.look.bar_ms(70.0) + self.look.bar_ms(180.0))
         } / 1000.0)
             .max(0.01);
         if closing && (self.motion.reduced || elapsed >= duration) {
@@ -819,7 +1260,7 @@ impl App {
             .and_then(|surface| surface.anim.as_ref())
             .or(fallback_anim.as_ref())
             .unwrap();
-        let mut scene = control_centre_scene_morph(
+        let scene = control_centre_scene_morph(
             &model,
             self.motion.theme(),
             &self.look,
@@ -829,16 +1270,9 @@ impl App {
             self.motion.reduced,
         );
         let entering = !closing && !self.motion.reduced && elapsed < duration;
-        let ripple_active = !self.motion.reduced
-            && !entering
-            && !closing
-            && self
-                .control_centre
-                .as_ref()
-                .and_then(|surface| surface.ripple)
-                .is_some_and(|ripple| {
-                    ripple.draw(&mut scene, render_rgb(self.motion.theme().on_surface, 1.0), &self.look)
-                });
+        // Ripples are baked into the painted content (parent-bound,
+        // riding the morph transform); `anim.is_settled()` accounts for
+        // the ripple tween, keeping the dirty loop alive while it runs.
         let anim_settled = anim.is_settled();
         let outcome = {
             let Some(surface) = self.control_centre.as_mut() else {
@@ -853,11 +1287,12 @@ impl App {
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
-                self.dirty_control_centre = entering || closing || ripple_active || !anim_settled;
+                self.dirty_control_centre = entering || closing || !anim_settled;
                 self.control_centre_error = None;
                 if let Some(surface) = self.control_centre.as_mut() {
                     if !surface.presented_logged {
                         surface.presented_logged = true;
+                        surface.shown_at = Instant::now();
                         eprintln!("Bwliss: control centre presented");
                     }
                 }
@@ -933,6 +1368,7 @@ impl App {
         let mut osd: Option<(OsdKind, u8, bool)> = None;
         let mut close_after = false;
         let mut failure_slot: Option<&'static str> = None;
+        let mut refresh_status = false;
         let is_model_only = matches!(
             command,
             ControlCentreCommand::SetNightLightSchedule(_) | ControlCentreCommand::SetAirplane(_)
@@ -941,11 +1377,15 @@ impl App {
             match &command {
                 ControlCentreCommand::WifiRadio(enabled) => {
                     surface.wifi_override = Some((*enabled, now));
+                    surface.next_query_at = now + Duration::from_millis(350);
                     failure_slot = Some("wifi");
+                    refresh_status = true;
                 }
                 ControlCentreCommand::BluetoothPowered(enabled) => {
                     surface.bluetooth_override = Some((*enabled, now));
+                    surface.next_query_at = now + Duration::from_millis(350);
                     failure_slot = Some("bluetooth");
+                    refresh_status = true;
                 }
                 ControlCentreCommand::SetAirplane(enabled) => {
                     let radios_on = !*enabled;
@@ -954,12 +1394,14 @@ impl App {
                     let _ = status::send_radio_command(status::RadioCommand::Wifi(radios_on));
                     let _ =
                         status::send_radio_command(status::RadioCommand::Bluetooth(radios_on));
+                    refresh_status = true;
                 }
                 ControlCentreCommand::WifiScan => {
                     surface.state.wifi_scanning = true;
                     surface.next_query_at = now + Duration::from_millis(800);
                     surface.last_query = Some(ControlCentreQuery::WifiKnown);
                     failure_slot = Some("wifi");
+                    refresh_status = true;
                 }
                 ControlCentreCommand::WifiConnect { .. }
                 | ControlCentreCommand::WifiDisconnect { .. }
@@ -967,9 +1409,11 @@ impl App {
                     surface.next_query_at = now + Duration::from_millis(900);
                     surface.last_query = Some(ControlCentreQuery::WifiKnown);
                     failure_slot = Some("wifi");
+                    refresh_status = true;
                 }
                 ControlCentreCommand::WifiSetAutoconnect { .. } => {
                     failure_slot = Some("wifi");
+                    refresh_status = true;
                 }
                 ControlCentreCommand::BluetoothScan(active) => {
                     surface.state.bluetooth_discovering = *active;
@@ -977,14 +1421,23 @@ impl App {
                         now + if *active { Duration::from_millis(400) } else { Duration::from_millis(100) };
                     surface.last_query = Some(ControlCentreQuery::BluetoothPaired);
                     failure_slot = Some("bluetooth");
+                    refresh_status = true;
                 }
                 ControlCentreCommand::BluetoothPair { .. }
                 | ControlCentreCommand::BluetoothConnect { .. }
-                | ControlCentreCommand::BluetoothDisconnect { .. }
-                | ControlCentreCommand::BluetoothForget { .. } => {
+                | ControlCentreCommand::BluetoothDisconnect { .. } => {
+                    surface.bluetooth_action_at = Some(now);
+                    surface.next_query_at = now + Duration::from_millis(700);
+                    surface.last_query = Some(ControlCentreQuery::BluetoothDevices);
+                    failure_slot = Some("bluetooth");
+                    refresh_status = true;
+                }
+                ControlCentreCommand::BluetoothForget { .. } => {
+                    surface.bluetooth_action_at = Some(now);
                     surface.next_query_at = now + Duration::from_millis(700);
                     surface.last_query = Some(ControlCentreQuery::BluetoothPaired);
                     failure_slot = Some("bluetooth");
+                    refresh_status = true;
                 }
                 ControlCentreCommand::AudioSetDefaultSink { .. } => {
                     surface.next_query_at = now + Duration::from_millis(500);
@@ -1065,12 +1518,15 @@ impl App {
             if let Some(surface) = self.control_centre.as_mut() {
                 match failure_slot {
                     Some("wifi") => {
+                        surface.wifi_override = None;
                         surface.state.wifi_error = Some(format!(
                             "Could not run {}",
                             describe_command(&command)
                         ));
                     }
                     Some("bluetooth") => {
+                        surface.bluetooth_override = None;
+                        surface.bluetooth_action_at = None;
                         surface.state.bluetooth_error = Some(format!(
                             "Could not run {}",
                             describe_command(&command)
@@ -1091,6 +1547,9 @@ impl App {
                     _ => {}
                 }
             }
+        }
+        if refresh_status {
+            self.status_service.refresh_system();
         }
         if ok {
             if let Some((kind, percent, muted)) = osd {
@@ -1247,6 +1706,11 @@ impl App {
         }
         let mut dnd_update: Option<bool> = None;
         if let Some(surface) = self.control_centre.as_mut() {
+            let view_changed = surface.state.view != before_view;
+            if view_changed {
+                crate::control_centre::cancel_control_centre_queries();
+                reset_view_queries(surface, now);
+            }
             let s = &mut surface.state;
             if matches!(
                 target,
@@ -1263,11 +1727,7 @@ impl App {
             {
                 s.focus = Some(ControlCentreTarget::WifiPasswordField);
             }
-            if s.view != before_view {
-                surface.query_rx = None;
-                surface.query_inflight = None;
-                surface.last_query = None;
-                surface.next_query_at = now;
+            if view_changed {
                 s.hover = None;
                 s.pressed = None;
                 s.hover_target = None;
@@ -1388,6 +1848,82 @@ impl App {
         self.dirty_control_centre = true;
     }
 
+    fn password_field_metrics(&self, layout: &ControlCentreLayout) -> Option<(f32, f32, f32, f32)> {
+        let password = layout.subview.password?;
+        let text_x = password.input.x + self.look.dp(10.0);
+        let max_w = (password.input.w - self.look.dp(20.0)).max(20.0);
+        let size = self.look.fs(11.5).max(9.5);
+        Some((password.input.x, text_x, max_w, size))
+    }
+
+    fn control_centre_password_press(
+        &mut self,
+        layout: &ControlCentreLayout,
+        x: f32,
+        now: Instant,
+    ) {
+        let Some((_, text_x, max_w, size)) = self.password_field_metrics(layout) else {
+            return;
+        };
+        let Some(mut edit) = self
+            .control_centre
+            .as_ref()
+            .and_then(|surface| surface.state.password_edit())
+        else {
+            return;
+        };
+        let click_x = (x - text_x).clamp(0.0, max_w);
+        let index = edit.place_cursor_at_x(click_x, false, |text| {
+            crate::render::paint::full_text_width(text, size, 0.0)
+        });
+        let double = self
+            .control_centre
+            .as_ref()
+            .and_then(|surface| surface.last_password_click)
+            .is_some_and(|at| now.duration_since(at) < Duration::from_millis(400));
+        if double {
+            edit.select_word_at(index);
+        }
+        if let Some(surface) = self.control_centre.as_mut() {
+            surface.state.store_password_edit(edit);
+            surface.state.focus = Some(ControlCentreTarget::WifiPasswordField);
+            surface.state.pressed_target = None;
+            surface.password_text_drag = true;
+            surface.last_password_click = if double { None } else { Some(now) };
+            surface.caret_blink_at = now;
+            surface.caret_visible = true;
+        }
+        self.dirty_control_centre = true;
+    }
+
+    fn control_centre_password_drag(
+        &mut self,
+        layout: &ControlCentreLayout,
+        x: f32,
+        now: Instant,
+    ) {
+        let Some((_, text_x, max_w, size)) = self.password_field_metrics(layout) else {
+            return;
+        };
+        let Some(mut edit) = self
+            .control_centre
+            .as_ref()
+            .and_then(|surface| surface.state.password_edit())
+        else {
+            return;
+        };
+        let click_x = (x - text_x).clamp(0.0, max_w);
+        edit.place_cursor_at_x(click_x, true, |text| {
+            crate::render::paint::full_text_width(text, size, 0.0)
+        });
+        if let Some(surface) = self.control_centre.as_mut() {
+            surface.state.store_password_edit(edit);
+            surface.caret_blink_at = now;
+            surface.caret_visible = true;
+        }
+        self.dirty_control_centre = true;
+    }
+
     pub(super) fn control_centre_key(&mut self, event: &KeyEvent) {
         if self
             .control_centre
@@ -1409,13 +1945,7 @@ impl App {
                     if let Some(surface) = self.control_centre.as_mut() {
                         surface.state.wifi_password = None;
                         surface.state.focus = None;
-                    }
-                    self.dirty_control_centre = true;
-                    return;
-                }
-                Keysym::BackSpace => {
-                    if let Some(surface) = self.control_centre.as_mut() {
-                        surface.state.pop_password_char();
+                        surface.password_text_drag = false;
                     }
                     self.dirty_control_centre = true;
                     return;
@@ -1432,15 +1962,28 @@ impl App {
                     return;
                 }
                 _ => {
-                    if let Some(text) = event.utf8.as_deref() {
-                        if !text.is_empty() && !text.chars().any(char::is_control) {
-                            if let Some(surface) = self.control_centre.as_mut() {
-                                for ch in text.chars() {
-                                    surface.state.push_password_char(ch);
-                                }
+                    let Some(mut edit) = self
+                        .control_centre
+                        .as_ref()
+                        .and_then(|surface| surface.state.password_edit())
+                    else {
+                        return;
+                    };
+                    if let Some(outcome) =
+                        self.apply_text_input_event(&mut edit, event, Some(128))
+                    {
+                        if let Some(surface) = self.control_centre.as_mut() {
+                            let changed = surface.state.store_password_edit(edit);
+                            if outcome.handled {
+                                surface.caret_blink_at = Instant::now();
+                                surface.caret_visible = true;
                             }
-                            self.dirty_control_centre = true;
-                            return;
+                            if changed || outcome.handled {
+                                self.dirty_control_centre = true;
+                            }
+                            if outcome.handled {
+                                return;
+                            }
                         }
                     }
                 }
@@ -1475,10 +2018,8 @@ impl App {
         } else if outcome.changed {
             if let Some(surface) = self.control_centre.as_mut() {
                 if surface.state.view != before_view {
-                    surface.query_rx = None;
-                    surface.query_inflight = None;
-                    surface.last_query = None;
-                    surface.next_query_at = now;
+                    crate::control_centre::cancel_control_centre_queries();
+                    reset_view_queries(surface, now);
                 }
             }
         }
@@ -1497,6 +2038,20 @@ impl App {
         if !surface.configured || surface.closing_at.is_some() {
             return;
         }
+        // Ignore input during the entry morph, like the notification
+        // surface's `input_settled` gate: hit targets are still
+        // clipped to the morphing pill, not at settled coordinates.
+        if !surface.presented_logged
+            || !panel_pointer_settled(
+                surface.shown_at,
+                surface.closing_at,
+                Instant::now(),
+                &self.look,
+                self.motion.reduced,
+            )
+        {
+            return;
+        }
         let (x, y) = (position.0 as f32, position.1 as f32);
         let now = Instant::now();
         let Some((model, layout)) = self.control_centre_layout_synced(now) else {
@@ -1505,6 +2060,15 @@ impl App {
         let target = hit_control_centre_target(&model, &layout, x, y);
         match kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                if self
+                    .control_centre
+                    .as_ref()
+                    .is_some_and(|surface| surface.password_text_drag)
+                {
+                    self.control_centre_password_drag(&layout, x, now);
+                    self.set_control_centre_hover(Some(ControlCentreTarget::WifiPasswordField));
+                    return;
+                }
                 let dragging = self
                     .control_centre
                     .as_ref()
@@ -1517,6 +2081,9 @@ impl App {
                 self.set_control_centre_hover(target.is_control().then_some(target));
             }
             PointerEventKind::Leave { .. } => {
+                if let Some(surface) = self.control_centre.as_mut() {
+                    surface.password_text_drag = false;
+                }
                 let dragging = self
                     .control_centre
                     .as_ref()
@@ -1528,6 +2095,11 @@ impl App {
                 self.set_control_centre_pressed(None);
             }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                if target == ControlCentreTarget::WifiPasswordField {
+                    self.control_centre_password_press(&layout, x, now);
+                    self.set_control_centre_hover(Some(target));
+                    return;
+                }
                 if let ControlCentreTarget::Slider(slider) = target.clone() {
                     self.set_control_centre_hover(Some(target.clone()));
                     self.set_control_centre_pressed(Some(target));
@@ -1535,9 +2107,17 @@ impl App {
                     return;
                 }
                 if !self.motion.reduced {
-                    if let Some((rect, radius)) = ripple_rect_for_target(&model, &layout, &target, (x, y), &self.look) {
+                    // Baked ripple: record (target, candidate index, local
+                    // press point) on the anim; paint re-resolves the
+                    // parent rect every frame and draws the wave inside it.
+                    let candidates = ripple_rect_candidates(&model, &layout, &target, &self.look);
+                    if let Some(index) = candidates.iter().position(|(rect, _)| rect.contains(x, y)) {
+                        let rect = candidates[index].0;
                         if let Some(surface) = self.control_centre.as_mut() {
-                            surface.ripple = Some(MaterialRipple::new(rect, (x, y), radius));
+                            let anim = surface
+                                .anim
+                                .get_or_insert_with(|| ControlCentreAnim::snap(&model));
+                            anim.start_ripple(target.clone(), index, (x - rect.x, y - rect.y), &self.look);
                             self.dirty_control_centre = true;
                         }
                     }
@@ -1546,6 +2126,18 @@ impl App {
                 self.set_control_centre_pressed((target != ControlCentreTarget::Panel).then_some(target));
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                if self
+                    .control_centre
+                    .as_ref()
+                    .is_some_and(|surface| surface.password_text_drag)
+                {
+                    if let Some(surface) = self.control_centre.as_mut() {
+                        surface.password_text_drag = false;
+                    }
+                    self.set_control_centre_pressed(None);
+                    self.set_control_centre_hover(Some(ControlCentreTarget::WifiPasswordField));
+                    return;
+                }
                 let dragging = self
                     .control_centre
                     .as_ref()
@@ -1573,27 +2165,28 @@ impl App {
                 self.set_control_centre_hover(target.is_control().then_some(target));
             }
             PointerEventKind::Axis { vertical, .. } => {
-                let delta = if vertical.discrete != 0 {
-                    vertical.discrete
-                } else if vertical.value120 != 0 {
-                    vertical.value120 / 120
-                } else if vertical.absolute.abs() > 1.0 {
-                    vertical.absolute.signum() as i32
-                } else {
-                    0
-                };
-                if delta == 0 {
+                let notches = glint::scroll::axis_notches(
+                    vertical.absolute,
+                    vertical.discrete,
+                    vertical.value120,
+                );
+                if self
+                    .step_wheel_at
+                    .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(350))
+                {
+                    self.step_wheel_accum = 0.0;
+                }
+                self.step_wheel_at = Some(now);
+                let (steps, remainder) =
+                    glint::scroll::accumulate_steps(self.step_wheel_accum, notches);
+                self.step_wheel_accum = remainder;
+                if steps == 0 {
                     return;
                 }
                 if let ControlCentreTarget::Slider(slider) = target {
-                    let step = if delta > 0 { 5 } else { -5 };
                     let command = self.control_centre.as_mut().and_then(|surface| {
                         let current = surface.state.slider_value(slider)?;
-                        let next = if step > 0 {
-                            current.saturating_add(step as u8).min(100)
-                        } else {
-                            current.saturating_sub((-step) as u8)
-                        };
+                        let next = (i32::from(current) + steps * 5).clamp(0, 100) as u8;
                         surface.state.set_slider_percent(slider, next)
                     });
                     if let Some(command) = command {

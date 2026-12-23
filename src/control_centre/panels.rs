@@ -430,6 +430,14 @@ pub struct WifiPasswordPrompt {
     pub reveal: bool,
     #[serde(default)]
     pub hidden: bool,
+    /// Shared edit caret/anchor byte indices into `input` (ephemeral UI
+    /// state, never serialized).
+    #[serde(skip)]
+    pub input_cursor: usize,
+    #[serde(skip)]
+    pub input_anchor: usize,
+    #[serde(skip)]
+    pub input_history: glint::text_input::TextEditHistory,
 }
 
 impl WifiPasswordPrompt {
@@ -440,6 +448,9 @@ impl WifiPasswordPrompt {
             error: None,
             reveal: false,
             hidden: false,
+            input_cursor: 0,
+            input_anchor: 0,
+            input_history: glint::text_input::TextEditHistory::default(),
         }
     }
 
@@ -1470,11 +1481,41 @@ impl ControlCentreModel {
         }
     }
 
+    pub fn password_edit(&self) -> Option<glint::text_input::TextEdit> {
+        let prompt = self.wifi_password.as_ref()?;
+        Some(glint::text_input::TextEdit::from_parts_with_history(
+            prompt.input.clone(),
+            prompt.input_cursor,
+            prompt.input_anchor,
+            prompt.input_history.clone(),
+        ))
+    }
+
+    pub fn store_password_edit(&mut self, edit: glint::text_input::TextEdit) -> bool {
+        let history = edit.history();
+        let (input, cursor, anchor) = edit.into_parts();
+        let Some(prompt) = self.wifi_password.as_mut() else {
+            return false;
+        };
+        let changed = input != prompt.input;
+        prompt.input = input;
+        prompt.input_cursor = cursor;
+        prompt.input_anchor = anchor;
+        prompt.input_history = history;
+        if changed {
+            prompt.error = None;
+        }
+        changed
+    }
+
     pub fn set_password_input(&mut self, text: impl Into<String>) -> bool {
         let Some(prompt) = self.wifi_password.as_mut() else {
             return false;
         };
         prompt.input = text.into().chars().filter(|c| !c.is_control()).take(128).collect();
+        prompt.input_cursor = prompt.input.len();
+        prompt.input_anchor = prompt.input_cursor;
+        prompt.input_history = glint::text_input::TextEditHistory::default();
         prompt.error = None;
         true
     }
@@ -1488,6 +1529,8 @@ impl ControlCentreModel {
         };
         if prompt.input.chars().count() < 128 {
             prompt.input.push(ch);
+            prompt.input_cursor = prompt.input.len();
+            prompt.input_anchor = prompt.input_cursor;
         }
         prompt.error = None;
         true
@@ -1498,6 +1541,8 @@ impl ControlCentreModel {
             return false;
         };
         prompt.input.pop();
+        prompt.input_cursor = prompt.input.len();
+        prompt.input_anchor = prompt.input_cursor;
         true
     }
 
@@ -1560,6 +1605,7 @@ impl ControlCentreModel {
                 }
                 if network.secured && !network.known {
                     self.wifi_password = Some(WifiPasswordPrompt::new(network.ssid));
+                    self.focus = Some(ControlCentreTarget::WifiPasswordField);
                     return None;
                 }
                 self.connect_wifi_index(index, None)
@@ -1568,6 +1614,7 @@ impl ControlCentreModel {
                 let network = self.wifi_networks.get(index)?.clone();
                 if network.secured && !network.known && self.wifi_password.is_none() {
                     self.wifi_password = Some(WifiPasswordPrompt::new(network.ssid));
+                    self.focus = Some(ControlCentreTarget::WifiPasswordField);
                     return None;
                 }
                 self.connect_wifi_index(index, None)

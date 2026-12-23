@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Shared colour, layout, hit-test and draw helpers.
 
+use crate::render::icon_vcenter;
 use super::*;
 
 pub fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
@@ -723,7 +724,7 @@ pub fn draw_icon(
 ) {
     scene.text_anchored(
         rect.cx(),
-        text_vcenter(rect.cy(), size),
+        icon_vcenter(rect.cy(), size),
         glyph,
         size,
         400,

@@ -11,6 +11,7 @@ pub fn paint_audio(
     theme: &ThemePalette,
     look: &LookConfig,
     layout: &ControlCentreLayout,
+    anim: &ControlCentreAnim,
 ) {
     let sub = &layout.subview;
     let label_size = look.fs(10.5).max(8.5);
@@ -27,7 +28,11 @@ pub fn paint_audio(
         scene.text_anchored(
             sub.header.x + sub.header.w * 0.5,
             sub.label_y + look.dp(28.0),
-            "No output devices",
+            if model.audio_loading {
+                "Loading outputs…"
+            } else {
+                "No output devices"
+            },
             look.fs(11.0).max(9.0),
             450,
             rgba(theme.on_surface_variant, 1.0),
@@ -83,7 +88,8 @@ pub fn paint_audio(
         );
         let name_size = look.fs(12.0).max(9.5);
         let name_x = row.rect.x + look.dp(44.0);
-        let name_w = (row.rect.w - look.dp(64.0)).max(40.0);
+        let meter = if sink.is_default { model.output_meter } else { None };
+        let name_w = (row.rect.w - look.dp(if meter.is_some() { 132.0 } else { 64.0 })).max(40.0);
         scene.text(
             name_x,
             row.rect.cy() - line_height(name_size) * 0.75,
@@ -109,6 +115,20 @@ pub fn paint_audio(
                 },
                 FontFamily::Sans,
             );
+        }
+        if let Some(level) = meter {
+            let w = look.dp(55.0);
+            let gap = look.dp(2.0);
+            let bar_w = (w - gap * 7.0) / 8.0;
+            for i in 0..8 {
+                let active = (f32::from(level) / 100.0 * 8.0 - i as f32).clamp(0.0, 1.0);
+                let h = look.dp(6.0 + i as f32 * 1.4);
+                scene.round_rect(
+                    row.rect.right() - look.dp(42.0) - w + i as f32 * (bar_w + gap),
+                    row.rect.cy() - h * 0.5, bar_w, h, bar_w * 0.5,
+                    rgba(theme.primary, 0.18 + 0.82 * active),
+                );
+            }
         }
         if sink.is_default {
             draw_icon(
@@ -159,6 +179,7 @@ pub fn paint_audio(
             paint_generic_horizontal_slider(
                 scene,
                 model,
+                anim,
                 theme,
                 look,
                 slider,
@@ -272,6 +293,7 @@ pub fn paint_power_profile(
     theme: &ThemePalette,
     look: &LookConfig,
     layout: &ControlCentreLayout,
+    anim: &ControlCentreAnim,
 ) {
     let sub = &layout.subview;
     let profiles = model.active_power_profiles();
@@ -280,6 +302,7 @@ pub fn paint_power_profile(
             continue;
         };
         let selected = *profile == model.power_profile;
+        let sel_t = anim.power_sel_for(*profile, selected);
         let target = ControlCentreTarget::PowerProfile(*profile);
         let radius = look.rad(14.0).max(10.0);
         scene.round_rect(
@@ -288,11 +311,11 @@ pub fn paint_power_profile(
             row.rect.w,
             row.rect.h,
             radius,
-            if selected {
-                color_alpha(rgba(theme.secondary_container, 1.0), 0.85)
-            } else {
-                color_alpha(rgba(theme.surface_container_high, 1.0), 0.6)
-            },
+            mix_rgba(
+                color_alpha(rgba(theme.surface_container_high, 1.0), 0.6),
+                color_alpha(rgba(theme.secondary_container, 1.0), 0.85),
+                sel_t,
+            ),
         );
         if let Some(alpha) = target_state(model, &target) {
             scene.round_rect(
@@ -312,10 +335,7 @@ pub fn paint_power_profile(
             bubble,
             bubble,
             look.rad(9.0).max(6.0),
-            color_alpha(
-                rgba(theme.primary, 1.0),
-                if selected { 0.22 } else { 0.12 },
-            ),
+            color_alpha(rgba(theme.primary, 1.0), 0.12 + 0.10 * sel_t),
         );
         draw_icon(
             scene,
@@ -349,11 +369,11 @@ pub fn paint_power_profile(
             capped_text(profile.description(), name_w, desc_size),
             desc_size,
             450,
-            if selected {
-                rgba(theme.primary, 1.0)
-            } else {
-                rgba(theme.on_surface_variant, 1.0)
-            },
+            mix_rgba(
+                rgba(theme.on_surface_variant, 1.0),
+                rgba(theme.primary, 1.0),
+                sel_t,
+            ),
             FontFamily::Sans,
         );
         if let Some(radio) = row.trailing {
