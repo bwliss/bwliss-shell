@@ -392,7 +392,12 @@ pub struct SessionState {
     pub close_started_ms: Option<u64>,
     /// Material icon fill tween for each action's hot/focused session tile.
     icon_fills: [EaseTween; 6],
+    /// Smooth hover/focus tween for each tile (color, morph, lift, glow).
+    tile_hot: [EaseTween; 6],
+    /// Smooth armed-state tween for each tile (focus lock, error halo, ring).
+    tile_arm: [EaseTween; 6],
     fill_last_ms: Option<u64>,
+    reduced_motion: bool,
     pending: Option<PendingRun>,
     pub env: SessionEnv,
 }
@@ -421,7 +426,10 @@ impl Default for SessionState {
             open_started_ms: 0,
             close_started_ms: None,
             icon_fills: [EaseTween::new(0.0); 6],
+            tile_hot: [EaseTween::new(0.0); 6],
+            tile_arm: [EaseTween::new(0.0); 6],
             fill_last_ms: None,
+            reduced_motion: false,
             pending: None,
             env: SessionEnv::default(),
         };
@@ -452,6 +460,8 @@ impl SessionState {
         self.open_started_ms = now_ms;
         self.close_started_ms = None;
         self.icon_fills = [EaseTween::new(0.0); 6];
+        self.tile_hot = [EaseTween::new(0.0); 6];
+        self.tile_arm = [EaseTween::new(0.0); 6];
         self.fill_last_ms = None;
         self.pending = None;
         self.validate_focus();
@@ -560,43 +570,74 @@ impl SessionState {
     }
 
     /// Advances the hot-tile Material Symbols FILL tweens (emphasized decel,
-    /// `look.ms(200)`). Reduced motion snaps directly to the target.
+    /// `look.ms(200)`) along with smooth hover/focus/arm spatial tweens.
+    /// Reduced motion snaps directly to the target.
     pub fn advance_icon_fills(&mut self, now_ms: u64, look: &LookConfig, reduced: bool) -> bool {
+        self.reduced_motion = reduced;
         let dt = self
             .fill_last_ms
             .map_or(0.0, |last| now_ms.saturating_sub(last) as f32 / 1000.0);
         self.fill_last_ms = Some(now_ms);
-        let duration = if reduced {
+        let fill_duration = if reduced {
             0.0
         } else {
             (look.ms(200.0) / 1000.0).max(0.0)
         };
+        let hot_duration = if reduced {
+            0.0
+        } else {
+            (look.ms(260.0) / 1000.0).max(0.0)
+        };
+        let arm_duration = if reduced {
+            0.0
+        } else {
+            (look.ms(220.0) / 1000.0).max(0.0)
+        };
         let mut changed = false;
         for action in SessionAction::CATALOGUE {
-            let target = if self.mode == SessionMode::Fullscreen {
-                let hot = SessionAction::FULLSCREEN
+            let is_armed = self.armed == Some(action);
+            let is_hot = if self.mode == SessionMode::Fullscreen {
+                SessionAction::FULLSCREEN
                     .iter()
                     .position(|candidate| *candidate == action)
                     .is_some_and(|index| {
-                        self.focus == index
-                            || self.hover == Some(index)
-                            || self.armed == Some(action)
-                    });
-                if hot { 1.0 } else { 0.0 }
+                        self.focus == index || self.hover == Some(index) || is_armed
+                    })
+            } else {
+                false
+            };
+            let target = if is_hot { 1.0 } else { 0.0 };
+            let arm_target = if self.mode == SessionMode::Fullscreen && is_armed {
+                1.0
             } else {
                 0.0
             };
-            let tween = &mut self.icon_fills[action.fill_slot()];
+            let slot = action.fill_slot();
+            let tween = &mut self.icon_fills[slot];
+            let hot_tween = &mut self.tile_hot[slot];
+            let arm_tween = &mut self.tile_arm[slot];
             if reduced {
                 if (tween.value - target).abs() > 1e-5 || tween.is_animating() {
                     changed = true;
                 }
                 tween.set_value(target);
+                hot_tween.set_value(target);
+                arm_tween.set_value(arm_target);
             } else {
                 let previous = tween.value;
-                tween.retarget_with_curve(target, duration, EaseCurve::EmphasizedDecel);
+                tween.retarget_with_curve(target, fill_duration, EaseCurve::EmphasizedDecel);
                 tween.advance(dt);
                 changed |= (tween.value - previous).abs() > 1e-5 || tween.is_animating();
+
+                let prev_hot = hot_tween.value;
+                hot_tween.retarget_with_curve(target, hot_duration, EaseCurve::DefaultSpatial);
+                hot_tween.advance(dt);
+                changed |= (hot_tween.value - prev_hot).abs() > 1e-5 || hot_tween.is_animating();
+
+                let prev_arm = arm_tween.value;
+                arm_tween.retarget_with_curve(arm_target, arm_duration, EaseCurve::EmphasizedDecel);
+                arm_tween.advance(dt);
+                changed |= (arm_tween.value - prev_arm).abs() > 1e-5 || arm_tween.is_animating();
             }
         }
         changed
@@ -605,6 +646,16 @@ impl SessionState {
     /// Current Material Symbols FILL value for an action's session tile.
     pub fn icon_fill(&self, action: SessionAction) -> f32 {
         self.icon_fills[action.fill_slot()].value.clamp(0.0, 1.0)
+    }
+
+    /// Smooth hover/focus progress (may overshoot slightly with spatial curve).
+    pub fn tile_hot(&self, action: SessionAction) -> f32 {
+        self.tile_hot[action.fill_slot()].value.clamp(-0.08, 1.15)
+    }
+
+    /// Smooth armed-state progress in `0..=1`.
+    pub fn tile_arm(&self, action: SessionAction) -> f32 {
+        self.tile_arm[action.fill_slot()].value.clamp(0.0, 1.0)
     }
 
     /// Moves focus by `delta`, wrapping, and clears any armed action.
@@ -728,6 +779,41 @@ impl SessionState {
 fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
+}
+
+fn ease_out_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let c1 = 1.35;
+    let c3 = c1 + 1.0;
+    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+}
+
+fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    ]
+}
+
+fn action_accent(action: SessionAction, theme: &ThemePalette) -> Rgba {
+    match action {
+        SessionAction::Shutdown | SessionAction::Reboot => rgba(theme.error, 1.0),
+        SessionAction::Logout => rgba(theme.tertiary, 1.0),
+        SessionAction::Suspend | SessionAction::Hibernate => rgba(theme.secondary, 1.0),
+        SessionAction::Lock => rgba(theme.primary, 1.0),
+    }
+}
+
+fn action_on_accent(action: SessionAction, theme: &ThemePalette) -> Rgba {
+    match action {
+        SessionAction::Shutdown | SessionAction::Reboot => rgba(theme.on_error, 1.0),
+        SessionAction::Logout => rgba(theme.on_tertiary, 1.0),
+        SessionAction::Suspend | SessionAction::Hibernate => rgba(theme.on_secondary, 1.0),
+        SessionAction::Lock => rgba(theme.on_primary, 1.0),
+    }
 }
 
 fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
@@ -1002,15 +1088,38 @@ pub fn build_session_ui(
 
     match layout.mode {
         SessionMode::Fullscreen => {
-            let stage_alpha = (reveal * 1.4).clamp(0.0, 1.0);
-            let scrim_alpha = if look.blur > 0.0 { 0.42 } else { 0.72 };
+            let stage_alpha = (reveal * 1.35).clamp(0.0, 1.0);
+            let time_s = if state.reduced_motion {
+                0.0
+            } else {
+                now_ms as f32 * 0.001
+            };
+            let armed_any = state.armed.is_some();
+            let focus_action = state
+                .armed
+                .or_else(|| {
+                    let actions = state.visible_actions();
+                    let idx = state.hover.unwrap_or(state.focus);
+                    actions.get(idx).copied()
+                })
+                .unwrap_or(SessionAction::Lock);
+            let focus_accent = action_accent(focus_action, theme);
+
+            // Deep atmospheric scrim + subtle vignette shifting toward error when armed.
+            let base_scrim = if look.blur > 0.0 { 0.46 } else { 0.76 };
+            let scrim_alpha = (base_scrim + if armed_any { 0.14 } else { 0.0 }) * stage_alpha;
+            let scrim_tint = if armed_any {
+                mix_rgba(rgba(theme.scrim, 1.0), rgba(theme.error, 1.0), 0.10)
+            } else {
+                rgba(theme.scrim, 1.0)
+            };
             scene.vignette(
                 0.0,
                 0.0,
                 width,
                 height,
-                color_alpha(rgba(theme.scrim, 1.0), scrim_alpha),
-                0.80,
+                color_alpha(scrim_tint, scrim_alpha),
+                0.86,
             );
             if stage_alpha <= 0.001 {
                 return SessionUi {
@@ -1021,129 +1130,310 @@ pub fn build_session_ui(
                 };
             }
 
+            // Ambient breathing aurora halos behind the active area.
+            let breath = 0.5 + 0.5 * (time_s * 1.15).sin();
+            let drift_x = (time_s * 0.42).sin() * look.dp(48.0);
+            let drift_y = (time_s * 0.31).cos() * look.dp(24.0);
+            let halo_w = look.dp(420.0 + 36.0 * breath);
+            let halo_h = look.dp(220.0 + 20.0 * breath);
+            let focus_tile = layout
+                .tiles
+                .iter()
+                .find(|t| t.armed || t.focused)
+                .or_else(|| layout.tiles.first());
+            let halo_cx = focus_tile.map_or(width * 0.5, |t| t.glyph_box.cx());
+            let halo_cy = focus_tile.map_or(height * 0.5, |t| t.glyph_box.cy());
+            scene.soft_shadow_round_rect(
+                halo_cx - halo_w * 0.5 + drift_x * 0.35,
+                halo_cy - halo_h * 0.5 + drift_y * 0.35,
+                halo_w,
+                halo_h,
+                halo_h * 0.5,
+                look.dp(115.0),
+                color_alpha(
+                    focus_accent,
+                    (if armed_any { 0.22 } else { 0.14 } + 0.04 * breath) * stage_alpha,
+                ),
+            );
+            // Soft counter-drift secondary wash on the opposite side.
+            let wash_w = look.dp(340.0);
+            let wash_h = look.dp(180.0);
+            scene.soft_shadow_round_rect(
+                width * 0.5 - wash_w * 0.5 - drift_x,
+                halo_cy - wash_h * 0.5 - drift_y * 0.8 - look.dp(40.0),
+                wash_w,
+                wash_h,
+                wash_h * 0.5,
+                look.dp(120.0),
+                color_alpha(rgba(theme.primary, 1.0), 0.07 * stage_alpha),
+            );
+
             // Heading: the ask while armed, otherwise a greeting.
             let heading_size = layout.heading_size;
             let heading = match state.armed {
                 Some(action) => action.ask().to_owned(),
                 None => format!("See you soon, {}", state.who()),
             };
-            let heading_color = color_alpha([1.0, 1.0, 1.0, 1.0], stage_alpha);
-            let heading_y = layout.heading_y - (1.0 - reveal) * look.dp(24.0);
+            let heading_color = if armed_any {
+                color_alpha(
+                    mix_rgba([1.0, 1.0, 1.0, 1.0], rgba(theme.error, 1.0), 0.16),
+                    stage_alpha,
+                )
+            } else {
+                color_alpha([1.0, 1.0, 1.0, 1.0], stage_alpha)
+            };
+            let heading_y = layout.heading_y - (1.0 - reveal) * look.dp(22.0);
             scene.text_anchored(
                 layout.heading_x,
                 heading_y,
                 heading,
                 heading_size,
-                560,
+                600,
                 heading_color,
                 FontFamily::Sans,
                 TextAnchor::Center,
             );
-            let sub = if state.armed.is_some() {
-                "Press it again to go ahead, Esc to stay".to_owned()
-            } else if state.uptime_secs > 0 {
-                format!("Up for {}", format_uptime(state.uptime_secs).trim_start_matches("Up "))
-            } else {
-                " ".to_owned()
-            };
-            scene.text_anchored(
-                layout.subheading_x,
-                layout.subheading_y,
-                sub,
-                layout.subheading_size,
-                450,
-                color_alpha([1.0, 1.0, 1.0, 1.0], 0.72 * stage_alpha),
-                FontFamily::Sans,
-                TextAnchor::Center,
-            );
+            if armed_any {
+                scene.text_glow(
+                    color_alpha(rgba(theme.error, 1.0), 0.38 * stage_alpha),
+                    look.dp(14.0),
+                    0.55,
+                );
+            }
 
+            // Subtitle / uptime as a clean translucent glass pill badge.
+            let sub = if state.armed.is_some() {
+                "Press again to confirm  ·  Esc to cancel".to_owned()
+            } else if state.uptime_secs > 0 {
+                format!(
+                    "Up for {}",
+                    format_uptime(state.uptime_secs).trim_start_matches("Up ")
+                )
+            } else {
+                String::new()
+            };
+            if !sub.is_empty() {
+                let pill_fs = (layout.subheading_size * 0.84).max(11.0);
+                let dot_d = look.dp(6.5);
+                let dot_gap = look.dp(7.0);
+                let pad_x = look.dp(13.0);
+                let pill_h = look.dp(27.0);
+                let text_w = sub.chars().count() as f32 * pill_fs * 0.52;
+                let pill_w = (pad_x * 2.0 + dot_d + dot_gap + text_w).max(look.dp(64.0));
+                let pill_x = layout.subheading_x - pill_w * 0.5;
+                let pill_y = layout.subheading_y - (1.0 - reveal) * look.dp(12.0) + look.dp(2.0);
+                let pill_bg = if armed_any {
+                    color_alpha(rgba(theme.error_container, 1.0), 0.42 * stage_alpha)
+                } else {
+                    color_alpha(rgba(theme.surface_container_high, 1.0), 0.52 * stage_alpha)
+                };
+                let pill_border = if armed_any {
+                    color_alpha(rgba(theme.error, 1.0), 0.55 * stage_alpha)
+                } else {
+                    color_alpha(rgba(theme.outline_variant, 1.0), 0.34 * stage_alpha)
+                };
+                scene.outlined_round_rect(
+                    pill_x,
+                    pill_y,
+                    pill_w,
+                    pill_h,
+                    pill_h * 0.5,
+                    1.0,
+                    pill_bg,
+                    pill_border,
+                );
+                let dot_color = if armed_any {
+                    color_alpha(rgba(theme.error, 1.0), (0.75 + 0.25 * breath) * stage_alpha)
+                } else {
+                    color_alpha(focus_accent, 0.90 * stage_alpha)
+                };
+                scene.circle(
+                    pill_x + pad_x + dot_d * 0.5,
+                    pill_y + pill_h * 0.5,
+                    dot_d * 0.5,
+                    dot_color,
+                );
+                scene.text(
+                    pill_x + pad_x + dot_d + dot_gap,
+                    text_vcenter(pill_y + pill_h * 0.5, pill_fs),
+                    sub,
+                    pill_fs,
+                    500,
+                    color_alpha([1.0, 1.0, 1.0, 1.0], 0.86 * stage_alpha),
+                    FontFamily::Sans,
+                );
+            }
+
+            // Expressive tiles.
             for tile in &layout.tiles {
-                let enter = (tile.enter * stage_alpha).clamp(0.0, 1.0);
+                let raw_enter = tile.enter.clamp(0.0, 1.0);
+                let enter = (raw_enter * stage_alpha).clamp(0.0, 1.0);
                 if enter <= 0.001 {
                     continue;
                 }
-                let offset_y = (1.0 - tile.enter) * look.dp(60.0);
+                let spring_enter = ease_out_back(raw_enter);
+                let hot_t = state.tile_hot(tile.action);
+                let hot_clamped = hot_t.clamp(0.0, 1.0);
+                let arm_t = state.tile_arm(tile.action);
+                let sibling_dim = if armed_any && !tile.armed {
+                    0.38
+                } else {
+                    1.0
+                };
+                let tile_alpha = enter * sibling_dim;
+                let offset_y = (1.0 - spring_enter) * look.dp(48.0)
+                    - hot_t * look.dp(7.0)
+                    - arm_t * look.dp(4.0);
                 let blob = tile.glyph_box;
                 let hot = tile.focused || tile.armed;
-                // Lucid scales the blob up under the pointer/focus.
-                let scale = if tile.focused && !tile.armed { 1.06 } else { 1.0 };
+                let accent = action_accent(tile.action, theme);
+                let on_accent = action_on_accent(tile.action, theme);
+
+                // Tactile bounce scale + idle breathing.
+                let phase = tile.index as f32 * 1.17;
+                let idle_breathe = if state.reduced_motion {
+                    0.0
+                } else {
+                    (time_s * 1.35 + phase).sin() * 0.012 * (1.0 - hot_clamped)
+                };
+                let dim_scale = if armed_any && !tile.armed { 0.92 } else { 1.0 };
+                let scale = (0.86 + 0.14 * spring_enter)
+                    * dim_scale
+                    * (1.0 + 0.10 * hot_t + 0.05 * arm_t + idle_breathe);
                 let w = blob.w * scale;
                 let h = blob.h * scale;
                 let x = blob.x + blob.w * 0.5 - w * 0.5;
                 let y = blob.y + offset_y + blob.h * 0.5 - h * 0.5;
-                let fill_base = if tile.armed {
-                    rgba(theme.error, 1.0)
-                } else if tile.focused {
-                    rgba(theme.primary, 1.0)
+
+                // Soft grounded shadow + radiant colored glow under hot/armed blobs.
+                let shadow_alpha = (0.28 + 0.16 * hot_clamped + 0.12 * arm_t) * tile_alpha;
+                scene.soft_shadow_round_rect(
+                    x + look.dp(2.0),
+                    y + look.dp(10.0 + 6.0 * hot_clamped),
+                    w - look.dp(4.0),
+                    h - look.dp(4.0),
+                    w * 0.5,
+                    look.dp(16.0 + 8.0 * hot_clamped),
+                    color_alpha([0.0, 0.0, 0.0, 1.0], shadow_alpha),
+                );
+                if hot_clamped > 0.01 || arm_t > 0.01 {
+                    let aura_color = mix_rgba(accent, rgba(theme.error, 1.0), arm_t);
+                    let pulse = if tile.armed && !state.reduced_motion {
+                        1.0 + 0.14 * (time_s * 4.5).sin()
+                    } else {
+                        1.0
+                    };
+                    let aura_sigma = look.dp(22.0 + 14.0 * arm_t) * pulse;
+                    scene.soft_shadow_round_rect(
+                        x,
+                        y,
+                        w,
+                        h,
+                        w * 0.5,
+                        aura_sigma,
+                        color_alpha(
+                            aura_color,
+                            (0.32 * hot_clamped + 0.24 * arm_t) * tile_alpha,
+                        ),
+                    );
+                }
+
+                // Smooth color interpolation: container -> action accent -> error when armed.
+                let rest_fill = color_alpha(rgba(theme.surface_container_high, 1.0), 0.90);
+                let blended = mix_rgba(rest_fill, accent, hot_clamped);
+                let fill_base = mix_rgba(blended, rgba(theme.error, 1.0), arm_t);
+                let fill = color_alpha(fill_base, tile_alpha);
+
+                // Expressive shape morph + subtle organic idle rotation.
+                let shape = tile.action.shape();
+                let idle_rot = if state.reduced_motion {
+                    0.0
                 } else {
-                    color_alpha(rgba(theme.surface_container_high, 1.0), 0.92)
+                    (time_s * 0.7 + phase).sin() * 5.0 * (1.0 - hot_clamped)
                 };
-                let fill = color_alpha(fill_base, enter);
-                if tile.armed {
+                let rot = idle_rot + 24.0 * hot_clamped - 24.0 * arm_t;
+                let morph_to_circle = (0.28 + 0.72 * hot_clamped.max(arm_t)).clamp(0.0, 1.0);
+                if shape == MaterialShape::Circle || morph_to_circle >= 0.995 {
                     scene.material_shape_rotated(
                         x,
                         y,
                         w,
                         h,
                         MaterialShape::Circle,
-                        0.0,
+                        rot,
                         fill,
                     );
-                    // Countdown ring (Lucid CircularProgress, no track).
+                } else {
+                    scene.shape_morph_rotated(
+                        x,
+                        y,
+                        w,
+                        h,
+                        shape,
+                        MaterialShape::Circle,
+                        morph_to_circle,
+                        rot,
+                        fill,
+                    );
+                }
+
+                // Crisp armed countdown ring with subtle track + glowing leading dot.
+                if tile.armed {
                     let progress = layout.arm_progress.unwrap_or(0.0).clamp(0.0, 1.0);
+                    let ring_size = look.dp(166.0).max(h + look.dp(16.0));
+                    let rx = x + w * 0.5 - ring_size * 0.5;
+                    let ry = y + h * 0.5 - ring_size * 0.5;
+                    let thickness = look
+                        .dp(4.5)
+                        .max(2.0)
+                        .clamp(ring_size * 0.02, ring_size * 0.4);
+                    // Track ring.
+                    scene.ring_arc(
+                        rx,
+                        ry,
+                        ring_size,
+                        ring_size,
+                        thickness,
+                        0.0,
+                        std::f32::consts::TAU,
+                        color_alpha(rgba(theme.error, 1.0), 0.20 * tile_alpha),
+                    );
                     if progress > 0.001 {
-                        let ring_size = look.dp(156.0).max(h);
-                        let rx = x + w * 0.5 - ring_size * 0.5;
-                        let ry = y + h * 0.5 - ring_size * 0.5;
-                        let thickness = look
-                            .dp(4.0)
-                            .max(2.0)
-                            .clamp(ring_size * 0.02, ring_size * 0.4);
+                        let start = -std::f32::consts::FRAC_PI_2;
+                        let sweep = std::f32::consts::TAU * progress;
                         scene.ring_arc(
                             rx,
                             ry,
                             ring_size,
                             ring_size,
                             thickness,
-                            -std::f32::consts::FRAC_PI_2,
-                            std::f32::consts::TAU * progress,
-                            color_alpha(rgba(theme.error, 1.0), enter),
+                            start,
+                            sweep,
+                            color_alpha(rgba(theme.error, 1.0), tile_alpha),
                         );
-                    }
-                } else if tile.focused {
-                    scene.material_shape_rotated(
-                        x,
-                        y,
-                        w,
-                        h,
-                        MaterialShape::Circle,
-                        22.0,
-                        fill,
-                    );
-                } else {
-                    let shape = tile.action.shape();
-                    if shape == MaterialShape::Circle {
-                        scene.material_shape_rotated(
-                            x,
-                            y,
-                            w,
-                            h,
-                            shape,
-                            0.0,
-                            fill,
+                        // Bright leading-edge bead.
+                        let angle = start + sweep;
+                        let ring_r = (ring_size - thickness) * 0.5;
+                        let cx = x + w * 0.5 + angle.cos() * ring_r;
+                        let cy = y + h * 0.5 + angle.sin() * ring_r;
+                        scene.circle(
+                            cx,
+                            cy,
+                            thickness * 0.9,
+                            color_alpha([1.0, 1.0, 1.0, 1.0], 0.95 * tile_alpha),
                         );
-                    } else {
-                        scene.shape_morph(x, y, w, h, shape, MaterialShape::Circle, 0.55, fill);
                     }
                 }
-                let icon_color = if tile.armed {
-                    color_alpha(rgba(theme.on_error, 1.0), enter)
-                } else if tile.focused {
-                    color_alpha(rgba(theme.on_primary, 1.0), enter)
-                } else {
-                    color_alpha(rgba(theme.on_surface, 1.0), enter)
-                };
-                let icon_size = look.dp(46.0);
+
+                // Icon with smooth FILL morph + scale pop.
+                let rest_icon = rgba(theme.on_surface, 1.0);
+                let icon_base = mix_rgba(
+                    mix_rgba(rest_icon, on_accent, hot_clamped),
+                    rgba(theme.on_error, 1.0),
+                    arm_t,
+                );
+                let icon_color = color_alpha(icon_base, tile_alpha);
+                let icon_size = look.dp(45.0 + 6.0 * hot_clamped + 2.0 * arm_t);
                 scene.text_anchored(
                     x + w * 0.5,
                     icon_vcenter(y + h * 0.5, icon_size),
@@ -1155,39 +1445,97 @@ pub fn build_session_ui(
                     TextAnchor::Center,
                 );
                 scene.icon_fill(tile.icon_fill);
-                let label_size = look.fs(16.0).max(11.0);
-                let label_y = y + h + look.dp(14.0);
+
+                // Label + crisp keycap shortcut pill.
+                let label_size = look.fs(15.5).max(11.0);
+                let label_y = blob.y + offset_y + blob.h + look.dp(20.0);
+                let label_base = mix_rgba(
+                    [1.0, 1.0, 1.0, 0.86],
+                    [1.0, 1.0, 1.0, 1.0],
+                    hot_clamped.max(arm_t),
+                );
                 scene.text_anchored(
                     x + w * 0.5,
                     label_y,
                     tile.action.label(),
                     label_size,
-                    if hot { 640 } else { 500 },
-                    color_alpha([1.0, 1.0, 1.0, 1.0], enter),
+                    if hot { 650 } else { 500 },
+                    color_alpha(label_base, tile_alpha),
                     FontFamily::Sans,
                     TextAnchor::Center,
                 );
-                let hint_size = look.fs(11.0).max(9.0);
+                let hint_size = look.fs(10.5).max(9.0);
+                let cap_h = look.dp(20.0);
+                let cap_w = look.dp(22.0);
+                let cap_x = x + w * 0.5 - cap_w * 0.5;
+                let cap_y = label_y + line_height(label_size) + look.dp(4.0);
+                let cap_bg = mix_rgba(
+                    color_alpha(rgba(theme.surface_container_high, 1.0), 0.45),
+                    color_alpha(mix_rgba(accent, rgba(theme.error, 1.0), arm_t), 0.28),
+                    hot_clamped.max(arm_t),
+                );
+                let cap_border = mix_rgba(
+                    color_alpha([1.0, 1.0, 1.0, 1.0], 0.16),
+                    color_alpha(mix_rgba(accent, rgba(theme.error, 1.0), arm_t), 0.72),
+                    hot_clamped.max(arm_t),
+                );
+                scene.outlined_round_rect(
+                    cap_x,
+                    cap_y,
+                    cap_w,
+                    cap_h,
+                    look.rad(6.0),
+                    1.0,
+                    color_alpha(cap_bg, tile_alpha),
+                    color_alpha(cap_border, tile_alpha),
+                );
                 scene.text_anchored(
-                    x + w * 0.5,
-                    label_y + line_height(label_size) + look.dp(2.0),
+                    cap_x + cap_w * 0.5,
+                    text_vcenter(cap_y + cap_h * 0.5, hint_size),
                     tile.action.shortcut().to_string(),
                     hint_size,
-                    500,
-                    color_alpha([1.0, 1.0, 1.0, 1.0], 0.5 * enter),
+                    600,
+                    color_alpha(
+                        [1.0, 1.0, 1.0, 1.0],
+                        (0.55 + 0.45 * hot_clamped.max(arm_t)) * tile_alpha,
+                    ),
                     FontFamily::Sans,
                     TextAnchor::Center,
                 );
-                // Hit rects are placed where the tiles settle (no enter offset).
+                // Hit rects stay where the tiles settle (no enter/hover offset).
                 hits.push((tile.hit, SessionHit::Action(tile.index)));
             }
+
+            // Contextual translucent footer bar.
+            let footer_text = if armed_any {
+                "Enter or click again to confirm   ·   Esc to cancel"
+            } else {
+                "← →  Choose   ·   Enter  Go   ·   Esc  Stay"
+            };
+            let foot_fs = layout.footer_size;
+            let foot_h = look.dp(30.0);
+            let foot_pad = look.dp(18.0);
+            let foot_w = (footer_text.chars().count() as f32 * foot_fs * 0.50 + foot_pad * 2.0)
+                .max(look.dp(180.0));
+            let foot_x = width * 0.5 - foot_w * 0.5;
+            let foot_y = layout.footer_y + (1.0 - reveal) * look.dp(12.0);
+            scene.outlined_round_rect(
+                foot_x,
+                foot_y,
+                foot_w,
+                foot_h,
+                foot_h * 0.5,
+                1.0,
+                color_alpha(rgba(theme.surface_container, 1.0), 0.36 * stage_alpha),
+                color_alpha(rgba(theme.outline_variant, 1.0), 0.24 * stage_alpha),
+            );
             scene.text_anchored(
                 width * 0.5,
-                layout.footer_y,
-                "← → to choose  ·  Enter to go  ·  Esc to stay",
-                layout.footer_size,
-                450,
-                color_alpha([1.0, 1.0, 1.0, 1.0], 0.5 * stage_alpha),
+                text_vcenter(foot_y + foot_h * 0.5, foot_fs),
+                footer_text,
+                foot_fs,
+                480,
+                color_alpha([1.0, 1.0, 1.0, 1.0], 0.68 * stage_alpha),
                 FontFamily::Sans,
                 TextAnchor::Center,
             );

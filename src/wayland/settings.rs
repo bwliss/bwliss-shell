@@ -1103,27 +1103,37 @@ impl App {
             }
             BarHit::Workspace(id) => {
                 let now = Instant::now();
-                let is_double = self
-                    .last_workspace_click
-                    .is_some_and(|last| now.duration_since(last) <= Duration::from_millis(320));
+                let is_double = self.last_workspace_click.is_some_and(
+                    |(last, last_id, lx, ly)| {
+                        last_id == Some(id)
+                            && (x - lx).abs() <= 6.0
+                            && (y - ly).abs() <= 6.0
+                            && now.duration_since(last) <= Duration::from_millis(320)
+                    },
+                );
                 if is_double {
                     self.last_workspace_click = None;
                     self.toggle_overview();
                 } else {
-                    self.last_workspace_click = Some(now);
+                    self.last_workspace_click = Some((now, Some(id), x, y));
                     self.dispatch_workspace_view(id);
                 }
             }
             BarHit::Workspaces => {
                 let now = Instant::now();
-                let is_double = self
-                    .last_workspace_click
-                    .is_some_and(|last| now.duration_since(last) <= Duration::from_millis(320));
+                let is_double = self.last_workspace_click.is_some_and(
+                    |(last, last_id, lx, ly)| {
+                        last_id.is_none()
+                            && (x - lx).abs() <= 6.0
+                            && (y - ly).abs() <= 6.0
+                            && now.duration_since(last) <= Duration::from_millis(320)
+                    },
+                );
                 if is_double {
                     self.last_workspace_click = None;
                     self.toggle_overview();
                 } else {
-                    self.last_workspace_click = Some(now);
+                    self.last_workspace_click = Some((now, None, x, y));
                 }
             }
             BarHit::Clock => self.toggle_clock_dialog(),

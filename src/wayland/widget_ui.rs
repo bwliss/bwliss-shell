@@ -1020,6 +1020,7 @@ impl App {
             .with_divider(),
             DesktopRow::new("screenshot", "Take a Screenshot", "camera").with_divider(),
             DesktopRow::new("settings", "Settings", "settings").with_divider(),
+            DesktopRow::new("session", "Session", "power_settings_new"),
         ]
     }
 
@@ -1077,6 +1078,7 @@ impl App {
             }
             "screenshot" => self.open_screenshot(),
             "settings" => self.open_settings(None),
+            "session" => self.open_session_menu(),
             _ => {}
         }
     }

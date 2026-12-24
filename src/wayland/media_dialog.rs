@@ -2311,8 +2311,17 @@ impl App {
                 dialog.viz_hover_t = vh_tgt;
             }
             let sheet_tgt = if dialog.eq_sheet_open { 1.0 } else { 0.0 };
-            if (sheet_tgt - dialog.eq_sheet_t).abs() > 0.004 {
-                dialog.eq_sheet_t += (sheet_tgt - dialog.eq_sheet_t) * (if self.motion.reduced { 1.0 } else { 0.20 });
+            let sheet_diff = sheet_tgt - dialog.eq_sheet_t;
+            let sheet_eps = if dialog.eq_sheet_open { 0.004 } else { 0.008 };
+            if sheet_diff.abs() > sheet_eps {
+                let rate = if self.motion.reduced {
+                    1.0
+                } else if dialog.eq_sheet_open {
+                    0.22
+                } else {
+                    0.34
+                };
+                dialog.eq_sheet_t += sheet_diff * rate;
                 eq_animating = true;
             } else {
                 dialog.eq_sheet_t = sheet_tgt;
@@ -2642,7 +2651,16 @@ impl App {
                 &extras,
                 true,
             );
-            let eased_t = 1.0 - (1.0 - eq_sheet_t).powi(3);
+            let eq_opening = self
+                .media_dialog
+                .as_ref()
+                .is_some_and(|d| d.eq_sheet_open);
+            let eased_t = if eq_opening {
+                1.0 - (1.0 - eq_sheet_t).powi(3)
+            } else {
+                // Closing: accelerate smoothly down instead of stalling near t=1.
+                eq_sheet_t * eq_sheet_t * (3.0 - 2.0 * eq_sheet_t)
+            };
             let y_off = (1.0 - eased_t) * (panel_face.h + self.look.dp(8.0));
             sheet_overlay.append_transformed(&eq_scene, (0.0, y_off), 1.0);
             sheet_overlay.clipped_rounded(

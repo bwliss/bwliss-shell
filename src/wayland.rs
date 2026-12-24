@@ -1123,7 +1123,7 @@ pub struct App {
     alt_pressed: bool,
     workspace_wheel_accum: i32,
     workspace_wheel_at: Option<Instant>,
-    last_workspace_click: Option<Instant>,
+    last_workspace_click: Option<(Instant, Option<u32>, f32, f32)>,
     /// Fractional-notch remainder for discrete axis steppers
     /// (CC sliders, clock calendar/timer), decayed like the
     /// workspace accumulator.
