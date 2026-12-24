@@ -2,8 +2,8 @@
 //! Catalogue-parity tests: every widget kind/variant paints distinct, visible
 //! output from a fully populated `WidgetData`. Extracted from `widget_paint.rs`.
 
-use super::*;
 use super::tests::*;
+use super::*;
 
 // -------------------------------------------------------------------
 // Full Lucid catalogue parity: every kind/variant paints, distinctly.
@@ -25,12 +25,26 @@ fn rich_data() -> WidgetData {
         gpu_temp_c: Some(58.0),
         net_down_bps: 1_468_006.0,
         net_up_bps: 88_064.0,
-        cpu_history: (0..60).map(|i| 0.3 + 0.2 * ((i as f32) * 0.3).sin().abs()).collect(),
-        down_history: (0..60).map(|i| 900_000.0 + 500_000.0 * ((i as f32) * 0.2).sin().abs()).collect(),
-        up_history: (0..60).map(|i| 90_000.0 + 40_000.0 * ((i as f32) * 0.25).sin().abs()).collect(),
+        cpu_history: (0..60)
+            .map(|i| 0.3 + 0.2 * ((i as f32) * 0.3).sin().abs())
+            .collect(),
+        down_history: (0..60)
+            .map(|i| 900_000.0 + 500_000.0 * ((i as f32) * 0.2).sin().abs())
+            .collect(),
+        up_history: (0..60)
+            .map(|i| 90_000.0 + 40_000.0 * ((i as f32) * 0.25).sin().abs())
+            .collect(),
         fans: vec![
-            crate::widgets::FanInfo { name: "CPU Fan".into(), rpm: 1450.0, peak_rpm: 0.0 },
-            crate::widgets::FanInfo { name: "GPU Fan".into(), rpm: 1800.0, peak_rpm: 0.0 },
+            crate::widgets::FanInfo {
+                name: "CPU Fan".into(),
+                rpm: 1450.0,
+                peak_rpm: 0.0,
+            },
+            crate::widgets::FanInfo {
+                name: "GPU Fan".into(),
+                rpm: 1800.0,
+                peak_rpm: 0.0,
+            },
         ],
         ..SystemInfo::default()
     };
@@ -70,13 +84,14 @@ fn rich_data() -> WidgetData {
         vpn: String::new(),
         internet: "Reachable".into(),
     });
-    let tog = |key: &'static str, icon: &'static str, on: bool, state: &str| crate::widgets::ToggleInfo {
-        key,
-        icon,
-        label: crate::widgets::toggle_label(key),
-        on,
-        state: state.to_string(),
-    };
+    let tog =
+        |key: &'static str, icon: &'static str, on: bool, state: &str| crate::widgets::ToggleInfo {
+            key,
+            icon,
+            label: crate::widgets::toggle_label(key),
+            on,
+            state: state.to_string(),
+        };
     data.toggles = vec![
         tog("wifi", "wifi", true, "HomeNet"),
         tog("bluetooth", "bluetooth_connected", true, "1 connected"),
@@ -107,9 +122,24 @@ fn rich_data() -> WidgetData {
                 end_ms: 10_000,
                 text: "First line here".into(),
                 words: vec![
-                    crate::status::LyricWord { start_ms: 0, end_ms: 3_000, text: "First".into(), space_after: true },
-                    crate::status::LyricWord { start_ms: 3_000, end_ms: 6_000, text: "line".into(), space_after: true },
-                    crate::status::LyricWord { start_ms: 6_000, end_ms: 10_000, text: "here".into(), space_after: true },
+                    crate::status::LyricWord {
+                        start_ms: 0,
+                        end_ms: 3_000,
+                        text: "First".into(),
+                        space_after: true,
+                    },
+                    crate::status::LyricWord {
+                        start_ms: 3_000,
+                        end_ms: 6_000,
+                        text: "line".into(),
+                        space_after: true,
+                    },
+                    crate::status::LyricWord {
+                        start_ms: 6_000,
+                        end_ms: 10_000,
+                        text: "here".into(),
+                        space_after: true,
+                    },
                 ],
                 ..crate::status::LyricLine::default()
             },
@@ -118,9 +148,24 @@ fn rich_data() -> WidgetData {
                 end_ms: 20_000,
                 text: "Second line follows".into(),
                 words: vec![
-                    crate::status::LyricWord { start_ms: 10_000, end_ms: 13_000, text: "Second".into(), space_after: true },
-                    crate::status::LyricWord { start_ms: 13_000, end_ms: 16_000, text: "line".into(), space_after: true },
-                    crate::status::LyricWord { start_ms: 16_000, end_ms: 20_000, text: "follows".into(), space_after: true },
+                    crate::status::LyricWord {
+                        start_ms: 10_000,
+                        end_ms: 13_000,
+                        text: "Second".into(),
+                        space_after: true,
+                    },
+                    crate::status::LyricWord {
+                        start_ms: 13_000,
+                        end_ms: 16_000,
+                        text: "line".into(),
+                        space_after: true,
+                    },
+                    crate::status::LyricWord {
+                        start_ms: 16_000,
+                        end_ms: 20_000,
+                        text: "follows".into(),
+                        space_after: true,
+                    },
                 ],
                 ..crate::status::LyricLine::default()
             },
@@ -189,8 +234,14 @@ fn rich_data() -> WidgetData {
         media_playing: true,
     });
     data.photos = vec![
-        crate::widgets::PhotoItem { path: "/tmp/a.jpg".into(), modified_secs: 1_767_000_000 },
-        crate::widgets::PhotoItem { path: "/tmp/b.jpg".into(), modified_secs: 1_768_000_000 },
+        crate::widgets::PhotoItem {
+            path: "/tmp/a.jpg".into(),
+            modified_secs: 1_767_000_000,
+        },
+        crate::widgets::PhotoItem {
+            path: "/tmp/b.jpg".into(),
+            modified_secs: 1_768_000_000,
+        },
     ];
     data.fetch = Some(crate::widgets::FetchInfo::sample());
     data.github = crate::widgets::GithubStatus::Ready(crate::widgets::GithubReport {
@@ -224,8 +275,12 @@ fn rich_data() -> WidgetData {
 
 fn variant_opts_json(kind: WidgetKind) -> &'static str {
     match kind {
-        WidgetKind::Todo => r#"{"hideDone":false,"items":"[{\"t\":\"Buy milk\",\"d\":false},{\"t\":\"Call Ana\",\"d\":true},{\"t\":\"Ship it\",\"d\":false}]"}"#,
-        WidgetKind::Notes => r#"{"tint":"","edited":1797600000000,"text":"Buy milk\nCall Ana today"}"#,
+        WidgetKind::Todo => {
+            r#"{"hideDone":false,"items":"[{\"t\":\"Buy milk\",\"d\":false},{\"t\":\"Call Ana\",\"d\":true},{\"t\":\"Ship it\",\"d\":false}]"}"#
+        }
+        WidgetKind::Notes => {
+            r#"{"tint":"","edited":1797600000000,"text":"Buy milk\nCall Ana today"}"#
+        }
         WidgetKind::Timer => r#"{"presets":"1,5,10,25"}"#,
         WidgetKind::Github => r#"{"months":true,"user":"buwryme"}"#,
         _ => "{}",
@@ -233,7 +288,9 @@ fn variant_opts_json(kind: WidgetKind) -> &'static str {
 }
 
 fn single_board(kind: WidgetKind, variant: &str, bw: f32, bh: f32) -> WidgetBoard {
-    let (ow, oh) = if bw > 0.0 { (bw as i64, bh as i64) } else {
+    let (ow, oh) = if bw > 0.0 {
+        (bw as i64, bh as i64)
+    } else {
         let (w, h) = kind.default_size(variant);
         (w as i64, h as i64)
     };
@@ -273,7 +330,10 @@ fn every_variant_paints_visible_distinct_output() {
             let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
             let list = paint_widget(&board.instances[0].clone(), &board, &ctx);
             assert!(list.visible, "{kind:?}:{variant} invisible at shared size");
-            assert!(!list.items.is_empty(), "{kind:?}:{variant} empty at shared size");
+            assert!(
+                !list.items.is_empty(),
+                "{kind:?}:{variant} empty at shared size"
+            );
             let fingerprint = format!("{:?}", list.items);
             for (other, other_fp) in &seen {
                 let _ = other;
@@ -291,7 +351,8 @@ fn every_variant_paints_visible_distinct_output() {
         for i in 0..shared.len() {
             for j in i + 1..shared.len() {
                 assert_ne!(
-                    shared[i], shared[j],
+                    shared[i],
+                    shared[j],
                     "{kind:?} variants {} and {} paint identically",
                     kind.variant_ids()[i % kind.variant_ids().len()],
                     kind.variant_ids()[j % kind.variant_ids().len()]
@@ -317,7 +378,10 @@ fn battery_low_warns_in_error_colour() {
     assert!(has_error, "low battery ring must paint in the error colour");
     // Lucid ring: big figures and a small baseline "%" as separate runs.
     assert!(has_text_containing(&list, "15"));
-    assert!(list.items.iter().any(|item| matches!(item, DrawItem::Text { text, .. } if text == "%")));
+    assert!(list
+        .items
+        .iter()
+        .any(|item| matches!(item, DrawItem::Text { text, .. } if text == "%")));
     assert!(has_text_containing(&list, "left"));
     data.battery.as_mut().unwrap().percent = 80;
     data.battery.as_mut().unwrap().state = BatteryState::Discharging;
@@ -333,11 +397,20 @@ fn todo_focus_and_notes_render_user_content() {
     let focus = single_board(WidgetKind::Todo, "focus", 0.0, 0.0);
     let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
     let list = paint_widget(&focus.instances[0].clone(), &focus, &ctx);
-    assert!(has_text_containing(&list, "Buy milk"), "focus shows next item");
+    assert!(
+        has_text_containing(&list, "Buy milk"),
+        "focus shows next item"
+    );
     assert!(has_text_containing(&list, "Done"));
     assert!(has_text_containing(&list, "Later"));
-    assert!(list.widget_targets.iter().any(|t| t.action == WidgetAction::TodoToggle(0)));
-    assert!(list.widget_targets.iter().any(|t| t.action == WidgetAction::TodoLater(0)));
+    assert!(list
+        .widget_targets
+        .iter()
+        .any(|t| t.action == WidgetAction::TodoToggle(0)));
+    assert!(list
+        .widget_targets
+        .iter()
+        .any(|t| t.action == WidgetAction::TodoLater(0)));
 
     let lined = single_board(WidgetKind::Notes, "lined", 0.0, 0.0);
     let text_now = now();
@@ -373,8 +446,14 @@ fn lyrics_karaoke_fills_prefix_and_sun_shows_times() {
 
     let sun = single_board(WidgetKind::Sun, "compact", 0.0, 0.0);
     let list = paint_widget(&sun.instances[0].clone(), &sun, &ctx);
-    assert!(has_text_containing(&list, "Sunset · in"), "sun compact names next event");
-    assert!(has_text_containing(&list, "3:52 PM"), "sun compact shows the time on its own line");
+    assert!(
+        has_text_containing(&list, "Sunset · in"),
+        "sun compact names next event"
+    );
+    assert!(
+        has_text_containing(&list, "3:52 PM"),
+        "sun compact shows the time on its own line"
+    );
 }
 
 #[test]
@@ -398,7 +477,10 @@ fn lyrics_classic_uses_karaoke_word_fill_and_dims_inactive_lines() {
                 if !text.is_empty() && "Second".starts_with(text.as_str()) && color[3] > 0.9
         )
     });
-    assert!(bright, "classic paints a bright karaoke prefix for the active word");
+    assert!(
+        bright,
+        "classic paints a bright karaoke prefix for the active word"
+    );
     assert!(
         list.items.iter().any(|item| {
             matches!(
@@ -442,8 +524,18 @@ fn lyrics_widgets_handle_background_duet_interludes_and_long_words() {
                 text: "Lead".into(),
                 bg_text: Some("ooh ooh".into()),
                 bg_words: vec![
-                    crate::status::LyricWord { start_ms: 100, end_ms: 900, text: "ooh".into(), space_after: true },
-                    crate::status::LyricWord { start_ms: 900, end_ms: 1_700, text: "ooh".into(), space_after: false },
+                    crate::status::LyricWord {
+                        start_ms: 100,
+                        end_ms: 900,
+                        text: "ooh".into(),
+                        space_after: true,
+                    },
+                    crate::status::LyricWord {
+                        start_ms: 900,
+                        end_ms: 1_700,
+                        text: "ooh".into(),
+                        space_after: false,
+                    },
                 ],
                 ..crate::status::LyricLine::default()
             },
@@ -468,7 +560,9 @@ fn lyrics_widgets_handle_background_duet_interludes_and_long_words() {
     assert!(has_text_containing(&list, "ooh"));
     assert!(has_text_containing(&list, "Answer"));
     assert!(
-        list.items.iter().any(|item| matches!(item, DrawItem::Text { glow: Some(glow), .. } if glow.intensity > 0.0)),
+        list.items.iter().any(
+            |item| matches!(item, DrawItem::Text { glow: Some(glow), .. } if glow.intensity > 0.0)
+        ),
         "background vocal long word glows"
     );
     let x_of = |needle: &str| -> Option<f32> {
@@ -477,7 +571,10 @@ fn lyrics_widgets_handle_background_duet_interludes_and_long_words() {
             _ => None,
         })
     };
-    assert!(x_of("Answer").unwrap() > x_of("Lead").unwrap(), "second singer aligns opposite");
+    assert!(
+        x_of("Answer").unwrap() > x_of("Lead").unwrap(),
+        "second singer aligns opposite"
+    );
 
     data.media.as_mut().unwrap().position_secs = 5.0;
     let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
@@ -490,7 +587,9 @@ fn lyrics_widgets_handle_background_duet_interludes_and_long_words() {
     let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
     let list = paint_widget(&karaoke.instances[0].clone(), &karaoke, &ctx);
     assert!(has_text_containing(&list, "ooh"));
-    assert!(list.items.iter().any(|item| matches!(item, DrawItem::Text { glow: Some(glow), .. } if glow.intensity > 0.0)));
+    assert!(list.items.iter().any(
+        |item| matches!(item, DrawItem::Text { glow: Some(glow), .. } if glow.intensity > 0.0)
+    ));
 }
 
 #[test]
@@ -624,17 +723,30 @@ fn palette_ramp_and_fetch_terminal_paint() {
             _ => None,
         })
         .collect();
-    assert!(fills.len() >= 10, "ramp has >=10 distinct tone fills, got {}", fills.len());
-    assert!(list.widget_targets.iter().any(|t| matches!(t.action, WidgetAction::PaletteCopy(_))));
+    assert!(
+        fills.len() >= 10,
+        "ramp has >=10 distinct tone fills, got {}",
+        fills.len()
+    );
+    assert!(list
+        .widget_targets
+        .iter()
+        .any(|t| matches!(t.action, WidgetAction::PaletteCopy(_))));
 
     let fetch = single_board(WidgetKind::Fetch, "terminal", 0.0, 0.0);
     let list = paint_widget(&fetch.instances[0].clone(), &fetch, &ctx);
-    assert!(has_text_containing(&list, "bwliss-fetch"), "terminal fetch prompt");
+    assert!(
+        has_text_containing(&list, "bwliss-fetch"),
+        "terminal fetch prompt"
+    );
     assert!(has_text_containing(&list, "Kernel:"));
 
     let card = single_board(WidgetKind::Fetch, "card", 0.0, 0.0);
     let list = paint_widget(&card.instances[0].clone(), &card, &ctx);
-    assert!(has_text_containing(&list, "Bwliss on"), "Bwliss-branded fetch card");
+    assert!(
+        has_text_containing(&list, "Bwliss on"),
+        "Bwliss-branded fetch card"
+    );
 }
 
 #[test]
@@ -647,14 +759,19 @@ fn toggle_targets_and_phone_ring_paint() {
     assert!(list.bare, "toggle shapes draw on the wallpaper");
     for key in ["wifi", "bluetooth", "dnd", "awake"] {
         assert!(
-            list.widget_targets.iter().any(|t| t.action == WidgetAction::Toggle(key)),
+            list.widget_targets
+                .iter()
+                .any(|t| t.action == WidgetAction::Toggle(key)),
             "toggle target {key}"
         );
     }
     let phone = single_board(WidgetKind::KdeConnect, "compact", 0.0, 0.0);
     let list = paint_widget(&phone.instances[0].clone(), &phone, &ctx);
     assert!(has_text_containing(&list, "73%"));
-    assert!(list.widget_targets.iter().any(|t| t.action == WidgetAction::PhoneAction("ring")));
+    assert!(list
+        .widget_targets
+        .iter()
+        .any(|t| t.action == WidgetAction::PhoneAction("ring")));
 }
 
 #[test]
@@ -668,15 +785,23 @@ fn lyrics_hide_when_idle_fade_and_nothing_showing() {
     assert!(!list.visible, "idleFade hides lyrics with no lyrics");
 }
 
-
 #[test]
 fn photo_next_override_wins_over_time_pick() {
     let theme = custom_theme();
     let mut data = live_data();
     data.photos = vec![
-        PhotoItem { path: std::path::PathBuf::from("/photos/a.jpg"), modified_secs: 100 },
-        PhotoItem { path: std::path::PathBuf::from("/photos/b.jpg"), modified_secs: 200 },
-        PhotoItem { path: std::path::PathBuf::from("/photos/c.jpg"), modified_secs: 300 },
+        PhotoItem {
+            path: std::path::PathBuf::from("/photos/a.jpg"),
+            modified_secs: 100,
+        },
+        PhotoItem {
+            path: std::path::PathBuf::from("/photos/b.jpg"),
+            modified_secs: 200,
+        },
+        PhotoItem {
+            path: std::path::PathBuf::from("/photos/c.jpg"),
+            modified_secs: 300,
+        },
     ];
     let b = board();
     let inst = WidgetInstance {

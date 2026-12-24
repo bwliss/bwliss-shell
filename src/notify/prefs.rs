@@ -361,7 +361,12 @@ pub fn pref_bool(object: &JsonMap<String, JsonValue>, key: &str) -> Option<bool>
     object.get(key).and_then(JsonValue::as_bool)
 }
 
-pub fn pref_uint(object: &JsonMap<String, JsonValue>, key: &str, min: u32, max: u32) -> Option<u32> {
+pub fn pref_uint(
+    object: &JsonMap<String, JsonValue>,
+    key: &str,
+    min: u32,
+    max: u32,
+) -> Option<u32> {
     let value = object.get(key)?.as_f64()?;
     if !value.is_finite() {
         return None;

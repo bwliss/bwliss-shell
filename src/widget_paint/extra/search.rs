@@ -15,21 +15,32 @@ use super::*;
 const SEARCH_MODES: [(&'static str, &'static str, &'static str, MaterialShape); 5] = [
     ("web", "public", "Web", MaterialShape::Cookie4Sided),
     ("emoji", "mood", "Emoji", MaterialShape::Clover4Leaf),
-    ("clipboard", "content_paste", "Clipboard", MaterialShape::Sunny),
-    ("wallpaper", "wallpaper", "Wallpapers", MaterialShape::Pentagon),
+    (
+        "clipboard",
+        "content_paste",
+        "Clipboard",
+        MaterialShape::Sunny,
+    ),
+    (
+        "wallpaper",
+        "wallpaper",
+        "Wallpapers",
+        MaterialShape::Pentagon,
+    ),
     ("command", "terminal", "Commands", MaterialShape::Gem),
 ];
 
 fn search_hover(ctx: &PaintContext<'_>, inst: &WidgetInstance, key: &str) -> f32 {
     if ctx.hovered_uid == Some(inst.uid.as_str())
-        && ctx.hovered_action == Some(WidgetAction::SearchMode(match key {
-            "web" => "web",
-            "emoji" => "emoji",
-            "clipboard" => "clipboard",
-            "wallpaper" => "wallpaper",
-            "command" => "command",
-            _ => "",
-        }))
+        && ctx.hovered_action
+            == Some(WidgetAction::SearchMode(match key {
+                "web" => "web",
+                "emoji" => "emoji",
+                "clipboard" => "clipboard",
+                "wallpaper" => "wallpaper",
+                "command" => "command",
+                _ => "",
+            }))
     {
         clamp01(ctx.hover_progress)
     } else {
@@ -65,9 +76,21 @@ fn paint_search_mark(canvas: &mut Canvas, cx: f32, cy: f32, size: f32, ring: Rgb
     canvas.polygon(pts, star, None);
 }
 
-fn paint_search_pill(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_search_pill(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let cy = canvas.h * 0.5;
-    paint_search_mark(canvas, canvas.u(35.0), cy, canvas.u(30.0), style.accent, style.ink);
+    paint_search_mark(
+        canvas,
+        canvas.u(35.0),
+        cy,
+        canvas.u(30.0),
+        style.accent,
+        style.ink,
+    );
     canvas.text_at(
         canvas.u(64.0),
         cy,
@@ -90,7 +113,11 @@ fn paint_search_pill(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     for (i, (key, icon, shape)) in modes.iter().enumerate() {
         let cx = canvas.w - canvas.u(36.0) - i as f32 * (d + canvas.u(6.0));
         let prog = search_hover(ctx, inst, key);
-        let fill = mix(with_alpha(style.accent, 0.12), with_alpha(style.accent, 0.22), prog);
+        let fill = mix(
+            with_alpha(style.accent, 0.12),
+            with_alpha(style.accent, 0.22),
+            prog,
+        );
         if prog > 0.01 {
             let mut points = shape_outline_points(
                 MaterialShape::Circle,
@@ -123,12 +150,23 @@ fn paint_search_pill(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
             canvas.circle(cx, cy, d * 0.5, fill);
         }
         canvas.icon_centered(icon, cx, cy, canvas.u(22.0), style.accent, 1.0);
-        canvas.widget_target(WidgetAction::SearchMode(key), cx - d * 0.5, cy - d * 0.5, d, d);
+        canvas.widget_target(
+            WidgetAction::SearchMode(key),
+            cx - d * 0.5,
+            cy - d * 0.5,
+            d,
+            d,
+        );
     }
     canvas.widget_target(WidgetAction::SearchMode(""), 0.0, 0.0, canvas.w, canvas.h);
 }
 
-fn paint_search_bar(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_search_bar(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let field_x = canvas.u(14.0);
     let field_y = canvas.u(14.0);
     let field_w = (canvas.w - field_x * 2.0).max(1.0);
@@ -143,7 +181,14 @@ fn paint_search_bar(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         field_h * 0.5,
         with_alpha(style.ink, 0.08 + 0.03 * field_prog),
     );
-    paint_search_mark(canvas, field_x + canvas.u(30.0), field_cy, canvas.u(28.0), style.accent, style.ink);
+    paint_search_mark(
+        canvas,
+        field_x + canvas.u(30.0),
+        field_cy,
+        canvas.u(28.0),
+        style.accent,
+        style.ink,
+    );
     canvas.text_at(
         field_x + canvas.u(42.0),
         field_cy,
@@ -154,21 +199,34 @@ fn paint_search_bar(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         TextAnchor::Start,
         Some((field_x + field_w - field_x - canvas.u(42.0) - canvas.u(20.0)).max(1.0)),
     );
-    canvas.widget_target(WidgetAction::SearchMode(""), field_x, field_y, field_w, field_h);
+    canvas.widget_target(
+        WidgetAction::SearchMode(""),
+        field_x,
+        field_y,
+        field_w,
+        field_h,
+    );
     // Modes row: centred cells under the field, 52dp shapes.
     let modes_y = field_y + field_h + canvas.u(12.0);
     let n = SEARCH_MODES.len() as f32;
     let cell_w = ((canvas.w - canvas.u(28.0)) / n).floor().max(1.0);
     let row_w = cell_w * n;
     let row_x = (canvas.w - row_w) * 0.5;
-    let shape_d = canvas.u(52.0).min(canvas.h - modes_y - canvas.u(30.0)).max(1.0);
+    let shape_d = canvas
+        .u(52.0)
+        .min(canvas.h - modes_y - canvas.u(30.0))
+        .max(1.0);
     for (i, (key, icon, label, shape)) in SEARCH_MODES.iter().enumerate() {
         let cx = row_x + cell_w * i as f32 + cell_w * 0.5;
         let cy = modes_y + shape_d * 0.5;
         let prog = search_hover(ctx, inst, key);
         let fill = mix(with_alpha(style.accent, 0.16), style.accent, prog);
         paint_shape(canvas, *shape, cx, cy, shape_d, 30.0 * prog, fill);
-        let icon_color = if prog > 0.5 { style.fg_accent } else { style.accent };
+        let icon_color = if prog > 0.5 {
+            style.fg_accent
+        } else {
+            style.accent
+        };
         canvas.icon_centered(icon, cx, cy, canvas.u(22.0), icon_color, 1.0);
         canvas.text_at(
             cx,
@@ -190,7 +248,12 @@ fn paint_search_bar(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     }
 }
 
-pub fn paint_search(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_search(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     if inst.variant == "bar" {
         paint_search_bar(canvas, inst, style, ctx);
     } else {

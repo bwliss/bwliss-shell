@@ -182,7 +182,10 @@ impl ResizeHandle {
     /// Grip hit area, matching Lucid's edge strips: corner grips are
     /// `grip` squares, edge grips run the full length between them.
     pub fn hit(self, px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, grip: f32) -> bool {
-        if !(px.is_finite() && py.is_finite() && w.is_finite() && h.is_finite()) || w <= 0.0 || h <= 0.0 {
+        if !(px.is_finite() && py.is_finite() && w.is_finite() && h.is_finite())
+            || w <= 0.0
+            || h <= 0.0
+        {
             return false;
         }
         let t = grip.max(2.0);
@@ -343,7 +346,11 @@ pub fn free_spot(
     avoid: Option<(f32, f32, f32, f32)>,
 ) -> (f32, f32) {
     let fit = screen_fit_scale(screen_w, screen_h);
-    let fit = if fit.is_finite() && fit > 0.0 { fit } else { 1.0 };
+    let fit = if fit.is_finite() && fit > 0.0 {
+        fit
+    } else {
+        1.0
+    };
     let board_w = screen_w.max(1.0) / fit;
     let board_h = screen_h.max(1.0) / fit;
     let pad = 28.0f32;
@@ -376,7 +383,10 @@ pub fn free_spot(
         let mut x = pad;
         while x <= max_x + 0.01 {
             let clear = taken.iter().all(|&(tx, ty, tw, th)| {
-                !(x < tx + tw + 18.0 && x + w + 18.0 > tx && y < ty + th + 18.0 && y + h + 18.0 > ty)
+                !(x < tx + tw + 18.0
+                    && x + w + 18.0 > tx
+                    && y < ty + th + 18.0
+                    && y + h + 18.0 > ty)
             });
             if clear {
                 return (x.round(), y.round());
@@ -466,7 +476,11 @@ impl WidgetEditState {
     /// Records the board as it stands before a committed edit (Lucid edit
     /// steps, capped at sixty). Callers invoke this *before* mutating.
     pub fn record_undo(&mut self, board: &WidgetBoard) -> bool {
-        if self.undo_stack.last().is_some_and(|(_, previous)| previous == board) {
+        if self
+            .undo_stack
+            .last()
+            .is_some_and(|(_, previous)| previous == board)
+        {
             return false;
         }
         self.undo_stack.push((Instant::now(), board.clone()));
@@ -504,8 +518,7 @@ impl WidgetEditState {
     }
 
     fn prune_selection(&mut self, board: &WidgetBoard) {
-        self.selection
-            .retain(|uid| board.instance(uid).is_some());
+        self.selection.retain(|uid| board.instance(uid).is_some());
         if let Some(selected) = self.selected.clone() {
             if board.instance(&selected).is_none() {
                 self.selected = None;
@@ -915,7 +928,8 @@ impl WidgetEditState {
                 let delta_y = wy - leader_home_wy;
                 let mut changed = board.set_position(&uid, wx, wy);
                 for member in &crew {
-                    changed |= board.set_position(&member.uid, member.wx + delta_x, member.wy + delta_y);
+                    changed |=
+                        board.set_position(&member.uid, member.wx + delta_x, member.wy + delta_y);
                 }
                 changed
             }
@@ -1077,7 +1091,11 @@ impl WidgetEditState {
             return false;
         }
         let fit = screen_fit_scale(self.screen_w, self.screen_h);
-        let fit = if fit.is_finite() && fit > 0.0 { fit } else { 1.0 };
+        let fit = if fit.is_finite() && fit > 0.0 {
+            fit
+        } else {
+            1.0
+        };
         let zoom = if inst.zoom.is_finite() && inst.zoom > 0.0 {
             inst.zoom
         } else {
@@ -1124,4 +1142,3 @@ impl WidgetEditState {
         board.save_to(path)
     }
 }
-

@@ -13,9 +13,7 @@ use bwliss_shell::status::{AudioStatus, BluetoothStatus, NetworkKind, NetworkSta
 use bwliss_shell::theme::ThemePalette;
 
 use crate::render::paint::cubic_bezier_ease;
-use crate::render::{
-    icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
-};
+use crate::render::{icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 
 pub const OSD_HOLD_SECS: f32 = 1.6;
 pub const OSD_ENTER_MS: f32 = 320.0;
@@ -480,7 +478,11 @@ pub fn osd_card_rect_for(
 
 /// Card geometry for the default level OSD card.
 #[allow(dead_code)]
-pub fn osd_card_rect(screen_w: f32, screen_h: f32, look: &LookConfig) -> crate::render::paint::Rect {
+pub fn osd_card_rect(
+    screen_w: f32,
+    screen_h: f32,
+    look: &LookConfig,
+) -> crate::render::paint::Rect {
     osd_card_rect_for(OsdKind::Volume, screen_w, screen_h, look)
 }
 
@@ -502,12 +504,7 @@ fn osd_track_rect(
 }
 
 /// Maps a pointer x coordinate on the OSD card to an integer percentage.
-pub fn osd_track_value_at(
-    x: f32,
-    screen_w: f32,
-    screen_h: f32,
-    look: &LookConfig,
-) -> u8 {
+pub fn osd_track_value_at(x: f32, screen_w: f32, screen_h: f32, look: &LookConfig) -> u8 {
     let track = osd_track_rect(screen_w, screen_h, look, 0.0);
     let raw = crate::render::slider::fraction_at(track, look.dp(4.0), x);
     if !raw.is_finite() {
@@ -740,12 +737,15 @@ impl OsdStatusTracker {
         if !seen || brightness == previous {
             return None;
         }
-        brightness.map(|percent| {
-            OsdModel::new(OsdKind::Brightness, f32::from(percent.min(100)), false)
-        })
+        brightness
+            .map(|percent| OsdModel::new(OsdKind::Brightness, f32::from(percent.min(100)), false))
     }
 
-    pub fn observe_locks(&mut self, capslock: Option<bool>, numlock: Option<bool>) -> Option<OsdModel> {
+    pub fn observe_locks(
+        &mut self,
+        capslock: Option<bool>,
+        numlock: Option<bool>,
+    ) -> Option<OsdModel> {
         if !self.locks_seen {
             self.locks_seen = true;
             self.capslock = capslock;
@@ -802,8 +802,10 @@ impl OsdStatusTracker {
         };
         let current = bt_connected_snaps(status);
         for device in &current {
-            self.bt_info
-                .insert(device.mac.clone(), (device.name.clone(), device.icon.clone()));
+            self.bt_info.insert(
+                device.mac.clone(),
+                (device.name.clone(), device.icon.clone()),
+            );
         }
         if now_ms.saturating_sub(seeded_at) < ARM_MS {
             self.bt_announced = current;
@@ -981,7 +983,8 @@ fn bt_osd_model(device: &BtDeviceSnap, connected: bool) -> OsdModel {
 /// Device glyph from its name, mirroring Lucid's `DeviceGlyph` kinds.
 fn bt_glyph_for(name: &str) -> &'static str {
     let haystack = name.to_ascii_lowercase();
-    if haystack.contains("headphone") || haystack.contains("headset") || haystack.contains("earbud") {
+    if haystack.contains("headphone") || haystack.contains("headset") || haystack.contains("earbud")
+    {
         "headphones"
     } else if haystack.contains("phone") || haystack.contains("tablet") {
         "smartphone"
@@ -1083,17 +1086,29 @@ pub fn osd_scene_with_state(
         [radius; 4]
     };
     if look.bar.outline_width > 0.0 && !notch {
-        let stroke = rgba(theme.outline_variant, look.bar.outline_opacity.clamp(0.15, 0.6));
+        let stroke = rgba(
+            theme.outline_variant,
+            look.bar.outline_opacity.clamp(0.15, 0.6),
+        );
         // Draw the fill and border in one antialiased primitive so their
         // partially covered edge pixels aren't blended twice.
         local.outlined_round_rect_radii(
-            card.x, card.y, card.w, card.h, card_radii,
+            card.x,
+            card.y,
+            card.w,
+            card.h,
+            card_radii,
             look.dp(look.bar.outline_width).max(1.0),
-            rgba(theme.surface_container, glass), stroke,
+            rgba(theme.surface_container, glass),
+            stroke,
         );
     } else {
         local.round_rect_radii(
-            card.x, card.y, card.w, card.h, card_radii,
+            card.x,
+            card.y,
+            card.w,
+            card.h,
+            card_radii,
             rgba(theme.surface_container, glass),
         );
     }
@@ -1103,7 +1118,9 @@ pub fn osd_scene_with_state(
     } else if model.toggle_face() {
         paint_toggle_face(&mut local, card, model, theme, look, visual);
     } else {
-        paint_level_face(&mut local, card, model, theme, look, visual, screen_w, screen_h);
+        paint_level_face(
+            &mut local, card, model, theme, look, visual, screen_w, screen_h,
+        );
     }
 
     let mut scene = Scene::new([0.0; 4]);
@@ -1112,13 +1129,7 @@ pub fn osd_scene_with_state(
     } else {
         (card.cx(), card.cy())
     };
-    scene.append_scaled_transformed(
-        &local,
-        pivot,
-        frame.scale,
-        (0.0, frame.rise),
-        frame.opacity,
-    );
+    scene.append_scaled_transformed(&local, pivot, frame.scale, (0.0, frame.rise), frame.opacity);
     Some(scene)
 }
 
@@ -1142,8 +1153,13 @@ fn paint_level_face(
     } else {
         rgba(theme.primary, 1.0)
     };
-    let inactive = rgba(theme.surface_container_highest, look.glass_alpha.clamp(0.84, 0.96));
-    let handle_w = look.dp(4.0 + 2.0 * visual.hover_t - 4.0 * visual.drag_t).max(look.dp(2.0));
+    let inactive = rgba(
+        theme.surface_container_highest,
+        look.glass_alpha.clamp(0.84, 0.96),
+    );
+    let handle_w = look
+        .dp(4.0 + 2.0 * visual.hover_t - 4.0 * visual.drag_t)
+        .max(look.dp(2.0));
     let handle_h = look.dp(38.0 + 4.0 * hot);
     let gap = look.dp(5.0);
     let slider = crate::render::slider::Slider {
@@ -1164,12 +1180,7 @@ fn paint_level_face(
     // Right end stop dot on the inactive track (Slider.qml).
     if inactive_w > look.dp(14.0) {
         let dot_r = look.dp(2.0).max(1.5);
-        scene.circle(
-            track.right() - look.dp(7.0),
-            track.cy(),
-            dot_r,
-            active,
-        );
+        scene.circle(track.right() - look.dp(7.0), track.cy(), dot_r, active);
     }
 
     // Hover state layer on the inactive track.
@@ -1292,7 +1303,9 @@ fn paint_segment_face(
     };
     let readout_size = look.fs(15.0).max(11.0);
     let readout_x = card.right() - look.dp(16.0);
-    let readout_w = look.dp(30.0).max(readout.chars().count() as f32 * readout_size * 0.62);
+    let readout_w = look
+        .dp(30.0)
+        .max(readout.chars().count() as f32 * readout_size * 0.62);
     scene.text_anchored(
         readout_x,
         text_vcenter(cy, readout_size * 1.16),
@@ -1318,11 +1331,7 @@ fn paint_segment_face(
     let block_w = ((blocks_w - gap * (count.saturating_sub(1) as f32)) / count as f32).max(1.0);
     let full_h = look.dp(15.0).max(6.0);
     let rail_h = look.dp(4.0).max(2.0);
-    let active_h = if lit {
-        full_h
-    } else {
-        rail_h
-    };
+    let active_h = if lit { full_h } else { rail_h };
     for index in 0..count {
         let x = blocks_left + index as f32 * (block_w + gap);
         if index < level as usize {
@@ -1341,7 +1350,10 @@ fn paint_segment_face(
                 block_w,
                 rail_h,
                 rail_h * 0.5,
-                rgba(theme.surface_container_highest, look.glass_alpha.clamp(0.84, 0.96)),
+                rgba(
+                    theme.surface_container_highest,
+                    look.glass_alpha.clamp(0.84, 0.96),
+                ),
             );
         }
     }
@@ -1361,7 +1373,10 @@ fn paint_toggle_face(
     let badge_size = look.dp(36.0);
     let badge_x = card.x + look.dp(12.0);
     let badge_y = card.cy() - badge_size * 0.5;
-    let badge_off = rgba(theme.surface_container_highest, look.glass_alpha.clamp(0.84, 0.96));
+    let badge_off = rgba(
+        theme.surface_container_highest,
+        look.glass_alpha.clamp(0.84, 0.96),
+    );
     let badge_on = rgba(theme.primary, 1.0);
     let badge_fill = mix_rgba(badge_off, badge_on, active_t);
     let badge_scale = visual.pulse_scale.clamp(0.9, 1.18);
@@ -1376,7 +1391,11 @@ fn paint_toggle_face(
         badge_fill,
     );
     let icon_size = look.dp(20.0).max(14.0);
-    let icon_ink = mix_rgba(rgba(theme.on_surface, 1.0), rgba(theme.on_primary, 1.0), active_t);
+    let icon_ink = mix_rgba(
+        rgba(theme.on_surface, 1.0),
+        rgba(theme.on_primary, 1.0),
+        active_t,
+    );
     scene.text_anchored(
         badge_x + badge_size * 0.5,
         icon_vcenter(card.cy(), icon_size * 1.14),
@@ -1439,11 +1458,27 @@ mod tests {
         look.bar.outline_width = 1.0;
         let timing = OsdTiming::for_look(&look);
         let model = OsdModel::new(OsdKind::Volume, 64.0, false);
-        let scene = osd_scene(&model, &ThemePalette::default(), &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
+        let scene = osd_scene(
+            &model,
+            &ThemePalette::default(),
+            &look,
+            timing.enter + 0.1,
+            960.0,
+            600.0,
+        )
+        .unwrap();
         assert!((scene.rects[0].fill[3] - 0.32).abs() < 0.001);
         assert!(scene.rects[0].border.is_some());
         look.glass_alpha = 1.0;
-        let scene = osd_scene(&model, &ThemePalette::default(), &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
+        let scene = osd_scene(
+            &model,
+            &ThemePalette::default(),
+            &look,
+            timing.enter + 0.1,
+            960.0,
+            600.0,
+        )
+        .unwrap();
         assert!((scene.rects[0].fill[3] - 1.0).abs() < 0.001);
     }
 
@@ -1571,35 +1606,32 @@ mod tests {
 
         // Toggle OSD: the existing badge_active_t tween drives the icon FILL axis.
         let mic = OsdModel::new(OsdKind::Microphone, 50.0, false);
-        let mid = OsdVisualState { badge_active_t: 0.42, ..OsdVisualState::default() };
-        let scene = osd_scene_with_state(
-            &mic,
-            &theme,
-            &look,
-            timing.enter + 0.1,
-            960.0,
-            600.0,
-            &mid,
-        )
-        .unwrap();
+        let mid = OsdVisualState {
+            badge_active_t: 0.42,
+            ..OsdVisualState::default()
+        };
+        let scene =
+            osd_scene_with_state(&mic, &theme, &look, timing.enter + 0.1, 960.0, 600.0, &mid)
+                .unwrap();
         let icon = scene.texts.iter().find(|text| text.text == "mic").unwrap();
         assert!((icon.icon_fill.unwrap() - 0.42).abs() < 1e-4);
         assert!(!icon.symbol_filled);
 
         // Static/settled toggle remains exactly filled, muted exactly outlined.
-        let on = OsdVisualState { badge_active_t: 1.0, ..OsdVisualState::default() };
-        let scene = osd_scene_with_state(
-            &mic,
-            &theme,
-            &look,
-            timing.enter + 0.1,
-            960.0,
-            600.0,
-            &on,
-        )
-        .unwrap();
+        let on = OsdVisualState {
+            badge_active_t: 1.0,
+            ..OsdVisualState::default()
+        };
+        let scene =
+            osd_scene_with_state(&mic, &theme, &look, timing.enter + 0.1, 960.0, 600.0, &on)
+                .unwrap();
         assert_eq!(
-            scene.texts.iter().find(|text| text.text == "mic").unwrap().icon_fill,
+            scene
+                .texts
+                .iter()
+                .find(|text| text.text == "mic")
+                .unwrap()
+                .icon_fill,
             Some(1.0)
         );
         let muted = OsdModel::new(OsdKind::Microphone, 0.0, true);
@@ -1615,30 +1647,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            scene.texts.iter().find(|text| text.text == "mic_off").unwrap().icon_fill,
+            scene
+                .texts
+                .iter()
+                .find(|text| text.text == "mic_off")
+                .unwrap()
+                .icon_fill,
             Some(0.0)
         );
 
         // Keyboard-backlight segment face shares the same lit tween.
         let kbd = OsdModel::new(OsdKind::KbdBacklight, 50.0, false).with_kbd_max(3);
-        let mid = OsdVisualState { badge_active_t: 0.5, ..OsdVisualState::default() };
-        let scene = osd_scene_with_state(
-            &kbd,
-            &theme,
-            &look,
-            timing.enter + 0.1,
-            960.0,
-            600.0,
-            &mid,
-        )
-        .unwrap();
-        let icon = scene.texts.iter().find(|text| text.text == "keyboard").unwrap();
+        let mid = OsdVisualState {
+            badge_active_t: 0.5,
+            ..OsdVisualState::default()
+        };
+        let scene =
+            osd_scene_with_state(&kbd, &theme, &look, timing.enter + 0.1, 960.0, 600.0, &mid)
+                .unwrap();
+        let icon = scene
+            .texts
+            .iter()
+            .find(|text| text.text == "keyboard")
+            .unwrap();
         assert!((icon.icon_fill.unwrap() - 0.5).abs() < 1e-4);
 
         // The slider-face main icon stays a static filled icon (unchanged).
         let vol = OsdModel::new(OsdKind::Volume, 64.0, false);
         let scene = osd_scene(&vol, &theme, &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
-        let icon = scene.texts.iter().find(|text| text.text == "volume_down").unwrap();
+        let icon = scene
+            .texts
+            .iter()
+            .find(|text| text.text == "volume_down")
+            .unwrap();
         assert!(icon.symbol_filled);
         assert_eq!(icon.icon_fill, None);
     }
@@ -1735,7 +1776,9 @@ mod tests {
         assert_eq!(joined[0].icon_name(), "headphones");
         assert!(joined[0].toggle_active());
         // Disconnect announces with the remembered name, inactive badge.
-        assert!(tracker.observe_bluetooth(Some(&st(vec![])), 8_000).is_empty());
+        assert!(tracker
+            .observe_bluetooth(Some(&st(vec![])), 8_000)
+            .is_empty());
         let left = tracker.observe_bluetooth(Some(&st(vec![])), 9_600);
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].custom_label(), Some("Headphones"));
@@ -1748,7 +1791,11 @@ mod tests {
                 .len(),
             1
         );
-        let off = BluetoothStatus { powered: false, connected: 0, devices: Vec::new() };
+        let off = BluetoothStatus {
+            powered: false,
+            connected: 0,
+            devices: Vec::new(),
+        };
         tracker.observe_bluetooth(Some(&off), 13_000);
         assert!(tracker.observe_bluetooth(Some(&off), 14_600).is_empty());
 

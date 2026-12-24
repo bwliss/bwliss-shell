@@ -310,7 +310,11 @@ impl WifiNetwork {
             known: false,
             connecting: false,
             auto_connect: false,
-            security: if secured { "WPA".to_owned() } else { String::new() },
+            security: if secured {
+                "WPA".to_owned()
+            } else {
+                String::new()
+            },
         }
     }
 
@@ -567,7 +571,9 @@ impl BluetoothDevice {
             if tag != "Device" {
                 continue;
             }
-            let Some(address) = parts.next() else { continue };
+            let Some(address) = parts.next() else {
+                continue;
+            };
             if !valid_bluetooth_address(address) {
                 continue;
             }
@@ -577,7 +583,11 @@ impl BluetoothDevice {
             }
             out.push(Self::new(address, name, paired));
         }
-        out.sort_by(|a, b| a.display_name().to_lowercase().cmp(&b.display_name().to_lowercase()));
+        out.sort_by(|a, b| {
+            a.display_name()
+                .to_lowercase()
+                .cmp(&b.display_name().to_lowercase())
+        });
         out
     }
 }
@@ -1025,8 +1035,12 @@ impl WeatherReport {
 
     pub fn high_low_text(&self, metric: bool) -> Option<String> {
         match (
-            self.high_c.or(self.high_f.map(|f| ((f - 32) as f32 * 5.0 / 9.0).round() as i16)),
-            self.low_c.or(self.low_f.map(|f| ((f - 32) as f32 * 5.0 / 9.0).round() as i16)),
+            self.high_c.or(self
+                .high_f
+                .map(|f| ((f - 32) as f32 * 5.0 / 9.0).round() as i16)),
+            self.low_c.or(self
+                .low_f
+                .map(|f| ((f - 32) as f32 * 5.0 / 9.0).round() as i16)),
         ) {
             (Some(high), Some(low)) => {
                 if metric {
@@ -1336,7 +1350,9 @@ impl ControlCentreModel {
         let span = (max - min) as f32;
         let f = (percent.min(100) as f32 / 100.0).clamp(0.0, 1.0);
         let k = max as f32 - f * span;
-        ((k / 100.0).round() as u16).saturating_mul(100).clamp(min, max)
+        ((k / 100.0).round() as u16)
+            .saturating_mul(100)
+            .clamp(min, max)
     }
 
     pub fn active_power_profiles(&self) -> Vec<PowerProfile> {
@@ -1353,7 +1369,9 @@ impl ControlCentreModel {
             ControlCentreSlider::Mic => Some(self.mic_percent.min(100)),
             ControlCentreSlider::Brightness => Some(self.brightness_percent.min(100)),
             ControlCentreSlider::NightLightTemperature => Some(self.night_light_slider_percent()),
-            ControlCentreSlider::Sink(index) => self.audio_outputs.get(index).map(|s| s.volume.min(100)),
+            ControlCentreSlider::Sink(index) => {
+                self.audio_outputs.get(index).map(|s| s.volume.min(100))
+            }
             ControlCentreSlider::Stream(index) => {
                 self.audio_streams.get(index).map(|s| s.volume.min(100))
             }
@@ -1441,7 +1459,10 @@ impl ControlCentreModel {
     }
 
     /// Toggles mute for slider icons (master volume/mic, sink, stream).
-    pub fn toggle_slider_mute(&mut self, slider: ControlCentreSlider) -> Option<ControlCentreCommand> {
+    pub fn toggle_slider_mute(
+        &mut self,
+        slider: ControlCentreSlider,
+    ) -> Option<ControlCentreCommand> {
         match slider {
             ControlCentreSlider::Volume => {
                 self.volume_muted = !self.volume_muted;
@@ -1512,7 +1533,12 @@ impl ControlCentreModel {
         let Some(prompt) = self.wifi_password.as_mut() else {
             return false;
         };
-        prompt.input = text.into().chars().filter(|c| !c.is_control()).take(128).collect();
+        prompt.input = text
+            .into()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(128)
+            .collect();
         prompt.input_cursor = prompt.input.len();
         prompt.input_anchor = prompt.input_cursor;
         prompt.input_history = glint::text_input::TextEditHistory::default();
@@ -1653,13 +1679,15 @@ impl ControlCentreModel {
                 let hidden = prompt.hidden;
                 self.wifi_password = None;
                 if let Some(index) = self.wifi_networks.iter().position(|n| n.ssid == ssid) {
-                    return self.connect_wifi_index(index, Some(prompt.input.clone())).or_else(|| {
-                        Some(ControlCentreCommand::WifiConnect {
-                            ssid: ssid.clone(),
-                            password: Some(prompt.input.clone()),
-                            hidden,
-                        })
-                    });
+                    return self
+                        .connect_wifi_index(index, Some(prompt.input.clone()))
+                        .or_else(|| {
+                            Some(ControlCentreCommand::WifiConnect {
+                                ssid: ssid.clone(),
+                                password: Some(prompt.input.clone()),
+                                hidden,
+                            })
+                        });
                 }
                 Some(ControlCentreCommand::WifiConnect {
                     ssid,
@@ -1679,7 +1707,9 @@ impl ControlCentreModel {
             }
             ControlCentreTarget::BluetoothScan => {
                 self.bluetooth_discovering = !self.bluetooth_discovering;
-                Some(ControlCentreCommand::BluetoothScan(self.bluetooth_discovering))
+                Some(ControlCentreCommand::BluetoothScan(
+                    self.bluetooth_discovering,
+                ))
             }
             ControlCentreTarget::BluetoothDevice(index) => {
                 let device = self.bluetooth_devices.get(index)?;
@@ -1790,8 +1820,7 @@ impl ControlCentreModel {
                     }
                     Some(
                         "capture" | "record" | "picker" | "keyboard" | "timer" | "session"
-                        | "stopwatch" | "screenshot" | "ocr" | "overview" | "settings"
-                        | "keybinds",
+                        | "stopwatch" | "screenshot" | "ocr" | "overview" | "settings" | "keybinds",
                     ) => return None,
                     _ => {}
                 }
@@ -1854,7 +1883,9 @@ impl ControlCentreModel {
                 self.dragging = Some(kind);
                 None
             }
-            ControlCentreHit::SliderIcon(kind) => self.toggle_slider_mute(ControlCentreSlider::from_kind(kind)),
+            ControlCentreHit::SliderIcon(kind) => {
+                self.toggle_slider_mute(ControlCentreSlider::from_kind(kind))
+            }
             ControlCentreHit::Tile(tile) => match tile {
                 super::ControlTile::Wifi => {
                     let desired = !self.wifi_checked();
@@ -1873,12 +1904,8 @@ impl ControlCentreModel {
                     self.dnd = !self.dnd;
                     None
                 }
-                super::ControlTile::Mic => {
-                    self.toggle_slider_mute(ControlCentreSlider::Mic)
-                }
-                super::ControlTile::Sound => {
-                    self.toggle_slider_mute(ControlCentreSlider::Volume)
-                }
+                super::ControlTile::Mic => self.toggle_slider_mute(ControlCentreSlider::Mic),
+                super::ControlTile::Sound => self.toggle_slider_mute(ControlCentreSlider::Volume),
             },
             super::ControlCentreHit::Quick(action) => match action {
                 // Lucid's header power button opens the power actions view.

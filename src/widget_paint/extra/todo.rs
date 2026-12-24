@@ -7,7 +7,12 @@ use super::*;
 // Todo
 // ---------------------------------------------------------------------------
 
-fn paint_todo_adder(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_todo_adder(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     // Lucid adder pill: always under the list (draft shows while editing).
     let editing = ctx
         .editing_user
@@ -40,7 +45,11 @@ fn paint_todo_adder(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         x + canvas.u(24.0),
         cy,
         canvas.u(20.0),
-        if editing.is_some() { style.accent } else { style.dim },
+        if editing.is_some() {
+            style.accent
+        } else {
+            style.dim
+        },
         1.0,
     );
     let text_x = x + canvas.u(44.0);
@@ -58,9 +67,25 @@ fn paint_todo_adder(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
                 420,
             ) {
                 let lh = line_height(size);
-                canvas.rect(sx, cy - lh * 0.5, sw, lh, 3.0, with_alpha(style.accent, 0.28));
+                canvas.rect(
+                    sx,
+                    cy - lh * 0.5,
+                    sw,
+                    lh,
+                    3.0,
+                    with_alpha(style.accent, 0.28),
+                );
             }
-            canvas.text_at(text_x, cy, draft.to_string(), size, 420, style.ink, TextAnchor::Start, Some(max_w));
+            canvas.text_at(
+                text_x,
+                cy,
+                draft.to_string(),
+                size,
+                420,
+                style.ink,
+                TextAnchor::Start,
+                Some(max_w),
+            );
             let caret_x = inline_caret_x(draft, ctx.editing_cursor, text_x, size, 420)
                 .clamp(text_x, text_x + max_w);
             let lh = line_height(size);
@@ -74,7 +99,16 @@ fn paint_todo_adder(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
             );
         }
         Some(_) => {
-            canvas.text_at(text_x, cy, "Type, then Enter", size, 420, style.faint, TextAnchor::Start, Some(max_w));
+            canvas.text_at(
+                text_x,
+                cy,
+                "Type, then Enter",
+                size,
+                420,
+                style.faint,
+                TextAnchor::Start,
+                Some(max_w),
+            );
             let lh = line_height(size);
             canvas.rect(
                 text_x,
@@ -86,7 +120,16 @@ fn paint_todo_adder(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
             );
         }
         None => {
-            canvas.text_at(text_x, cy, "Add a task", size, 420, style.faint, TextAnchor::Start, Some(max_w));
+            canvas.text_at(
+                text_x,
+                cy,
+                "Add a task",
+                size,
+                420,
+                style.faint,
+                TextAnchor::Start,
+                Some(max_w),
+            );
         }
     }
     canvas.widget_target(WidgetAction::TodoAdd, x, y, w, h);
@@ -203,7 +246,11 @@ fn paint_todo_header(
                 left_x + btn_d * 0.5,
                 ring_cy,
                 canvas.u(16.0),
-                if can_prev { style.ink } else { with_alpha(style.dim, 0.45) },
+                if can_prev {
+                    style.ink
+                } else {
+                    with_alpha(style.dim, 0.45)
+                },
                 1.0,
             );
             canvas.widget_target(WidgetAction::TodoFocusPrev, left_x, by, btn_d, btn_d);
@@ -221,7 +268,11 @@ fn paint_todo_header(
                 right_x + btn_d * 0.5,
                 ring_cy,
                 canvas.u(16.0),
-                if can_next { style.ink } else { with_alpha(style.dim, 0.45) },
+                if can_next {
+                    style.ink
+                } else {
+                    with_alpha(style.dim, 0.45)
+                },
                 1.0,
             );
             canvas.widget_target(WidgetAction::TodoFocusNext, right_x, by, btn_d, btn_d);
@@ -230,7 +281,12 @@ fn paint_todo_header(
     canvas.u(12.0) + canvas.u(36.0)
 }
 
-fn paint_todo_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_todo_list(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let items = &inst.opts.todo_items;
     let hide_done = inst.opts.hide_done;
     let shown = TodoItem::shown(items, hide_done);
@@ -250,7 +306,11 @@ fn paint_todo_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
         let col_h = icon_d + canvas.u(6.0) + line_height(text_size);
         let top = y + ((area_h - col_h) * 0.5).max(0.0);
         canvas.icon_centered(
-            if items.is_empty() { "edit_note" } else { "task_alt" },
+            if items.is_empty() {
+                "edit_note"
+            } else {
+                "task_alt"
+            },
             canvas.w * 0.5,
             top + icon_d * 0.5,
             icon_d,
@@ -260,7 +320,11 @@ fn paint_todo_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
         canvas.text_at(
             canvas.w * 0.5,
             top + icon_d + canvas.u(6.0) + line_height(text_size) * 0.5,
-            if items.is_empty() { "Nothing on the list" } else { "Everything's done" },
+            if items.is_empty() {
+                "Nothing on the list"
+            } else {
+                "Everything's done"
+            },
             text_size,
             520,
             style.dim,
@@ -302,8 +366,16 @@ fn paint_todo_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
                 s
             },
         );
-        let r_top = if row_idx == 0 { canvas.u(16.0) } else { canvas.u(4.0) };
-        let r_bot = if row_idx + 1 == shown_len { canvas.u(16.0) } else { canvas.u(4.0) };
+        let r_top = if row_idx == 0 {
+            canvas.u(16.0)
+        } else {
+            canvas.u(4.0)
+        };
+        let r_bot = if row_idx + 1 == shown_len {
+            canvas.u(16.0)
+        } else {
+            canvas.u(4.0)
+        };
         canvas.rect_radii(
             row_x,
             ry,
@@ -334,11 +406,28 @@ fn paint_todo_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
             (style.ink[3] + (style.faint[3] - style.ink[3]) * strike_t) * alpha,
         ];
         let text_size = canvas.u(14.0);
-        canvas.text_at(tx, cy, item.text.clone(), text_size, 520, text_color, TextAnchor::Start, Some(max_w));
+        canvas.text_at(
+            tx,
+            cy,
+            item.text.clone(),
+            text_size,
+            520,
+            text_color,
+            TextAnchor::Start,
+            Some(max_w),
+        );
         if strike_t > 0.01 {
-            let tw = text_width(&fit_text(&item.text, text_size, 520, max_w), text_size, 520).min(max_w);
+            let tw =
+                text_width(&fit_text(&item.text, text_size, 520, max_w), text_size, 520).min(max_w);
             let sw = tw * strike_t;
-            canvas.rect(tx, cy - 0.75, sw, 1.5, 0.75, with_alpha(style.faint, style.faint[3] * alpha));
+            canvas.rect(
+                tx,
+                cy - 0.75,
+                sw,
+                1.5,
+                0.75,
+                with_alpha(style.faint, style.faint[3] * alpha),
+            );
         }
         canvas.widget_target(WidgetAction::TodoToggle(at), row_x, ry, row_w, cur_h);
         if hover_t > 0.02 {
@@ -399,7 +488,12 @@ fn paint_todo_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
     paint_todo_adder(canvas, inst, style, ctx);
 }
 
-fn paint_todo_focus(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_todo_focus(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let items = &inst.opts.todo_items;
     let anim = ctx.todo_state(&inst.uid);
     let pad = canvas.u(18.0);
@@ -416,7 +510,11 @@ fn paint_todo_focus(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     let btn_y = focus_bottom - btn_h;
     let dots_h = if open > 1 { canvas.u(14.0) } else { 0.0 };
     let area_top = head_bottom + canvas.u(4.0);
-    let area_bottom = if open > 0 { btn_y - dots_h - canvas.u(4.0) } else { focus_bottom };
+    let area_bottom = if open > 0 {
+        btn_y - dots_h - canvas.u(4.0)
+    } else {
+        focus_bottom
+    };
     let area_h = (area_bottom - area_top).max(canvas.u(20.0));
     let area_w = (canvas.w - pad * 2.0).max(1.0);
 
@@ -427,7 +525,8 @@ fn paint_todo_focus(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
             "All clear."
         };
         let pulse = anim.map_or(0.0, |a| a.pulse);
-        let mut size = canvas.u(24.0) * (1.0 + 0.04 * (pulse * std::f32::consts::PI).sin().max(0.0));
+        let mut size =
+            canvas.u(24.0) * (1.0 + 0.04 * (pulse * std::f32::consts::PI).sin().max(0.0));
         loop {
             let lines = wrap_text(empty, size, 560, area_w);
             if line_height(size) * lines.len().min(3) as f32 <= area_h || size <= canvas.u(14.0) {
@@ -440,7 +539,16 @@ fn paint_todo_focus(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         let block_h = line_height(size) * shown.len().max(1) as f32;
         let mut ly = area_top + (area_h - block_h) * 0.5 + line_height(size) * 0.5;
         for line in &shown {
-            canvas.text_at(pad, ly, (*line).clone(), size, 560, style.dim, TextAnchor::Start, Some(area_w));
+            canvas.text_at(
+                pad,
+                ly,
+                (*line).clone(),
+                size,
+                560,
+                style.dim,
+                TextAnchor::Start,
+                Some(area_w),
+            );
             ly += line_height(size);
         }
         paint_todo_adder(canvas, inst, style, ctx);
@@ -478,7 +586,16 @@ fn paint_todo_focus(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         let mut ly = area_top + (area_h - block_h) * 0.5 + line_height(size) * 0.5;
         let color = with_alpha(style.ink, style.ink[3] * alpha);
         for line in &shown {
-            canvas.text_at(pad + dx, ly, (*line).clone(), size, 560, color, TextAnchor::Start, Some(area_w));
+            canvas.text_at(
+                pad + dx,
+                ly,
+                (*line).clone(),
+                size,
+                560,
+                color,
+                TextAnchor::Start,
+                Some(area_w),
+            );
             ly += line_height(size);
         }
     }
@@ -509,11 +626,24 @@ fn paint_todo_focus(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     }
 
     let (active_at, _) = open_items[active_idx];
-    let chip = |canvas: &mut Canvas, x: f32, icon: &'static str, label: &str, fill: Rgba, fg: Rgba| -> f32 {
+    let chip = |canvas: &mut Canvas,
+                x: f32,
+                icon: &'static str,
+                label: &str,
+                fill: Rgba,
+                fg: Rgba|
+     -> f32 {
         let icon_d = canvas.u(16.0);
         let w = icon_d + canvas.u(6.0) + text_width(label, canvas.u(14.0), 620) + canvas.u(24.0);
         canvas.rect(x, btn_y, w, btn_h, btn_h * 0.5, fill);
-        canvas.icon_centered(icon, x + canvas.u(12.0) + icon_d * 0.5, btn_y + btn_h * 0.5, icon_d, fg, 1.0);
+        canvas.icon_centered(
+            icon,
+            x + canvas.u(12.0) + icon_d * 0.5,
+            btn_y + btn_h * 0.5,
+            icon_d,
+            fg,
+            1.0,
+        );
         canvas.text_at(
             x + canvas.u(12.0) + icon_d + canvas.u(6.0),
             btn_y + btn_h * 0.5,
@@ -533,10 +663,20 @@ fn paint_todo_focus(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         pad,
         "check",
         "Done",
-        if done_hot { with_alpha(style.accent, 0.90) } else { style.accent },
+        if done_hot {
+            with_alpha(style.accent, 0.90)
+        } else {
+            style.accent
+        },
         style.fg_accent,
     );
-    canvas.widget_target(WidgetAction::TodoToggle(active_at), pad, btn_y, done_w, btn_h);
+    canvas.widget_target(
+        WidgetAction::TodoToggle(active_at),
+        pad,
+        btn_y,
+        done_w,
+        btn_h,
+    );
     if open > 1 {
         let later_hot = ctx.hovered_uid == Some(inst.uid.as_str())
             && ctx.hovered_action == Some(WidgetAction::TodoLater(active_at));
@@ -549,16 +689,26 @@ fn paint_todo_focus(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
             with_alpha(style.ink, if later_hot { 0.16 } else { 0.10 }),
             style.ink,
         );
-        canvas.widget_target(WidgetAction::TodoLater(active_at), later_x, btn_y, later_w, btn_h);
+        canvas.widget_target(
+            WidgetAction::TodoLater(active_at),
+            later_x,
+            btn_y,
+            later_w,
+            btn_h,
+        );
     }
     paint_todo_adder(canvas, inst, style, ctx);
 }
 
-pub fn paint_todo(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_todo(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     if inst.variant == "focus" {
         paint_todo_focus(canvas, inst, style, ctx);
     } else {
         paint_todo_list(canvas, inst, style, ctx);
     }
 }
-

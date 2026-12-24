@@ -273,13 +273,7 @@ fn wrap_budget(max_width: f32, size: f32) -> f32 {
     (max_width - size * 0.18).max(size)
 }
 
-fn wrap_text(
-    text: &str,
-    max_width: f32,
-    size: f32,
-    weight: u16,
-    max_lines: usize,
-) -> Vec<String> {
+fn wrap_text(text: &str, max_width: f32, size: f32, weight: u16, max_lines: usize) -> Vec<String> {
     if max_lines == 0 {
         return Vec::new();
     }
@@ -512,9 +506,9 @@ fn card_hovered(options: &CardOptions<'_>, id: u32) -> bool {
         NotifyHit::Close(card) | NotifyHit::Default(card) | NotifyHit::ReplyOpen(card) => {
             *card == id
         }
-        NotifyHit::Invoke(card, _)
-        | NotifyHit::ReplySend(card)
-        | NotifyHit::ReplyInput(card) => *card == id,
+        NotifyHit::Invoke(card, _) | NotifyHit::ReplySend(card) | NotifyHit::ReplyInput(card) => {
+            *card == id
+        }
         _ => false,
     })
 }
@@ -656,7 +650,11 @@ pub fn build_notifications_ui_animated(
         };
     }
     let avail_w = (width - side * 2.0).max(1.0);
-    let card_w = look.dp(344.0).min(avail_w).max(avail_w.min(200.0)).min(width);
+    let card_w = look
+        .dp(344.0)
+        .min(avail_w)
+        .max(avail_w.min(200.0))
+        .min(width);
     let card_x = (width - side - card_w).max(0.0);
     let gap = card_gap(look);
     let mut y = top;
@@ -1196,7 +1194,11 @@ mod tests {
         let start = shade
             .exit_frame(anchor, true, 0.0, &look)
             .expect("shade exit frame at t=0");
-        assert!(start.rects[0].w > 200.0, "panel face kept: {:?}", start.rects[0]);
+        assert!(
+            start.rects[0].w > 200.0,
+            "panel face kept: {:?}",
+            start.rects[0]
+        );
         // The unified exit morph runs 200ms for shade and popups.
         let late = look.bar_ms(190.0);
         assert!(shade.exit_frame(anchor, true, late, &look).is_some());
@@ -1463,7 +1465,10 @@ mod tests {
             Some(NotifyHit::ReplyInput(9))
         );
         assert_eq!(
-            open.hit(reply_input.x + reply_input.w * 0.5, reply_input.y + reply_input.h * 0.5),
+            open.hit(
+                reply_input.x + reply_input.w * 0.5,
+                reply_input.y + reply_input.h * 0.5
+            ),
             Some(NotifyHit::ReplyInput(9))
         );
     }
@@ -1682,7 +1687,11 @@ mod tests {
             gap < look.dp(10.0),
             "summary should sit close beneath header label, got gap={gap}"
         );
-        assert_eq!(ui.scene.images.len(), 1, "only the small avatar image is drawn");
+        assert_eq!(
+            ui.scene.images.len(),
+            1,
+            "only the small avatar image is drawn"
+        );
         let img = &ui.scene.images[0];
         let avatar_max = look.dp(28.0).max(22.0);
         assert!(img.w <= avatar_max + 0.01 && img.h <= avatar_max + 0.01);
@@ -1730,7 +1739,9 @@ mod tests {
         };
         let ui_many = build(many);
         let ui_one = build(one);
-        let reply = ui_many.hit_box(&NotifyHit::ReplyOpen(5)).expect("reply chip");
+        let reply = ui_many
+            .hit_box(&NotifyHit::ReplyOpen(5))
+            .expect("reply chip");
         let mute = ui_many
             .hit_box(&NotifyHit::Invoke(5, "mute".to_owned()))
             .expect("mute chip");
@@ -1788,7 +1799,9 @@ mod tests {
             .scene
             .rects
             .iter()
-            .find(|r| (r.y - bar_y).abs() < 0.01 && r.h <= look.dp(4.0).max(3.0) + 0.2 && r.w > 20.0)
+            .find(|r| {
+                (r.y - bar_y).abs() < 0.01 && r.h <= look.dp(4.0).max(3.0) + 0.2 && r.w > 20.0
+            })
             .expect("0% empty track");
         assert!(
             (track.x - dl_text.x).abs() < 0.01,
@@ -1878,7 +1891,11 @@ mod tests {
             1_000,
             false,
         );
-        assert!(expanded.scene.texts.iter().any(|t| t.text == "Collapse all"));
+        assert!(expanded
+            .scene
+            .texts
+            .iter()
+            .any(|t| t.text == "Collapse all"));
         assert!(expanded.scene.texts.iter().any(|t| t.text == "Discord · 2"));
     }
 
@@ -1933,8 +1950,18 @@ mod tests {
         for w in [260.0_f32, 180.0_f32] {
             let popup = build_notifications_ui_animated(
                 &NotificationStoreSnapshot {
-                    popups: vec![notification(1, "Mail", "Long title here", "Long body text here")],
-                    history: vec![notification(1, "Mail", "Long title here", "Long body text here")],
+                    popups: vec![notification(
+                        1,
+                        "Mail",
+                        "Long title here",
+                        "Long body text here",
+                    )],
+                    history: vec![notification(
+                        1,
+                        "Mail",
+                        "Long title here",
+                        "Long body text here",
+                    )],
                     unread_count: 1,
                     dnd: false,
                 },
@@ -2077,5 +2104,4 @@ mod tests {
             close.y
         );
     }
-
 }

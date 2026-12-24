@@ -596,7 +596,10 @@ impl PanelConfig {
     // -----------------------------------------------------------------
 
     pub fn config_dir() -> Option<PathBuf> {
-        config_dir_from(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref())
+        config_dir_from(
+            env::var_os("XDG_CONFIG_HOME").as_deref(),
+            env::var_os("HOME").as_deref(),
+        )
     }
 
     pub fn config_path() -> Option<PathBuf> {
@@ -683,10 +686,7 @@ impl PanelConfig {
             .file_name()
             .and_then(OsStr::to_str)
             .unwrap_or("control_centre.json");
-        let temp = path.with_file_name(format!(
-            ".{name}.{}.{seq}.tmp",
-            std::process::id()
-        ));
+        let temp = path.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id()));
         fs::write(&temp, &json)?;
         match fs::rename(&temp, path) {
             Ok(()) => Ok(()),
@@ -749,13 +749,13 @@ impl PanelConfig {
         }
 
         if let Some(info_text) = object.get("systemInfo").and_then(Value::as_str) {
-            let gauges: Vec<GaugeRole> = info_text
-                .split(',')
-                .filter_map(GaugeRole::from_key)
-                .fold(Vec::new(), |mut acc, role| {
+            let gauges: Vec<GaugeRole> = info_text.split(',').filter_map(GaugeRole::from_key).fold(
+                Vec::new(),
+                |mut acc, role| {
                     push_unique(&mut acc, role);
                     acc
-                });
+                },
+            );
             if !gauges.is_empty() {
                 panel.gauges = gauges;
                 touched = true;
@@ -763,7 +763,9 @@ impl PanelConfig {
         }
 
         // Tiles and own tiles
-        let own_value = object.get("systemOwnTiles").and_then(parse_json_string_or_value);
+        let own_value = object
+            .get("systemOwnTiles")
+            .and_then(parse_json_string_or_value);
         let own_tiles = parse_own_tiles(own_value);
 
         let radios = object
@@ -814,7 +816,10 @@ impl PanelConfig {
             }
         }
 
-        if let Some(grid_value) = object.get("systemGrid").and_then(parse_json_string_or_value) {
+        if let Some(grid_value) = object
+            .get("systemGrid")
+            .and_then(parse_json_string_or_value)
+        {
             if let Some(grid_object) = grid_value.as_object() {
                 let mut grid = Vec::new();
                 for (key, spot_value) in grid_object {
@@ -1237,15 +1242,33 @@ mod tests {
         panel.grid = vec![
             GridSpotEntry {
                 block: ControlCentreBlockKind::Sliders,
-                spot: PanelGridSpot { x: 0, y: 0, w: 6, h: 1, lie: true },
+                spot: PanelGridSpot {
+                    x: 0,
+                    y: 0,
+                    w: 6,
+                    h: 1,
+                    lie: true,
+                },
             },
             GridSpotEntry {
                 block: ControlCentreBlockKind::Power,
-                spot: PanelGridSpot { x: 0, y: 23, w: 3, h: 1, lie: true },
+                spot: PanelGridSpot {
+                    x: 0,
+                    y: 23,
+                    w: 3,
+                    h: 1,
+                    lie: true,
+                },
             },
             GridSpotEntry {
                 block: ControlCentreBlockKind::Network,
-                spot: PanelGridSpot { x: 3, y: 18, w: 3, h: 1, lie: true },
+                spot: PanelGridSpot {
+                    x: 3,
+                    y: 18,
+                    w: 3,
+                    h: 1,
+                    lie: true,
+                },
             },
         ];
         panel.blocks = vec![
@@ -1267,8 +1290,14 @@ mod tests {
         assert_eq!(key, "own1");
         let last = panel.tiles.len() - 1;
         assert!(panel.set_custom_tile(last, "Night", "nightlight", "true", "false", ""));
-        assert_eq!(panel.custom_tile_command(last, true).as_deref(), Some("true"));
-        assert_eq!(panel.custom_tile_command(last, false).as_deref(), Some("false"));
+        assert_eq!(
+            panel.custom_tile_command(last, true).as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            panel.custom_tile_command(last, false).as_deref(),
+            Some("false")
+        );
         assert!(panel.move_tile_up(last));
         assert!(panel.toggle_tile_big(last - 1));
 
@@ -1307,15 +1336,11 @@ mod tests {
         apply_studio_action(
             &mut panel,
             &mut selected,
-            &StudioAction::Preset(PanelPreset::Wide)
+            &StudioAction::Preset(PanelPreset::Wide),
         );
         assert!(!panel.spot(ControlCentreBlockKind::Sliders).lie);
         // Out-of-bounds actions never panic.
-        apply_studio_action(
-            &mut panel,
-            &mut selected,
-            &StudioAction::RemoveBlock(99),
-        );
+        apply_studio_action(&mut panel, &mut selected, &StudioAction::RemoveBlock(99));
         apply_studio_action(
             &mut panel,
             &mut selected,
@@ -1351,7 +1376,10 @@ mod tests {
                 ControlCentreBlockKind::Weather
             ]
         );
-        assert_eq!(panel.sliders, vec![SliderRole::Brightness, SliderRole::Volume]);
+        assert_eq!(
+            panel.sliders,
+            vec![SliderRole::Brightness, SliderRole::Volume]
+        );
         assert_eq!(panel.gauges, vec![GaugeRole::Cpu, GaugeRole::Battery]);
         assert_eq!(panel.tiles.len(), 2);
         assert_eq!(panel.tiles[0].key, "dnd");
@@ -1360,7 +1388,10 @@ mod tests {
         assert!(panel.tiles[1].big);
         assert_eq!(panel.spot(ControlCentreBlockKind::Tiles).x, 4);
         assert_eq!(panel.spot(ControlCentreBlockKind::Tiles).h, 2);
-        assert_eq!(panel.block_styles.get("sliders").map(String::as_str), Some("bold"));
+        assert_eq!(
+            panel.block_styles.get("sliders").map(String::as_str),
+            Some("bold")
+        );
     }
 
     #[test]
@@ -1383,7 +1414,10 @@ mod tests {
         let loaded = PanelConfig::load_from_paths(Some(&config), Some(&prefs), Some(&lucid));
         assert_eq!(
             loaded.blocks,
-            vec![ControlCentreBlockKind::Media, ControlCentreBlockKind::Sliders]
+            vec![
+                ControlCentreBlockKind::Media,
+                ControlCentreBlockKind::Sliders
+            ]
         );
         assert_eq!(loaded.tiles.len(), 1);
         assert_eq!(loaded.tiles[0].key, "mic");

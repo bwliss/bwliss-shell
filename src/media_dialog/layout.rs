@@ -128,11 +128,7 @@ fn wrap_lyrics_words(
     rows
 }
 
-fn lyrics_metrics(
-    area: Rect,
-    state: &LyricsState,
-    look: &LookConfig,
-) -> LyricsMetricsLayout {
+fn lyrics_metrics(area: Rect, state: &LyricsState, look: &LookConfig) -> LyricsMetricsLayout {
     let font_size = lyrics_font_size(area, look);
     let sub_font_size = (font_size * LYRICS_SUB_SCALE).max(look.fs(10.0));
     let row_h = line_height(font_size);
@@ -192,13 +188,7 @@ fn lyrics_metrics(
                 }
             }
         }
-        let rows = wrap_lyrics_words(
-            raw_words,
-            font_size,
-            LYRICS_WEIGHT,
-            max_w,
-            space_w,
-        );
+        let rows = wrap_lyrics_words(raw_words, font_size, LYRICS_WEIGHT, max_w, space_w);
         let sub_words = status::lyric_line_bg_words(line);
         let sub_rows = if sub_words.is_empty() {
             Vec::new()
@@ -310,7 +300,12 @@ fn lyrics_scroll_for_metrics(
         let index = scroll_override
             .unwrap_or(0)
             .min(state.lyrics.lines.len().saturating_sub(1));
-        let top = metrics.line_tops.get(index).copied().flatten().unwrap_or(0.0);
+        let top = metrics
+            .line_tops
+            .get(index)
+            .copied()
+            .flatten()
+            .unwrap_or(0.0);
         let total_h = metrics
             .lines
             .last()
@@ -419,7 +414,11 @@ fn row_word_boxes(
                 // slightly wide on Google Sans Flex; tighten inter-syllable
                 // splits slightly so joined syllables never show a gap.
                 let raw_next = text_width_weighted(&joined, font_size, weight);
-                let next_w = if idx < last_idx { raw_next * 0.96 } else { raw_next };
+                let next_w = if idx < last_idx {
+                    raw_next * 0.96
+                } else {
+                    raw_next
+                };
                 let ww = (next_w - prev_w).max(0.0);
                 boxes.push(LyricsWordBox {
                     text: word.text.clone(),
@@ -751,15 +750,23 @@ pub fn vinyl_ring_dots(area: Rect, look: &LookConfig) -> Vec<(f32, f32, f32)> {
     let dot = look.dp(2.0).max(0.5);
     let gap = look.dp(1.5).max(0.5);
     let radius = (area.w.min(area.h) * 0.5 - dot).max(0.0);
-    if radius <= dot { return Vec::new(); }
+    if radius <= dot {
+        return Vec::new();
+    }
     // Chord distance, rather than arc length, guarantees the visible gap.
     let minimum = 2.0 * dot + gap;
     let angle = 2.0 * (minimum / (2.0 * radius)).clamp(0.0, 1.0).asin();
     let count = (std::f32::consts::TAU / angle).floor().clamp(1.0, 120.0) as usize;
-    (0..count).map(|i| {
-        let a = i as f32 * std::f32::consts::TAU / count as f32 - std::f32::consts::FRAC_PI_2;
-        (area.cx() + radius * a.cos(), area.cy() + radius * a.sin(), dot)
-    }).collect()
+    (0..count)
+        .map(|i| {
+            let a = i as f32 * std::f32::consts::TAU / count as f32 - std::f32::consts::FRAC_PI_2;
+            (
+                area.cx() + radius * a.cos(),
+                area.cy() + radius * a.sin(),
+                dot,
+            )
+        })
+        .collect()
 }
 
 /// Page-switch buttons stacked vertically below the close button along the
@@ -768,8 +775,18 @@ pub fn player_page_buttons(layout: &MediaDialogLayout, look: &LookConfig) -> (Re
     let size = layout.close.w;
     let gap = look.dp(4.0);
     if layout.hero_area.is_some() {
-        let queue = Rect { x: layout.close.x - gap - size, y: layout.close.y, w: size, h: size };
-        let lyrics = Rect { x: queue.x - gap - size, y: layout.close.y, w: size, h: size };
+        let queue = Rect {
+            x: layout.close.x - gap - size,
+            y: layout.close.y,
+            w: size,
+            h: size,
+        };
+        let lyrics = Rect {
+            x: queue.x - gap - size,
+            y: layout.close.y,
+            w: size,
+            h: size,
+        };
         return (lyrics, queue);
     }
     let x = layout.close.x;
@@ -867,9 +884,7 @@ pub fn hit_media_dialog_extras(
             }
             MediaDialogExtraAction::None
         }
-        MediaDialogPage::Equalizer => {
-            hit_eq_sheet(layout, look, x, y)
-        }
+        MediaDialogPage::Equalizer => hit_eq_sheet(layout, look, x, y),
         MediaDialogPage::Lyrics | MediaDialogPage::Queue => {
             if back_button_rect(layout, look).contains(x, y) {
                 return MediaDialogExtraAction::Back;
@@ -1266,7 +1281,17 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
                 0.62
             })
         .round()
-        .min((screen_h - pad * 2.0 - look.dp(46.0) - viz_h - gap * 3.0 - progress_h - transport_h - look.dp(16.0)).max(look.dp(32.0)))
+        .min(
+            (screen_h
+                - pad * 2.0
+                - look.dp(46.0)
+                - viz_h
+                - gap * 3.0
+                - progress_h
+                - transport_h
+                - look.dp(16.0))
+            .max(look.dp(32.0)),
+        )
     } else {
         0.0
     };
@@ -1372,7 +1397,15 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
         cover.right() + look.dp(14.0).max(10.0)
     };
     let info_w = (panel.right() - pad - info_x).max(40.0);
-    let header_w = (close.x - look.dp(8.0) - info_x - if hero { 3.0 * close_size + look.dp(8.0) } else { 0.0 }).max(20.0);
+    let header_w = (close.x
+        - look.dp(8.0)
+        - info_x
+        - if hero {
+            3.0 * close_size + look.dp(8.0)
+        } else {
+            0.0
+        })
+    .max(20.0);
     let header_bottom = header_y + header_h;
 
     let viz_strip = model.show_viz_strip.then(|| Rect {
@@ -1459,7 +1492,11 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
     } else {
         (info_x - look.dp(6.0)).max(cover.right() + look.dp(2.0))
     };
-    let vol_right = if hero { vol_x + vol_h } else { (close.x - look.dp(6.0)).max(vol_x + vol_h) };
+    let vol_right = if hero {
+        vol_x + vol_h
+    } else {
+        (close.x - look.dp(6.0)).max(vol_x + vol_h)
+    };
     let vol_mute_size = vol_h.min((vol_right - vol_x).max(16.0));
     let volume_mute = Rect {
         x: vol_x,
@@ -1715,6 +1752,9 @@ pub fn full_bar_media_play_rect(media_pill: Rect, look: &LookConfig) -> Option<R
         media_pill.right() - pad - w
     };
     (w > 0.0 && h > 0.0 && x >= media_pill.x && x + w <= media_pill.right()).then_some(Rect {
-        x, y: media_pill.cy() - h * 0.5, w, h,
+        x,
+        y: media_pill.cy() - h * 0.5,
+        w,
+        h,
     })
 }

@@ -9,25 +9,25 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-mod config;
-mod catalogue;
 mod board;
-mod edit;
-mod datetime;
-mod weather;
+mod catalogue;
+mod config;
 mod data;
-mod system;
+mod datetime;
+mod edit;
 mod extra;
+mod system;
+mod weather;
 
-pub use config::*;
-pub use catalogue::*;
 pub use board::*;
-pub use edit::*;
-pub use datetime::*;
-pub use weather::*;
+pub use catalogue::*;
+pub use config::*;
 pub use data::*;
-pub use system::*;
+pub use datetime::*;
+pub use edit::*;
 pub use extra::*;
+pub use system::*;
+pub use weather::*;
 
 pub const DEFAULT_LAID_SCALE: f32 = 0.85;
 pub const DESIGN_RADIUS_XL: f32 = 28.0;
@@ -781,22 +781,39 @@ mod tests {
     fn catalogue_is_complete_lucid_parity() {
         assert_eq!(WidgetKind::ALL.len(), 25);
         let expected: &[(WidgetKind, &[&str])] = &[
-            (WidgetKind::Clock, &["digital", "stack", "analog", "shape", "minimal", "world", "oval", "dial", "poster"]),
+            (
+                WidgetKind::Clock,
+                &[
+                    "digital", "stack", "analog", "shape", "minimal", "world", "oval", "dial",
+                    "poster",
+                ],
+            ),
             (WidgetKind::Calendar, &["month", "week", "today", "agenda"]),
             (WidgetKind::Progress, &["ring", "bars", "dots"]),
-            (WidgetKind::System, &["rings", "bars", "graph", "tiles", "network", "compact"]),
+            (
+                WidgetKind::System,
+                &["rings", "bars", "graph", "tiles", "network", "compact"],
+            ),
             (WidgetKind::Thermal, &["detail", "rings", "compact"]),
             (WidgetKind::Network, &["graph", "detail", "compact"]),
             (WidgetKind::Battery, &["ring", "bar", "detail", "devices"]),
             (WidgetKind::Toggles, &["shapes", "row", "tiles"]),
-            (WidgetKind::Media, &["card", "row", "art", "disc", "pill", "orbit", "shape", "capsule"]),
+            (
+                WidgetKind::Media,
+                &[
+                    "card", "row", "art", "disc", "pill", "orbit", "shape", "capsule",
+                ],
+            ),
             (WidgetKind::Visualiser, &["bars", "mirror", "wave"]),
             (WidgetKind::Lyrics, &["words", "karaoke", "classic"]),
             (WidgetKind::Games, &["shelf", "hero", "list"]),
             (WidgetKind::Shortcuts, &["shapes", "row", "folder"]),
             (WidgetKind::Search, &["pill", "bar"]),
             (WidgetKind::Github, &["year", "streak"]),
-            (WidgetKind::Weather, &["current", "forecast", "compact", "hourly", "detail"]),
+            (
+                WidgetKind::Weather,
+                &["current", "forecast", "compact", "hourly", "detail"],
+            ),
             (WidgetKind::Sun, &["arc", "times", "compact"]),
             (WidgetKind::Notes, &["sticky", "lined", "headline"]),
             (WidgetKind::Todo, &["list", "focus"]),
@@ -838,8 +855,16 @@ mod tests {
         assert_eq!(notes.opts.note_text, "Buy milk\nCall Ana");
         assert_eq!(notes.opts.note_tint, "tertiary");
         assert_eq!(notes.opts.note_edited_ms, 1_797_600_000_000);
-        assert_eq!(notes.kind.default_tone_for("sticky", &notes.opts), Tone::Tertiary);
-        assert!(notes.kind.default_tone_for("sticky", &WidgetOptions::default()) == Tone::Secondary);
+        assert_eq!(
+            notes.kind.default_tone_for("sticky", &notes.opts),
+            Tone::Tertiary
+        );
+        assert!(
+            notes
+                .kind
+                .default_tone_for("sticky", &WidgetOptions::default())
+                == Tone::Secondary
+        );
         let todo = board.instance("t1").unwrap();
         assert!(todo.opts.hide_done);
         assert_eq!(todo.opts.todo_items.len(), 2);
@@ -908,7 +933,9 @@ mod tests {
 
     #[test]
     fn todo_notes_timer_and_network_helpers() {
-        let items = parse_todo_items("[{\"t\":\" One \",\"d\":true},{\"t\":\"\",\"d\":false},{\"t\":\"Two\"},42]");
+        let items = parse_todo_items(
+            "[{\"t\":\" One \",\"d\":true},{\"t\":\"\",\"d\":false},{\"t\":\"Two\"},42]",
+        );
         assert_eq!(items.len(), 2);
         assert!(items[0].done);
         assert_eq!(TodoItem::next_up(&items), Some((1, "Two")));
@@ -924,8 +951,14 @@ mod tests {
         assert_eq!(note_edited_ago(0, 100_000), "");
         assert_eq!(note_edited_ago(1_000_000, 1_030_000), "edited just now");
         assert_eq!(note_edited_ago(0, 5_000_000), "");
-        assert_eq!(note_edited_ago(1_000_000, 1_000_000 + 5 * 60_000), "edited 5 min ago");
-        assert_eq!(note_edited_ago(1_000_000, 1_000_000 + 3 * 3_600_000), "edited 3 h ago");
+        assert_eq!(
+            note_edited_ago(1_000_000, 1_000_000 + 5 * 60_000),
+            "edited 5 min ago"
+        );
+        assert_eq!(
+            note_edited_ago(1_000_000, 1_000_000 + 3 * 3_600_000),
+            "edited 3 h ago"
+        );
 
         assert_eq!(parse_timer_presets("1,5,10,25"), vec![1, 5, 10, 25]);
         assert_eq!(parse_timer_presets("5,5,15"), vec![5, 15]);
@@ -941,7 +974,10 @@ mod tests {
 
         assert_eq!(battery_level_glyph(0.0, false, false), "battery_0_bar");
         assert_eq!(battery_level_glyph(0.95, false, false), "battery_full");
-        assert_eq!(battery_level_glyph(0.5, true, false), "battery_charging_full");
+        assert_eq!(
+            battery_level_glyph(0.5, true, false),
+            "battery_charging_full"
+        );
         assert_eq!(battery_time_text(Some(95), false), "1 h 35 m left");
         assert_eq!(battery_time_text(Some(25), true), "25 m to full");
         assert_eq!(battery_time_text(None, false), "estimating…");
@@ -994,17 +1030,34 @@ mod tests {
 
     #[test]
     fn games_vdf_and_photo_helpers() {
-        let acf = "\"AppState\"\n{\n\"appid\" \"570\"\n\"name\" \"Dota 2\"\n\"stateflags\" \"4\"\n}\n";
+        let acf =
+            "\"AppState\"\n{\n\"appid\" \"570\"\n\"name\" \"Dota 2\"\n\"stateflags\" \"4\"\n}\n";
         let game = parse_appmanifest(acf).unwrap();
         assert_eq!(game.id, "570");
         assert_eq!(game.name, "Dota 2");
-        assert!(parse_appmanifest("\"AppState\" { \"appid\" \"1\" \"name\" \"Proton 9\" \"stateflags\" \"4\" }").is_none());
-        assert!(parse_appmanifest("\"AppState\" { \"appid\" \"2\" \"name\" \"Half downloading\" \"stateflags\" \"2\" }").is_none());
+        assert!(parse_appmanifest(
+            "\"AppState\" { \"appid\" \"1\" \"name\" \"Proton 9\" \"stateflags\" \"4\" }"
+        )
+        .is_none());
+        assert!(parse_appmanifest(
+            "\"AppState\" { \"appid\" \"2\" \"name\" \"Half downloading\" \"stateflags\" \"2\" }"
+        )
+        .is_none());
         assert!(steam_is_tool("Steam Linux Runtime 3.0"));
         assert!(!steam_is_tool("Dota 2"));
 
-        let mut g1 = GameInfo { id: "1".into(), name: "Beta".into(), last_played: 100, ..GameInfo::default() };
-        let g2 = GameInfo { id: "2".into(), name: "alpha".into(), last_played: 200, ..GameInfo::default() };
+        let mut g1 = GameInfo {
+            id: "1".into(),
+            name: "Beta".into(),
+            last_played: 100,
+            ..GameInfo::default()
+        };
+        let g2 = GameInfo {
+            id: "2".into(),
+            name: "alpha".into(),
+            last_played: 200,
+            ..GameInfo::default()
+        };
         g1.last_played = 200;
         let recent = games_ordered(&[g1.clone(), g2.clone()], false);
         assert_eq!(recent[0].name, "alpha"); // tie: name order
@@ -1024,7 +1077,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("bwliss-photo-test-{}-{seq}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("bwliss-photo-test-{}-{seq}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("b.PNG"), b"x").unwrap();
         std::fs::write(dir.join("a.jpg"), b"x").unwrap();
@@ -1041,33 +1095,56 @@ mod tests {
         assert_eq!(fields.get("NAME").map(|s| s.as_str()), Some("Arch Linux"));
         assert_eq!(parse_uptime_secs("186000.50 123.4"), Some(186_000));
         assert_eq!(parse_uptime_secs("bogus"), None);
-        let (model, cores) = parse_cpu_model("processor\t: 0\nmodel name\t: Fake CPU X\nprocessor\t: 1\n");
+        let (model, cores) =
+            parse_cpu_model("processor\t: 0\nmodel name\t: Fake CPU X\nprocessor\t: 1\n");
         assert_eq!(model, "Fake CPU X");
         assert_eq!(cores, "2");
         let rows = FetchInfo::sample().rows();
         assert_eq!(rows[0].1, "OS");
         assert!(rows.iter().any(|r| r.1 == "WM" && r.2 == "Bwliss"));
-        assert!(rows.iter().any(|r| r.1 == "Memory" && r.2 == "9.8 / 15.5 GB"));
+        assert!(rows
+            .iter()
+            .any(|r| r.1 == "Memory" && r.2 == "9.8 / 15.5 GB"));
         assert_eq!(format_duration_secs(186_000), "2d 3h 40m");
-        assert_eq!(parse_fan_sample("Front Fan=1450"), Some(FanInfo { name: "Front Fan".into(), rpm: 1450.0, peak_rpm: 0.0 }));
+        assert_eq!(
+            parse_fan_sample("Front Fan=1450"),
+            Some(FanInfo {
+                name: "Front Fan".into(),
+                rpm: 1450.0,
+                peak_rpm: 0.0
+            })
+        );
         assert_eq!(parse_fan_sample("bogus"), None);
     }
 
     #[test]
     fn set_option_covers_new_kinds() {
         let mut board = WidgetBoard::default();
-        let uid = board.add_widget(WidgetKind::Todo, "list", 0.0, 0.0, "").unwrap();
+        let uid = board
+            .add_widget(WidgetKind::Todo, "list", 0.0, 0.0, "")
+            .unwrap();
         assert!(board.set_option(&uid, "items", "[{\"t\":\"X\",\"d\":false}]"));
         assert_eq!(board.instance(&uid).unwrap().opts.todo_items.len(), 1);
         assert!(board.set_option(&uid, "hideDone", "true"));
         assert!(board.instance(&uid).unwrap().opts.hide_done);
-        let notes = board.add_widget(WidgetKind::Notes, "sticky", 0.0, 0.0, "").unwrap();
+        let notes = board
+            .add_widget(WidgetKind::Notes, "sticky", 0.0, 0.0, "")
+            .unwrap();
         assert!(board.set_option(&notes, "text", "hello world"));
-        assert_eq!(board.instance(&notes).unwrap().opts.note_text, "hello world");
+        assert_eq!(
+            board.instance(&notes).unwrap().opts.note_text,
+            "hello world"
+        );
         assert!(board.set_option(&notes, "tint", "accent"));
         assert_eq!(board.instance(&notes).unwrap().opts.note_tint, "accent");
-        assert_eq!(board.instance(&notes).unwrap().opts.tint, VisualiserTint::Accent, "notes tint must not clobber visualiser tint field default either way");
-        let batt = board.add_widget(WidgetKind::Battery, "ring", 0.0, 0.0, "").unwrap();
+        assert_eq!(
+            board.instance(&notes).unwrap().opts.tint,
+            VisualiserTint::Accent,
+            "notes tint must not clobber visualiser tint field default either way"
+        );
+        let batt = board
+            .add_widget(WidgetKind::Battery, "ring", 0.0, 0.0, "")
+            .unwrap();
         assert!(board.set_option(&batt, "warnLow", "false"));
         assert!(!board.instance(&batt).unwrap().opts.warn_low);
         assert!(!board.set_option(&batt, "nonsenseKey", "1"));
@@ -1082,13 +1159,21 @@ mod tests {
 
     #[test]
     fn toggle_sets_match_lucid() {
-        assert_eq!(toggle_set_keys("connect"), &["wifi", "bluetooth", "dnd", "awake"]);
-        assert_eq!(toggle_set_keys("evening"), &["dark", "nightlight", "dnd", "awake"]);
-        assert_eq!(toggle_set_keys("sound"), &["sound", "mic", "bluetooth", "dnd"]);
+        assert_eq!(
+            toggle_set_keys("connect"),
+            &["wifi", "bluetooth", "dnd", "awake"]
+        );
+        assert_eq!(
+            toggle_set_keys("evening"),
+            &["dark", "nightlight", "dnd", "awake"]
+        );
+        assert_eq!(
+            toggle_set_keys("sound"),
+            &["sound", "mic", "bluetooth", "dnd"]
+        );
         assert_eq!(toggle_set_keys("bogus"), toggle_set_keys("connect"));
         assert_eq!(toggle_label("nightlight"), "Night light");
     }
-
 
     #[test]
     fn resize_grips_are_edge_strips_like_lucid() {
@@ -1107,8 +1192,12 @@ mod tests {
     #[test]
     fn marquee_group_drag_and_undo_steps() {
         let mut board = WidgetBoard::default();
-        let a = board.add_widget(WidgetKind::Clock, "stack", 100.0, 100.0, "").unwrap();
-        let b = board.add_widget(WidgetKind::Glance, "card", 600.0, 100.0, "").unwrap();
+        let a = board
+            .add_widget(WidgetKind::Clock, "stack", 100.0, 100.0, "")
+            .unwrap();
+        let b = board
+            .add_widget(WidgetKind::Glance, "card", 600.0, 100.0, "")
+            .unwrap();
         let mut edit = WidgetEditState::new();
         edit.enter(&board, 1920.0, 1080.0);
         assert!(edit.apply_marquee(&board, (50.0, 50.0, 1200.0, 400.0), 1920.0, 1080.0, 1.0));
@@ -1136,23 +1225,34 @@ mod tests {
         let moved_a = board.instance(&a).unwrap().wx;
         let moved_b = board.instance(&b).unwrap().wx;
         assert!(moved_a > before.instance(&a).unwrap().wx);
-        assert_eq!(moved_b - before.instance(&b).unwrap().wx, moved_a - before.instance(&a).unwrap().wx);
+        assert_eq!(
+            moved_b - before.instance(&b).unwrap().wx,
+            moved_a - before.instance(&a).unwrap().wx
+        );
         edit.pointer_release(&board);
         edit.record_undo(&before);
         assert!(edit.can_undo());
         assert!(edit.undo(&mut board));
-        assert_eq!(board.instance(&a).unwrap().wx, before.instance(&a).unwrap().wx);
+        assert_eq!(
+            board.instance(&a).unwrap().wx,
+            before.instance(&a).unwrap().wx
+        );
         // Revert still restores the entry snapshot and clears the stack.
         board.set_position(&a, 999.0, 999.0);
         assert!(edit.revert(&mut board));
         assert!(!edit.can_undo());
-        assert_eq!(board.instance(&a).unwrap().wx, before.instance(&a).unwrap().wx);
+        assert_eq!(
+            board.instance(&a).unwrap().wx,
+            before.instance(&a).unwrap().wx
+        );
     }
 
     #[test]
     fn free_spot_avoids_cards_and_the_panel_sheet() {
         let mut board = WidgetBoard::default();
-        board.add_widget(WidgetKind::Clock, "stack", 28.0, 28.0, "").unwrap();
+        board
+            .add_widget(WidgetKind::Clock, "stack", 28.0, 28.0, "")
+            .unwrap();
         let (x, y) = free_spot(&board, 187.0, 201.0, 1920.0, 1080.0, 0.0, 0.0, None);
         // First card occupies the corner; the spot must clear it by 18px.
         assert!(x >= 28.0 + 187.0 + 18.0 - 24.0, "x={x}");
@@ -1174,8 +1274,12 @@ mod tests {
     #[test]
     fn fill_width_stretches_resizable_only() {
         let mut board = WidgetBoard::default();
-        let vis = board.add_widget(WidgetKind::Visualiser, "bars", 0.0, 900.0, "").unwrap();
-        let clock = board.add_widget(WidgetKind::Clock, "stack", 0.0, 0.0, "").unwrap();
+        let vis = board
+            .add_widget(WidgetKind::Visualiser, "bars", 0.0, 900.0, "")
+            .unwrap();
+        let clock = board
+            .add_widget(WidgetKind::Clock, "stack", 0.0, 0.0, "")
+            .unwrap();
         let mut edit = WidgetEditState::new();
         edit.enter(&board, 1920.0, 1080.0);
         assert!(edit.fill_width(&mut board, &vis));
@@ -1190,5 +1294,4 @@ mod tests {
         let (x, y, _) = remove_badge_rect(2.0, 2.0);
         assert_eq!((x, y), (4.0, 4.0));
     }
-
 }

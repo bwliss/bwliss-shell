@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Shared small controls (buttons, chips, icons) built from Glint widgets.
 
-use super::*;
 use super::super::capped_text;
+use super::*;
 
 pub fn paint_icon_button(
     scene: &mut Scene,
@@ -48,7 +48,14 @@ pub fn paint_icon_button(
     }
     if let Some(alpha) = target_state(model, target) {
         let r = look.rad(10.0).max(6.0);
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, r, rgba(theme.on_surface, alpha));
+        scene.round_rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            r,
+            rgba(theme.on_surface, alpha),
+        );
     }
     focus_outline(scene, rect, target, model, theme, look.rad(10.0).max(6.0));
 }
@@ -77,7 +84,14 @@ pub fn paint_text_button(
     glint::widgets::label_button(scene, rect, None, label, fill, ink, size, 600, 0.0, 1.0);
     if let Some(alpha) = target_state(model, target) {
         let radius = rect.h * 0.5;
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, color_alpha(ink, alpha));
+        scene.round_rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius,
+            color_alpha(ink, alpha),
+        );
     }
     focus_outline(scene, rect, target, model, theme, look.dp(12.0).max(8.0));
 }
@@ -112,7 +126,14 @@ pub fn paint_small_chip(
         1.0,
     );
     if let Some(alpha) = target_state(model, target) {
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, rgba(theme.on_surface, alpha));
+        scene.round_rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius,
+            rgba(theme.on_surface, alpha),
+        );
     }
     focus_outline(scene, rect, target, model, theme, radius);
 }

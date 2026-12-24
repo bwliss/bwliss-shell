@@ -129,7 +129,8 @@ fn paint_game_cover(
     .iter()
     .find(|s| !s.is_empty())
     .copied()
-    .map(|s| s.as_str()).unwrap_or("");
+    .map(|s| s.as_str())
+    .unwrap_or("");
     let radius = canvas.u(10.0);
     if !source.is_empty() {
         canvas.items.push(DrawItem::Image {
@@ -143,7 +144,14 @@ fn paint_game_cover(
             alpha: 1.0,
         });
     } else {
-        canvas.rect(x, y, w, h, radius, with_alpha(game_tint(&g.name, style), 0.24));
+        canvas.rect(
+            x,
+            y,
+            w,
+            h,
+            radius,
+            with_alpha(game_tint(&g.name, style), 0.24),
+        );
         let margin = if wide { canvas.u(4.0) } else { canvas.u(8.0) };
         let size = if wide { canvas.u(9.0) } else { canvas.u(12.0) };
         let lines = wrap_text(&g.name, size, 700, (w - margin * 2.0).max(1.0));
@@ -151,13 +159,27 @@ fn paint_game_cover(
         let lh = line_height(size);
         let mut ly = y + h * 0.5 - lh * shown.len().max(1) as f32 * 0.5 + lh * 0.5;
         for line in &shown {
-            canvas.text_at(x + w * 0.5, ly, (*line).clone(), size, 700, style.ink, TextAnchor::Center, Some(w - margin * 2.0));
+            canvas.text_at(
+                x + w * 0.5,
+                ly,
+                (*line).clone(),
+                size,
+                700,
+                style.ink,
+                TextAnchor::Center,
+                Some(w - margin * 2.0),
+            );
             ly += lh;
         }
     }
 }
 
-fn paint_games_shelf(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_games_shelf(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let games = ordered_games(inst, ctx);
     if games.is_empty() {
         paint_games_empty(canvas, style, ctx);
@@ -168,7 +190,11 @@ fn paint_games_shelf(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     let inner_w = (canvas.w - pad * 2.0).max(1.0);
     let head_size = canvas.u(10.0);
     let head_lh = line_height(head_size);
-    let title = if inst.opts.games_by_name { "LIBRARY" } else { "RECENTLY PLAYED" };
+    let title = if inst.opts.games_by_name {
+        "LIBRARY"
+    } else {
+        "RECENTLY PLAYED"
+    };
     canvas.tracked_tabular_text_at(
         pad,
         pad + head_lh * 0.5,
@@ -221,13 +247,32 @@ fn paint_games_shelf(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
         paint_game_cover(canvas, style, g, x, y, w, h, false);
         let cx = x + w * 0.5;
         let cy = y + h * 0.5;
-        let badge_a = prog.max(if ctx.data.games_launching.as_deref() == Some(g.id.as_str()) { 1.0 } else { 0.0 });
+        let badge_a = prog.max(
+            if ctx.data.games_launching.as_deref() == Some(g.id.as_str()) {
+                1.0
+            } else {
+                0.0
+            },
+        );
         if badge_a > 0.01 {
             let bd = canvas.u(42.0);
             canvas.circle(cx, cy, bd * 0.5, with_alpha(style.accent, badge_a));
-            canvas.icon_centered("play_arrow", cx, cy, canvas.u(22.0), with_alpha(style.fg_accent, badge_a), badge_a);
+            canvas.icon_centered(
+                "play_arrow",
+                cx,
+                cy,
+                canvas.u(22.0),
+                with_alpha(style.fg_accent, badge_a),
+                badge_a,
+            );
         }
-        canvas.widget_target(WidgetAction::GameLaunch(i), row_x + i as f32 * (cover_w + gap), row_y, cover_w, cover_h);
+        canvas.widget_target(
+            WidgetAction::GameLaunch(i),
+            row_x + i as f32 * (cover_w + gap),
+            row_y,
+            cover_w,
+            cover_h,
+        );
     }
     // Foot: focused game's name + detail at the bottom margin.
     let g = &games[focus];
@@ -236,7 +281,11 @@ fn paint_games_shelf(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     canvas.text_at(
         pad,
         foot_y + line_height(name_size) * 0.5,
-        if launching { format!("Starting {}…", g.name) } else { g.name.clone() },
+        if launching {
+            format!("Starting {}…", g.name)
+        } else {
+            g.name.clone()
+        },
         name_size,
         700,
         style.ink,
@@ -255,20 +304,37 @@ fn paint_games_shelf(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     );
 }
 
-fn paint_games_hero(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_games_hero(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let games = ordered_games(inst, ctx);
     if games.is_empty() {
         paint_games_empty(canvas, style, ctx);
         return;
     }
     let g = &games[0];
-    let corner = if canvas.radius > 0.0 { canvas.radius } else { canvas.u(28.0) };
-    canvas.rect(0.0, 0.0, canvas.w, canvas.h, corner, with_alpha(game_tint(&g.name, style), 0.22));
+    let corner = if canvas.radius > 0.0 {
+        canvas.radius
+    } else {
+        canvas.u(28.0)
+    };
+    canvas.rect(
+        0.0,
+        0.0,
+        canvas.w,
+        canvas.h,
+        corner,
+        with_alpha(game_tint(&g.name, style), 0.22),
+    );
     let art = [&g.hero, &g.header, &g.capsule]
         .iter()
         .find(|s| !s.is_empty())
         .copied()
-        .map(|s| s.as_str()).unwrap_or("");
+        .map(|s| s.as_str())
+        .unwrap_or("");
     if !art.is_empty() {
         canvas.items.push(DrawItem::Image {
             x: 0.0,
@@ -292,7 +358,14 @@ fn paint_games_hero(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         };
         let x0 = canvas.w * i as f32 / bands as f32;
         let w = canvas.w / bands as f32;
-        canvas.rect(x0, 0.0, w + 1.0, canvas.h, 0.0, with_alpha(style.card_fill, alpha));
+        canvas.rect(
+            x0,
+            0.0,
+            w + 1.0,
+            canvas.h,
+            0.0,
+            with_alpha(style.card_fill, alpha),
+        );
     }
     // Left column, vertically centred: eyebrow, logo-or-name, detail, chip.
     let col_x = canvas.u(20.0);
@@ -301,9 +374,16 @@ fn paint_games_hero(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     let name_size = canvas.u(20.0);
     let detail_size = canvas.u(12.0);
     let chip_h = canvas.u(32.0);
-    let logo_h = if g.logo.is_empty() { 0.0 } else { canvas.u(44.0) };
+    let logo_h = if g.logo.is_empty() {
+        0.0
+    } else {
+        canvas.u(44.0)
+    };
     let name_lines = if g.logo.is_empty() {
-        wrap_text(&g.name, name_size, 700, col_w).len().min(2).max(1)
+        wrap_text(&g.name, name_size, 700, col_w)
+            .len()
+            .min(2)
+            .max(1)
     } else {
         0
     };
@@ -313,7 +393,14 @@ fn paint_games_hero(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         logo_h
     };
     let gap6 = canvas.u(6.0);
-    let total = line_height(eye_size) + gap6 + name_h + gap6 + line_height(detail_size) + canvas.u(2.0) + gap6 + chip_h;
+    let total = line_height(eye_size)
+        + gap6
+        + name_h
+        + gap6
+        + line_height(detail_size)
+        + canvas.u(2.0)
+        + gap6
+        + chip_h;
     let mut y = ((canvas.h - total) * 0.5).max(0.0);
     canvas.tracked_tabular_text_at(
         col_x,
@@ -343,7 +430,16 @@ fn paint_games_hero(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         let lines = wrap_text(&g.name, name_size, 700, col_w);
         let mut ly = y + line_height(name_size) * 0.5;
         for line in lines.iter().take(2) {
-            canvas.text_at(col_x, ly, line.clone(), name_size, 700, style.ink, TextAnchor::Start, Some(col_w));
+            canvas.text_at(
+                col_x,
+                ly,
+                line.clone(),
+                name_size,
+                700,
+                style.ink,
+                TextAnchor::Start,
+                Some(col_w),
+            );
             ly += line_height(name_size);
         }
         y += name_h;
@@ -372,7 +468,14 @@ fn paint_games_hero(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         style.accent
     };
     canvas.rect(col_x, y, chip_w, chip_h, chip_h * 0.5, chip_fill);
-    canvas.icon_centered("play_arrow", col_x + canvas.u(14.0) + icon_d * 0.5, y + chip_h * 0.5, icon_d, style.fg_accent, 1.0);
+    canvas.icon_centered(
+        "play_arrow",
+        col_x + canvas.u(14.0) + icon_d * 0.5,
+        y + chip_h * 0.5,
+        icon_d,
+        style.fg_accent,
+        1.0,
+    );
     canvas.text_at(
         col_x + canvas.u(14.0) + icon_d + canvas.u(6.0),
         y + chip_h * 0.5,
@@ -386,7 +489,12 @@ fn paint_games_hero(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
     canvas.widget_target(WidgetAction::GameLaunch(0), col_x, y, chip_w, chip_h);
 }
 
-fn paint_games_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_games_list(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let games = ordered_games(inst, ctx);
     if games.is_empty() {
         paint_games_empty(canvas, style, ctx);
@@ -426,12 +534,28 @@ fn paint_games_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         }
         let prog = game_hover(ctx, inst, i);
         if prog > 0.01 {
-            canvas.rect(canvas.u(8.0), y, canvas.w - canvas.u(16.0), row_h, canvas.u(8.0), with_alpha(style.ink, 0.06));
+            canvas.rect(
+                canvas.u(8.0),
+                y,
+                canvas.w - canvas.u(16.0),
+                row_h,
+                canvas.u(8.0),
+                with_alpha(style.ink, 0.06),
+            );
         }
         let cy = y + row_h * 0.5;
         let cover_w = canvas.u(76.0);
         let cover_h = canvas.u(36.0);
-        paint_game_cover(canvas, style, g, canvas.u(18.0), cy - cover_h * 0.5, cover_w, cover_h, true);
+        paint_game_cover(
+            canvas,
+            style,
+            g,
+            canvas.u(18.0),
+            cy - cover_h * 0.5,
+            cover_w,
+            cover_h,
+            true,
+        );
         let tx = canvas.u(18.0) + cover_w + canvas.u(12.0);
         let play_d = canvas.u(18.0);
         let text_right = canvas.w - canvas.u(20.0) - play_d - canvas.u(8.0);
@@ -439,12 +563,25 @@ fn paint_games_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         let det_size = canvas.u(11.0);
         let col_h = line_height(name_size) + canvas.u(1.0) + line_height(det_size);
         let top = cy - col_h * 0.5;
-        canvas.text_at(tx, top + line_height(name_size) * 0.5, g.name.clone(), name_size, 700, style.ink, TextAnchor::Start, Some((text_right - tx).max(1.0)));
+        canvas.text_at(
+            tx,
+            top + line_height(name_size) * 0.5,
+            g.name.clone(),
+            name_size,
+            700,
+            style.ink,
+            TextAnchor::Start,
+            Some((text_right - tx).max(1.0)),
+        );
         let launching = ctx.data.games_launching.as_deref() == Some(g.id.as_str());
         canvas.text_at(
             tx,
             top + line_height(name_size) + canvas.u(1.0) + line_height(det_size) * 0.5,
-            if launching { "Starting…".to_string() } else { game_meta(g, ctx.data.now.naive_unix_seconds()) },
+            if launching {
+                "Starting…".to_string()
+            } else {
+                game_meta(g, ctx.data.now.naive_unix_seconds())
+            },
             det_size,
             520,
             if launching { style.accent } else { style.dim },
@@ -452,14 +589,32 @@ fn paint_games_list(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
             Some((text_right - tx).max(1.0)),
         );
         if prog > 0.01 {
-            canvas.icon_centered("play_arrow", canvas.w - canvas.u(20.0) - play_d * 0.5, cy, play_d, with_alpha(style.accent, prog), prog);
+            canvas.icon_centered(
+                "play_arrow",
+                canvas.w - canvas.u(20.0) - play_d * 0.5,
+                cy,
+                play_d,
+                with_alpha(style.accent, prog),
+                prog,
+            );
         }
-        canvas.widget_target(WidgetAction::GameLaunch(i), canvas.u(8.0), y, canvas.w - canvas.u(16.0), row_h);
+        canvas.widget_target(
+            WidgetAction::GameLaunch(i),
+            canvas.u(8.0),
+            y,
+            canvas.w - canvas.u(16.0),
+            row_h,
+        );
         y += row_h;
     }
 }
 
-pub fn paint_games(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_games(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match inst.variant.as_str() {
         "hero" => paint_games_hero(canvas, inst, style, ctx),
         "list" => paint_games_list(canvas, inst, style, ctx),

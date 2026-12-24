@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Control Centre scene painting and view transitions.
 
-use crate::render::icon_vcenter;
 use super::*;
+use crate::render::icon_vcenter;
 
 /// Lucid `Theme.outlineStrong` stand-in for a muted slider fill:
 /// the outline nudged toward the palette's accent hue (no theme mutation).
@@ -93,7 +93,8 @@ pub fn paint_lucid_horizontal_slider(
             let handle_w_now = look.dp(anim.width.value().clamp(1.0, 12.0)).max(1.0);
             let track_w = track.w.max(1.0);
             let cy = row.cy();
-            let handle_rel = handle_w_now * 0.5 + fraction.clamp(0.0, 1.0) * (track_w - handle_w_now);
+            let handle_rel =
+                handle_w_now * 0.5 + fraction.clamp(0.0, 1.0) * (track_w - handle_w_now);
             let gap = look.dp(5.0).max(2.0);
             let active_w = (handle_rel - handle_w_now * 0.5 - gap).max(0.0);
             let inactive_x = track.x + handle_rel + handle_w_now * 0.5 + gap;
@@ -193,8 +194,7 @@ pub fn draw_slider(
         }
     };
     let s = anim.sliders[ControlCentreAnim::slider_index(kind)];
-    let icon_slider = (kind == SliderKind::Volume)
-        .then(|| ControlCentreSlider::from_kind(kind));
+    let icon_slider = (kind == SliderKind::Volume).then(|| ControlCentreSlider::from_kind(kind));
     paint_lucid_horizontal_slider(
         scene,
         model,
@@ -318,7 +318,11 @@ pub fn draw_big_tile(
         chev_rect,
         "chevron_right",
         chev_size,
-        mix_rgba(rgba(theme.on_surface_variant, 0.72), color_alpha(on_primary, 0.85), ct),
+        mix_rgba(
+            rgba(theme.on_surface_variant, 0.72),
+            color_alpha(on_primary, 0.85),
+            ct,
+        ),
     );
 }
 
@@ -344,14 +348,30 @@ pub fn draw_small_tile(
     );
     let shapes = tile_shapes_enabled(model, "tiles");
     let checked_radius = look.rad(16.0).min(layout.shape_rect.w * 0.5);
-    draw_shape_morph_tile(scene, layout.shape_rect, key, checked, fill, shapes, checked_radius);
+    draw_shape_morph_tile(
+        scene,
+        layout.shape_rect,
+        key,
+        checked,
+        fill,
+        shapes,
+        checked_radius,
+    );
     if let Some(alpha) = state_layer(model, hit) {
         let layer = mix_rgba(
             rgba(theme.on_surface, alpha),
             rgba(theme.on_primary, alpha),
             ct,
         );
-        draw_shape_morph_tile(scene, layout.shape_rect, key, checked, layer, shapes, checked_radius);
+        draw_shape_morph_tile(
+            scene,
+            layout.shape_rect,
+            key,
+            checked,
+            layer,
+            shapes,
+            checked_radius,
+        );
     }
     let icon_size = look.dp(22.0).max(15.0).min(layout.icon.w);
     draw_icon(
@@ -369,7 +389,11 @@ pub fn draw_small_tile(
         capped_text(label, layout.cell.w, label_size),
         label_size,
         560,
-        mix_rgba(rgba(theme.on_surface_variant, 1.0), rgba(theme.on_surface, 1.0), ct),
+        mix_rgba(
+            rgba(theme.on_surface_variant, 1.0),
+            rgba(theme.on_surface, 1.0),
+            ct,
+        ),
         FontFamily::Sans,
         TextAnchor::Center,
     );
@@ -451,7 +475,11 @@ pub fn draw_media(
     let (title, subtitle, playing) = match model.media.as_ref() {
         Some(media) => {
             let title = media.title.trim();
-            let title = if title.is_empty() { "Unknown track" } else { title };
+            let title = if title.is_empty() {
+                "Unknown track"
+            } else {
+                title
+            };
             let artist = media.artist.trim();
             let player = media.player.trim();
             let subtitle = if !artist.is_empty() {
@@ -495,7 +523,10 @@ pub fn draw_media(
         ),
     ];
     let line_gap = look.dp(1.0).max(0.5);
-    let stack_h: f32 = lines.iter().map(|(_, size, _, _)| line_height(*size)).sum::<f32>()
+    let stack_h: f32 = lines
+        .iter()
+        .map(|(_, size, _, _)| line_height(*size))
+        .sum::<f32>()
         + line_gap * (lines.len().saturating_sub(1)) as f32;
     let max_stack_h = (layout.progress.y - layout.card.y - look.dp(8.0)).max(12.0);
     let mut cursor_y =
@@ -655,9 +686,7 @@ pub struct GaugeReading {
 }
 
 pub fn gauge_readings(model: &ControlCentreModel) -> [GaugeReading; 4] {
-    let percent = |value: f32| -> String {
-        format!("{:.0}", value.clamp(0.0, 1.0) * 100.0)
-    };
+    let percent = |value: f32| -> String { format!("{:.0}", value.clamp(0.0, 1.0) * 100.0) };
     let cpu = model.system.cpu.clamp(0.0, 1.0);
     let ram = model.system.ram.clamp(0.0, 1.0);
     let disk = model.system.disk.clamp(0.0, 1.0);
@@ -675,7 +704,11 @@ pub fn gauge_readings(model: &ControlCentreModel) -> [GaugeReading; 4] {
     };
     let cpu_detail = match model.system.temp_c {
         Some(temp) if temp.is_finite() && temp >= 0.0 => format!("{:.0}°C", temp.round()),
-        _ if model.system.cpu_mhz.is_some_and(|mhz| mhz.is_finite() && mhz > 0.0) => {
+        _ if model
+            .system
+            .cpu_mhz
+            .is_some_and(|mhz| mhz.is_finite() && mhz > 0.0) =>
+        {
             format!("{:.1} GHz", model.system.cpu_mhz.unwrap_or(0.0) / 1000.0)
         }
         _ => String::new(),
@@ -690,8 +723,8 @@ pub fn gauge_readings(model: &ControlCentreModel) -> [GaugeReading; 4] {
     } else {
         String::new()
     };
-    let battery_low = battery_present
-        .is_some_and(|battery| battery.percent <= 20 && !battery.charging);
+    let battery_low =
+        battery_present.is_some_and(|battery| battery.percent <= 20 && !battery.charging);
     [
         GaugeReading {
             value: cpu,
@@ -883,7 +916,11 @@ pub fn paint_view_scene(
     scene.text(
         layout.title_x,
         layout.title_y,
-        if model.date.is_empty() { "Control Centre" } else { &model.date },
+        if model.date.is_empty() {
+            "Control Centre"
+        } else {
+            &model.date
+        },
         title_size,
         600,
         rgba(theme.on_surface, 1.0),
@@ -891,8 +928,15 @@ pub fn paint_view_scene(
     );
     if !model.uptime.is_empty() {
         let size = look.fs(12.);
-        scene.text(layout.title_x, text_vcenter(layout.header.cy() + look.dp(10.), size),
-            model.uptime.clone(), size, 450, rgba(theme.on_surface_variant, 1.), FontFamily::Sans);
+        scene.text(
+            layout.title_x,
+            text_vcenter(layout.header.cy() + look.dp(10.), size),
+            model.uptime.clone(),
+            size,
+            450,
+            rgba(theme.on_surface_variant, 1.),
+            FontFamily::Sans,
+        );
     }
     // Lucid-style header action buttons (settings, lock, suspend, tonal power).
     let quick_icon_size = look.dp(19.0).max(15.0);
@@ -913,7 +957,14 @@ pub fn paint_view_scene(
             quick.rect.h * 0.5
         };
         if fill[3] > 0.0 {
-            scene.round_rect(quick.rect.x, quick.rect.y, quick.rect.w, quick.rect.h, r, fill);
+            scene.round_rect(
+                quick.rect.x,
+                quick.rect.y,
+                quick.rect.w,
+                quick.rect.h,
+                r,
+                fill,
+            );
         }
         if let Some(alpha) = state_layer(model, hit) {
             let layer_ink = if armed {
@@ -923,7 +974,14 @@ pub fn paint_view_scene(
             } else {
                 theme.on_surface
             };
-            scene.round_rect(quick.rect.x, quick.rect.y, quick.rect.w, quick.rect.h, r, rgba(layer_ink, alpha));
+            scene.round_rect(
+                quick.rect.x,
+                quick.rect.y,
+                quick.rect.w,
+                quick.rect.h,
+                r,
+                rgba(layer_ink, alpha),
+            );
         }
         let fg = if armed {
             rgba(theme.on_error_container, 1.0)
@@ -932,7 +990,13 @@ pub fn paint_view_scene(
         } else {
             rgba(theme.on_surface_variant, 1.0)
         };
-        draw_icon(&mut scene, quick.rect, quick.action.icon(), quick_icon_size, fg);
+        draw_icon(
+            &mut scene,
+            quick.rect,
+            quick.action.icon(),
+            quick_icon_size,
+            fg,
+        );
         if armed {
             let warn = look.fs(10.0);
             scene.text_anchored(
@@ -992,7 +1056,11 @@ pub fn paint_view_scene(
     } else {
         "wifi_off"
     };
-    let wifi_name = if model.wifi_wired { "Ethernet" } else { "Wi-Fi" };
+    let wifi_name = if model.wifi_wired {
+        "Ethernet"
+    } else {
+        "Wi-Fi"
+    };
     let wifi_subtitle = model.wifi_subtitle();
     draw_big_tile(
         &mut scene,
@@ -1094,11 +1162,7 @@ pub fn paint_view_scene(
         color_alpha(rgba(theme.surface_container_high, 1.0), 0.72),
     );
     let readings = gauge_readings(model);
-    for (gauge_layout, reading) in layout
-        .gauges_layout
-        .iter()
-        .zip(readings.iter())
-    {
+    for (gauge_layout, reading) in layout.gauges_layout.iter().zip(readings.iter()) {
         paint_gauge(&mut scene, gauge_layout, reading, model, theme, look);
     }
 
@@ -1207,7 +1271,13 @@ pub fn paint_power_block(
     }
 }
 
-pub fn paint_panel_shell(scene: &mut Scene, panel: Rect, radius: f32, theme: &ThemePalette, look: &LookConfig) {
+pub fn paint_panel_shell(
+    scene: &mut Scene,
+    panel: Rect,
+    radius: f32,
+    theme: &ThemePalette,
+    look: &LookConfig,
+) {
     glint::views::paint_dialog_surface(
         scene,
         panel,
@@ -1253,10 +1323,8 @@ pub fn control_centre_scene_morph(
     let layout = control_centre_layout(model, look);
     let content = control_centre_content_scene(model, theme, look, anim, &layout);
     let mut morph = views::control_centre_morph(model, &layout, look, elapsed, closing, reduced);
-    let sliding = !closing
-        && !reduced
-        && anim.view_progress() < 0.999
-        && anim.view_from() != model.view;
+    let sliding =
+        !closing && !reduced && anim.view_progress() < 0.999 && anim.view_from() != model.view;
     if sliding {
         let mut from_model = model.clone();
         from_model.view = anim.view_from();

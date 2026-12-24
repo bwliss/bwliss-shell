@@ -94,9 +94,8 @@ pub fn bounce_client_matches(tokens: &[String], app_id: &str) -> bool {
     if tokens.contains(&raw) {
         return true;
     }
-    raw.split('.').any(|segment| {
-        !segment.is_empty() && tokens.iter().any(|t| t == segment)
-    })
+    raw.split('.')
+        .any(|segment| !segment.is_empty() && tokens.iter().any(|t| t == segment))
 }
 
 /// KDE hop from LaunchBounceLayer: phase 0..1 of the 500ms bounce gives
@@ -109,8 +108,11 @@ pub fn bounce_phase_shape(phase: f32) -> (f32, f32) {
     (bounce_y, squeeze)
 }
 
-pub fn spawn_pointer_watch(
-) -> Option<(Arc<AtomicBool>, Receiver<(f32, f32)>, thread::JoinHandle<()>)> {
+pub fn spawn_pointer_watch() -> Option<(
+    Arc<AtomicBool>,
+    Receiver<(f32, f32)>,
+    thread::JoinHandle<()>,
+)> {
     let socket = std::env::var_os("KIT_INSTANCE_SIGNATURE")?;
     let socket_path = PathBuf::from(socket);
     if !socket_path.is_absolute() {
@@ -237,11 +239,7 @@ pub fn step_corner_scale(
 /// before the new target was observed: only when the previous animation
 /// had settled (`current == previous_target`); a mid-flight retarget keeps
 /// its normal frame dt so continuous drags stay smooth.
-pub fn corner_retarget_resets_dt(
-    current: f32,
-    previous_target: f32,
-    next_target: f32,
-) -> bool {
+pub fn corner_retarget_resets_dt(current: f32, previous_target: f32, next_target: f32) -> bool {
     next_target != previous_target && current == previous_target
 }
 
@@ -390,16 +388,12 @@ pub fn weekday_short_from_date(date: &str) -> Option<String> {
     }
     let offsets = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let adjusted_year = if month < 3 { year - 1 } else { year };
-    let weekday = (adjusted_year
-        + adjusted_year / 4
-        - adjusted_year / 100
+    let weekday = (adjusted_year + adjusted_year / 4 - adjusted_year / 100
         + adjusted_year / 400
         + offsets[(month - 1) as usize]
         + day as i32)
         .rem_euclid(7);
-    Some(
-        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][weekday as usize].to_owned(),
-    )
+    Some(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][weekday as usize].to_owned())
 }
 
 pub fn lock_user_from_env() -> LockUser {
@@ -574,10 +568,18 @@ pub fn control_centre_weather_report(info: Option<&WeatherInfo>) -> Option<Weath
             } else {
                 weekday_short_from_date(date).unwrap_or_else(|| date.to_owned())
             };
-            let high_c = as_i16(day, "maxC").or_else(|| as_i16(day, "maxc")).unwrap_or(0);
-            let high_f = as_i16(day, "maxF").or_else(|| as_i16(day, "maxf")).unwrap_or(32);
-            let low_c = as_i16(day, "minC").or_else(|| as_i16(day, "minc")).unwrap_or(0);
-            let low_f = as_i16(day, "minF").or_else(|| as_i16(day, "minf")).unwrap_or(32);
+            let high_c = as_i16(day, "maxC")
+                .or_else(|| as_i16(day, "maxc"))
+                .unwrap_or(0);
+            let high_f = as_i16(day, "maxF")
+                .or_else(|| as_i16(day, "maxf"))
+                .unwrap_or(32);
+            let low_c = as_i16(day, "minC")
+                .or_else(|| as_i16(day, "minc"))
+                .unwrap_or(0);
+            let low_f = as_i16(day, "minF")
+                .or_else(|| as_i16(day, "minf"))
+                .unwrap_or(32);
             let code = day
                 .get("code")
                 .and_then(serde_json::Value::as_f64)
@@ -612,8 +614,12 @@ pub fn control_centre_weather_report(info: Option<&WeatherInfo>) -> Option<Weath
                 .and_then(|clock| clock.get(..2))
                 .map(|hh| format!("{hh}:00"))
                 .unwrap_or_else(|| time.to_owned());
-            let temp_c = as_i16(hour, "tempC").or_else(|| as_i16(hour, "tempc")).unwrap_or(info.temp_c);
-            let temp_f = as_i16(hour, "tempF").or_else(|| as_i16(hour, "tempf")).unwrap_or(info.temp_f);
+            let temp_c = as_i16(hour, "tempC")
+                .or_else(|| as_i16(hour, "tempc"))
+                .unwrap_or(info.temp_c);
+            let temp_f = as_i16(hour, "tempF")
+                .or_else(|| as_i16(hour, "tempf"))
+                .unwrap_or(info.temp_f);
             let code = hour
                 .get("code")
                 .and_then(serde_json::Value::as_f64)
@@ -844,4 +850,3 @@ mod tests {
         assert!(!looks_equal_except_corner(&base, &punched));
     }
 }
-

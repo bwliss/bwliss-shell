@@ -212,7 +212,11 @@ pub fn build_shade(
     let pad = look.dp(14.0);
     let row_gap = group_gap(look);
     let avail_w = (width - side * 2.0).max(1.0);
-    let panel_w = look.dp(380.0).min(avail_w).max(avail_w.min(220.0)).min(width);
+    let panel_w = look
+        .dp(380.0)
+        .min(avail_w)
+        .max(avail_w.min(220.0))
+        .min(width);
     let panel_x = (width - side - panel_w).max(0.0);
     let avail_h = (height - top - look.dp(14.0)).max(120.0);
     let max_h = look.dp(560.0).min(avail_h).min(height - top).max(120.0);
@@ -470,7 +474,13 @@ pub fn build_shade(
     } else {
         0.0
     };
-    let count_max_w = (list_w - if show_expand_all { expand_w + look.dp(6.0) } else { 0.0 }).max(40.0);
+    let count_max_w = (list_w
+        - if show_expand_all {
+            expand_w + look.dp(6.0)
+        } else {
+            0.0
+        })
+    .max(40.0);
     chrome.text(
         panel_x + pad,
         text_vcenter(count_cy, count_size),
@@ -593,12 +603,20 @@ pub fn build_shade(
     } else {
         let card_x = panel_x + pad;
         let plate_tint_1 = if theme.is_light() {
-            mix(card_surface(theme, look, true), rgba(theme.outline_variant, 1.0), 0.16)
+            mix(
+                card_surface(theme, look, true),
+                rgba(theme.outline_variant, 1.0),
+                0.16,
+            )
         } else {
             mix(card_surface(theme, look, true), text_primary(theme), 0.035)
         };
         let plate_tint_2 = if theme.is_light() {
-            mix(card_surface(theme, look, true), rgba(theme.outline_variant, 1.0), 0.28)
+            mix(
+                card_surface(theme, look, true),
+                rgba(theme.outline_variant, 1.0),
+                0.28,
+            )
         } else {
             mix(card_surface(theme, look, true), text_primary(theme), 0.065)
         };
@@ -637,7 +655,8 @@ pub fn build_shade(
                             let first = group.items.first();
                             if prefs.notif_show_icons {
                                 if let Some(asset) = first.and_then(|item| icons.get(&item.id)) {
-                                    let (aw, ah) = fit_within(asset.width, asset.height, avatar, avatar);
+                                    let (aw, ah) =
+                                        fit_within(asset.width, asset.height, avatar, avatar);
                                     content.image_rounded(
                                         avatar_x + (avatar - aw) * 0.5,
                                         head_cy - ah * 0.5,
@@ -679,8 +698,8 @@ pub fn build_shade(
                             let ghost_y = head_cy - ghost_size * 0.5;
                             let clear_label = "Clear";
                             let clear_size = look.fs(10.5).max(9.0);
-                            let clear_w = measure_text(clear_label, clear_size, 640)
-                                + look.dp(16.0);
+                            let clear_w =
+                                measure_text(clear_label, clear_size, 640) + look.dp(16.0);
                             let clear_x = ghost_x - look.dp(2.0) - clear_w;
                             let name_x = card_x
                                 + look.dp(4.0)
@@ -970,8 +989,8 @@ pub fn build_shade(
     );
     let clear_label = "Clear all";
     let clear_size = look.fs(11.0).max(9.5);
-    let clear_w = (measure_text(clear_label, clear_size, 640) + text_btn_pad_x * 2.0)
-        .max(look.dp(58.0));
+    let clear_w =
+        (measure_text(clear_label, clear_size, 640) + text_btn_pad_x * 2.0).max(look.dp(58.0));
     let clear_h = look.dp(26.0).max(22.0);
     let clear_x = right_btn_edge - clear_w;
     let clear_cy = footer_y + look.dp(4.0) + (footer_h - look.dp(4.0)) * 0.5;

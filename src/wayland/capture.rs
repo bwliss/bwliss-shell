@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     pub(super) fn screenshot_output_name(&self) -> Option<String> {
         for output in self.output_state.outputs() {
             let Some(info) = self.output_state.info(&output) else {
@@ -331,7 +330,12 @@ impl App {
                 armed_delete: false,
                 armed_at: now,
                 hits: Vec::new(),
-                thumb_rect: screenshot::Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+                thumb_rect: screenshot::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.0,
+                    h: 0.0,
+                },
                 presented_logged: false,
             });
         } else if let Some(card) = self.shot_card.as_mut() {
@@ -373,10 +377,7 @@ impl App {
         let total = self.shot_card_timeout().as_secs_f32().max(0.001);
         let remaining = match card.remaining_on_hover {
             Some(remaining) => remaining.as_secs_f32(),
-            None => card
-                .deadline
-                .saturating_duration_since(now)
-                .as_secs_f32(),
+            None => card.deadline.saturating_duration_since(now).as_secs_f32(),
         };
         (remaining / total).clamp(0.0, 1.0)
     }
@@ -389,8 +390,8 @@ impl App {
         if card.configured {
             self.dirty_shot_card = true;
         }
-        let armed_expired =
-            card.armed_delete && now.saturating_duration_since(card.armed_at) >= Duration::from_secs(3);
+        let armed_expired = card.armed_delete
+            && now.saturating_duration_since(card.armed_at) >= Duration::from_secs(3);
         if armed_expired {
             if let Some(card) = self.shot_card.as_mut() {
                 card.armed_delete = false;
@@ -539,14 +540,11 @@ impl App {
                 self.dirty_shot_card = true;
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
-                let pressed = self
-                    .shot_card
-                    .as_mut()
-                    .and_then(|card| {
-                        let pressed = card.pressed.take();
-                        card.hover = hit;
-                        pressed
-                    });
+                let pressed = self.shot_card.as_mut().and_then(|card| {
+                    let pressed = card.pressed.take();
+                    card.hover = hit;
+                    pressed
+                });
                 self.dirty_shot_card = true;
                 if pressed.is_some() && pressed == hit {
                     if let Some(hit) = hit {
@@ -577,11 +575,23 @@ impl App {
                     .shot_card
                     .as_ref()
                     .map(|card| card.thumb_rect)
-                    .unwrap_or(screenshot::Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+                    .unwrap_or(screenshot::Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        w: 0.0,
+                        h: 0.0,
+                    });
                 let screen = self.primary_screen_name();
                 if self
                     .pin_board
-                    .add(entry.path.clone(), screen, thumb.x, thumb.y, thumb.w.max(1.0), thumb.h.max(1.0))
+                    .add(
+                        entry.path.clone(),
+                        screen,
+                        thumb.x,
+                        thumb.y,
+                        thumb.w.max(1.0),
+                        thumb.h.max(1.0),
+                    )
                     .is_some()
                 {
                     self.persist_pin_board();
@@ -743,11 +753,7 @@ impl App {
         self.destroy_launch_bounce();
         let asset = self.bounce_icon_asset(icon);
         let baseline_ids: Vec<u64> = self.kit_windows.iter().map(|c| c.id).collect();
-        let baseline_focused = self
-            .kit_windows
-            .iter()
-            .find(|c| c.focused)
-            .map(|c| c.id);
+        let baseline_focused = self.kit_windows.iter().find(|c| c.focused).map(|c| c.id);
         let cursor = match self.last_pointer {
             Some(pos) => (pos, true),
             None => {
@@ -775,21 +781,24 @@ impl App {
         // Supersample from the first frame (see set_launch_bounce_scale).
         layer.wl_surface().set_buffer_scale(2);
         if let Ok(region) = Region::new(&self.compositor_state) {
-            layer.wl_surface().set_input_region(Some(region.wl_region()));
+            layer
+                .wl_surface()
+                .set_input_region(Some(region.wl_region()));
         }
         layer.commit();
         let (display_handle, window_handle) = raw_handles(&self.conn, layer.wl_surface());
-        let Ok(wgpu_surface) = self
-            .renderer
-            .create_surface(display_handle, window_handle)
-        else {
+        let Ok(wgpu_surface) = self.renderer.create_surface(display_handle, window_handle) else {
             watch_stop.store(true, Ordering::Relaxed);
             if let Some(handle) = Some(watch_handle) {
                 let _ = handle.join();
             }
             return;
         };
-        if self.renderer.ensure_adapter_for_surface(&wgpu_surface).unwrap_or(false) {
+        if self
+            .renderer
+            .ensure_adapter_for_surface(&wgpu_surface)
+            .unwrap_or(false)
+        {
             self.rebind_bar_device();
         }
         let (logical_w, logical_h) = self.screen_logical_size().unwrap_or((1920, 1080));
@@ -875,18 +884,15 @@ impl App {
                     // its dock icon) — the old new/focused-change test
                     // never fired and the icon hopped for the full 5s
                     // hold even though the window was already open.
-                    let already_open = matching
-                        && client.focused
-                        && Some(client.id) == baseline_focused;
+                    let already_open =
+                        matching && client.focused && Some(client.id) == baseline_focused;
                     let matched_launch = matching
-                        && (new_window
-                            || (client.focused && Some(client.id) != baseline_focused));
+                        && (new_window || (client.focused && Some(client.id) != baseline_focused));
                     // Token-mismatch backstop: after a grace period,
                     // any freshly focused new window ends the bounce
                     // instead of hopping until the 5s hold expires.
-                    let grace_launch = elapsed >= Duration::from_millis(1500)
-                        && new_window
-                        && client.focused;
+                    let grace_launch =
+                        elapsed >= Duration::from_millis(1500) && new_window && client.focused;
                     already_open || matched_launch || grace_launch
                 })
             };
@@ -902,15 +908,12 @@ impl App {
                 }
             }
         }
-        let finished = self
-            .launch_bounce
-            .as_ref()
-            .is_some_and(|state| {
-                !state.bouncing
-                    && state
-                        .fade_started_at
-                        .is_some_and(|fade| now.saturating_duration_since(fade) >= Duration::from_millis(200))
-            });
+        let finished = self.launch_bounce.as_ref().is_some_and(|state| {
+            !state.bouncing
+                && state.fade_started_at.is_some_and(|fade| {
+                    now.saturating_duration_since(fade) >= Duration::from_millis(200)
+                })
+        });
         if finished {
             self.destroy_launch_bounce();
             return;
@@ -1003,10 +1006,8 @@ impl App {
                 alpha,
             );
         } else {
-            let fill = crate::render::with_alpha(
-                crate::render::rgb(theme.primary_container, 1.0),
-                alpha,
-            );
+            let fill =
+                crate::render::with_alpha(crate::render::rgb(theme.primary_container, 1.0), alpha);
             scene.round_rect(x, y, draw_w, draw_h, icon_px * 0.25, fill);
             let glyph = state
                 .name
@@ -1067,7 +1068,10 @@ impl App {
         ) {
             return;
         }
-        if matches!(kind, SurfaceKind::Settings | SurfaceKind::DockMenu | SurfaceKind::Other) {
+        if matches!(
+            kind,
+            SurfaceKind::Settings | SurfaceKind::DockMenu | SurfaceKind::Other
+        ) {
             return;
         }
         let (sw, sh) = self.screen_logical_size().unwrap_or((1920, 1080));
@@ -1162,9 +1166,7 @@ impl App {
             Some(&self.screenshot_settings),
         );
         if !self.recording.arm(options) {
-            surface
-                .state
-                .notify_error("Could not arm the recorder");
+            surface.state.notify_error("Could not arm the recorder");
             self.dirty_screenshot = true;
             return;
         }
@@ -1210,10 +1212,11 @@ impl App {
         }
         let _ = surface;
         if self.recording.state == screenshot::RecorderState::Countdown
-            && now_secs > self
-                .screenshot
-                .as_ref()
-                .map_or(now_secs, |s| s.last_tick_secs)
+            && now_secs
+                > self
+                    .screenshot
+                    .as_ref()
+                    .map_or(now_secs, |s| s.last_tick_secs)
         {
             if let Some(surface) = self.screenshot.as_mut() {
                 surface.last_tick_secs = now_secs;
@@ -1264,7 +1267,9 @@ impl App {
                     self.dirty_screenshot = true;
                 }
             }
-            if self.recording.state == screenshot::RecorderState::Idle && self.recording.child_pid().is_none() {
+            if self.recording.state == screenshot::RecorderState::Idle
+                && self.recording.child_pid().is_none()
+            {
                 if let Some(surface) = self.screenshot.as_ref() {
                     if surface.recording_hud {
                         if let Some(path) = self.recording.file.as_ref() {
@@ -1322,7 +1327,14 @@ impl App {
         let screen = self.primary_screen_name();
         if self
             .pin_board
-            .add(path, screen, rect.x, rect.y, rect.w.max(1.0), rect.h.max(1.0))
+            .add(
+                path,
+                screen,
+                rect.x,
+                rect.y,
+                rect.w.max(1.0),
+                rect.h.max(1.0),
+            )
             .is_some()
         {
             self.persist_pin_board();
@@ -1356,9 +1368,7 @@ impl App {
                 eprintln!("Bwliss: OCR copied text");
             }
             screenshot::OcrStatus::NoTool => {
-                surface
-                    .state
-                    .notify_error("OCR needs tesseract installed");
+                surface.state.notify_error("OCR needs tesseract installed");
             }
             screenshot::OcrStatus::Empty => {
                 surface.state.notify_error("No text found in the selection");
@@ -1475,7 +1485,10 @@ impl App {
                 }
             }
         }
-        if self.pin_surface.as_ref().is_some_and(|surface| surface.configured)
+        if self
+            .pin_surface
+            .as_ref()
+            .is_some_and(|surface| surface.configured)
             && self.dirty_pins
         {
             self.render_pins();
@@ -1533,12 +1546,16 @@ impl App {
         let (x, y) = (position.0 as f32, position.1 as f32);
         let screen = self.primary_screen_name();
         match kind {
-            PointerEventKind::Press { button: BTN_LEFT, .. } => {
+            PointerEventKind::Press {
+                button: BTN_LEFT, ..
+            } => {
                 if let Some(id) = self.pin_board.pin_at(&screen, x, y) {
                     self.pin_drag = Some((id, (x, y)));
                 }
             }
-            PointerEventKind::Press { button: BTN_RIGHT, .. } => {
+            PointerEventKind::Press {
+                button: BTN_RIGHT, ..
+            } => {
                 if let Some(id) = self.pin_board.pin_at(&screen, x, y) {
                     self.pin_board.remove(id);
                     self.persist_pin_board();
@@ -1575,7 +1592,8 @@ impl App {
                         self.pin_board.adjust_opacity(id, steps * 0.1)
                     } else {
                         let factor: f32 = if steps > 0.0 { 1.1 } else { 1.0 / 1.1 };
-                        self.pin_board.zoom_at(id, factor.powf(steps.abs()), 0.0, 0.0)
+                        self.pin_board
+                            .zoom_at(id, factor.powf(steps.abs()), 0.0, 0.0)
                     };
                     if changed {
                         self.dirty_pins = true;
@@ -1875,8 +1893,7 @@ impl App {
                         };
                         if surface.state.mode == screenshot::OverlayMode::Colour {
                             let image = surface.image.clone();
-                            let picked =
-                                surface.state.pick_colour_at(&image, x, y, mods.shift);
+                            let picked = surface.state.pick_colour_at(&image, x, y, mods.shift);
                             if picked.is_none() {
                                 surface.state.notify_error("No colour under the pointer");
                             }
@@ -2004,10 +2021,8 @@ impl App {
             // The frozen frame is drawn from the target's full-resolution
             // backdrop texture (full-screen, or centred in the markup
             // preview), never through the icon atlas.
-            self.renderer.set_backdrop_placement(
-                target,
-                Some((placement.rect, placement.radius)),
-            );
+            self.renderer
+                .set_backdrop_placement(target, Some((placement.rect, placement.radius)));
             self.renderer.render(target, &scene)
         };
         match outcome {

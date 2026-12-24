@@ -18,17 +18,33 @@ fn sun_times(ctx: &PaintContext<'_>) -> Option<(u16, u16, u16)> {
     Some((rise, set, rise))
 }
 
-fn paint_sun_arc(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_sun_arc(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let _ = inst;
     let pad = canvas.u(18.0);
     let sun_d = canvas.u(30.0);
-    let horizon = canvas.u(112.0).min((canvas.h - canvas.u(44.0)).max(canvas.u(40.0)));
+    let horizon = canvas
+        .u(112.0)
+        .min((canvas.h - canvas.u(44.0)).max(canvas.u(40.0)));
     let rx = ((canvas.w - pad * 2.0 - sun_d) * 0.5).max(1.0);
     let ry = (horizon - pad - sun_d * 0.5).max(canvas.u(20.0));
     let cx0 = canvas.w * 0.5;
     match sun_times(ctx) {
         None => {
-            canvas.text_at(canvas.w * 0.5, canvas.h * 0.5, "Sun times unavailable", canvas.u(14.0), 560, style.dim, TextAnchor::Center, None);
+            canvas.text_at(
+                canvas.w * 0.5,
+                canvas.h * 0.5,
+                "Sun times unavailable",
+                canvas.u(14.0),
+                560,
+                style.dim,
+                TextAnchor::Center,
+                None,
+            );
         }
         Some((rise, set, tomorrow_rise)) => {
             let now_min = ctx.data.now.minutes_of_day() as u16;
@@ -59,7 +75,14 @@ fn paint_sun_arc(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx:
                 });
                 t = end + gap;
             }
-            canvas.rect(pad, horizon, canvas.w - pad * 2.0, 1.0, 0.5, with_alpha(style.ink, 0.28));
+            canvas.rect(
+                pad,
+                horizon,
+                canvas.w - pad * 2.0,
+                1.0,
+                0.5,
+                with_alpha(style.ink, 0.28),
+            );
             // Lit portion already travelled (4dp, round caps in Lucid).
             if pos.up && pos.day_pos > 0.005 {
                 let mut lit = Vec::new();
@@ -102,7 +125,11 @@ fn paint_sun_arc(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx:
             canvas.text_at(
                 cx0,
                 col_top + line_height(next_label_size) * 0.5,
-                if pos.next_is_sunset { "Sunset in" } else { "Sunrise in" },
+                if pos.next_is_sunset {
+                    "Sunset in"
+                } else {
+                    "Sunrise in"
+                },
                 next_label_size,
                 520,
                 style.dim,
@@ -111,7 +138,8 @@ fn paint_sun_arc(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx:
             );
             canvas.tabular_text_at(
                 cx0,
-                col_top + line_height(next_label_size) - canvas.u(2.0) + line_height(span_size) * 0.5,
+                col_top + line_height(next_label_size) - canvas.u(2.0)
+                    + line_height(span_size) * 0.5,
                 sun_span(pos.next_in_min),
                 span_size,
                 600,
@@ -125,25 +153,94 @@ fn paint_sun_arc(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx:
             let end_time = canvas.u(16.0);
             let end_col_h = line_height(end_label) - canvas.u(1.0) + line_height(end_time);
             let end_top = horizon + canvas.u(10.0);
-            canvas.text_at(pad, end_top + line_height(end_label) * 0.5, "Sunrise", end_label, 520, style.dim, TextAnchor::Start, None);
-            canvas.tabular_text_at(pad, end_top + line_height(end_label) - canvas.u(1.0) + line_height(end_time) * 0.5, format_clock_minute(rise, ctx.data.use_24h), end_time, 600, style.ink, TextAnchor::Start, None);
-            canvas.text_at(canvas.w - pad, end_top + line_height(end_label) * 0.5, "Sunset", end_label, 520, style.dim, TextAnchor::End, None);
-            canvas.tabular_text_at(canvas.w - pad, end_top + line_height(end_label) - canvas.u(1.0) + line_height(end_time) * 0.5, format_clock_minute(set, ctx.data.use_24h), end_time, 600, style.ink, TextAnchor::End, None);
+            canvas.text_at(
+                pad,
+                end_top + line_height(end_label) * 0.5,
+                "Sunrise",
+                end_label,
+                520,
+                style.dim,
+                TextAnchor::Start,
+                None,
+            );
+            canvas.tabular_text_at(
+                pad,
+                end_top + line_height(end_label) - canvas.u(1.0) + line_height(end_time) * 0.5,
+                format_clock_minute(rise, ctx.data.use_24h),
+                end_time,
+                600,
+                style.ink,
+                TextAnchor::Start,
+                None,
+            );
+            canvas.text_at(
+                canvas.w - pad,
+                end_top + line_height(end_label) * 0.5,
+                "Sunset",
+                end_label,
+                520,
+                style.dim,
+                TextAnchor::End,
+                None,
+            );
+            canvas.tabular_text_at(
+                canvas.w - pad,
+                end_top + line_height(end_label) - canvas.u(1.0) + line_height(end_time) * 0.5,
+                format_clock_minute(set, ctx.data.use_24h),
+                end_time,
+                600,
+                style.ink,
+                TextAnchor::End,
+                None,
+            );
             let _ = end_col_h;
             let day_len = wrap_minutes(set as i32 - rise as i32) as u16;
             let cen_top = horizon + canvas.u(12.0);
-            canvas.text_at(cx0, cen_top + line_height(end_label) * 0.5, sun_span(day_len), end_label, 600, style.ink, TextAnchor::Center, None);
-            canvas.text_at(cx0, cen_top + line_height(end_label) - canvas.u(1.0) + line_height(canvas.u(11.0)) * 0.5, "of daylight", canvas.u(11.0), 520, style.faint, TextAnchor::Center, None);
+            canvas.text_at(
+                cx0,
+                cen_top + line_height(end_label) * 0.5,
+                sun_span(day_len),
+                end_label,
+                600,
+                style.ink,
+                TextAnchor::Center,
+                None,
+            );
+            canvas.text_at(
+                cx0,
+                cen_top + line_height(end_label) - canvas.u(1.0)
+                    + line_height(canvas.u(11.0)) * 0.5,
+                "of daylight",
+                canvas.u(11.0),
+                520,
+                style.faint,
+                TextAnchor::Center,
+                None,
+            );
         }
     }
 }
 
-fn paint_sun_times(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_sun_times(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let _ = inst;
     let pad = canvas.u(18.0);
     match sun_times(ctx) {
         None => {
-            canvas.text_at(canvas.w * 0.5, canvas.h * 0.5, "Sun times unavailable", canvas.u(14.0), 560, style.dim, TextAnchor::Center, None);
+            canvas.text_at(
+                canvas.w * 0.5,
+                canvas.h * 0.5,
+                "Sun times unavailable",
+                canvas.u(14.0),
+                560,
+                style.dim,
+                TextAnchor::Center,
+                None,
+            );
         }
         Some((rise, set, tomorrow_rise)) => {
             let now_min = ctx.data.now.minutes_of_day() as u16;
@@ -168,7 +265,11 @@ fn paint_sun_times(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
                     cy,
                     mark_d,
                     0.0,
-                    if *is_next { style.accent } else { with_alpha(style.accent, 0.45) },
+                    if *is_next {
+                        style.accent
+                    } else {
+                        with_alpha(style.accent, 0.45)
+                    },
                 );
                 let col_x = pad + mark_d + canvas.u(14.0);
                 let label_size = canvas.u(14.0);
@@ -219,11 +320,25 @@ fn paint_sun_times(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
     }
 }
 
-fn paint_sun_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_sun_compact(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let _ = inst;
     match sun_times(ctx) {
         None => {
-            canvas.text_at(canvas.w * 0.5, canvas.h * 0.5, "Sun times unavailable", canvas.u(13.0), 560, style.dim, TextAnchor::Center, None);
+            canvas.text_at(
+                canvas.w * 0.5,
+                canvas.h * 0.5,
+                "Sun times unavailable",
+                canvas.u(13.0),
+                560,
+                style.dim,
+                TextAnchor::Center,
+                None,
+            );
         }
         Some((rise, set, tomorrow_rise)) => {
             let now_min = ctx.data.now.minutes_of_day() as u16;
@@ -242,7 +357,11 @@ fn paint_sun_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
             let time_size = canvas.u(28.0);
             let col_h = line_height(label_size) - canvas.u(2.0) + line_height(time_size);
             let top = cy - col_h * 0.5;
-            let what = if pos.next_is_sunset { "Sunset" } else { "Sunrise" };
+            let what = if pos.next_is_sunset {
+                "Sunset"
+            } else {
+                "Sunrise"
+            };
             canvas.text_at(
                 col_x,
                 top + line_height(label_size) * 0.5,
@@ -268,7 +387,12 @@ fn paint_sun_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     }
 }
 
-pub fn paint_sun(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_sun(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match inst.variant.as_str() {
         "times" => paint_sun_times(canvas, inst, style, ctx),
         "compact" => paint_sun_compact(canvas, inst, style, ctx),

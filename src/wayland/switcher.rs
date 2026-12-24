@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     // -----------------------------------------------------------------
     // Window switcher
     // -----------------------------------------------------------------
@@ -27,7 +26,12 @@ impl App {
                     client.app_id.as_deref().unwrap_or("Window"),
                 ),
                 icon: None,
-                workspace: client.tags.first().copied().filter(|tag| *tag > 0).or(active_workspace),
+                workspace: client
+                    .tags
+                    .first()
+                    .copied()
+                    .filter(|tag| *tag > 0)
+                    .or(active_workspace),
                 workspace_name: None,
                 monitor: client.monitor.clone(),
                 focused: client.focused,
@@ -139,10 +143,16 @@ impl App {
                             .into_iter()
                             .filter(|candidate| *candidate == id || live_set.contains(candidate))
                             .collect();
-                        if let Some(pos) = overlay.state.rows.iter().position(|candidate| *candidate == id) {
+                        if let Some(pos) = overlay
+                            .state
+                            .rows
+                            .iter()
+                            .position(|candidate| *candidate == id)
+                        {
                             overlay.state.index = pos;
                         } else if !overlay.state.rows.is_empty() {
-                            overlay.state.index = overlay.state.index.min(overlay.state.rows.len() - 1);
+                            overlay.state.index =
+                                overlay.state.index.min(overlay.state.rows.len() - 1);
                         }
                     }
                 }
@@ -192,9 +202,10 @@ impl App {
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
-                self.dirty_switcher = self.switcher_overlay.as_ref().is_some_and(|overlay| {
-                    overlay.state.is_visible(now_ms, &self.look)
-                });
+                self.dirty_switcher = self
+                    .switcher_overlay
+                    .as_ref()
+                    .is_some_and(|overlay| overlay.state.is_visible(now_ms, &self.look));
                 self.switcher_error = None;
             }
             Ok(RenderOutcome::Deferred) => {}
@@ -233,7 +244,9 @@ impl App {
                 if let SwitcherHit::Tile(index) = hit {
                     if let Some(overlay) = self.switcher_overlay.as_mut() {
                         let before = overlay.state.index;
-                        overlay.state.pointer_hover(index, position.0 as f32, position.1 as f32);
+                        overlay
+                            .state
+                            .pointer_hover(index, position.0 as f32, position.1 as f32);
                         if overlay.state.index != before {
                             self.dirty_switcher = true;
                         }
@@ -287,13 +300,8 @@ impl App {
         let now_ms = unix_millis_now();
         let width = overlay.surface.logical_w as f32;
         let height = overlay.surface.logical_h as f32;
-        let layout = crate::switcher::switcher_layout(
-            &overlay.state,
-            &self.look,
-            width,
-            height,
-            now_ms,
-        );
+        let layout =
+            crate::switcher::switcher_layout(&overlay.state, &self.look, width, height, now_ms);
         let key = match event.keysym {
             Keysym::Escape => SwitcherKey::Escape,
             Keysym::Tab => {

@@ -27,15 +27,13 @@ impl WidgetInput {
         // the field's click-away rule, then the press itself continues.
         if self.text_edit.is_some() {
             let field_action = self.field_action();
-            let inside = self
-                .context_target(x, y)
-                .is_some_and(|(uid, action)| {
-                    action == field_action
-                        && self
-                            .text_edit
-                            .as_ref()
-                            .is_some_and(|(editing, _)| editing == &uid)
-                });
+            let inside = self.context_target(x, y).is_some_and(|(uid, action)| {
+                action == field_action
+                    && self
+                        .text_edit
+                        .as_ref()
+                        .is_some_and(|(editing, _)| editing == &uid)
+            });
             if inside {
                 self.place_inline_caret_at(board, w, h, x, y, false);
                 self.text_press = true;
@@ -69,10 +67,7 @@ impl WidgetInput {
         if self.desktop_menu.open {
             let layout = desktop_layout(&self.desktop_menu, w, h, self.scale(), self.reserved);
             if layout.card.contains(x, y) {
-                self.desktop_menu.pressed = layout
-                    .rows
-                    .iter()
-                    .position(|rect| rect.contains(x, y));
+                self.desktop_menu.pressed = layout.rows.iter().position(|rect| rect.contains(x, y));
                 result.consumed = true;
                 return result;
             }
@@ -94,7 +89,12 @@ impl WidgetInput {
                         .iter()
                         .find(|(k, v, _)| *k == kind && *v == variant)
                         .map(|(_, _, rect)| *rect)
-                        .unwrap_or(Rect { x, y, w: 1.0, h: 1.0 });
+                        .unwrap_or(Rect {
+                            x,
+                            y,
+                            w: 1.0,
+                            h: 1.0,
+                        });
                     self.panel.tile_press = Some((kind, variant, x, y, rect));
                     self.panel.search_focus = false;
                 } else if matches!(hit, Some(PanelHit::Search)) {
@@ -251,7 +251,6 @@ impl WidgetInput {
         result
     }
 
-
     /// Right press routing: sheet transfer/dismiss, panel swallow,
     /// card right-drag candidate, or empty-desktop menu request.
     pub fn press_right(
@@ -342,7 +341,6 @@ impl WidgetInput {
         result
     }
 
-
     /// Motion routing. Always refreshes media/widget hover first; sheets,
     /// drags and the marquee then consume what they need.
     #[allow(clippy::too_many_arguments)]
@@ -418,7 +416,11 @@ impl WidgetInput {
                     let fit = screen_fit_scale(w, h);
                     let laid = board.laid_scale;
                     let (fw, fh) = kind.fresh_size(&variant, laid);
-                    let ss = if kind.is_resizable_variant(&variant) { 1.0 } else { laid };
+                    let ss = if kind.is_resizable_variant(&variant) {
+                        1.0
+                    } else {
+                        laid
+                    };
                     let nat_w = (fw * ss * fit).round().max(1.0);
                     let nat_h = (fh * ss * fit).round().max(1.0);
                     let fx = if preview.w > 0.0 {
@@ -541,8 +543,7 @@ impl WidgetInput {
             marquee.bx = x.clamp(0.0, w);
             marquee.by = y.clamp(0.0, h);
             if !marquee.dragging
-                && ((marquee.bx - marquee.ax).abs() > 4.0
-                    || (marquee.by - marquee.ay).abs() > 4.0)
+                && ((marquee.bx - marquee.ax).abs() > 4.0 || (marquee.by - marquee.ay).abs() > 4.0)
             {
                 marquee.dragging = true;
             }
@@ -583,9 +584,7 @@ impl WidgetInput {
                         self.spot_timer = 1.1;
                     }
                     _ => {
-                        if self.spot_row.take().is_some()
-                            && self.spot_uid.is_some()
-                        {
+                        if self.spot_row.take().is_some() && self.spot_uid.is_some() {
                             self.spot_uid = None;
                             self.spot_timer = 0.0;
                         }
@@ -606,12 +605,10 @@ impl WidgetInput {
         }
         if self.edit.is_active() {
             let changed = self.changed_now(board);
-            self.toolbar_hover =
-                self.toolbar_at(x, y, w, h, self.toolbar_can_undo(), changed);
+            self.toolbar_hover = self.toolbar_at(x, y, w, h, self.toolbar_can_undo(), changed);
         }
         result
     }
-
 
     /// Left release routing. Returns `consumed` when the desktop layer
     /// handled the release; otherwise the glue runs its normal
@@ -803,15 +800,9 @@ impl WidgetInput {
         result
     }
 
-
     /// Right release routing: right-drag ends the move; a still press
     /// toggles the card's sheet at the press point.
-    pub fn release_right(
-        &mut self,
-        board: &mut WidgetBoard,
-        x: f32,
-        y: f32,
-    ) -> RouteResult {
+    pub fn release_right(&mut self, board: &mut WidgetBoard, x: f32, y: f32) -> RouteResult {
         let mut result = RouteResult::default();
         let Some(drag) = self.press_drag.take() else {
             result.consumed = self.menu.is_some() || self.desktop_menu.open;
@@ -834,7 +825,6 @@ impl WidgetInput {
         result.consumed = true;
         result
     }
-
 
     /// Jumps the panel scroll to the scrollbar track position `y`
     /// (press/drag on the thumb, 1:1 like the settings pane bar).
@@ -897,10 +887,7 @@ impl WidgetInput {
         if self.panel.open {
             let layout = panel_layout(&self.panel, board, w, h, self.scale(), primary);
             if layout.sheet.contains(x, y) {
-                let chip_hit = layout
-                    .chips
-                    .iter()
-                    .any(|(_, rect)| rect.contains(x, y))
+                let chip_hit = layout.chips.iter().any(|(_, rect)| rect.contains(x, y))
                     || (y >= layout.panes.y
                         && y < layout.panes.y + self.dp(46.0)
                         && self.panel.tab == PanelTab::Add);
@@ -920,7 +907,6 @@ impl WidgetInput {
         }
         false
     }
-
 
     /// Keyboard routing for the desktop layer. Returns `(consumed, result)`.
     #[allow(clippy::too_many_arguments)]
@@ -967,8 +953,7 @@ impl WidgetInput {
                     return (true, result);
                 }
                 _ => {
-                    if let Some((_handled, changed)) =
-                        self.apply_inline_text_key(&key, &mut result)
+                    if let Some((_handled, changed)) = self.apply_inline_text_key(&key, &mut result)
                     {
                         if changed && self.text_kind == TextFieldKind::Notes {
                             self.commit_notes_keystroke(board, &mut result);
@@ -1023,12 +1008,7 @@ impl WidgetInput {
                         for k in 0..n {
                             let index = (start + k) % n;
                             let row = &self.desktop_menu.rows[index];
-                            if !row.disabled
-                                && row
-                                    .label
-                                    .to_ascii_lowercase()
-                                    .starts_with(needle)
-                            {
+                            if !row.disabled && row.label.to_ascii_lowercase().starts_with(needle) {
                                 self.desktop_menu.lit = Some(index);
                                 break;
                             }
@@ -1103,7 +1083,10 @@ impl WidgetInput {
                 }
                 DesktopKey::Tab { back } => {
                     let tabs = [PanelTab::Add, PanelTab::Placed, PanelTab::Layouts];
-                    let index = tabs.iter().position(|tab| *tab == self.panel.tab).unwrap_or(0);
+                    let index = tabs
+                        .iter()
+                        .position(|tab| *tab == self.panel.tab)
+                        .unwrap_or(0);
                     let next = if back {
                         (index + tabs.len() - 1) % tabs.len()
                     } else {
@@ -1126,8 +1109,7 @@ impl WidgetInput {
                 DesktopKey::Enter if self.panel.search_focus => {
                     self.panel.search_select_all = false;
                     if self.panel.tab == PanelTab::Add {
-                        let layout =
-                            panel_layout(&self.panel, board, w, h, self.scale(), primary);
+                        let layout = panel_layout(&self.panel, board, w, h, self.scale(), primary);
                         if let Some((kind, variant, _)) = layout.tiles.first().cloned() {
                             let executed = self.execute_panel_hit(
                                 board,
@@ -1175,7 +1157,6 @@ impl WidgetInput {
         let _ = (screens, primary);
         (false, result)
     }
-
 
     pub(super) fn desktop_step(&self, from: Option<usize>, dir: i32) -> Option<usize> {
         let rows = &self.desktop_menu.rows;

@@ -34,7 +34,14 @@ fn phone_actions(inst: &WidgetInstance) -> Vec<(&'static str, &'static str)> {
 
 /// Lucid Mark: the phone glyph inside a cookie9 shape (accent when
 /// connected, faint with phonelink_off otherwise).
-fn paint_phone_mark(canvas: &mut Canvas, style: &Style, cx: f32, cy: f32, d: f32, phone: Option<&PhoneInfo>) {
+fn paint_phone_mark(
+    canvas: &mut Canvas,
+    style: &Style,
+    cx: f32,
+    cy: f32,
+    d: f32,
+    phone: Option<&PhoneInfo>,
+) {
     let connected = phone.is_some_and(|p| p.connected);
     let fill = if connected {
         style.accent
@@ -47,13 +54,24 @@ fn paint_phone_mark(canvas: &mut Canvas, style: &Style, cx: f32, cy: f32, d: f32
     } else {
         "phonelink_off"
     };
-    let color = if connected { style.fg_accent } else { style.dim };
+    let color = if connected {
+        style.fg_accent
+    } else {
+        style.dim
+    };
     canvas.icon_centered(glyph, cx, cy, d * 0.48, color, 1.0);
 }
 
 /// Lucid BatteryRing: 34dp, 3.5 stroke, bare percent (or "?") inside,
 /// error tint at 15% or below while not charging.
-fn paint_phone_battery_ring(canvas: &mut Canvas, style: &Style, ctx: &PaintContext<'_>, phone: &PhoneInfo, cx: f32, cy: f32) {
+fn paint_phone_battery_ring(
+    canvas: &mut Canvas,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+    phone: &PhoneInfo,
+    cx: f32,
+    cy: f32,
+) {
     let d = canvas.u(34.0);
     let (frac, label, hue) = match phone.battery_percent {
         Some(p) => {
@@ -66,11 +84,34 @@ fn paint_phone_battery_ring(canvas: &mut Canvas, style: &Style, ctx: &PaintConte
         }
         None => (0.0, "?".to_string(), style.accent),
     };
-    canvas.circular_progress(cx, cy, d, canvas.u(3.5), frac, hue, with_alpha(style.ink, 0.12), false);
-    canvas.tabular_text_at(cx, cy, label, canvas.u(11.0), 680, style.ink, TextAnchor::Center, None);
+    canvas.circular_progress(
+        cx,
+        cy,
+        d,
+        canvas.u(3.5),
+        frac,
+        hue,
+        with_alpha(style.ink, 0.12),
+        false,
+    );
+    canvas.tabular_text_at(
+        cx,
+        cy,
+        label,
+        canvas.u(11.0),
+        680,
+        style.ink,
+        TextAnchor::Center,
+        None,
+    );
 }
 
-fn paint_phone_disconnected(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, phone: Option<&PhoneInfo>) {
+fn paint_phone_disconnected(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    phone: Option<&PhoneInfo>,
+) {
     let _ = inst;
     let mark_d = canvas.u(56.0).min(canvas.h * 0.34).max(canvas.u(20.0));
     let title_size = canvas.u(14.0);
@@ -93,12 +134,23 @@ fn paint_phone_disconnected(canvas: &mut Canvas, inst: &WidgetInstance, style: &
         } else {
             0.0
         }
-        + if show_button { canvas.u(8.0) + btn_h } else { 0.0 };
+        + if show_button {
+            canvas.u(8.0) + btn_h
+        } else {
+            0.0
+        };
     if total < mark_d {
         total = mark_d;
     }
     let mut y = ((canvas.h - total) * 0.5).max(0.0);
-    paint_phone_mark(canvas, style, canvas.w * 0.5, y + mark_d * 0.5, mark_d, phone);
+    paint_phone_mark(
+        canvas,
+        style,
+        canvas.w * 0.5,
+        y + mark_d * 0.5,
+        mark_d,
+        phone,
+    );
     y += mark_d + canvas.u(8.0);
     canvas.text_at(
         canvas.w * 0.5,
@@ -113,7 +165,10 @@ fn paint_phone_disconnected(canvas: &mut Canvas, inst: &WidgetInstance, style: &
     y += line_height(title_size);
     if show_body {
         y += canvas.u(8.0);
-        for (i, line) in wrap_text(body_text, body_size, 520, body_w).iter().enumerate() {
+        for (i, line) in wrap_text(body_text, body_size, 520, body_w)
+            .iter()
+            .enumerate()
+        {
             canvas.text_at(
                 canvas.w * 0.5,
                 y + line_height(body_size) * (i as f32 + 0.5),
@@ -134,7 +189,14 @@ fn paint_phone_disconnected(canvas: &mut Canvas, inst: &WidgetInstance, style: &
         let w = icon_d + canvas.u(6.0) + text_width(label, canvas.u(12.0), 620) + canvas.u(24.0);
         let x = (canvas.w - w) * 0.5;
         canvas.rect(x, y, w, btn_h, btn_h * 0.5, with_alpha(style.ink, 0.10));
-        canvas.icon_centered("refresh", x + canvas.u(12.0) + icon_d * 0.5, y + btn_h * 0.5, icon_d, style.ink, 1.0);
+        canvas.icon_centered(
+            "refresh",
+            x + canvas.u(12.0) + icon_d * 0.5,
+            y + btn_h * 0.5,
+            icon_d,
+            style.ink,
+            1.0,
+        );
         canvas.text_at(
             x + canvas.u(12.0) + icon_d + canvas.u(6.0),
             y + btn_h * 0.5,
@@ -149,7 +211,12 @@ fn paint_phone_disconnected(canvas: &mut Canvas, inst: &WidgetInstance, style: &
     }
 }
 
-pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_kdeconnect(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let phone = ctx.data.phone.as_ref();
     // Nothing reachable (or nothing paired): centred disconnected face
     // on every variant.
@@ -176,7 +243,11 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         canvas.text_at(
             col_x,
             top + line_height(name_size) * 0.5,
-            if phone.name.is_empty() { "Phone".to_string() } else { phone.name.clone() },
+            if phone.name.is_empty() {
+                "Phone".to_string()
+            } else {
+                phone.name.clone()
+            },
             name_size,
             600,
             style.ink,
@@ -185,8 +256,15 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         );
         let sub = format!(
             "{}{}",
-            phone.battery_percent.map(|p| format!("{p}%")).unwrap_or_default(),
-            if phone.battery_charging { " · charging" } else { "" }
+            phone
+                .battery_percent
+                .map(|p| format!("{p}%"))
+                .unwrap_or_default(),
+            if phone.battery_charging {
+                " · charging"
+            } else {
+                ""
+            }
         );
         canvas.tabular_text_at(
             col_x,
@@ -199,9 +277,27 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
             Some((col_right - col_x).max(1.0)),
         );
         if inst.opts.show_ring {
-            canvas.circle(ring_x + ring_d * 0.5, cy, ring_d * 0.5, with_alpha(style.ink, 0.10));
-            canvas.icon_centered("ring_volume", ring_x + ring_d * 0.5, cy, canvas.u(20.0), style.ink, 1.0);
-            canvas.widget_target(WidgetAction::PhoneAction("ring"), ring_x, cy - ring_d * 0.5, ring_d, ring_d);
+            canvas.circle(
+                ring_x + ring_d * 0.5,
+                cy,
+                ring_d * 0.5,
+                with_alpha(style.ink, 0.10),
+            );
+            canvas.icon_centered(
+                "ring_volume",
+                ring_x + ring_d * 0.5,
+                cy,
+                canvas.u(20.0),
+                style.ink,
+                1.0,
+            );
+            canvas.widget_target(
+                WidgetAction::PhoneAction("ring"),
+                ring_x,
+                cy - ring_d * 0.5,
+                ring_d,
+                ring_d,
+            );
         }
         return;
     }
@@ -210,7 +306,14 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     let head_h = canvas.u(48.0);
     let head_cy = head_y + head_h * 0.5;
     let mark_d = canvas.u(46.0);
-    paint_phone_mark(canvas, style, pad + mark_d * 0.5, head_cy, mark_d, Some(phone));
+    paint_phone_mark(
+        canvas,
+        style,
+        pad + mark_d * 0.5,
+        head_cy,
+        mark_d,
+        Some(phone),
+    );
     let ring_cx = canvas.w - pad - canvas.u(17.0);
     paint_phone_battery_ring(canvas, style, ctx, phone, ring_cx, head_cy);
     let col_x = pad + mark_d + canvas.u(12.0);
@@ -222,7 +325,11 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     canvas.text_at(
         col_x,
         top + line_height(name_size) * 0.5,
-        if phone.name.is_empty() { "Phone".to_string() } else { phone.name.clone() },
+        if phone.name.is_empty() {
+            "Phone".to_string()
+        } else {
+            phone.name.clone()
+        },
         name_size,
         600,
         style.ink,
@@ -233,7 +340,12 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     let status_y = top + line_height(name_size) + line_height(status_size) * 0.5;
     let mut status_x = col_x;
     if let Some(sig) = phone.signal_strength {
-        let bars_idx = if sig > 4 { (sig as usize * 4) / 100 } else { sig as usize }.min(4);
+        let bars_idx = if sig > 4 {
+            (sig as usize * 4) / 100
+        } else {
+            sig as usize
+        }
+        .min(4);
         let bars_name = [
             "signal_cellular_0_bar",
             "signal_cellular_1_bar",
@@ -241,7 +353,14 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
             "signal_cellular_3_bar",
             "signal_cellular_4_bar",
         ][bars_idx];
-        canvas.icon_centered(bars_name, status_x + canvas.u(9.0), status_y, canvas.u(18.0), style.ink, 1.0);
+        canvas.icon_centered(
+            bars_name,
+            status_x + canvas.u(9.0),
+            status_y,
+            canvas.u(18.0),
+            style.ink,
+            1.0,
+        );
         status_x += canvas.u(18.0) + canvas.u(6.0);
     }
     canvas.text_at(
@@ -260,10 +379,24 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         let box_y = head_y + head_h + canvas.u(12.0);
         let box_w = (canvas.w - box_x * 2.0).max(1.0);
         let box_h = canvas.u(60.0);
-        canvas.rect(box_x, box_y, box_w, box_h, canvas.u(18.0), with_alpha(style.ink, 0.07));
+        canvas.rect(
+            box_x,
+            box_y,
+            box_w,
+            box_h,
+            canvas.u(18.0),
+            with_alpha(style.ink, 0.07),
+        );
         let has_media = !phone.media_title.is_empty();
         let box_cy = box_y + box_h * 0.5;
-        canvas.icon_centered("music_note", box_x + canvas.u(14.0) + canvas.u(10.0), box_cy, canvas.u(20.0), style.accent, 1.0);
+        canvas.icon_centered(
+            "music_note",
+            box_x + canvas.u(14.0) + canvas.u(10.0),
+            box_cy,
+            canvas.u(20.0),
+            style.accent,
+            1.0,
+        );
         // Transport at the right: xs skip buttons around a 40dp play box.
         let play_d = canvas.u(40.0);
         let xs_d = canvas.u(30.0);
@@ -274,12 +407,17 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         let t_size = canvas.u(14.0);
         let a_size = canvas.u(12.0);
         let art = !phone.media_artist.is_empty();
-        let col_h = line_height(t_size) - if art { canvas.u(2.0) } else { 0.0 } + if art { line_height(a_size) } else { 0.0 };
+        let col_h = line_height(t_size) - if art { canvas.u(2.0) } else { 0.0 }
+            + if art { line_height(a_size) } else { 0.0 };
         let t_top = box_cy - col_h * 0.5;
         canvas.text_at(
             title_x,
             t_top + line_height(t_size) * 0.5,
-            if has_media { phone.media_title.clone() } else { "Nothing playing".to_string() },
+            if has_media {
+                phone.media_title.clone()
+            } else {
+                "Nothing playing".to_string()
+            },
             t_size,
             600,
             style.ink,
@@ -298,42 +436,104 @@ pub fn paint_kdeconnect(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
                 Some((title_right - title_x).max(1.0)),
             );
         }
-        canvas.icon_centered("skip_previous", ctl_x + xs_d * 0.5, box_cy, canvas.u(18.0), if has_media { style.ink } else { with_alpha(style.ink, 0.38) }, 1.0);
-        canvas.widget_target(WidgetAction::PhoneAction("media_previous"), ctl_x, box_cy - xs_d * 0.5, xs_d, xs_d);
-        let play_x = ctl_x + xs_d;
-        canvas.rect(play_x, box_cy - play_d * 0.5, play_d, play_d, play_d * 0.5, with_alpha(style.accent, if has_media { 1.0 } else { 0.4 }));
         canvas.icon_centered(
-            if phone.media_playing { "pause" } else { "play_arrow" },
+            "skip_previous",
+            ctl_x + xs_d * 0.5,
+            box_cy,
+            canvas.u(18.0),
+            if has_media {
+                style.ink
+            } else {
+                with_alpha(style.ink, 0.38)
+            },
+            1.0,
+        );
+        canvas.widget_target(
+            WidgetAction::PhoneAction("media_previous"),
+            ctl_x,
+            box_cy - xs_d * 0.5,
+            xs_d,
+            xs_d,
+        );
+        let play_x = ctl_x + xs_d;
+        canvas.rect(
+            play_x,
+            box_cy - play_d * 0.5,
+            play_d,
+            play_d,
+            play_d * 0.5,
+            with_alpha(style.accent, if has_media { 1.0 } else { 0.4 }),
+        );
+        canvas.icon_centered(
+            if phone.media_playing {
+                "pause"
+            } else {
+                "play_arrow"
+            },
             play_x + play_d * 0.5,
             box_cy,
             canvas.u(22.0),
             style.fg_accent,
             1.0,
         );
-        canvas.widget_target(WidgetAction::PhoneAction("media_toggle"), play_x, box_cy - play_d * 0.5, play_d, play_d);
+        canvas.widget_target(
+            WidgetAction::PhoneAction("media_toggle"),
+            play_x,
+            box_cy - play_d * 0.5,
+            play_d,
+            play_d,
+        );
         let next_x = play_x + play_d;
-        canvas.icon_centered("skip_next", next_x + xs_d * 0.5, box_cy, canvas.u(18.0), if has_media { style.ink } else { with_alpha(style.ink, 0.38) }, 1.0);
-        canvas.widget_target(WidgetAction::PhoneAction("media_next"), next_x, box_cy - xs_d * 0.5, xs_d, xs_d);
+        canvas.icon_centered(
+            "skip_next",
+            next_x + xs_d * 0.5,
+            box_cy,
+            canvas.u(18.0),
+            if has_media {
+                style.ink
+            } else {
+                with_alpha(style.ink, 0.38)
+            },
+            1.0,
+        );
+        canvas.widget_target(
+            WidgetAction::PhoneAction("media_next"),
+            next_x,
+            box_cy - xs_d * 0.5,
+            xs_d,
+            xs_d,
+        );
         // Action group at the foot of the remote item.
         let btn = canvas
             .u(52.0)
-            .min(((canvas.w - canvas.u(28.0)) - canvas.u(3.0) * (phone_actions(inst).len().saturating_sub(1)) as f32)
-                / phone_actions(inst).len().max(1) as f32)
+            .min(
+                ((canvas.w - canvas.u(28.0))
+                    - canvas.u(3.0) * (phone_actions(inst).len().saturating_sub(1)) as f32)
+                    / phone_actions(inst).len().max(1) as f32,
+            )
             .max(canvas.u(28.0));
         paint_phone_action_group_at(canvas, style, inst, canvas.h - canvas.u(14.0) - btn);
     } else {
         // Card: action group anchored to the bottom (16dp margin).
         let btn = canvas
             .u(52.0)
-            .min(((canvas.w - canvas.u(32.0)) - canvas.u(3.0) * (phone_actions(inst).len().saturating_sub(1)) as f32)
-                / phone_actions(inst).len().max(1) as f32)
+            .min(
+                ((canvas.w - canvas.u(32.0))
+                    - canvas.u(3.0) * (phone_actions(inst).len().saturating_sub(1)) as f32)
+                    / phone_actions(inst).len().max(1) as f32,
+            )
             .max(canvas.u(28.0));
         paint_phone_action_group_at(canvas, style, inst, canvas.h - canvas.u(16.0) - btn);
     }
 }
 
 /// Action group with an explicit button size (Lucid binds it per face).
-fn paint_phone_action_group_at(canvas: &mut Canvas, style: &Style, inst: &WidgetInstance, btn_y: f32) {
+fn paint_phone_action_group_at(
+    canvas: &mut Canvas,
+    style: &Style,
+    inst: &WidgetInstance,
+    btn_y: f32,
+) {
     let actions = phone_actions(inst);
     if actions.is_empty() {
         return;
@@ -368,7 +568,14 @@ fn paint_phone_action_group_at(canvas: &mut Canvas, style: &Style, inst: &Widget
             ],
             with_alpha(style.ink, 0.09),
         );
-        canvas.icon_centered(icon, x + btn * 0.5, btn_y + btn * 0.5, canvas.u(20.0), style.ink, 1.0);
+        canvas.icon_centered(
+            icon,
+            x + btn * 0.5,
+            btn_y + btn * 0.5,
+            canvas.u(20.0),
+            style.ink,
+            1.0,
+        );
         canvas.widget_target(WidgetAction::PhoneAction(key), x, btn_y, btn, btn);
         x += btn + canvas.u(3.0);
     }

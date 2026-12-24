@@ -7,9 +7,7 @@
 //! never be overdrawn by scrolled page content.
 
 use super::*;
-use crate::render::paint::{
-    with_pref_layout, settings_layout_for, FontPanelLayout, FONT_ITEM_H,
-};
+use crate::render::paint::{settings_layout_for, with_pref_layout, FontPanelLayout, FONT_ITEM_H};
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner;
 
 const FONT_PANEL_PAD: f32 = 6.0;
@@ -100,7 +98,11 @@ impl App {
                 return;
             }
         }
-        let Some(parent) = self.settings.as_ref().map(|settings| settings.window.xdg_surface().clone()) else {
+        let Some(parent) = self
+            .settings
+            .as_ref()
+            .map(|settings| settings.window.xdg_surface().clone())
+        else {
             return;
         };
         let positioner = match XdgPositioner::new(&self.xdg_shell) {
@@ -115,12 +117,7 @@ impl App {
         // Surface top-left lands on the inset origin; the card inside
         // then sits exactly on the panel geometry (which already
         // flips above the trigger when the pane bottom is near).
-        positioner.set_anchor_rect(
-            origin.0.round() as i32,
-            origin.1.round() as i32,
-            1,
-            1,
-        );
+        positioner.set_anchor_rect(origin.0.round() as i32, origin.1.round() as i32, 1, 1);
         positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
         positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
         positioner.set_constraint_adjustment(
@@ -153,13 +150,16 @@ impl App {
 
     /// Routes pointer events received on the popup surface back through the
     /// settings pointer handler in window coordinates.
-    pub(super) fn settings_popup_pointer(
-        &mut self,
-        kind: &PointerEventKind,
-        position: (f64, f64),
-    ) {
-        let origin = self.settings_popup.as_ref().map(|p| p.origin).unwrap_or((0.0, 0.0));
-        let win = (position.0 + f64::from(origin.0), position.1 + f64::from(origin.1));
+    pub(super) fn settings_popup_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
+        let origin = self
+            .settings_popup
+            .as_ref()
+            .map(|p| p.origin)
+            .unwrap_or((0.0, 0.0));
+        let win = (
+            position.0 + f64::from(origin.0),
+            position.1 + f64::from(origin.1),
+        );
         self.settings_pointer(kind, win);
     }
 
@@ -198,7 +198,8 @@ impl App {
             .families
             .iter()
             .position(|family| family.eq_ignore_ascii_case(&current));
-        let mut combo = glint::dropdown::ComboBox::new((*dropdown.families).clone(), selected_index);
+        let mut combo =
+            glint::dropdown::ComboBox::new((*dropdown.families).clone(), selected_index);
         combo.set_filter(dropdown.filter.clone());
         combo.cursor = dropdown.filter_cursor.min(dropdown.filter.len());
         combo.anchor = dropdown.filter_anchor.min(dropdown.filter.len());
@@ -242,7 +243,10 @@ impl App {
             .collect();
         let mut layout = layout;
         for (row, (_, _, filtered_index)) in layout.rows.iter_mut().zip(panel.items.iter()) {
-            row.1 = filtered.get(*filtered_index).copied().unwrap_or(*filtered_index);
+            row.1 = filtered
+                .get(*filtered_index)
+                .copied()
+                .unwrap_or(*filtered_index);
         }
         let style = glint::dropdown::ComboBoxStyle {
             width: card.w,

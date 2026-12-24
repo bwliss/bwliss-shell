@@ -35,7 +35,12 @@ pub const WALLPAPER_SCROLLBAR_BAND_H: f32 = 18.0;
 /// Scrollbar band rect (panel space) shared by the painter and the
 /// shell's hover/drag hit-testing.
 #[must_use]
-pub fn wallpaper_scrollbar_band(area_w: f32, area_bottom: f32, area_x: f32, look: &LookConfig) -> Rect {
+pub fn wallpaper_scrollbar_band(
+    area_w: f32,
+    area_bottom: f32,
+    area_x: f32,
+    look: &LookConfig,
+) -> Rect {
     let metrics = LauncherRowMetrics::from_look(look);
     let px = |value: f32| look.dp(value * metrics.scale);
     let track_w = wallpaper_scrollbar_track_w(area_w, look);
@@ -56,9 +61,7 @@ pub fn wallpaper_scrollbar_track_w(area_w: f32, look: &LookConfig) -> f32 {
     let metrics = LauncherRowMetrics::from_look(look);
     let px = |value: f32| look.dp(value * metrics.scale);
     let max_w = (area_w - px(48.0)).max(px(80.0));
-    (area_w * 0.85)
-        .min(max_w)
-        .max(px(220.0).min(max_w))
+    (area_w * 0.85).min(max_w).max(px(220.0).min(max_w))
 }
 
 /// Track top (panel space) for the wallpaper picker scrollbar: below
@@ -289,10 +292,7 @@ pub(super) fn launcher_tab_label_width(mode: LauncherMode, label_size: f32) -> f
 /// Natural expanded width of `mode`'s tab: leading pad, glyph, label gap,
 /// measured label and trailing pad (Lucid `LauncherHead` item width).
 #[must_use]
-pub(super) fn launcher_tab_active_width(
-    mode: LauncherMode,
-    tab: &LauncherModeTabMetrics,
-) -> f32 {
+pub(super) fn launcher_tab_active_width(mode: LauncherMode, tab: &LauncherModeTabMetrics) -> f32 {
     (tab.leading
         + tab.glyph
         + tab.label_gap
@@ -408,8 +408,7 @@ pub fn launcher_animated_mode_tabs(
             .find(|(candidate, _)| candidate == mode)
             .map_or(if *mode == active { 1.0 } else { 0.0 }, |(_, value)| *value)
             .clamp(-0.05, 1.12);
-        let active_w =
-            launcher_tab_active_width(*mode, &tab) * layout.mode_tab_scale;
+        let active_w = launcher_tab_active_width(*mode, &tab) * layout.mode_tab_scale;
         let w = (inactive_w + expansion * (active_w - inactive_w)).max(1.0);
         rects.push((
             *mode,
@@ -591,9 +590,8 @@ pub fn wallpaper_picker_metrics(
     let hero_w = px(420.0).min((width * 0.177).round()).max(px(280.0));
     let hero_h = (hero_w * 0.62).round();
     let (mid_share, small_share) = config.strip_step_shares();
-    let base_w = hero_w
-        + 2.0 * ((hero_w * 0.70).round() + gap)
-        + 2.0 * ((hero_w * 0.44).round() + gap);
+    let base_w =
+        hero_w + 2.0 * ((hero_w * 0.70).round() + gap) + 2.0 * ((hero_w * 0.44).round() + gap);
     let strip_w = hero_w
         + 2.0 * ((hero_w * mid_share).round() + gap)
         + 2.0 * ((hero_w * small_share).round() + gap)
@@ -605,9 +603,7 @@ pub fn wallpaper_picker_metrics(
     let rows = config.tiles_rows_clamped() as f32;
     let tile_base = (hero_h * 0.5).round();
     let content_max = (height * 0.62).round().max(px(400.0));
-    let tile = px(40.0).max(
-        tile_base.min(((content_max - px(56.0)) / rows).floor()),
-    );
+    let tile = px(40.0).max(tile_base.min(((content_max - px(56.0)) / rows).floor()));
     let cell_w = if config.tiles_aspect == "wide" {
         (tile * 16.0 / 9.0).round()
     } else {
@@ -618,8 +614,9 @@ pub fn wallpaper_picker_metrics(
     let pills_w = {
         let slims = count.saturating_sub(1) as f32;
         let row = match config.pills_shape.as_str() {
-            "full" => (hero_w + slims * (px(64.0) + gap))
-                .max((slims * (px(64.0) + gap) / 0.6).ceil()),
+            "full" => {
+                (hero_w + slims * (px(64.0) + gap)).max((slims * (px(64.0) + gap) / 0.6).ceil())
+            }
             "wave" => (hero_w * 0.9).round() + slims * (px(40.0) + gap),
             _ => hero_w + slims * (px(52.0) + gap),
         };
@@ -655,11 +652,7 @@ pub fn wallpaper_picker_metrics(
 /// Settled horizontal scroll for the tiles grid: keep the current cell
 /// contained (`GridView.Contain`), centred while the grid fits.
 #[must_use]
-pub fn wallpaper_tiles_scroll(
-    picker: &WallpaperPickerModel,
-    area_w: f32,
-    cell_w: f32,
-) -> f32 {
+pub fn wallpaper_tiles_scroll(picker: &WallpaperPickerModel, area_w: f32, cell_w: f32) -> f32 {
     let rows = picker.config.tiles_rows_clamped() as usize;
     let count = picker.items.len();
     if count == 0 || rows == 0 {
@@ -712,7 +705,11 @@ fn wallpaper_slot_for_offset(
         "bento" => {
             let gap = px(8.0);
             let show_prev = config.bento_prev;
-            let prev_w = if show_prev { (stage_w * 0.11).round() } else { 0.0 };
+            let prev_w = if show_prev {
+                (stage_w * 0.11).round()
+            } else {
+                0.0
+            };
             let main_w = (stage_w * config.bento_hero_share()).round();
             let rest_w = stage_w - prev_w - main_w - if show_prev { 4.0 } else { 3.0 } * gap;
             let a_w = (rest_w * 0.4).round();
@@ -763,9 +760,7 @@ fn wallpaper_slot_for_offset(
             let slims = slims.max(0);
             let slim_w = if shape == "full" {
                 px(8.0).max(
-                    px(64.0).min(
-                        (stage_w - open_w - slims as f32 * gap) / (slims.max(1) as f32),
-                    ),
+                    px(64.0).min((stage_w - open_w - slims as f32 * gap) / (slims.max(1) as f32)),
                 )
             } else {
                 pill_w
@@ -780,7 +775,9 @@ fn wallpaper_slot_for_offset(
             } else if k > slims {
                 stage_w
             } else {
-                row_start + k as f32 * (slim_w + gap) + if offset > 0 { open_w - slim_w } else { 0.0 }
+                row_start
+                    + k as f32 * (slim_w + gap)
+                    + if offset > 0 { open_w - slim_w } else { 0.0 }
             };
             let open = offset == 0;
             let h = if shape == "uniform" {
@@ -790,9 +787,8 @@ fn wallpaper_slot_for_offset(
                     (hero_h * 0.62).round()
                 }
             } else if shape == "wave" && !open {
-                (stage_h
-                    * (0.2 + 0.58 * ((-(offset.pow(2) as f32)) / (2.0 * 3.2 * 3.2)).exp()))
-                .round()
+                (stage_h * (0.2 + 0.58 * ((-(offset.pow(2) as f32)) / (2.0 * 3.2 * 3.2)).exp()))
+                    .round()
             } else {
                 stage_h
             };
@@ -816,7 +812,11 @@ fn wallpaper_slot_for_offset(
                 ((stage_h - h) / 2.0).round(),
                 if open { open_w } else { slim_w },
                 h,
-                if open { rad(28.0) } else { look.pill(slim_w.min(h)) },
+                if open {
+                    rad(28.0)
+                } else {
+                    look.pill(slim_w.min(h))
+                },
                 opacity,
             )
         }
@@ -906,9 +906,7 @@ pub fn wallpaper_picker_slots(
     if count == 0 || area.w <= 0.0 || area.h <= 0.0 {
         return Vec::new();
     }
-    let current = current_override
-        .unwrap_or(picker.current)
-        .min(count - 1);
+    let current = current_override.unwrap_or(picker.current).min(count - 1);
     let mut slots = Vec::with_capacity(count);
     if config.is_tiles() {
         let rows = config.tiles_rows_clamped() as usize;
@@ -952,19 +950,18 @@ pub fn wallpaper_picker_slots(
     }
     for (index, item) in picker.items.iter().enumerate() {
         let offset = index as i32 - current as i32;
-        let (rel, radius, opacity) =
-            wallpaper_slot_for_offset(
-                config,
-                offset,
-                current,
-                count,
-                area.w,
-                area.h,
-                metrics.hero_w,
-                metrics.hero_h,
-                look,
-                scale,
-            );
+        let (rel, radius, opacity) = wallpaper_slot_for_offset(
+            config,
+            offset,
+            current,
+            count,
+            area.w,
+            area.h,
+            metrics.hero_w,
+            metrics.hero_h,
+            look,
+            scale,
+        );
         slots.push(WallpaperSlot {
             result_index: item.result_index,
             item_index: index,
@@ -1212,19 +1209,19 @@ pub fn launcher_layout_selected_look(
         None
     } else {
         scroll.scrollbar.map(|bars| {
-        let track = Rect {
-            x: content_x + content_w - look.dp(8.0),
-            y: list_top,
-            w: look.dp(8.0),
-            h: viewport_h,
-        };
-        let thumb_w = look.dp(5.0).max(2.0);
-        let thumb = Rect {
-            x: track.cx() - thumb_w * 0.5,
-            y: track.y + bars.thumb_y,
-            w: thumb_w,
-            h: bars.thumb_h.max(2.0),
-        };
+            let track = Rect {
+                x: content_x + content_w - look.dp(8.0),
+                y: list_top,
+                w: look.dp(8.0),
+                h: viewport_h,
+            };
+            let thumb_w = look.dp(5.0).max(2.0);
+            let thumb = Rect {
+                x: track.cx() - thumb_w * 0.5,
+                y: track.y + bars.thumb_y,
+                w: thumb_w,
+                h: bars.thumb_h.max(2.0),
+            };
             LauncherScrollbarRect {
                 track,
                 thumb,
@@ -1274,18 +1271,19 @@ pub fn launcher_layout_selected_look(
     } else {
         row_rects
     };
-    let clipboard_clear = if mode == LauncherMode::Clipboard && !row_entries.is_empty() && mode_bar.h > 0.0 {
-        let btn_h = (mode_bar.h - px(6.0)).clamp(px(28.0), px(34.0));
-        let btn_w = px(92.0);
-        Some(Rect {
-            x: mode_bar.right() - btn_w - px(2.0),
-            y: mode_bar.cy() - btn_h * 0.5,
-            w: btn_w,
-            h: btn_h,
-        })
-    } else {
-        None
-    };
+    let clipboard_clear =
+        if mode == LauncherMode::Clipboard && !row_entries.is_empty() && mode_bar.h > 0.0 {
+            let btn_h = (mode_bar.h - px(6.0)).clamp(px(28.0), px(34.0));
+            let btn_w = px(92.0);
+            Some(Rect {
+                x: mode_bar.right() - btn_w - px(2.0),
+                y: mode_bar.cy() - btn_h * 0.5,
+                w: btn_w,
+                h: btn_h,
+            })
+        } else {
+            None
+        };
     let shown = row_rects.len();
     LauncherLayout {
         panel,
@@ -1376,10 +1374,7 @@ pub fn launcher_layout_for_model(model: &LauncherModel, look: &LookConfig) -> La
 /// Screen-space text origin, available text width and font size of the
 /// launcher query field. Shared by painting and pointer hit/caret placement
 /// so click selection, drag and the painted caret use one geometry.
-pub fn launcher_search_text_metrics(
-    layout: &LauncherLayout,
-    look: &LookConfig,
-) -> (f32, f32, f32) {
+pub fn launcher_search_text_metrics(layout: &LauncherLayout, look: &LookConfig) -> (f32, f32, f32) {
     let metrics = LauncherRowMetrics::from_look(look);
     let scale = metrics.scale;
     let px = |value: f32| look.dp(value * scale);
@@ -1485,7 +1480,9 @@ pub fn launcher_hit_animated_look(
         launcher_animated_mode_tabs(&layout, look, &metrics, model.mode, &anim.tab_expansions);
     for (mode, rect) in &animated {
         let rect = match anim.tab_entrance(*mode) {
-            Some((entrance_scale, _)) if entrance_scale > 0.0 && (entrance_scale - 1.0).abs() > 1e-4 => {
+            Some((entrance_scale, _))
+                if entrance_scale > 0.0 && (entrance_scale - 1.0).abs() > 1e-4 =>
+            {
                 let w = rect.w * entrance_scale;
                 let h = rect.h * entrance_scale;
                 Rect {

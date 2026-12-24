@@ -149,7 +149,10 @@ impl WeatherInfo {
             (Some(c), Some(f)) => (c.round() as i16, f.round() as i16),
             (Some(c), None) => (c.round() as i16, (c * 9.0 / 5.0 + 32.0).round() as i16),
             (None, Some(f)) => (((f - 32.0) * 5.0 / 9.0).round() as i16, f.round() as i16),
-            (None, None) => (temp_c.clamp(-120, 120) as i16, temp_f.clamp(-184, 248) as i16),
+            (None, None) => (
+                temp_c.clamp(-120, 120) as i16,
+                temp_f.clamp(-184, 248) as i16,
+            ),
         };
         let wind_kmph = num("windKmph").unwrap_or(0.0).max(0.0) as f32;
         let wind_mph = num("windMph")
@@ -158,12 +161,10 @@ impl WeatherInfo {
         let mut days = Vec::new();
         if let Some(list) = object.get("days").and_then(Value::as_array) {
             for entry in list.iter().take(8) {
-                let Some(day) = entry.as_object() else { continue };
-                let get = |k: &str| {
-                    day.get(k)
-                        .and_then(Value::as_f64)
-                        .filter(|v| v.is_finite())
+                let Some(day) = entry.as_object() else {
+                    continue;
                 };
+                let get = |k: &str| day.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
                 let max_c = get("maxC").unwrap_or(f64::from(temp_c)) as i16;
                 let min_c = get("minC").unwrap_or(f64::from(temp_c)) as i16;
                 days.push(WeatherDay {
@@ -188,7 +189,9 @@ impl WeatherInfo {
         let mut hours = Vec::new();
         if let Some(list) = object.get("hours").and_then(Value::as_array) {
             for entry in list.iter().take(48) {
-                let Some(hour) = entry.as_object() else { continue };
+                let Some(hour) = entry.as_object() else {
+                    continue;
+                };
                 let get = |k: &str| {
                     hour.get(k)
                         .and_then(Value::as_f64)
@@ -296,4 +299,3 @@ impl WeatherInfo {
 pub fn weather_temp_text(celsius: bool, c: i16, f: i16) -> String {
     format!("{}°", if celsius { c } else { f })
 }
-

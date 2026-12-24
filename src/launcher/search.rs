@@ -80,9 +80,7 @@ pub fn looks_url(q: &str) -> bool {
         }
         (false, trimmed)
     };
-    let host_end = rest
-        .find(['/', '?', '#'])
-        .unwrap_or(rest.len());
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..host_end];
     if authority.is_empty() {
         return false;
@@ -144,7 +142,9 @@ pub fn percent_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for &byte in text.as_bytes() {
         let ch = byte as char;
-        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~' | '!' | '*' | '\'' | '(' | ')') {
+        if ch.is_ascii_alphanumeric()
+            || matches!(ch, '-' | '_' | '.' | '~' | '!' | '*' | '\'' | '(' | ')')
+        {
             out.push(ch);
         } else {
             out.push('%');

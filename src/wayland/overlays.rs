@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     pub(super) fn create_full_overlay_surface(
         &mut self,
         namespace: &'static str,
@@ -98,7 +97,11 @@ impl App {
         drop(surface.layer);
     }
 
-    pub(super) fn set_full_overlay_scale(surface: &mut FullOverlaySurface, renderer: &Renderer, scale: f64) -> bool {
+    pub(super) fn set_full_overlay_scale(
+        surface: &mut FullOverlaySurface,
+        renderer: &Renderer,
+        scale: f64,
+    ) -> bool {
         if (surface.scale - scale).abs() < f64::EPSILON {
             return false;
         }
@@ -119,8 +122,16 @@ impl App {
         new_size: (u32, u32),
     ) {
         let (new_w, new_h) = new_size;
-        let logical_w = if new_w > 0 { new_w } else { surface.logical_w.max(1) };
-        let logical_h = if new_h > 0 { new_h } else { surface.logical_h.max(1) };
+        let logical_w = if new_w > 0 {
+            new_w
+        } else {
+            surface.logical_w.max(1)
+        };
+        let logical_h = if new_h > 0 {
+            new_h
+        } else {
+            surface.logical_h.max(1)
+        };
         surface.logical_w = logical_w;
         surface.logical_h = logical_h;
         surface.configured = true;

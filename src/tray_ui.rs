@@ -12,9 +12,7 @@ use bwliss_shell::tray::{
     tray_menu_label, TrayItem, TrayMenu, TrayMenuEntry,
 };
 
-use crate::render::{
-    icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
-};
+use crate::render::{icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrayBox {
@@ -241,12 +239,7 @@ fn fit_text(text: &str, width: f32, size: f32) -> String {
     out
 }
 
-fn push_hit(
-    hits: &mut Vec<(TrayBox, TrayHit)>,
-    rect: TrayBox,
-    clip: TrayBox,
-    hit: TrayHit,
-) {
+fn push_hit(hits: &mut Vec<(TrayBox, TrayHit)>, rect: TrayBox, clip: TrayBox, hit: TrayHit) {
     if let Some(clipped) = rect.intersect(clip) {
         hits.push((clipped, hit));
     }
@@ -401,7 +394,10 @@ fn resolve_menu<'a>(
     let mut back_label = None;
     let mut valid = true;
     for id in path {
-        let Some(entry) = current.iter().find(|entry| entry.id == *id && entry.visible) else {
+        let Some(entry) = current
+            .iter()
+            .find(|entry| entry.id == *id && entry.visible)
+        else {
             valid = false;
             break;
         };
@@ -574,21 +570,8 @@ fn draw_menu_page(
     let bare = page.back_label.is_none() && page.entries.is_empty();
     if bare {
         return draw_bare_open(
-            scene,
-            hits,
-            item_key,
-            x,
-            y,
-            width,
-            page.row_h,
-            page.pad,
-            scroll,
-            row_clip,
-            hover,
-            pressed,
-            standalone,
-            theme,
-            look,
+            scene, hits, item_key, x, y, width, page.row_h, page.pad, scroll, row_clip, hover,
+            pressed, standalone, theme, look,
         );
     }
 
@@ -724,7 +707,11 @@ fn row_menu_box_height(
 ) -> f32 {
     let page = resolve_menu(menu, path, look, icons);
     let bare = page.back_label.is_none() && page.entries.is_empty();
-    let menu_h = if bare { page.row_h + 2.0 * page.pad } else { page.height };
+    let menu_h = if bare {
+        page.row_h + 2.0 * page.pad
+    } else {
+        page.height
+    };
     1.0 + look.dp(4.0) + menu_h + look.dp(4.0)
 }
 
@@ -781,12 +768,7 @@ pub fn build_tray_panel(
         let is_target = state.open_row.as_deref() == Some(item.key.as_str()) && item.has_menu();
         let row_reveal = if is_target { reveal } else { 0.0 };
         let menu_h = if row_reveal > 0.001 {
-            let cur_h = row_menu_box_height(
-                item.menu.as_ref(),
-                &state.menu_path,
-                menu_icons,
-                look,
-            );
+            let cur_h = row_menu_box_height(item.menu.as_ref(), &state.menu_path, menu_icons, look);
             let target_h = if let Some(prev) = state.prev_menu_path.as_deref() {
                 let prev_h = row_menu_box_height(item.menu.as_ref(), prev, menu_icons, look);
                 prev_h + (cur_h - prev_h) * slide_t
@@ -798,7 +780,11 @@ pub fn build_tray_panel(
             0.0
         };
         let top_gap = if idx > 0 { apart * row_reveal } else { 0.0 };
-        let bot_gap = if idx + 1 < ordered.len() { apart * row_reveal } else { 0.0 };
+        let bot_gap = if idx + 1 < ordered.len() {
+            apart * row_reveal
+        } else {
+            0.0
+        };
         let card_h = row_head_h + menu_h;
         row_info.push((item, row_reveal, top_gap, bot_gap, card_h));
     }
@@ -854,10 +840,7 @@ pub fn build_tray_panel(
     );
 
     let mut hits: Vec<(TrayBox, TrayHit)> = Vec::new();
-    hits.push((
-        TrayBox::new(0.0, 0.0, width, height),
-        TrayHit::Close,
-    ));
+    hits.push((TrayBox::new(0.0, 0.0, width, height), TrayHit::Close));
     hits.push((panel_box, TrayHit::Panel));
 
     // Header: title, count/attention summary, settings sheet button.
@@ -946,8 +929,16 @@ pub fn build_tray_panel(
             let open = open_t > 0.5;
             let outer = look.rad(20.0).max(12.0);
             let inner = look.dp(6.0).max(4.0);
-            let top_r = if first { outer } else { inner + (outer - inner) * open_t };
-            let bot_r = if last { outer } else { inner + (outer - inner) * open_t };
+            let top_r = if first {
+                outer
+            } else {
+                inner + (outer - inner) * open_t
+            };
+            let bot_r = if last {
+                outer
+            } else {
+                inner + (outer - inner) * open_t
+            };
             let radii = [top_r, top_r, bot_r, bot_r];
             scene.round_rect_radii(
                 row_rect.x,
@@ -966,11 +957,7 @@ pub fn build_tray_panel(
             let pressed = state.pressed.as_ref() == Some(&row_hit)
                 || matches!(state.pressed.as_ref(), Some(TrayHit::More { item_key }) if item_key == &item.key);
             if hovered || open_t > 0.01 {
-                let border_alpha = if open_t > 0.01 {
-                    0.14 * open_t
-                } else {
-                    0.10
-                };
+                let border_alpha = if open_t > 0.01 { 0.14 * open_t } else { 0.10 };
                 scene.outlined_round_rect_radii(
                     row_rect.x,
                     row_rect.y,
@@ -1118,12 +1105,8 @@ pub fn build_tray_panel(
                 let menu_x = row_x + look.dp(4.0);
                 let menu_w = (row_w - look.dp(8.0)).max(1.0);
                 let menu_y = menu_top + 1.0 + look.dp(4.0);
-                let menu_clip = list_clip.intersect(TrayBox::new(
-                    row_x,
-                    menu_top,
-                    row_w,
-                    menu_box_h,
-                ));
+                let menu_clip =
+                    list_clip.intersect(TrayBox::new(row_x, menu_top, row_w, menu_box_h));
                 if let Some(menu_clip) = menu_clip {
                     if open_t >= 0.99 && state.prev_menu_path.is_none() {
                         draw_menu_page(
@@ -1184,7 +1167,11 @@ pub fn build_tray_panel(
                         let mut cur_scene = Scene::new([0.0; 4]);
                         draw_menu_page(
                             &mut cur_scene,
-                            if open_t > 0.55 { &mut hits } else { &mut scratch_hits },
+                            if open_t > 0.55 {
+                                &mut hits
+                            } else {
+                                &mut scratch_hits
+                            },
                             &item.key,
                             item.menu.as_ref(),
                             &state.menu_path,
@@ -1218,7 +1205,13 @@ pub fn build_tray_panel(
                 }
             }
         }
-        cursor_y += *card_h + *bot_gap + if index + 1 < row_info.len() { row_gap } else { 0.0 };
+        cursor_y += *card_h
+            + *bot_gap
+            + if index + 1 < row_info.len() {
+                row_gap
+            } else {
+                0.0
+            };
     }
 
     if state.hidden_count > 0 {
@@ -1310,7 +1303,11 @@ pub fn build_tray_menu_card(
     let side_pad = look.dp(10.0);
     let page = resolve_menu(item.menu.as_ref(), &state.menu_path, look, menu_icons);
     let bare = page.back_label.is_none() && page.entries.is_empty();
-    let menu_height = if bare { page.row_h + 2.0 * page.pad } else { page.height };
+    let menu_height = if bare {
+        page.row_h + 2.0 * page.pad
+    } else {
+        page.height
+    };
 
     let label_widths = page
         .entries
@@ -1328,7 +1325,10 @@ pub fn build_tray_menu_card(
             } else {
                 0.0
             };
-            lead + estimate_width(&label, look.fs(12.5).max(10.0)) + tail + look.dp(16.0) + 2.0 * page.pad
+            lead + estimate_width(&label, look.fs(12.5).max(10.0))
+                + tail
+                + look.dp(16.0)
+                + 2.0 * page.pad
         })
         .fold(look.dp(200.0), f32::max);
     let name = tray_item_name(item);
@@ -1345,9 +1345,8 @@ pub fn build_tray_menu_card(
         0.0
     };
     let icon_size = look.dp(26.0).max(20.0);
-    let head_want = look.dp(13.0) + icon_size + look.dp(12.0)
-        + name_w.max(detail_w)
-        + look.dp(18.0);
+    let head_want =
+        look.dp(13.0) + icon_size + look.dp(12.0) + name_w.max(detail_w) + look.dp(18.0);
     let desired_w = look.dp(220.0).max(head_want).max(label_widths);
     let card_w = desired_w
         .min(look.dp(320.0))
@@ -1404,14 +1403,7 @@ pub fn build_tray_menu_card(
     let icon_x = card_x + look.dp(13.0);
     let icon_y = head_cy - icon_size * 0.5;
     draw_item_icon(
-        &mut scene,
-        icon_x,
-        icon_y,
-        icon_size,
-        item,
-        item_icon,
-        theme,
-        look,
+        &mut scene, icon_x, icon_y, icon_size, item, item_icon, theme, look,
     );
     let text_x = icon_x + icon_size + look.dp(12.0);
     let text_w = (card_x + card_w - look.dp(14.0) - text_x).max(20.0);
@@ -1568,7 +1560,10 @@ mod tests {
         TrayItem {
             key: key.to_owned(),
             service: key.split('/').next().unwrap_or(key).to_owned(),
-            path: key.split_once('/').map_or("/StatusNotifierItem", |(_, p)| p).to_owned(),
+            path: key
+                .split_once('/')
+                .map_or("/StatusNotifierItem", |(_, p)| p)
+                .to_owned(),
             id: title.to_lowercase(),
             title: title.to_owned(),
             status: status.to_owned(),
@@ -1646,7 +1641,11 @@ mod tests {
             44.0,
         );
         assert!(ui.scene.texts.iter().any(|text| text.text == "Tray"));
-        assert!(ui.scene.texts.iter().any(|text| text.text == "1 wants attention"));
+        assert!(ui
+            .scene
+            .texts
+            .iter()
+            .any(|text| text.text == "1 wants attention"));
         assert!(ui.scene.texts.iter().any(|text| text.text == "Alpha"));
         assert!(ui.scene.texts.iter().any(|text| text.text == "Beta"));
         assert!(ui.scene.texts.iter().any(|text| text.text == "Zeta"));
@@ -1724,7 +1723,10 @@ mod tests {
             has_children: false,
         };
         assert_eq!(
-            { let (x, y) = hit_center(&ui, &open_hit); ui.hit(x, y) },
+            {
+                let (x, y) = hit_center(&ui, &open_hit);
+                ui.hit(x, y)
+            },
             Some(open_hit)
         );
         let sub_hit = TrayHit::RowMenuEntry {
@@ -1772,7 +1774,11 @@ mod tests {
         let look = LookConfig::default();
         let mut item = item(":1.1/StatusNotifierItem", "App", "Active");
         item.menu_path = Some("/MenuBar".to_owned());
-        item.menu = Some(menu((1..=12).map(|id| entry(id, &format!("Item {id}"))).collect()));
+        item.menu = Some(menu(
+            (1..=12)
+                .map(|id| entry(id, &format!("Item {id}")))
+                .collect(),
+        ));
         let state = TrayUiState::default();
         let ui = build_tray_menu_card(
             &item,
@@ -1825,7 +1831,14 @@ mod tests {
         check.toggle_state = 1;
         let mut item = item(":1.1/StatusNotifierItem", "Sound", "Active");
         item.menu_path = Some("/MenuBar".to_owned());
-        item.menu = Some(menu(vec![sep.clone(), entry(1, "Play"), sep.clone(), sep.clone(), check, sep]));
+        item.menu = Some(menu(vec![
+            sep.clone(),
+            entry(1, "Play"),
+            sep.clone(),
+            sep.clone(),
+            check,
+            sep,
+        ]));
         let state = TrayUiState::default();
         let ui = build_tray_menu_card(
             &item,
@@ -2020,6 +2033,10 @@ mod tests {
         );
         assert!(slide_ui.scene.rects[0].radii[0] > root_ui.scene.rects[0].radii[0]);
         assert!(slide_ui.scene.texts.iter().any(|text| text.text == "Root"));
-        assert!(slide_ui.scene.texts.iter().any(|text| text.text == "Nested"));
+        assert!(slide_ui
+            .scene
+            .texts
+            .iter()
+            .any(|text| text.text == "Nested"));
     }
 }

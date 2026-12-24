@@ -11,18 +11,18 @@ use bwliss_shell::design::{
 use bwliss_shell::icons::IconAsset;
 use bwliss_shell::launcher::{LauncherMode, PowerAction};
 use bwliss_shell::look::{js_round, parse_hex_rgb, LookConfig};
-use bwliss_shell::prefs_schema::PrefControl;
 use bwliss_shell::motion::{MotionRole, Spring};
+use bwliss_shell::prefs_schema::PrefControl;
 use bwliss_shell::shapes::{self, Cubic, MaterialShape, ShapeGeometry, RADIAL_SAMPLES};
 use bwliss_shell::status::PlaybackState;
 use bwliss_shell::theme::{LogoColor, Rgb, ThemePalette};
 use bwliss_shell::widgets::WeatherInfo;
 use bwliss_shell::workspaces::{BarWorkspace, WorkspaceBar, MAX_VISIBLE_WORKSPACES};
 
+pub use super::Rect;
 use super::{
     hex, mix_rgb, text_vcenter, with_alpha, FontFamily, RectItem, RectMask, Rgba, Scene, TextAnchor,
 };
-pub use super::Rect;
 pub use bwliss_shell::typography::TypeRole;
 
 mod compositor_settings;
@@ -31,16 +31,16 @@ pub use emoji::*;
 mod inline_edit;
 pub use inline_edit::*;
 mod launcher;
-pub use launcher::*;
 use launcher::capped_text;
+pub use launcher::*;
 
 mod bar_layout;
 mod bar_scene;
-mod weather_icon;
 mod dock;
 mod dock_preview;
 mod settings_layout;
 mod settings_scene;
+mod weather_icon;
 pub use bar_layout::*;
 pub use bar_scene::*;
 pub use dock::*;
@@ -176,10 +176,7 @@ impl Palette {
     /// Lucid `Theme.divider`: outline variant at a lower alpha in light
     /// schemes so hairlines read as separators rather than borders.
     pub fn divider(&self) -> Rgba {
-        with_alpha(
-            self.outline_variant,
-            if self.is_light { 0.7 } else { 0.55 },
-        )
+        with_alpha(self.outline_variant, if self.is_light { 0.7 } else { 0.55 })
     }
 
     fn with_blur(&self, color: Rgba) -> Rgba {
@@ -222,7 +219,6 @@ impl Palette {
     fn state_focus(&self, content: Rgba) -> Rgba {
         with_alpha(content, STATE_FOCUS)
     }
-
 }
 
 // ---------------------------------------------------------------------------
@@ -235,20 +231,19 @@ pub use notification_settings::NotificationSetting;
 pub use pref_page::PrefRowLayout;
 pub use pref_page::{FontPanelLayout, FONT_ITEM_H, FONT_VISIBLE_ROWS};
 
-
-#[cfg(test)]
-mod paint_test_support;
 #[cfg(test)]
 mod paint_bar_tests;
 #[cfg(test)]
-mod paint_settings_tests;
-#[cfg(test)]
-mod paint_launcher_tests;
-#[cfg(test)]
 mod paint_dock_tests;
 #[cfg(test)]
-mod paint_shapes_tests;
+mod paint_launcher_tests;
 #[cfg(test)]
 mod paint_live_tests;
 #[cfg(test)]
 mod paint_proof_tests;
+#[cfg(test)]
+mod paint_settings_tests;
+#[cfg(test)]
+mod paint_shapes_tests;
+#[cfg(test)]
+mod paint_test_support;

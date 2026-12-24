@@ -40,7 +40,11 @@ impl TodoTaskAnim {
             done,
             checkbox: ExpressiveCheckbox::new(done),
             enter,
-            strike: Spring::effects(strike_v, MotionScheme::Expressive, MotionRole::DefaultEffects),
+            strike: Spring::effects(
+                strike_v,
+                MotionScheme::Expressive,
+                MotionRole::DefaultEffects,
+            ),
             hover: Spring::effects(0.0, MotionScheme::Expressive, MotionRole::DefaultEffects),
         }
     }
@@ -104,7 +108,11 @@ impl Default for TodoWidgetAnim {
             exiting: Vec::new(),
             ring: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::SlowSpatial),
             focus_index: 0,
-            focus_offset: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::DefaultSpatial),
+            focus_offset: Spring::spatial(
+                0.0,
+                MotionScheme::Expressive,
+                MotionRole::DefaultSpatial,
+            ),
             focus_dragging: false,
             focus_drag_start_x: 0.0,
             focus_drag_dx: 0.0,
@@ -216,7 +224,8 @@ impl TodoWidgetAnim {
 
     pub fn set_hovered_row(&mut self, hovered_idx: Option<usize>) {
         for (i, task) in self.tasks.iter_mut().enumerate() {
-            task.hover.retarget(if hovered_idx == Some(i) { 1.0 } else { 0.0 });
+            task.hover
+                .retarget(if hovered_idx == Some(i) { 1.0 } else { 0.0 });
         }
     }
 
@@ -281,7 +290,8 @@ impl TodoWidgetAnim {
         .min(open_count - 1);
         self.focus_index = target;
         // Start spring from current dragged visual position for seamless handoff.
-        let drag_offset = self.focus_offset.value + rubber_band_offset(shift, self.focus_offset.value, open_count);
+        let drag_offset = self.focus_offset.value
+            + rubber_band_offset(shift, self.focus_offset.value, open_count);
         if reduced {
             self.focus_offset.target_snap(target as f32);
         } else {

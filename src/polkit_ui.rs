@@ -5,13 +5,10 @@ use bwliss_shell::look::LookConfig;
 use bwliss_shell::shapes::MaterialShape;
 use bwliss_shell::theme::ThemePalette;
 
-use crate::lockscreen::{
-    draw_auth_field, AuthFieldColors, AuthFieldSpec, LockField,
-};
+use crate::lockscreen::{draw_auth_field, AuthFieldColors, AuthFieldSpec, LockField};
 use crate::polkit::{glyph_symbol, PolkitIdentity, PolkitSnapshot};
 use crate::render::{
-    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rect, Rgba, Scene,
-    TextAnchor,
+    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rect, Rgba, Scene, TextAnchor,
 };
 
 /// `AuthCard.qml`'s authored width in logical pixels.
@@ -129,8 +126,7 @@ fn theme_is_light(theme: &ThemePalette) -> bool {
 
 fn success_color(theme: &ThemePalette) -> Rgba {
     let t = theme.tertiary;
-    let greenish =
-        t[1] > t[0].saturating_add(8) && t[1] > t[2].saturating_add(8);
+    let greenish = t[1] > t[0].saturating_add(8) && t[1] > t[2].saturating_add(8);
     if greenish {
         rgba(t, 1.0)
     } else if theme_is_light(theme) {
@@ -552,11 +548,7 @@ fn build_polkit_ui_inner(
             cursor_y + chip_h
         };
     }
-    let identity_content_h = if multi_user {
-        flow_h
-    } else {
-        look.dp(28.0)
-    };
+    let identity_content_h = if multi_user { flow_h } else { look.dp(28.0) };
     let identity_h = if has_identity {
         identity_label_h + inner_gap_small + identity_content_h
     } else {
@@ -790,12 +782,7 @@ fn build_polkit_ui_inner(
                 let avatar_x = x + look.dp(13.0);
                 let avatar_cy = y + chip_h * 0.5;
                 let avatar_cx = avatar_x + avatar * 0.5;
-                scene.circle(
-                    avatar_cx,
-                    avatar_cy,
-                    avatar * 0.5,
-                    colors.accent_container,
-                );
+                scene.circle(avatar_cx, avatar_cy, avatar * 0.5, colors.accent_container);
                 scene.text_anchored(
                     avatar_cx,
                     text_vcenter(avatar_cy, avatar_text),
@@ -837,12 +824,7 @@ fn build_polkit_ui_inner(
             let avatar_text = (avatar * 0.38).round().max(1.0);
             let avatar_cx = body_x + avatar * 0.5;
             let avatar_cy = content_y + avatar * 0.5;
-            scene.circle(
-                avatar_cx,
-                avatar_cy,
-                avatar * 0.5,
-                colors.accent_container,
-            );
+            scene.circle(avatar_cx, avatar_cy, avatar * 0.5, colors.accent_container);
             scene.text_anchored(
                 avatar_cx,
                 text_vcenter(avatar_cy, avatar_text),
@@ -1118,14 +1100,22 @@ struct Colors {
 /// Composes the stationary scrim and moving card, updating the card's hit regions.
 pub fn polkit_modal_scene(ui: &mut PolkitUi, frame: glint::modal::ModalFrame) -> Scene {
     let card = Rect::new(
-        ui.card_bounds.x, ui.card_bounds.y, ui.card_bounds.w, ui.card_bounds.h,
+        ui.card_bounds.x,
+        ui.card_bounds.y,
+        ui.card_bounds.w,
+        ui.card_bounds.h,
     );
     let mut scene = Scene::new([0.0; 4]);
     scene.append_transformed(&ui.backdrop, (0.0, 0.0), frame.scrim);
     frame.paint(&mut scene, &ui.scene, card);
     for (hit, _) in ui.hits.iter_mut().skip(1) {
         let rect = frame.rect(Rect::new(hit.x, hit.y, hit.w, hit.h), card);
-        *hit = PolkitHitBox { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
+        *hit = PolkitHitBox {
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+        };
     }
     scene
 }
@@ -1196,8 +1186,7 @@ mod tests {
             prompting: true,
             prompt: "Password:".to_owned(),
             secret: true,
-            message: "Authentication is needed to run “/usr/bin/foo” as the super user"
-                .to_owned(),
+            message: "Authentication is needed to run “/usr/bin/foo” as the super user".to_owned(),
             action_id: "org.freedesktop.policykit.exec".to_owned(),
             title: "Run a program as another user".to_owned(),
             vendor: "The polkit project".to_owned(),
@@ -1224,10 +1213,7 @@ mod tests {
         );
         assert_eq!(ui.hit(1.0, 1.0), Some(PolkitUiHit::Cancel));
         let card = ui.card_bounds();
-        assert_eq!(
-            ui.hit(card.x + 4.0, card.y + 4.0),
-            Some(PolkitUiHit::Noop)
-        );
+        assert_eq!(ui.hit(card.x + 4.0, card.y + 4.0), Some(PolkitUiHit::Noop));
         assert!(ui.card_bounds().h > look.dp(200.0));
 
         let mut saw_submit = false;
@@ -1258,11 +1244,9 @@ mod tests {
         }
         assert!(saw_submit && saw_cancel && saw_secret && saw_details);
         assert!(ui.scene.texts.iter().any(|text| text.text == "Details"));
-        assert!(ui
-            .scene
-            .texts
-            .iter()
-            .any(|text| text.text.starts_with("Action  org.freedesktop.policykit.exec")));
+        assert!(ui.scene.texts.iter().any(|text| text
+            .text
+            .starts_with("Action  org.freedesktop.policykit.exec")));
         assert!(ui
             .scene
             .texts
@@ -1328,7 +1312,11 @@ mod tests {
         // Settled success state: leading lock morphs to the check and
         // "Authenticated" slides into the pill.
         assert!(ui.scene.texts.iter().any(|text| text.text == "check"));
-        assert!(ui.scene.texts.iter().any(|text| text.text == "Authenticated"));
+        assert!(ui
+            .scene
+            .texts
+            .iter()
+            .any(|text| text.text == "Authenticated"));
     }
 
     #[test]
@@ -1371,9 +1359,11 @@ mod tests {
         let revealed = build_polkit_ui(
             &snap, "abc", true, 0.0, 0.0, true, &theme, &look, 900.0, 700.0,
         );
-        assert!(["a", "b", "c"]
+        assert!(["a", "b", "c"].iter().all(|ch| revealed
+            .scene
+            .texts
             .iter()
-            .all(|ch| revealed.scene.texts.iter().any(|text| text.text == *ch)));
+            .any(|text| text.text == *ch)));
         assert!(revealed
             .scene
             .texts
@@ -1454,8 +1444,12 @@ mod tests {
             );
         }
         // Rows appear only once fully inside the grown card.
-        let has_rows =
-            |ui: &PolkitUi| ui.scene.texts.iter().any(|t| t.text.starts_with("Action  "));
+        let has_rows = |ui: &PolkitUi| {
+            ui.scene
+                .texts
+                .iter()
+                .any(|t| t.text.starts_with("Action  "))
+        };
         assert!(!has_rows(&closed));
         assert!(!has_rows(&mid));
         assert!(has_rows(&open));
@@ -1495,7 +1489,10 @@ mod tests {
         tween.set_open(true);
         tween.advance(0.14);
         let mid_h = build(tween.eased()).card_bounds().h;
-        assert!(mid_h > closed_h && mid_h < open_h, "{closed_h} {mid_h} {open_h}");
+        assert!(
+            mid_h > closed_h && mid_h < open_h,
+            "{closed_h} {mid_h} {open_h}"
+        );
         // Reversing mid-flight leaves the painted card height unchanged on
         // the toggle frame, then shrinks monotonically.
         tween.toggle();
@@ -1526,7 +1523,10 @@ mod tests {
         let late = build_polkit_ui_with_field(
             &snap, &field, 5_000, true, 0.0, 0.0, &theme, &look, 900.0, 700.0,
         );
-        assert!(!early.scene.shapes.is_empty(), "bead paints as a morph shape");
+        assert!(
+            !early.scene.shapes.is_empty(),
+            "bead paints as a morph shape"
+        );
         assert!(
             early.scene.shapes.len() >= late.scene.shapes.len(),
             "shared field uses PasswordEcho shapes"
@@ -1567,17 +1567,15 @@ mod tests {
         let without_caret = build_polkit_ui_with_field(
             &snap, &field, 10_000, true, 0.0, 0.0, &theme, &look, 900.0, 700.0,
         );
-        assert!(["a", "b", "c"]
-            .iter()
-            .all(|ch| with_caret.scene.texts.iter().any(|t| t.text == *ch)));
-        // Selection adds a highlight rounded rect; the caret adds a small
-        // rounded rect only when visible.
-        assert!(with_caret.scene.rects.len() > without_caret.scene.rects.len());
-        assert!(!without_caret
+        assert!(["a", "b", "c"].iter().all(|ch| with_caret
             .scene
             .texts
             .iter()
-            .any(|t| t.text == "ABC"));
+            .any(|t| t.text == *ch)));
+        // Selection adds a highlight rounded rect; the caret adds a small
+        // rounded rect only when visible.
+        assert!(with_caret.scene.rects.len() > without_caret.scene.rects.len());
+        assert!(!without_caret.scene.texts.iter().any(|t| t.text == "ABC"));
         // Empty secret field still shows the caret when focused.
         let mut empty = LockField::default();
         empty.secret = true;
@@ -1590,5 +1588,4 @@ mod tests {
         );
         assert!(empty_hidden.scene.rects.len() > empty_no_focus.scene.rects.len());
     }
-
 }

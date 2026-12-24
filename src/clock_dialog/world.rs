@@ -4,8 +4,8 @@
 //! a searchable, expandable chooser grid over the timezone catalog
 //! (`timezones.rs` — IANA online cache merged with system tzdata).
 
-use crate::render::icon_vcenter;
 use super::*;
+use crate::render::icon_vcenter;
 
 /// True when a chooser element's box intersects the dialog viewport at all.
 /// Partial intersections are kept and cropped by the caller's clipped scene
@@ -65,7 +65,8 @@ fn draw_hand(scene: &mut Scene, cx: f32, cy: f32, angle: f32, len: f32, thick: f
     pts.push((base.0 + perp.0 * half, base.1 + perp.1 * half));
     // Base semicircle: from +perp around the tail (-dir) back to -perp.
     for i in 1..CAP_STEPS {
-        let phi = angle + std::f32::consts::FRAC_PI_2
+        let phi = angle
+            + std::f32::consts::FRAC_PI_2
             + (i as f32 / CAP_STEPS as f32) * std::f32::consts::PI;
         pts.push((base.0 + phi.sin() * half, base.1 - phi.cos() * half));
     }
@@ -146,8 +147,24 @@ fn saved_card(
     let text_w = (dial_x - look.dp(10.0) - (card.x + inset_x)).max(look.dp(48.0));
     let city_text = fit_paint_text(&city_pretty, text_w, look.fs(15.0));
     let region_text = fit_paint_text(region, text_w, look.fs(11.5));
-    scene.text(card.x + inset_x, card.y + look.dp(18.0), city_text, look.fs(15.0), 600, ink, FontFamily::Display);
-    scene.text(card.x + inset_x, card.y + look.dp(38.0), region_text, look.fs(11.5), 420, with_alpha(ink, 0.7), FontFamily::Sans);
+    scene.text(
+        card.x + inset_x,
+        card.y + look.dp(18.0),
+        city_text,
+        look.fs(15.0),
+        600,
+        ink,
+        FontFamily::Display,
+    );
+    scene.text(
+        card.x + inset_x,
+        card.y + look.dp(38.0),
+        region_text,
+        look.fs(11.5),
+        420,
+        with_alpha(ink, 0.7),
+        FontFamily::Sans,
+    );
 
     // Tonal step toward the ink so the scalloped face reads against the
     // card without an outline (Lucid dial = container tone stepped from
@@ -180,7 +197,15 @@ fn saved_card(
         let sec_thick = (cs * 0.024).max(look.dp(1.0));
         let sec_color = with_alpha(ink, 0.45);
         draw_hand(scene, mcx, mcy, s_ang, cs * 0.42, sec_thick, sec_color);
-        draw_hand(scene, mcx, mcy, s_ang + TAU * 0.5, cs * 0.08, sec_thick, sec_color);
+        draw_hand(
+            scene,
+            mcx,
+            mcy,
+            s_ang + TAU * 0.5,
+            cs * 0.08,
+            sec_thick,
+            sec_color,
+        );
         scene.circle(mcx, mcy, cs * 0.045, ink);
     }
 
@@ -219,7 +244,15 @@ fn saved_card(
         ink,
         FontFamily::Mono,
     );
-    scene.text(card.x + inset_x, card.bottom() - look.dp(32.0), off_str, look.fs(11.5), 480, with_alpha(ink, 0.78), FontFamily::Sans);
+    scene.text(
+        card.x + inset_x,
+        card.bottom() - look.dp(32.0),
+        off_str,
+        look.fs(11.5),
+        480,
+        with_alpha(ink, 0.78),
+        FontFamily::Sans,
+    );
     // Comfortably sized remove target, inset from both edges so neither the
     // glyph nor its hover circle touches the corner curve.
     let rm_size = look.dp(32.0);
@@ -235,7 +268,16 @@ fn saved_card(
     if push_hits {
         state_overlay(scene, rm_r, look.dp(16.0), theme, &rm_hit, state);
     }
-    scene.text_anchored(rm_r.cx(), icon_vcenter(rm_r.cy(), look.dp(17.0)), "close", look.dp(17.0), 400, with_alpha(ink, 0.7), FontFamily::Icons, TextAnchor::Center);
+    scene.text_anchored(
+        rm_r.cx(),
+        icon_vcenter(rm_r.cy(), look.dp(17.0)),
+        "close",
+        look.dp(17.0),
+        400,
+        with_alpha(ink, 0.7),
+        FontFamily::Icons,
+        TextAnchor::Center,
+    );
     if push_hits {
         hits.push((rm_r, rm_hit));
     }
@@ -255,7 +297,9 @@ pub fn paint_world(
     let cols = 3usize;
     let cw = (vp.w - gap * (cols - 1) as f32) / cols as f32;
     let card_glass = look.glass_alpha.clamp(0.84, 0.96);
-    let unix_now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let unix_now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
     let local_off = local_utc_offset_minutes(unix_now);
     let ink = rgba(theme.on_surface, 1.0);
     let sub_ink = with_alpha(ink, 0.68);
@@ -443,8 +487,7 @@ pub fn paint_world(
         let field = Rect {
             x: close_r.right() + header_gap,
             y: chooser_vp.y + top_pad,
-            w: (chooser_vp.right() - edge_pad - close_r.right() - header_gap)
-                .max(look.dp(48.0)),
+            w: (chooser_vp.right() - edge_pad - close_r.right() - header_gap).max(look.dp(48.0)),
             h: header_h,
         };
         if overlaps(field, vp) {
@@ -541,8 +584,7 @@ pub fn paint_world(
         // height clamped so short viewports stay compact and tall ones do
         // not stretch the cards out of proportion.
         let grid_avail =
-            (chooser_vp.h - top_pad - header_h - gap - footer_gap - footer_h - bottom_pad)
-                .max(0.0);
+            (chooser_vp.h - top_pad - header_h - gap - footer_gap - footer_h - bottom_pad).max(0.0);
         let min_chip_h = (text_block_h + look.dp(16.0)).max(look.dp(56.0));
         let max_chip_h = look.dp(72.0).max(min_chip_h);
         let chip_h = ((grid_avail - chip_gap * 3.0) / 4.0).clamp(min_chip_h, max_chip_h);
@@ -554,10 +596,10 @@ pub fn paint_world(
         // the pager arrows at rest.
         let nav_size = look.dp(32.0);
         let nav_reserve = nav_size + look.dp(8.0);
-        let grid_cw = ((chooser_vp.w - 2.0 * edge_pad - 2.0 * nav_reserve
-            - gap * (cols - 1) as f32)
-            / cols as f32)
-            .max(look.dp(40.0));
+        let grid_cw =
+            ((chooser_vp.w - 2.0 * edge_pad - 2.0 * nav_reserve - gap * (cols - 1) as f32)
+                / cols as f32)
+                .max(look.dp(40.0));
         let grid_x0 = chooser_vp.x + edge_pad + nav_reserve;
         if all.is_empty() {
             let message = if state.world_query.trim().is_empty() {
@@ -606,74 +648,74 @@ pub fn paint_world(
             let start = p * ClockDialogState::WORLD_PAGE_SIZE;
             let page_results = &all[start..(start + ClockDialogState::WORLD_PAGE_SIZE).min(total)];
             for (idx, tz) in page_results.iter().enumerate() {
-            let row = (idx / cols) as f32;
-            let col = (idx % cols) as f32;
-            let chip = Rect {
-                x: grid_x0 + col * (grid_cw + chip_gap) + page_off,
-                y: content_y + row * (chip_h + chip_gap),
-                w: grid_cw,
-                h: chip_h,
-            };
-            // Keep partial intersections: the clipped layer crops them, so
-            // chips slide through the edge instead of popping.
-            if !overlaps(chip, vp) {
-                continue;
-            }
-            let hit = ClockHit::WorldAddZone(tz.clone());
-            let chip_r = look.rad(16.0);
-            scene.round_rect(
-                chip.x,
-                chip.y,
-                chip.w,
-                chip.h,
-                chip_r,
-                rgba(theme.surface_container_high, card_glass),
-            );
-            if interactive && p == page {
-                state_overlay(scene, chip, chip_r, theme, &hit, state);
-            }
-            let chip_text_w = (chip.w - look.dp(16.0) - look.dp(40.0)).max(look.dp(40.0));
-            let city = fit_paint_text(&city_of(tz), chip_text_w, city_size);
-            let city_y = chip.y + (chip.h - text_block_h) * 0.5;
-            scene.text(
-                chip.x + look.dp(16.0),
-                city_y,
-                city,
-                city_size,
-                600,
-                ink,
-                FontFamily::Display,
-            );
-            let sub_raw = match state.zone_offset(tz) {
-                Some(off) => format!("{} · {}", region_of(tz), utc_text(off)),
-                None => "Looking it up…".to_owned(),
-            };
-            let sub = fit_paint_text(&sub_raw, chip_text_w, sub_size);
-            scene.text(
-                chip.x + look.dp(16.0),
-                city_y + line_height(city_size) + line_gap,
-                sub,
-                sub_size,
-                460,
-                sub_ink,
-                FontFamily::Sans,
-            );
-            scene.text_anchored(
-                chip.right() - look.dp(18.0),
-                icon_vcenter(chip.cy(), look.dp(18.0)),
-                "add",
-                look.dp(18.0),
-                500,
-                rgba(theme.primary, 1.0),
-                FontFamily::Icons,
-                TextAnchor::Center,
-            );
-            // Only the target page accepts hits (the neighbouring page
-            // sliding in is visual only); a tap still lands because the
-            // target page's chips follow the finger during a drag.
-            if interactive && p == page {
-                hits.push((chip, hit));
-            }
+                let row = (idx / cols) as f32;
+                let col = (idx % cols) as f32;
+                let chip = Rect {
+                    x: grid_x0 + col * (grid_cw + chip_gap) + page_off,
+                    y: content_y + row * (chip_h + chip_gap),
+                    w: grid_cw,
+                    h: chip_h,
+                };
+                // Keep partial intersections: the clipped layer crops them, so
+                // chips slide through the edge instead of popping.
+                if !overlaps(chip, vp) {
+                    continue;
+                }
+                let hit = ClockHit::WorldAddZone(tz.clone());
+                let chip_r = look.rad(16.0);
+                scene.round_rect(
+                    chip.x,
+                    chip.y,
+                    chip.w,
+                    chip.h,
+                    chip_r,
+                    rgba(theme.surface_container_high, card_glass),
+                );
+                if interactive && p == page {
+                    state_overlay(scene, chip, chip_r, theme, &hit, state);
+                }
+                let chip_text_w = (chip.w - look.dp(16.0) - look.dp(40.0)).max(look.dp(40.0));
+                let city = fit_paint_text(&city_of(tz), chip_text_w, city_size);
+                let city_y = chip.y + (chip.h - text_block_h) * 0.5;
+                scene.text(
+                    chip.x + look.dp(16.0),
+                    city_y,
+                    city,
+                    city_size,
+                    600,
+                    ink,
+                    FontFamily::Display,
+                );
+                let sub_raw = match state.zone_offset(tz) {
+                    Some(off) => format!("{} · {}", region_of(tz), utc_text(off)),
+                    None => "Looking it up…".to_owned(),
+                };
+                let sub = fit_paint_text(&sub_raw, chip_text_w, sub_size);
+                scene.text(
+                    chip.x + look.dp(16.0),
+                    city_y + line_height(city_size) + line_gap,
+                    sub,
+                    sub_size,
+                    460,
+                    sub_ink,
+                    FontFamily::Sans,
+                );
+                scene.text_anchored(
+                    chip.right() - look.dp(18.0),
+                    icon_vcenter(chip.cy(), look.dp(18.0)),
+                    "add",
+                    look.dp(18.0),
+                    500,
+                    rgba(theme.primary, 1.0),
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
+                // Only the target page accepts hits (the neighbouring page
+                // sliding in is visual only); a tap still lands because the
+                // target page's chips follow the finger during a drag.
+                if interactive && p == page {
+                    hits.push((chip, hit));
+                }
             }
         }
 
@@ -694,12 +736,26 @@ pub fn paint_world(
                 "chevron_right",
             ),
         ] {
-            let nav_r = Rect { x, y: nav_y, w: nav_size, h: nav_size };
+            let nav_r = Rect {
+                x,
+                y: nav_y,
+                w: nav_size,
+                h: nav_size,
+            };
             if !overlaps(nav_r, vp) {
                 continue;
             }
-            let nav_ink = if enabled { with_alpha(ink, 0.9) } else { with_alpha(ink, 0.3) };
-            scene.circle(nav_r.cx(), nav_r.cy(), nav_size * 0.5, rgba(theme.surface_container_high, card_glass));
+            let nav_ink = if enabled {
+                with_alpha(ink, 0.9)
+            } else {
+                with_alpha(ink, 0.3)
+            };
+            scene.circle(
+                nav_r.cx(),
+                nav_r.cy(),
+                nav_size * 0.5,
+                rgba(theme.surface_container_high, card_glass),
+            );
             scene.text_anchored(
                 nav_r.cx(),
                 icon_vcenter(nav_r.cy(), look.dp(18.0)),
@@ -740,7 +796,11 @@ pub fn paint_world(
             );
             // The footer carries the match count only for a real query.
             if !state.world_query.trim().is_empty() {
-                let footer_label = if total == 1 { "1 match".to_owned() } else { format!("{total} matches") };
+                let footer_label = if total == 1 {
+                    "1 match".to_owned()
+                } else {
+                    format!("{total} matches")
+                };
                 scene.text_anchored(
                     chooser_vp.right() - edge_pad,
                     text_vcenter(footer_cy, look.fs(11.5)),

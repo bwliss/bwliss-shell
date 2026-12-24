@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Wi-Fi, Bluetooth and password subview painting.
 
-use super::*;
 use super::super::capped_text;
-use crate::render::paint::paint_inline_text_edit;
 use super::controls::{paint_icon_button, paint_text_button};
+use super::*;
+use crate::render::paint::paint_inline_text_edit;
 
 pub fn paint_wifi(
     scene: &mut Scene,
@@ -137,9 +137,7 @@ pub fn paint_wifi(
         // Cull rows far outside the panel: shaping/rasterizing every
         // discovered network on first paint froze the panel for
         // seconds in busy RF environments (once per session).
-        if row.rect.bottom() < layout.panel.y - 80.0
-            || row.rect.y > layout.panel.bottom() + 80.0
-        {
+        if row.rect.bottom() < layout.panel.y - 80.0 || row.rect.y > layout.panel.bottom() + 80.0 {
             continue;
         }
         let Some(network) = model.wifi_networks.get(row.index) else {
@@ -321,7 +319,11 @@ pub fn paint_password(
                 }
                 p.input[..i].chars().count().min(32) * bullet
             };
-            (p.masked(), masked_idx(p.input_cursor), masked_idx(p.input_anchor))
+            (
+                p.masked(),
+                masked_idx(p.input_cursor),
+                masked_idx(p.input_anchor),
+            )
         }
         None => (String::new(), 0, 0),
     };
@@ -366,7 +368,11 @@ pub fn paint_password(
             scene.text(
                 password.card.x + look.dp(10.0),
                 password.error_y,
-                capped_text(error, password.card.w - look.dp(20.0), look.fs(9.5).max(8.0)),
+                capped_text(
+                    error,
+                    password.card.w - look.dp(20.0),
+                    look.fs(9.5).max(8.0),
+                ),
                 look.fs(9.5).max(8.0),
                 500,
                 rgba(theme.error, 1.0),
@@ -507,9 +513,7 @@ pub fn paint_bluetooth(
     for row in &sub.rows {
         // Cull rows far outside the panel (see the Wi-Fi list): first
         // Bluetooth paint shaped/rasterized every discovered device.
-        if row.rect.bottom() < layout.panel.y - 80.0
-            || row.rect.y > layout.panel.bottom() + 80.0
-        {
+        if row.rect.bottom() < layout.panel.y - 80.0 || row.rect.y > layout.panel.bottom() + 80.0 {
             continue;
         }
         let Some(device) = model.bluetooth_devices.get(row.index) else {

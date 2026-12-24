@@ -5,7 +5,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use systematics::media::{select_active_player, LoopStatus, MediaControls, MprisClient, PlayerSummary};
+use systematics::media::{
+    select_active_player, LoopStatus, MediaControls, MprisClient, PlayerSummary,
+};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(400);
 
@@ -132,13 +134,14 @@ fn worker_loop(
     let mut client = MprisClient::session().ok();
     let mut last_snapshot: Option<MediaControlsSnapshot> = None;
 
-    let mut push_snapshot = |client: &MprisClient, pinned: Option<&str>, fallback: Option<&str>, force: bool| {
-        let snapshot = read_snapshot(client, pinned, fallback);
-        if force || last_snapshot.as_ref() != Some(&snapshot) {
-            last_snapshot = Some(snapshot.clone());
-            let _ = tx.send(snapshot);
-        }
-    };
+    let mut push_snapshot =
+        |client: &MprisClient, pinned: Option<&str>, fallback: Option<&str>, force: bool| {
+            let snapshot = read_snapshot(client, pinned, fallback);
+            if force || last_snapshot.as_ref() != Some(&snapshot) {
+                last_snapshot = Some(snapshot.clone());
+                let _ = tx.send(snapshot);
+            }
+        };
 
     if let Some(ref c) = client {
         push_snapshot(c, pinned.as_deref(), fallback_name.as_deref(), true);

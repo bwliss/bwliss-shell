@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     // -----------------------------------------------------------------
     // Lock screen, PAM and idle daemon
     // -----------------------------------------------------------------
@@ -74,35 +73,35 @@ impl App {
         .unwrap_or(600);
         let media = if show_media {
             self.status.media.as_ref().map(|media| {
-            let mut out = LockMedia::new(media.title.clone(), media.artist.clone());
-            out.playing = media.status == status::PlaybackState::Playing;
-            out.position_secs = media.position_ms.unwrap_or(0) as f32 / 1000.0;
-            out.length_secs = media.length_ms.unwrap_or(0) as f32 / 1000.0;
-            out
+                let mut out = LockMedia::new(media.title.clone(), media.artist.clone());
+                out.playing = media.status == status::PlaybackState::Playing;
+                out.position_secs = media.position_ms.unwrap_or(0) as f32 / 1000.0;
+                out.length_secs = media.length_ms.unwrap_or(0) as f32 / 1000.0;
+                out
             })
         } else {
             None
         };
         let mut notifications: Vec<LockNotification> = if show_notifications {
             self.notify_snapshot
-            .history
-            .iter()
-            .take(4)
-            .map(|notification| {
-                let age_ms = unix_millis_now().saturating_sub(notification.timestamp_ms);
-                let time = if age_ms < 60_000 {
-                    "now".to_owned()
-                } else {
-                    format!("{}m", age_ms / 60_000)
-                };
-                LockNotification {
-                    app: notification.app_name.clone(),
-                    title: notification.summary.clone(),
-                    body: notification.body.clone(),
-                    time,
-                }
-            })
-            .collect()
+                .history
+                .iter()
+                .take(4)
+                .map(|notification| {
+                    let age_ms = unix_millis_now().saturating_sub(notification.timestamp_ms);
+                    let time = if age_ms < 60_000 {
+                        "now".to_owned()
+                    } else {
+                        format!("{}m", age_ms / 60_000)
+                    };
+                    LockNotification {
+                        app: notification.app_name.clone(),
+                        title: notification.summary.clone(),
+                        body: notification.body.clone(),
+                        time,
+                    }
+                })
+                .collect()
         } else {
             Vec::new()
         };
@@ -261,9 +260,7 @@ impl App {
                 if let Some(request) = request {
                     if let Some(screen) = self.lockscreen.as_mut() {
                         if screen.pam.submit(request).is_none() {
-                            screen
-                                .state
-                                .error("Authentication is unavailable", now_ms);
+                            screen.state.error("Authentication is unavailable", now_ms);
                         }
                     }
                 }
@@ -359,7 +356,12 @@ impl App {
                 self.dirty_lockscreen = true;
             }
         }
-        if changed || self.lockscreen.as_ref().is_some_and(|screen| screen.state.locked) {
+        if changed
+            || self
+                .lockscreen
+                .as_ref()
+                .is_some_and(|screen| screen.state.locked)
+        {
             let mut state = self.lockscreen.as_ref().map(|screen| screen.state.clone());
             if let Some(state) = state.as_mut() {
                 self.populate_lockscreen_state(state);
@@ -450,9 +452,9 @@ impl App {
                 return;
             };
             match &backdrop_scene {
-                Some(backdrop) => {
-                    self.renderer.render_layers(target, &[backdrop, &final_scene])
-                }
+                Some(backdrop) => self
+                    .renderer
+                    .render_layers(target, &[backdrop, &final_scene]),
                 None => self.renderer.render(target, &final_scene),
             }
         };
@@ -645,8 +647,7 @@ impl App {
                 IdleAction::Dim => {
                     if self.brightness.is_some() || self.idle.caps.has_backlight {
                         if self.idle_restore_brightness.is_none() {
-                            self.idle_restore_brightness =
-                                Some(self.brightness.unwrap_or(100));
+                            self.idle_restore_brightness = Some(self.brightness.unwrap_or(100));
                         }
                         let target = self.idle.dim_level_percent();
                         if send_brightness_percent(target) {
@@ -740,8 +741,11 @@ impl App {
             .is_some_and(|media| media.status == status::PlaybackState::Playing);
         self.idle.set_media_playing(playing);
         self.idle.set_fullscreen(self.fullscreen_active, now_ms);
-        self.idle
-            .set_locked(self.lockscreen.as_ref().is_some_and(|screen| screen.state.locked));
+        self.idle.set_locked(
+            self.lockscreen
+                .as_ref()
+                .is_some_and(|screen| screen.state.locked),
+        );
         let actions = self.idle.tick(now_ms, &self.look);
         if !actions.is_empty() {
             self.execute_idle_actions(actions);
@@ -812,9 +816,7 @@ pub(super) fn spawn_lockscreen_wallpaper(
             let decoded = std::fs::read(&path)
                 .ok()
                 .filter(|bytes| bytes.len() <= 32 * 1024 * 1024)
-                .and_then(|bytes| {
-                    bwliss_shell::icons::decode_backdrop_asset(&bytes, 1280).ok()
-                })
+                .and_then(|bytes| bwliss_shell::icons::decode_backdrop_asset(&bytes, 1280).ok())
                 .map(Arc::new);
             let _ = tx.send(decoded);
         })

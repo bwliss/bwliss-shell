@@ -179,7 +179,8 @@ pub fn draw_card(
     let count_size = look.fs(10.0).max(9.0);
     let count_h = look.dp(18.0).max(16.0);
     let count_w = if group_trailing {
-        look.dp(18.0).max(measure_text(&count_text, count_size, 640) + look.dp(12.0))
+        look.dp(18.0)
+            .max(measure_text(&count_text, count_size, 640) + look.dp(12.0))
     } else {
         0.0
     };
@@ -218,7 +219,11 @@ pub fn draw_card(
     };
     let header_to_summary = if has_header { look.dp(3.0) } else { 0.0 };
     let summary_h = summary_lines.len() as f32 * line_height(summary_size);
-    let body_gap = if body_lines.is_empty() { 0.0 } else { look.dp(2.5) };
+    let body_gap = if body_lines.is_empty() {
+        0.0
+    } else {
+        look.dp(2.5)
+    };
     let body_h = body_lines.len() as f32 * line_height(body_size);
 
     // Rich `image-data` / `image-path` payloads have no card slot: only the
@@ -678,7 +683,17 @@ pub fn draw_card(
             let pressed = hit_pressed(&options, &send_hit);
             let send_hover = hit_hovered(&options, &send_hit);
             let send_bg = if has_text {
-                mix(accent(theme), text_primary(theme), if pressed { 0.12 } else if send_hover { 0.06 } else { 0.0 })
+                mix(
+                    accent(theme),
+                    text_primary(theme),
+                    if pressed {
+                        0.12
+                    } else if send_hover {
+                        0.06
+                    } else {
+                        0.0
+                    },
+                )
             } else {
                 mix(
                     rgba(theme.surface_container_highest, 1.0),
@@ -742,11 +757,7 @@ pub fn draw_card(
                     chip_y,
                     chip.w,
                     chip.h,
-                    if pressed {
-                        look.rad(8.0)
-                    } else {
-                        chip.h * 0.5
-                    },
+                    if pressed { look.rad(8.0) } else { chip.h * 0.5 },
                     fill,
                 );
                 let cy = chip_y + chip.h * 0.5;

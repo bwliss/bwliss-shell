@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Configure System animation and scene painting.
 
-use crate::render::icon_vcenter;
 use super::*;
+use crate::render::icon_vcenter;
 
 /// Animated values consumed by the Configure System painter.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,15 +90,45 @@ impl SettingsAnim {
             slider_drag: Vec::new(),
             toggle_pos: Vec::new(),
             choice_sel: Vec::new(),
-            pane_sb_hot: if model.hover == Some(SettingsHit::PaneScrollbar) || model.pressed == Some(SettingsHit::PaneScrollbar) { 1.0 } else { 0.0 },
-            pane_sb_press: if model.pressed == Some(SettingsHit::PaneScrollbar) { 1.0 } else { 0.0 },
-            rail_sb_hot: if model.hover == Some(SettingsHit::RailScrollbar) || model.pressed == Some(SettingsHit::RailScrollbar) { 1.0 } else { 0.0 },
-            rail_sb_press: if model.pressed == Some(SettingsHit::RailScrollbar) { 1.0 } else { 0.0 },
+            pane_sb_hot: if model.hover == Some(SettingsHit::PaneScrollbar)
+                || model.pressed == Some(SettingsHit::PaneScrollbar)
+            {
+                1.0
+            } else {
+                0.0
+            },
+            pane_sb_press: if model.pressed == Some(SettingsHit::PaneScrollbar) {
+                1.0
+            } else {
+                0.0
+            },
+            rail_sb_hot: if model.hover == Some(SettingsHit::RailScrollbar)
+                || model.pressed == Some(SettingsHit::RailScrollbar)
+            {
+                1.0
+            } else {
+                0.0
+            },
+            rail_sb_press: if model.pressed == Some(SettingsHit::RailScrollbar) {
+                1.0
+            } else {
+                0.0
+            },
             font_sb_hot: 0.0,
             font_sb_press: 0.0,
             wallpaper_scroll: 0.0,
-            wallpaper_sb_hot: if model.hover == Some(SettingsHit::WallpaperScrollbar) || model.pressed == Some(SettingsHit::WallpaperScrollbar) { 1.0 } else { 0.0 },
-            wallpaper_sb_press: if model.pressed == Some(SettingsHit::WallpaperScrollbar) { 1.0 } else { 0.0 },
+            wallpaper_sb_hot: if model.hover == Some(SettingsHit::WallpaperScrollbar)
+                || model.pressed == Some(SettingsHit::WallpaperScrollbar)
+            {
+                1.0
+            } else {
+                0.0
+            },
+            wallpaper_sb_press: if model.pressed == Some(SettingsHit::WallpaperScrollbar) {
+                1.0
+            } else {
+                0.0
+            },
             menu_alpha: 1.0,
             menu_scale: 1.0,
             ripple: None,
@@ -212,7 +242,12 @@ pub struct SettingsMotion {
     /// Text context-menu enter tween (emphasized decel, origin-aware).
     pub text_menu: glint::widgets::MenuEnterTween,
     /// In-flight press ripple (hit, surface, local point, tween).
-    pub ripple: Option<(SettingsHit, RippleSurface, (f32, f32), glint::widgets::RippleTween)>,
+    pub ripple: Option<(
+        SettingsHit,
+        RippleSurface,
+        (f32, f32),
+        glint::widgets::RippleTween,
+    )>,
 }
 
 impl SettingsMotion {
@@ -315,7 +350,9 @@ impl SettingsMotion {
         compact: bool,
         logo_color: LogoColor,
     ) {
-        self.sync_with_rail_scroll(width, height, page, hover, pressed, compact, logo_color, None);
+        self.sync_with_rail_scroll(
+            width, height, page, hover, pressed, compact, logo_color, None,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -359,7 +396,8 @@ impl SettingsMotion {
         if rail_scroll.is_some() {
             layout.layout_navigation(height, page, rail_scroll);
         }
-        if let Some((_, _, _, rect)) = layout.nav.iter().find(|(candidate, ..)| *candidate == page) {
+        if let Some((_, _, _, rect)) = layout.nav.iter().find(|(candidate, ..)| *candidate == page)
+        {
             let rect = *rect;
             if self.nav_initialized {
                 self.nav_x.retarget(rect.x);
@@ -717,20 +755,23 @@ impl SettingsMotion {
             wallpaper_sb_press: self.wallpaper_sb.progress().1,
             menu_alpha: self.text_menu.transform().0,
             menu_scale: self.text_menu.transform().1,
-            ripple: self.ripple.as_ref().and_then(|(hit, surface, local, tween)| {
-                if tween.is_active() {
-                    let (grow, fade) = tween.progress();
-                    Some(SettingsRippleAnim {
-                        hit: hit.clone(),
-                        surface: *surface,
-                        local: *local,
-                        grow,
-                        fade,
-                    })
-                } else {
-                    None
-                }
-            }),
+            ripple: self
+                .ripple
+                .as_ref()
+                .and_then(|(hit, surface, local, tween)| {
+                    if tween.is_active() {
+                        let (grow, fade) = tween.progress();
+                        Some(SettingsRippleAnim {
+                            hit: hit.clone(),
+                            surface: *surface,
+                            local: *local,
+                            grow,
+                            fade,
+                        })
+                    } else {
+                        None
+                    }
+                }),
         }
     }
 }
@@ -859,13 +900,34 @@ pub fn settings_scene_layers(
     let bottom_h = (model.height - layout.pane.bottom()).max(0.0);
     let pane_span_w = (model.width - layout.pane.x).max(0.0);
     if top_h > 0.0 && pane_span_w > 0.0 {
-        scene.round_rect(layout.pane.x, 0.0, pane_span_w, top_h, 0.0, palette.container_low);
+        scene.round_rect(
+            layout.pane.x,
+            0.0,
+            pane_span_w,
+            top_h,
+            0.0,
+            palette.container_low,
+        );
     }
     if right_w > 0.0 {
-        scene.round_rect(layout.pane.right(), layout.pane.y, right_w, layout.pane.h, 0.0, palette.container_low);
+        scene.round_rect(
+            layout.pane.right(),
+            layout.pane.y,
+            right_w,
+            layout.pane.h,
+            0.0,
+            palette.container_low,
+        );
     }
     if bottom_h > 0.0 && pane_span_w > 0.0 {
-        scene.round_rect(layout.pane.x, layout.pane.bottom(), pane_span_w, bottom_h, 0.0, palette.container_low);
+        scene.round_rect(
+            layout.pane.x,
+            layout.pane.bottom(),
+            pane_span_w,
+            bottom_h,
+            0.0,
+            palette.container_low,
+        );
     }
     scene.outlined_round_rect(
         layout.pane.x,
@@ -1140,7 +1202,15 @@ pub fn paint_search_page(
     if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
         scene.round_rect(field.x, field.y, field.w, field.h, field.h * 0.5, overlay);
     }
-    paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, field, [field.h * 0.5; 4]);
+    paint_hit_ripple(
+        scene,
+        anim,
+        palette,
+        &hit,
+        RippleSurface::Content,
+        field,
+        [field.h * 0.5; 4],
+    );
     scene.text_anchored(
         field.x + 22.0,
         icon_vcenter(field.cy(), 19.0),
@@ -1225,7 +1295,15 @@ pub fn paint_search_page(
                 overlay,
             );
         }
-        paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, row.rect, [SHAPE_L_INC; 4]);
+        paint_hit_ripple(
+            scene,
+            anim,
+            palette,
+            &hit,
+            RippleSurface::Content,
+            row.rect,
+            [SHAPE_L_INC; 4],
+        );
         if row.key.is_empty() {
             scene.text(
                 row.rect.x + 20.0,
@@ -1250,7 +1328,11 @@ pub fn paint_search_page(
             scene.text(
                 row.rect.x + 20.0,
                 row.rect.y + 12.0,
-                &capped_text(&row.title, (row.rect.w - 128.0).max(40.0), palette.role_size(TypeRole::TitleSmall)),
+                &capped_text(
+                    &row.title,
+                    (row.rect.w - 128.0).max(40.0),
+                    palette.role_size(TypeRole::TitleSmall),
+                ),
                 palette.role_size(TypeRole::TitleSmall),
                 TypeRole::TitleSmall.weight(),
                 palette.on_surface,
@@ -1270,7 +1352,11 @@ pub fn paint_search_page(
         scene.text(
             row.rect.x + 20.0,
             row.rect.y + 36.0,
-            &capped_text(&row.description, (row.rect.w - 40.0).max(40.0), palette.role_size(TypeRole::BodySmall)),
+            &capped_text(
+                &row.description,
+                (row.rect.w - 40.0).max(40.0),
+                palette.role_size(TypeRole::BodySmall),
+            ),
             palette.role_size(TypeRole::BodySmall),
             TypeRole::BodySmall.weight(),
             palette.on_surface_variant,
@@ -1438,7 +1524,16 @@ pub fn paint_hit_ripple(
         SettingsHit::Nav(page) if ripple.surface == RippleSurface::Window => palette.on_surface,
         _ => palette.on_surface,
     };
-    glint::widgets::press_ripple(scene, rect, radii, ripple.local, ripple.grow, ripple.fade, 0.12, tint);
+    glint::widgets::press_ripple(
+        scene,
+        rect,
+        radii,
+        ripple.local,
+        ripple.grow,
+        ripple.fade,
+        0.12,
+        tint,
+    );
 }
 
 pub fn paint_rail(
@@ -1497,7 +1592,15 @@ pub fn paint_rail(
             overlay,
         );
     }
-    paint_hit_ripple(scene, anim, palette, &toggle_hit, RippleSurface::Window, toggle_rect, [toggle_radius; 4]);
+    paint_hit_ripple(
+        scene,
+        anim,
+        palette,
+        &toggle_hit,
+        RippleSurface::Window,
+        toggle_rect,
+        [toggle_radius; 4],
+    );
     let toggle_icon = "menu";
     let toggle_size = 22.0;
     let toggle_fg = if toggle_enabled && is_hot(model, &toggle_hit) {
@@ -1534,7 +1637,15 @@ pub fn paint_rail(
         if let Some(overlay) = overlay_for(model, anim, &user_hit, palette) {
             scene.round_rect(card.x, card.y, card.w, card.h, card.h * 0.5, overlay);
         }
-        paint_hit_ripple(scene, anim, palette, &user_hit, RippleSurface::Window, card, [card.h * 0.5; 4]);
+        paint_hit_ripple(
+            scene,
+            anim,
+            palette,
+            &user_hit,
+            RippleSurface::Window,
+            card,
+            [card.h * 0.5; 4],
+        );
         let hot = is_hot(model, &user_hit);
         let fg = if selected {
             palette.on_secondary_container
@@ -1630,7 +1741,15 @@ pub fn paint_rail(
         if let Some(overlay) = overlay_for(model, anim, &search_hit, palette) {
             scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
         }
-        paint_hit_ripple(scene, anim, palette, &search_hit, RippleSurface::Window, rect, [rect.h * 0.5; 4]);
+        paint_hit_ripple(
+            scene,
+            anim,
+            palette,
+            &search_hit,
+            RippleSurface::Window,
+            rect,
+            [rect.h * 0.5; 4],
+        );
         // The magnifier slides from the field's left edge (unfolded) to its
         // centre (folded); the text rides the label fade.
         let icon_cx = rect.cx() + (rect.x + 20.0 - rect.cx()) * rail_t;
@@ -1732,14 +1851,28 @@ pub fn paint_rail(
         if vis_bottom > vis_y {
             let vis_h = vis_bottom - vis_y;
             let vis_radius = radius.min(vis_h * 0.5);
-            let vis_rect = Rect { y: vis_y, h: vis_h, ..*rect };
+            let vis_rect = Rect {
+                y: vis_y,
+                h: vis_h,
+                ..*rect
+            };
             if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
-                scene.round_rect(vis_rect.x, vis_rect.y, vis_rect.w, vis_rect.h, vis_radius, overlay);
+                scene.round_rect(
+                    vis_rect.x, vis_rect.y, vis_rect.w, vis_rect.h, vis_radius, overlay,
+                );
             }
             if !fully_visible {
                 continue;
             }
-            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Window, *rect, [radius; 4]);
+            paint_hit_ripple(
+                scene,
+                anim,
+                palette,
+                &hit,
+                RippleSurface::Window,
+                *rect,
+                [radius; 4],
+            );
         } else {
             continue;
         }
@@ -1816,15 +1949,8 @@ pub fn paint_rail(
         // row; hand the widget zero progress so it only draws the shared
         // icon/label geometry and never snaps a duplicate hover fill on top.
         glint::navigation::paint_nav_item_progress(
-            scene,
-            *rect,
-            &item,
-            label_fade,
-            0.0,
-            0.0,
-            &style,
+            scene, *rect, &item, label_fade, 0.0, 0.0, &style,
         );
-
     }
 }
 
@@ -1846,7 +1972,12 @@ pub fn paint_header_text(
     };
     glint::navigation::paint_app_bar_title(
         scene,
-        Rect::new(layout.content_x, layout.pane.y + 22.0, layout.content_w, 72.0),
+        Rect::new(
+            layout.content_x,
+            layout.pane.y + 22.0,
+            layout.content_w,
+            72.0,
+        ),
         None,
         model.page.title(),
         model.page.blurb(),
@@ -1874,7 +2005,15 @@ pub fn paint_header_close(
             overlay,
         );
     }
-    paint_hit_ripple(scene, anim, palette, &reset_hit, RippleSurface::Window, layout.reset, [reset_radius; 4]);
+    paint_hit_ripple(
+        scene,
+        anim,
+        palette,
+        &reset_hit,
+        RippleSurface::Window,
+        layout.reset,
+        [reset_radius; 4],
+    );
     scene.text_anchored(
         layout.reset.cx(),
         icon_vcenter(layout.reset.cy(), 19.0),
@@ -1906,7 +2045,15 @@ pub fn paint_header_close(
             overlay,
         );
     }
-    paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Window, layout.close, [radius; 4]);
+    paint_hit_ripple(
+        scene,
+        anim,
+        palette,
+        &hit,
+        RippleSurface::Window,
+        layout.close,
+        [radius; 4],
+    );
     scene.text_anchored(
         layout.close.cx(),
         icon_vcenter(layout.close.cy(), 20.0),
@@ -2078,7 +2225,15 @@ pub fn paint_bar_page(
     if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
         scene.round_rect(row.x, row.y, row.w, row.h, SHAPE_L_INC, overlay);
     }
-    paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, row, [SHAPE_L_INC; 4]);
+    paint_hit_ripple(
+        scene,
+        anim,
+        palette,
+        &hit,
+        RippleSurface::Content,
+        row,
+        [SHAPE_L_INC; 4],
+    );
 
     scene.text(
         row.x + 22.0,
@@ -2313,7 +2468,15 @@ pub fn paint_wallpaper_button(
     if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
         scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, overlay);
     }
-    paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [radius; 4]);
+    paint_hit_ripple(
+        scene,
+        anim,
+        palette,
+        &hit,
+        RippleSurface::Content,
+        rect,
+        [radius; 4],
+    );
     if model.keyboard_focus && hit == SettingsHit::WallpaperNext {
         scene.round_rect(
             rect.x,
@@ -2484,7 +2647,12 @@ pub fn paint_wallpaper_section(
                 let bx = (rect.x + 6.0).max(strip.x + 2.0);
                 let by = rect.bottom() - badge - 6.0;
                 if bx + badge <= strip.right() {
-                    tiles.circle(bx + badge * 0.5, by + badge * 0.5, badge * 0.5, with_alpha(palette.on_surface, 0.35));
+                    tiles.circle(
+                        bx + badge * 0.5,
+                        by + badge * 0.5,
+                        badge * 0.5,
+                        with_alpha(palette.on_surface, 0.35),
+                    );
                     tiles.text_anchored(
                         bx + badge * 0.5,
                         icon_vcenter(by + badge * 0.5, 14.0),
@@ -2512,7 +2680,10 @@ pub fn paint_wallpaper_section(
                     &mut tiles,
                     vis,
                     radii,
-                    (ripple.local.0 - (vis.x - rect.x), ripple.local.1 - (vis.y - rect.y)),
+                    (
+                        ripple.local.0 - (vis.x - rect.x),
+                        ripple.local.1 - (vis.y - rect.y),
+                    ),
                     ripple.grow,
                     ripple.fade,
                     0.12,
@@ -2700,7 +2871,15 @@ pub fn paint_general_page(
             if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
                 scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, overlay);
             }
-            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, *rect, [radius; 4]);
+            paint_hit_ripple(
+                scene,
+                anim,
+                palette,
+                &hit,
+                RippleSurface::Content,
+                *rect,
+                [radius; 4],
+            );
             if selected && model.keyboard_focus {
                 scene.round_rect(
                     rect.x,

@@ -580,7 +580,11 @@ pub fn full_media_spec(look: &LookConfig, media: &BarMedia) -> FullMediaSpec {
     let spacing = look.bar_dp(8.0);
     let skip_w = look.bar_dp(24.0);
     let skip_gap = look.bar_dp(2.0);
-    let lead_w = if controls { button_w + 2.0 * (skip_w + skip_gap) } else { icon_size };
+    let lead_w = if controls {
+        button_w + 2.0 * (skip_w + skip_gap)
+    } else {
+        icon_size
+    };
     let row_w = lead_w
         + if show_title { spacing + title_w } else { 0.0 }
         + if show_play { spacing + button_w } else { 0.0 };

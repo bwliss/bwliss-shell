@@ -11,8 +11,8 @@
 //! View changes are a pure horizontal slide over 320ms (bar motion scaled)
 //! with Lucid's emphasized-deceleration curve; there is no scaling/jelly.
 
-use crate::render::paint::cubic_bezier_ease;
 use super::*;
+use crate::render::paint::cubic_bezier_ease;
 
 /// Material curves used by the Control Centre, matching `Theme.qml`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,10 +150,7 @@ impl CcSliderAnim {
             state: CcScalar::new(if hot { 1.0 } else { 0.0 }, CcCurve::Linear),
             width: CcScalar::new(width, CcCurve::Linear),
             bubble_opacity: CcScalar::new(if dragging { 1.0 } else { 0.0 }, CcCurve::Linear),
-            bubble_scale: CcScalar::new(
-                if dragging { 1.0 } else { 0.6 },
-                CcCurve::FastSpatial,
-            ),
+            bubble_scale: CcScalar::new(if dragging { 1.0 } else { 0.6 }, CcCurve::FastSpatial),
         }
     }
 
@@ -178,7 +175,9 @@ impl CcSliderAnim {
             active |= self.value.retarget(value, fast_spatial);
         }
         active |= self.grow.retarget(if hot { 1.0 } else { 0.0 }, quick);
-        active |= self.state.retarget(if hot { 1.0 } else { 0.0 }, fast_effects);
+        active |= self
+            .state
+            .retarget(if hot { 1.0 } else { 0.0 }, fast_effects);
         active |= self.width.retarget(
             if dragging {
                 2.0
@@ -189,14 +188,12 @@ impl CcSliderAnim {
             },
             fast_effects,
         );
-        active |= self.bubble_opacity.retarget(
-            if dragging { 1.0 } else { 0.0 },
-            fast_effects,
-        );
-        active |= self.bubble_scale.retarget(
-            if dragging { 1.0 } else { 0.6 },
-            fast_spatial,
-        );
+        active |= self
+            .bubble_opacity
+            .retarget(if dragging { 1.0 } else { 0.0 }, fast_effects);
+        active |= self
+            .bubble_scale
+            .retarget(if dragging { 1.0 } else { 0.6 }, fast_spatial);
         active |= self.value.advance(dt);
         active |= self.grow.advance(dt);
         active |= self.state.advance(dt);
@@ -295,7 +292,12 @@ pub struct ControlCentreAnim {
     /// In-flight press ripple: (target, candidate index into
     /// `ripple_rect_candidates`, press point local to the parent rect,
     /// tween). Baked into paint at the parent element every frame.
-    pub ripple: Option<(ControlCentreTarget, usize, (f32, f32), glint::widgets::RippleTween)>,
+    pub ripple: Option<(
+        ControlCentreTarget,
+        usize,
+        (f32, f32),
+        glint::widgets::RippleTween,
+    )>,
     /// Per-profile selection blend 0..1 for the segmented power control
     /// (drives corner-radius + fill morphs between segments).
     pub power_sel: Vec<(PowerProfile, f32)>,
@@ -357,7 +359,11 @@ impl ControlCentreAnim {
                 .map(|profile| {
                     (
                         *profile,
-                        if *profile == model.power_profile { 1.0 } else { 0.0 },
+                        if *profile == model.power_profile {
+                            1.0
+                        } else {
+                            0.0
+                        },
                     )
                 })
                 .collect(),
@@ -459,7 +465,13 @@ impl ControlCentreAnim {
         }
     }
 
-    pub fn advance(&mut self, model: &ControlCentreModel, dt: f32, look: &LookConfig, reduced: bool) -> bool {
+    pub fn advance(
+        &mut self,
+        model: &ControlCentreModel,
+        dt: f32,
+        look: &LookConfig,
+        reduced: bool,
+    ) -> bool {
         if reduced {
             let next = Self::snap(model);
             let changed = *self != next;
@@ -500,7 +512,12 @@ impl ControlCentreAnim {
             self.loading_t = (self.loading_t + dt.max(0.0) / 0.65) % 7.0;
             active = true;
         }
-        active |= cc_step(&mut self.subview_switch, subview_switch_target(model), dt, tile_dur);
+        active |= cc_step(
+            &mut self.subview_switch,
+            subview_switch_target(model),
+            dt,
+            tile_dur,
+        );
 
         for kind in [SliderKind::Brightness, SliderKind::Volume] {
             let slider = ControlCentreSlider::from_kind(kind);
@@ -514,16 +531,12 @@ impl ControlCentreAnim {
             let index = match self.extras.iter().position(|(id, _)| *id == slider) {
                 Some(index) => index,
                 None => {
-                    self.extras.push((
-                        slider,
-                        CcSliderAnim::from_state(value, hot, dragging),
-                    ));
+                    self.extras
+                        .push((slider, CcSliderAnim::from_state(value, hot, dragging)));
                     self.extras.len() - 1
                 }
             };
-            active |= self.extras[index]
-                .1
-                .advance(value, hot, dragging, dt, look);
+            active |= self.extras[index].1.advance(value, hot, dragging, dt, look);
         }
 
         let tile_targets = [
@@ -559,8 +572,7 @@ impl ControlCentreAnim {
             || matches!(
                 model.pressed_target,
                 Some(ControlCentreTarget::Main(ControlCentreHit::MediaSeek))
-            )
-        {
+            ) {
             1.0
         } else {
             0.0
@@ -573,11 +585,9 @@ impl ControlCentreAnim {
             ControlCentreHit::MediaNext,
         ];
         for (i, hit) in media_hits.into_iter().enumerate() {
-            let pressed = model.pressed_target
-                == Some(ControlCentreTarget::Main(hit))
+            let pressed = model.pressed_target == Some(ControlCentreTarget::Main(hit))
                 || model.pressed == Some(hit);
-            let hovered = model.hover_target
-                == Some(ControlCentreTarget::Main(hit))
+            let hovered = model.hover_target == Some(ControlCentreTarget::Main(hit))
                 || model.hover == Some(hit);
             let press_target = if pressed { 1.0 } else { 0.0 };
             // Size-based press dip: smaller prev/next buttons dip slightly
@@ -587,27 +597,32 @@ impl ControlCentreAnim {
             let scale_target = if pressed {
                 dip
             } else if hovered {
-                if i == 1 { 1.04 } else { 1.06 }
+                if i == 1 {
+                    1.04
+                } else {
+                    1.06
+                }
             } else {
                 1.0
             };
-            let step_spring = |val: &mut f32, vel: &mut f32, target: f32, k: f32, zeta: f32| -> bool {
-                let dt_s = dt.clamp(0.0, 0.05);
-                if dt_s <= 0.0 {
-                    return false;
-                }
-                let disp = *val - target;
-                if disp.abs() < 0.001 && vel.abs() < 0.001 {
-                    *val = target;
-                    *vel = 0.0;
-                    return false;
-                }
-                let c = 2.0 * zeta * k.sqrt();
-                let accel = -k * disp - c * *vel;
-                *vel += accel * dt_s;
-                *val += *vel * dt_s;
-                true
-            };
+            let step_spring =
+                |val: &mut f32, vel: &mut f32, target: f32, k: f32, zeta: f32| -> bool {
+                    let dt_s = dt.clamp(0.0, 0.05);
+                    if dt_s <= 0.0 {
+                        return false;
+                    }
+                    let disp = *val - target;
+                    if disp.abs() < 0.001 && vel.abs() < 0.001 {
+                        *val = target;
+                        *vel = 0.0;
+                        return false;
+                    }
+                    let c = 2.0 * zeta * k.sqrt();
+                    let accel = -k * disp - c * *vel;
+                    *vel += accel * dt_s;
+                    *val += *vel * dt_s;
+                    true
+                };
             active |= step_spring(
                 &mut self.media_btn_press[i],
                 &mut self.media_btn_press_vel[i],
@@ -646,5 +661,9 @@ pub fn subview_switch_target(model: &ControlCentreModel) -> f32 {
         ControlCentreView::NightLight => model.night_light_active,
         _ => false,
     };
-    if on { 1.0 } else { 0.0 }
+    if on {
+        1.0
+    } else {
+        0.0
+    }
 }

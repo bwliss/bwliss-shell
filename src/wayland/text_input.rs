@@ -47,11 +47,7 @@ pub fn text_input_key(event: &KeyEvent, ctrl: bool, alt: bool) -> Option<TextInp
 /// Right-click inside an existing selection keeps that selection intact;
 /// right-click elsewhere collapses it and places the caret at the click.
 /// `x` is relative to the field's text origin.
-pub fn right_click_edit(
-    edit: &mut TextEdit,
-    x: f32,
-    measure: &impl Fn(&str) -> f32,
-) -> bool {
+pub fn right_click_edit(edit: &mut TextEdit, x: f32, measure: &impl Fn(&str) -> f32) -> bool {
     if edit.has_selection() {
         let (start, end) = edit.selection();
         let start_x = measure(&edit.text()[..start]);
@@ -238,8 +234,14 @@ mod tests {
             Some(TextInputKey::Insert("c".into()))
         );
         // Alt chords and plain control characters never insert text.
-        assert_eq!(text_input_key(&event(Keysym::a, Some("a")), true, true), None);
-        assert_eq!(text_input_key(&event(Keysym::a, Some("\u{1}")), false, false), None);
+        assert_eq!(
+            text_input_key(&event(Keysym::a, Some("a")), true, true),
+            None
+        );
+        assert_eq!(
+            text_input_key(&event(Keysym::a, Some("\u{1}")), false, false),
+            None
+        );
         assert_eq!(
             text_input_key(&event(Keysym::BackSpace, None), true, false),
             Some(TextInputKey::Backspace)

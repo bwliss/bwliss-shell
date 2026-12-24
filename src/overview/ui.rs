@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Overview scene construction helpers and their tests.
 
-use crate::render::icon_vcenter;
 use super::*;
+use crate::render::icon_vcenter;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OverviewSnapshots<'a> {
@@ -229,7 +229,10 @@ pub fn build_overview_ui_with_snapshots(
             hint_h,
             hint_h * 0.5,
             1.0,
-            color_alpha(rgba(theme.surface_container_highest, 1.0), 0.65 * content_alpha),
+            color_alpha(
+                rgba(theme.surface_container_highest, 1.0),
+                0.65 * content_alpha,
+            ),
             color_alpha(rgba(theme.outline_variant, 1.0), 0.45 * content_alpha),
         );
         content.text_anchored(
@@ -302,10 +305,7 @@ pub fn build_overview_ui_with_snapshots(
         }
     }
 
-    let label_size = look
-        .fs(11.5)
-        .max(9.0)
-        .min(layout.label_height.max(9.0));
+    let label_size = look.fs(11.5).max(9.0).min(layout.label_height.max(9.0));
     let dragged_id = state.dragged_window();
     for tile in &layout.tiles {
         let alpha = (tile.enter * content_alpha).clamp(0.0, 1.0);
@@ -481,7 +481,10 @@ pub fn build_overview_ui_with_snapshots(
                 } else if window.hovered {
                     color_alpha(rgba(theme.surface_bright, 1.0), 0.98 * window_alpha)
                 } else {
-                    color_alpha(rgba(theme.surface_container_highest, 1.0), 0.92 * window_alpha)
+                    color_alpha(
+                        rgba(theme.surface_container_highest, 1.0),
+                        0.92 * window_alpha,
+                    )
                 };
                 let window_border = if window.swap_target || window.hovered {
                     color_alpha(rgba(theme.primary, 1.0), window_alpha)
@@ -605,14 +608,27 @@ pub fn build_overview_ui_with_snapshots(
                 dot_r * 2.0,
                 dot_r,
                 color_alpha(
-                    rgba(if tile.active { theme.primary } else { theme.on_surface_variant }, 1.0),
+                    rgba(
+                        if tile.active {
+                            theme.primary
+                        } else {
+                            theme.on_surface_variant
+                        },
+                        1.0,
+                    ),
                     0.7 * alpha,
                 ),
             );
         }
         let grow = state.tile_growth(tile.index);
         let scale = 1.0 + grow * (look.dp(10.0) / preview.w.max(1.0)).min(0.065);
-        content.append_scaled_transformed(&tile_scene, (preview.cx(), preview.cy()), scale, (0.0, 0.0), 1.0);
+        content.append_scaled_transformed(
+            &tile_scene,
+            (preview.cx(), preview.cy()),
+            scale,
+            (0.0, 0.0),
+            1.0,
+        );
     }
 
     // Clip card content to the morphing rounded pill while opening/closing so
@@ -637,8 +653,14 @@ pub fn build_overview_ui_with_snapshots(
     if let (Some(window_id), Some((px, py))) = (state.dragged_window(), state.drag_pointer()) {
         if let Some(window) = state.effective_windows().iter().find(|w| w.id == window_id) {
             has_ghost = true;
-            let base = layout.tiles.first().map(|t| t.preview).unwrap_or(layout.card);
-            let ghost_w = (base.w * 0.42).clamp(look.dp(100.0), look.dp(240.0)).min(base.w.max(1.0));
+            let base = layout
+                .tiles
+                .first()
+                .map(|t| t.preview)
+                .unwrap_or(layout.card);
+            let ghost_w = (base.w * 0.42)
+                .clamp(look.dp(100.0), look.dp(240.0))
+                .min(base.w.max(1.0));
             let ghost_h = (ghost_w / window.w.max(1.0) * window.h.max(1.0))
                 .clamp(look.dp(56.0), base.h.max(look.dp(56.0)))
                 .min(base.h.max(56.0));
@@ -745,8 +767,10 @@ mod tests {
     fn sample_windows() -> Vec<OverviewWindow> {
         vec![
             OverviewWindow::new(1, "Editor", "code", 1, "").with_rect(0.0, 0.0, 960.0, 1080.0),
-            OverviewWindow::new(2, "Browser", "firefox", 1, "").with_rect(960.0, 0.0, 960.0, 1080.0),
-            OverviewWindow::new(3, "Terminal", "kitty", 2, "").with_rect(100.0, 100.0, 1000.0, 700.0),
+            OverviewWindow::new(2, "Browser", "firefox", 1, "")
+                .with_rect(960.0, 0.0, 960.0, 1080.0),
+            OverviewWindow::new(3, "Terminal", "kitty", 2, "")
+                .with_rect(100.0, 100.0, 1000.0, 700.0),
         ]
     }
 
@@ -760,7 +784,8 @@ mod tests {
     #[test]
     fn model_builds_tiles_and_clamps_geometry() {
         let windows = vec![
-            OverviewWindow::new(1, "Offscreen", "app", 1, "").with_rect(-500.0, -200.0, 800.0, 400.0),
+            OverviewWindow::new(1, "Offscreen", "app", 1, "")
+                .with_rect(-500.0, -200.0, 800.0, 400.0),
             OverviewWindow::new(2, "Huge", "app", 1, "").with_rect(-100.0, -100.0, 5000.0, 5000.0),
             OverviewWindow::new(3, "Invalid", "app", 2, "").with_rect(0.0, 0.0, 0.0, 100.0),
             OverviewWindow::new(4, "NaN", "app", 2, "").with_rect(f32::NAN, 0.0, 100.0, 100.0),
@@ -783,7 +808,9 @@ mod tests {
         let ws2 = &model.tiles[1].windows;
         assert!(ws2.iter().all(|w| w.id != 3));
         // A window fully outside produces no preview.
-        let far = vec![OverviewWindow::new(9, "Far", "app", 1, "").with_rect(5000.0, 5000.0, 100.0, 100.0)];
+        let far = vec![
+            OverviewWindow::new(9, "Far", "app", 1, "").with_rect(5000.0, 5000.0, 100.0, 100.0)
+        ];
         let model = model_from_windows(&far, &[monitor()], 1, 1);
         assert!(model.tiles[0].windows.is_empty());
         assert_eq!(model.free_workspace_id(), 2);
@@ -795,11 +822,13 @@ mod tests {
             OverviewMonitor::new("DP-1", "Left Panel", 1920.0, 1080.0)
                 .with_workspaces([1, 2])
                 .focused(true),
-            OverviewMonitor::new("HDMI-A-1", "Right Panel", 2560.0, 1440.0)
-                .with_workspaces([3, 4]),
+            OverviewMonitor::new("HDMI-A-1", "Right Panel", 2560.0, 1440.0).with_workspaces([3, 4]),
         ];
         let mut windows = sample_windows();
-        windows.push(OverviewWindow::new(4, "Notes", "notes", 3, "HDMI-A-1").with_rect(0.0, 0.0, 800.0, 600.0));
+        windows.push(
+            OverviewWindow::new(4, "Notes", "notes", 3, "HDMI-A-1")
+                .with_rect(0.0, 0.0, 800.0, 600.0),
+        );
         let split = OverviewModel::from_windows(&windows, &monitors, 1, 4);
         assert!(split.multi_display);
         assert!(split.workspaces_split);
@@ -815,8 +844,8 @@ mod tests {
         assert_eq!(ws3.windows.len(), 1);
         assert_eq!(ws3.windows[0].id, 4);
 
-        let shared = OverviewModel::from_windows(&windows, &monitors, 1, 4)
-            .with_workspaces_split(false);
+        let shared =
+            OverviewModel::from_windows(&windows, &monitors, 1, 4).with_workspaces_split(false);
         assert!(!shared.workspaces_split);
         assert_eq!(shared.groups.len(), 2);
         assert!(shared.groups.iter().all(|g| g.plus.is_some()));
@@ -863,7 +892,11 @@ mod tests {
             }
         }
         // Hit testing.
-        let ws2 = layout.tiles.iter().find(|t| t.workspace == Some(2)).unwrap();
+        let ws2 = layout
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(2))
+            .unwrap();
         assert_eq!(
             layout.hit_test(ws2.label_rect.cx(), ws2.label_rect.cy()),
             OverviewHit::Tile(ws2.index)
@@ -871,9 +904,15 @@ mod tests {
         let win = &ws2.windows[0];
         assert_eq!(
             layout.hit_test(win.rect.cx(), win.rect.cy()),
-            OverviewHit::Window { tile: ws2.index, window: win.id }
+            OverviewHit::Window {
+                tile: ws2.index,
+                window: win.id
+            }
         );
-        assert_eq!(layout.hit_test(layout.card.x + 1.0, layout.card.y + 1.0), OverviewHit::Card);
+        assert_eq!(
+            layout.hit_test(layout.card.x + 1.0, layout.card.y + 1.0),
+            OverviewHit::Card
+        );
         assert_eq!(layout.hit_test(1.0, 1.0), OverviewHit::Backdrop);
     }
 
@@ -886,7 +925,10 @@ mod tests {
         state.open_at(0);
         let layout = overview_layout(&state, &look, 1600.0, 900.0, 500);
         // Active workspace 1 is selected initially.
-        assert_eq!(state.model.tiles[state.selected.unwrap()].workspace, Some(1));
+        assert_eq!(
+            state.model.tiles[state.selected.unwrap()].workspace,
+            Some(1)
+        );
         let start = state.selected.unwrap();
         state.move_selection(1, 0, &layout);
         assert_ne!(state.selected, Some(start));
@@ -894,10 +936,7 @@ mod tests {
         assert_eq!(state.selected, Some(start));
         // Wrap around backwards.
         state.move_selection(-1, 0, &layout);
-        assert_eq!(
-            state.selected,
-            layout.visual_order.last().copied()
-        );
+        assert_eq!(state.selected, layout.visual_order.last().copied());
         // Vertical navigation reaches another row when the grid wraps.
         let mut wide_windows = windows.clone();
         wide_windows.truncate(3);
@@ -912,7 +951,10 @@ mod tests {
         // Activating a workspace emits FocusWorkspace and closes.
         state.select(1);
         let outcome = state.activate_selection(&layout, 1_000);
-        assert!(matches!(outcome, Some(OverviewOutcome::FocusWorkspace { .. })));
+        assert!(matches!(
+            outcome,
+            Some(OverviewOutcome::FocusWorkspace { .. })
+        ));
         assert!(!state.open);
     }
 
@@ -931,8 +973,16 @@ mod tests {
         state.open_at(0);
         let layout = overview_layout(&state, &look, 1920.0, 1080.0, 500);
 
-        let ws1_tile = layout.tiles.iter().find(|t| t.workspace == Some(1)).unwrap();
-        let ws3_tile = layout.tiles.iter().find(|t| t.workspace == Some(3)).unwrap();
+        let ws1_tile = layout
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(1))
+            .unwrap();
+        let ws3_tile = layout
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(3))
+            .unwrap();
         let window = &ws1_tile.windows[0];
         let start = (window.rect.cx(), window.rect.cy());
         assert_eq!(
@@ -947,7 +997,11 @@ mod tests {
         // Move over workspace 3 tile (other monitor, empty area).
         let target = (ws3_tile.preview.x + 8.0, ws3_tile.preview.y + 8.0);
         match state.pointer_move(target.0, target.1, &layout, 120) {
-            DragOutcome::Dragging { window: id, target_tile, swap_window } => {
+            DragOutcome::Dragging {
+                window: id,
+                target_tile,
+                swap_window,
+            } => {
                 assert_eq!(id, window.id);
                 assert_eq!(target_tile, Some(ws3_tile.index));
                 assert_eq!(swap_window, None);
@@ -974,9 +1028,17 @@ mod tests {
         assert_eq!(moved.workspace, 3);
         assert_eq!(moved.monitor, "DP-2");
         let layout2 = overview_layout(&state, &look, 1920.0, 1080.0, 600);
-        let ws3_after = layout2.tiles.iter().find(|t| t.workspace == Some(3)).unwrap();
+        let ws3_after = layout2
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(3))
+            .unwrap();
         assert!(ws3_after.windows.iter().any(|w| w.id == window.id));
-        let ws1_after = layout2.tiles.iter().find(|t| t.workspace == Some(1)).unwrap();
+        let ws1_after = layout2
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(1))
+            .unwrap();
         assert!(!ws1_after.windows.iter().any(|w| w.id == window.id));
     }
 
@@ -988,8 +1050,16 @@ mod tests {
         let mut state = OverviewState::new(model);
         state.open_at(0);
         let layout = overview_layout(&state, &look, 1920.0, 1080.0, 500);
-        let ws1 = layout.tiles.iter().find(|t| t.workspace == Some(1)).unwrap();
-        let ws2 = layout.tiles.iter().find(|t| t.workspace == Some(2)).unwrap();
+        let ws1 = layout
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(1))
+            .unwrap();
+        let ws2 = layout
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(2))
+            .unwrap();
         let win1 = &ws1.windows[0];
         let win2 = &ws2.windows[0];
         // Press and drag win1 onto win2's thumbnail -> swap.
@@ -997,7 +1067,11 @@ mod tests {
         let b = (win2.rect.cx(), win2.rect.cy());
         state.pointer_press(a.0, a.1, &layout, 10);
         match state.pointer_move(b.0, b.1, &layout, 20) {
-            DragOutcome::Dragging { swap_window, target_tile, .. } => {
+            DragOutcome::Dragging {
+                swap_window,
+                target_tile,
+                ..
+            } => {
                 assert_eq!(swap_window, Some(win2.id));
                 assert_eq!(target_tile, Some(ws2.index));
             }
@@ -1006,14 +1080,27 @@ mod tests {
         let outcome = state.pointer_release(b.0, b.1, &layout, 30);
         assert_eq!(
             outcome,
-            DragOutcome::Swapped { a: win1.id, b: win2.id }
+            DragOutcome::Swapped {
+                a: win1.id,
+                b: win2.id
+            }
         );
         assert_eq!(state.pending_swaps.len(), 2);
         let effective = state.effective_windows();
         let moved1 = effective.iter().find(|w| w.id == win1.id).unwrap();
         let moved2 = effective.iter().find(|w| w.id == win2.id).unwrap();
-        let orig1 = state.model.windows.iter().find(|w| w.id == win1.id).unwrap();
-        let orig2 = state.model.windows.iter().find(|w| w.id == win2.id).unwrap();
+        let orig1 = state
+            .model
+            .windows
+            .iter()
+            .find(|w| w.id == win1.id)
+            .unwrap();
+        let orig2 = state
+            .model
+            .windows
+            .iter()
+            .find(|w| w.id == win2.id)
+            .unwrap();
         assert_eq!(
             [moved1.x, moved1.y, moved1.w, moved1.h],
             [orig2.x, orig2.y, orig2.w, orig2.h]
@@ -1025,7 +1112,11 @@ mod tests {
 
         // Drag to same tile -> cancels with no outcome.
         let layout2 = overview_layout(&state, &look, 1920.0, 1080.0, 40);
-        let ws1b = layout2.tiles.iter().find(|t| t.workspace == Some(1)).unwrap();
+        let ws1b = layout2
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(1))
+            .unwrap();
         let w = &ws1b.windows[0];
         state.pointer_press(w.rect.cx(), w.rect.cy(), &layout2, 50);
         state.pointer_move(w.rect.cx() + 20.0, w.rect.cy() + 20.0, &layout2, 60);
@@ -1055,16 +1146,21 @@ mod tests {
         ];
         let windows = vec![
             OverviewWindow::new(1, "Editor", "code", 1, "DP-1").with_rect(0.0, 0.0, 900.0, 800.0),
-            OverviewWindow::new(2, "Browser", "firefox", 2, "DP-2").with_rect(0.0, 0.0, 900.0, 800.0),
+            OverviewWindow::new(2, "Browser", "firefox", 2, "DP-2")
+                .with_rect(0.0, 0.0, 900.0, 800.0),
         ];
-        let model = OverviewModel::from_windows(&windows, &monitors, 1, 2)
-            .with_workspaces_split(false);
+        let model =
+            OverviewModel::from_windows(&windows, &monitors, 1, 2).with_workspaces_split(false);
         let mut state = OverviewState::new(model);
         state.open_at(0);
         let layout = overview_layout(&state, &look, 1920.0, 1080.0, 500);
         let plus_idx = layout.tiles.iter().find(|t| t.plus).unwrap().index;
         let plus_rect = layout.tiles[plus_idx].preview;
-        let ws1 = layout.tiles.iter().find(|t| t.workspace == Some(1)).unwrap();
+        let ws1 = layout
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(1))
+            .unwrap();
         let win = &ws1.windows[0];
         state.pointer_press(win.rect.cx(), win.rect.cy(), &layout, 10);
         let target = (plus_rect.cx(), plus_rect.cy());
@@ -1088,8 +1184,7 @@ mod tests {
         assert!(state.pending_moves.is_empty());
         // Activation of plus tile emits NewWorkspace.
         let mut state = OverviewState::new(
-            OverviewModel::from_windows(&windows, &monitors, 1, 2)
-                .with_workspaces_split(false),
+            OverviewModel::from_windows(&windows, &monitors, 1, 2).with_workspaces_split(false),
         );
         state.open_at(0);
         let outcome = state.activate_tile(plus_idx, 100);
@@ -1137,7 +1232,10 @@ mod tests {
         let win = &ui.layout.tiles[1].windows[0];
         assert_eq!(
             ui.hit_test(win.rect.cx(), win.rect.cy()),
-            OverviewHit::Window { tile: 1, window: win.id }
+            OverviewHit::Window {
+                tile: 1,
+                window: win.id
+            }
         );
         // Exit animation frame.
         state.close(2_100);
@@ -1159,7 +1257,9 @@ mod tests {
             OverviewMonitor::new("DP-2", "Right Panel", 1920.0, 1080.0).with_workspaces([3, 4]),
         ];
         let mut windows = sample_windows();
-        windows.push(OverviewWindow::new(4, "Notes", "notes", 3, "DP-2").with_rect(0.0, 0.0, 800.0, 600.0));
+        windows.push(
+            OverviewWindow::new(4, "Notes", "notes", 3, "DP-2").with_rect(0.0, 0.0, 800.0, 600.0),
+        );
         let model = OverviewModel::from_windows(&windows, &monitors, 1, 4);
         let mut state = OverviewState::new(model);
         state.open_at(0);
@@ -1169,7 +1269,12 @@ mod tests {
         assert!(ui.scene.texts.iter().any(|t| t.text == "Right Panel"));
         assert!(ui.scene.texts.iter().any(|t| t.text == "Workspace 3"));
         // Cross-monitor drag ghost renders while dragging.
-        let ws1 = ui.layout.tiles.iter().find(|t| t.workspace == Some(1)).unwrap();
+        let ws1 = ui
+            .layout
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(1))
+            .unwrap();
         let win = &ws1.windows[0];
         let mut state = state;
         let layout = ui.layout.clone();
@@ -1191,7 +1296,11 @@ mod tests {
         let mut state = OverviewState::new(model);
         state.open_at(0);
         let layout = overview_layout(&state, &look, 1920.0, 1080.0, 500);
-        let ws2 = layout.tiles.iter().find(|t| t.workspace == Some(2)).unwrap();
+        let ws2 = layout
+            .tiles
+            .iter()
+            .find(|t| t.workspace == Some(2))
+            .unwrap();
         let win = &ws2.windows[0];
         let hovered = state.set_hover(win.rect.cx(), win.rect.cy(), &layout);
         assert_eq!(hovered, Some(win.id));

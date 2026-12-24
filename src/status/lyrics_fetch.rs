@@ -1,6 +1,4 @@
-use super::lyrics::{
-    file_path_from_url, load_lyrics, LyricLine, LyricWord, Lyrics, LyricsQuery,
-};
+use super::lyrics::{file_path_from_url, load_lyrics, LyricLine, LyricWord, Lyrics, LyricsQuery};
 use serde::de::{MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -264,9 +262,7 @@ fn cache_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"))
-        })?;
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
     Some(base.join("muse").join("lyrics"))
 }
 
@@ -351,7 +347,11 @@ fn select_cached(entry: &CacheEntry, order: &[Provider], accept_rank: u8) -> Opt
     if entry.results.is_empty() {
         return None;
     }
-    if let Some(pinned) = entry.preferred_source.as_deref().filter(|name| !name.is_empty()) {
+    if let Some(pinned) = entry
+        .preferred_source
+        .as_deref()
+        .filter(|name| !name.is_empty())
+    {
         if let Some(result) = entry.get(pinned).filter(|result| !result.lines.is_empty()) {
             return Some(result.clone());
         }
@@ -425,9 +425,7 @@ fn read_muse_prefs() -> serde_json::Map<String, Value> {
 
 fn provider_order(prefs: &serde_json::Map<String, Value>) -> Vec<Provider> {
     let mut names: Vec<String> = Vec::new();
-    let saved = prefs
-        .get("lyrics_provider_order")
-        .and_then(Value::as_array);
+    let saved = prefs.get("lyrics_provider_order").and_then(Value::as_array);
     if let Some(saved) = saved {
         for name in saved.iter().filter_map(Value::as_str) {
             if DEFAULT_PROVIDER_ORDER.contains(&name)
@@ -538,7 +536,9 @@ impl Provider {
     }
 
     fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|provider| provider.name() == name)
+        Self::ALL
+            .into_iter()
+            .find(|provider| provider.name() == name)
     }
 
     fn native_rank(self) -> u8 {
@@ -566,7 +566,10 @@ fn cooldowns() -> &'static Mutex<HashMap<Provider, Instant>> {
 fn provider_ready(provider: Provider) -> bool {
     cooldowns()
         .lock()
-        .map(|map| map.get(&provider).is_none_or(|until| Instant::now() >= *until))
+        .map(|map| {
+            map.get(&provider)
+                .is_none_or(|until| Instant::now() >= *until)
+        })
         .unwrap_or(true)
 }
 
@@ -904,9 +907,8 @@ fn split_script_halves(text: &str) -> Vec<String> {
     if runs.len() < 2 {
         return Vec::new();
     }
-    let (native, latin): (Vec<&str>, Vec<&str>) = runs
-        .iter()
-        .partition(|run| run.chars().any(is_non_latin));
+    let (native, latin): (Vec<&str>, Vec<&str>) =
+        runs.iter().partition(|run| run.chars().any(is_non_latin));
     if native.is_empty() || latin.is_empty() {
         return Vec::new();
     }
@@ -1014,15 +1016,21 @@ fn gate<C: Candidate>(items: Vec<C>, title: &str, artist: &str, duration: u32) -
         .filter(|candidate| candidate_matches(title, &artists, duration, candidate))
         .collect();
     if artists.is_empty()
-        || !gated
-            .iter()
-            .any(|item| artists.iter().any(|artist| artists_match(artist, item.artist())))
+        || !gated.iter().any(|item| {
+            artists
+                .iter()
+                .any(|artist| artists_match(artist, item.artist()))
+        })
     {
         return gated;
     }
     gated
         .into_iter()
-        .filter(|item| artists.iter().any(|artist| artists_match(artist, item.artist())))
+        .filter(|item| {
+            artists
+                .iter()
+                .any(|artist| artists_match(artist, item.artist()))
+        })
         .collect()
 }
 
@@ -1063,7 +1071,9 @@ fn strip_leading_credits(lines: Vec<FetchLine>) -> Vec<FetchLine> {
         let trimmed = text.trim();
         let lowered = trimmed.to_lowercase();
         (trimmed.contains(':') || trimmed.contains('：'))
-            && CREDIT_KEYWORDS.iter().any(|keyword| lowered.contains(keyword))
+            && CREDIT_KEYWORDS
+                .iter()
+                .any(|keyword| lowered.contains(keyword))
     };
     let mut skip = 0usize;
     for line in &lines {
@@ -1279,7 +1289,9 @@ fn decode_entities(text: &str) -> String {
                     .ok()
                     .and_then(char::from_u32)
             }
-            _ if entity.starts_with('#') => entity[1..].parse::<u32>().ok().and_then(char::from_u32),
+            _ if entity.starts_with('#') => {
+                entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+            }
             _ => None,
         };
         if let Some(ch) = decoded {
@@ -1689,9 +1701,7 @@ fn ttml_lines(ttml: &str) -> Vec<FetchLine> {
             }
         }
         let key = attr(paragraph, "key");
-        let from_meta = |map: &HashMap<String, String>| {
-            key.and_then(|key| map.get(key)).cloned()
-        };
+        let from_meta = |map: &HashMap<String, String>| key.and_then(|key| map.get(key)).cloned();
         line.translation = parsed
             .translation
             .filter(|text| !text.is_empty())
@@ -1727,10 +1737,7 @@ fn betterlyrics_parse(data: &Value) -> Option<FetchResult> {
                 .filter_map(|key| row.get(*key))
                 .map(scalar_text)
                 .find(|text| !text.is_empty())?;
-            Some(FetchLine::new(
-                ms_to_seconds(row.get("startTimeMs")),
-                text,
-            ))
+            Some(FetchLine::new(ms_to_seconds(row.get("startTimeMs")), text))
         })
         .collect();
     (!lines.is_empty()).then(|| FetchResult::from_lines(lines, "BetterLyrics"))
@@ -2030,7 +2037,12 @@ fn parse_netease_search(data: &Value) -> Vec<NeSong> {
                 id: song.get("id").and_then(Value::as_i64).unwrap_or(0),
                 name: text_at(song, "name").to_owned(),
                 credited: artists.join(" "),
-                duration: (song.get("dt").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) / 1000.0) as u32,
+                duration: (song
+                    .get("dt")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+                    .max(0.0)
+                    / 1000.0) as u32,
             }
         })
         .collect()
@@ -2568,7 +2580,10 @@ fn find_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 fn ytm_credit(value: Option<&Value>) -> String {
-    match value.and_then(Value::as_str).filter(|text| !text.is_empty()) {
+    match value
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    {
         Some(text) => text.replace("Source: ", ""),
         None => "YouTube Music".to_owned(),
     }
@@ -2603,7 +2618,9 @@ fn parse_ytm_lyrics(response: &Value) -> Option<FetchResult> {
         }
     }
     let shelf = find_key(response, "musicDescriptionShelfRenderer")?;
-    let description = shelf.pointer("/description/runs/0/text").and_then(Value::as_str)?;
+    let description = shelf
+        .pointer("/description/runs/0/text")
+        .and_then(Value::as_str)?;
     let lines = plain_lines(description);
     if lines.is_empty() {
         return None;
@@ -2803,60 +2820,62 @@ impl FetchResult {
             let start_ms = line
                 .start
                 .map(|seconds| (seconds.max(0.0) * 1000.0).round() as u64);
-            let next_start = self.lines.get(index + 1).and_then(|next| next.start).map(|seconds| {
-                (seconds.max(0.0) * 1000.0).round() as u64
-            });
+            let next_start = self
+                .lines
+                .get(index + 1)
+                .and_then(|next| next.start)
+                .map(|seconds| (seconds.max(0.0) * 1000.0).round() as u64);
             let mut end_ms = line
                 .end
                 .map(|seconds| (seconds.max(0.0) * 1000.0).round() as u64)
-                .or_else(|| {
-                    next_start.filter(|next| start_ms.is_some_and(|start| *next > start))
-                })
+                .or_else(|| next_start.filter(|next| start_ms.is_some_and(|start| *next > start)))
                 .unwrap_or(0);
             if let Some(start) = start_ms {
                 if end_ms <= start {
-                    let estimate = ((line.text.chars().count() as u64).saturating_mul(80))
-                        .clamp(1500, 15_000);
+                    let estimate =
+                        ((line.text.chars().count() as u64).saturating_mul(80)).clamp(1500, 15_000);
                     end_ms = start.saturating_add(estimate);
                 }
             }
-            let convert_parts = |parts: &[FetchPart], fallback_start: Option<u64>, fallback_end: u64| {
-                let mut out: Vec<LyricWord> = Vec::with_capacity(parts.len());
-                for (part_index, part) in parts.iter().enumerate() {
-                    let part_start = part
-                        .start
-                        .map(|seconds| (seconds.max(0.0) * 1000.0).round() as u64)
-                        .or(fallback_start)
-                        .unwrap_or(0);
-                    let mut part_end = part
-                        .end
-                        .map(|seconds| (seconds.max(0.0) * 1000.0).round() as u64)
-                        .or_else(|| {
-                            parts.get(part_index + 1).and_then(|next| next.start).map(|seconds| {
-                                (seconds.max(0.0) * 1000.0).round() as u64
+            let convert_parts =
+                |parts: &[FetchPart], fallback_start: Option<u64>, fallback_end: u64| {
+                    let mut out: Vec<LyricWord> = Vec::with_capacity(parts.len());
+                    for (part_index, part) in parts.iter().enumerate() {
+                        let part_start = part
+                            .start
+                            .map(|seconds| (seconds.max(0.0) * 1000.0).round() as u64)
+                            .or(fallback_start)
+                            .unwrap_or(0);
+                        let mut part_end = part
+                            .end
+                            .map(|seconds| (seconds.max(0.0) * 1000.0).round() as u64)
+                            .or_else(|| {
+                                parts
+                                    .get(part_index + 1)
+                                    .and_then(|next| next.start)
+                                    .map(|seconds| (seconds.max(0.0) * 1000.0).round() as u64)
                             })
-                        })
-                        .unwrap_or(0);
-                    if part_end <= part_start {
-                        part_end = if fallback_end > part_start {
-                            fallback_end
-                        } else {
-                            part_start.saturating_add(
-                                ((part.text.chars().count() as u64).saturating_mul(95))
-                                    .saturating_add(220)
-                                    .max(300),
-                            )
-                        };
+                            .unwrap_or(0);
+                        if part_end <= part_start {
+                            part_end = if fallback_end > part_start {
+                                fallback_end
+                            } else {
+                                part_start.saturating_add(
+                                    ((part.text.chars().count() as u64).saturating_mul(95))
+                                        .saturating_add(220)
+                                        .max(300),
+                                )
+                            };
+                        }
+                        out.push(LyricWord {
+                            start_ms: part_start,
+                            end_ms: part_end,
+                            text: part.text.trim().to_owned(),
+                            space_after: part.space_after,
+                        });
                     }
-                    out.push(LyricWord {
-                        start_ms: part_start,
-                        end_ms: part_end,
-                        text: part.text.trim().to_owned(),
-                        space_after: part.space_after,
-                    });
-                }
-                out
-            };
+                    out
+                };
             let words = convert_parts(&line.parts, start_ms, end_ms);
             let bg_words = convert_parts(&line.bg, start_ms, end_ms);
             let bg_text = line
@@ -2954,11 +2973,15 @@ mod tests {
         let artists = split_artists("Hatsune Miku, WhiteFlame");
         assert!(artists.iter().any(|artist| artist == "hatsunemiku"));
         assert!(artists.iter().any(|artist| artist == "whiteflame"));
-        let variants = title_variants("【初音ミク(40㍍)】 トリノコシティ Torinoko City【オリジナル】");
+        let variants =
+            title_variants("【初音ミク(40㍍)】 トリノコシティ Torinoko City【オリジナル】");
         assert!(variants.iter().any(|variant| variant == "Torinoko City"));
         assert!(variants.iter().any(|variant| variant == "トリノコシティ"));
         let translated = title_variants("イガク - Medicine");
-        assert_eq!(translated.first().map(String::as_str), Some("イガク - Medicine"));
+        assert_eq!(
+            translated.first().map(String::as_str),
+            Some("イガク - Medicine")
+        );
         assert!(translated.iter().any(|variant| variant == "Medicine"));
     }
 
@@ -2974,7 +2997,11 @@ mod tests {
         assert_eq!(lines[0].parts[0].end, Some(1.5));
         assert_eq!(lines[0].parts[1].start, Some(1.5));
         let mut main = lines;
-        attach_secondary(&mut main, "[00:01.00]Hola mundo\n[00:03.00]Segunda línea\n", false);
+        attach_secondary(
+            &mut main,
+            "[00:01.00]Hola mundo\n[00:03.00]Segunda línea\n",
+            false,
+        );
         assert_eq!(main[0].translation.as_deref(), Some("Hola mundo"));
         assert_eq!(main[1].translation.as_deref(), Some("Segunda línea"));
         attach_secondary(&mut main, "[00:01.00]Hello world\n", true);
@@ -2987,10 +3014,7 @@ mod tests {
             "[ar:Someone]\n[00:01.5] first\n[01:02:250] second\n[00:40.00][00:10.00] chorus\n",
         );
         let starts: Vec<Option<f64>> = lines.iter().map(|line| line.start).collect();
-        assert_eq!(
-            starts,
-            [Some(1.5), Some(10.0), Some(40.0), Some(62.25)]
-        );
+        assert_eq!(starts, [Some(1.5), Some(10.0), Some(40.0), Some(62.25)]);
         let worded = parse_lrc_lines("[00:01.00]<00:01.00>Hello\n[00:05.00]Next");
         assert_eq!(worded[0].parts[0].start, Some(1.0));
         assert_eq!(worded[0].parts[0].end, Some(2.5));
@@ -3116,15 +3140,27 @@ mod tests {
         entry.insert("BiniLyrics".to_owned(), word);
         let order = [Provider::AppleMusic, Provider::Lrclib, Provider::BiniLyrics];
         assert_eq!(select_cached(&entry, &order, 2).unwrap().source, "LRCLIB");
-        assert_eq!(select_cached(&entry, &order, 1).unwrap().source, "Apple Music");
+        assert_eq!(
+            select_cached(&entry, &order, 1).unwrap().source,
+            "Apple Music"
+        );
         let only_plain = [Provider::AppleMusic, Provider::NetEase];
-        assert_eq!(select_cached(&entry, &only_plain, 2).unwrap().source, "Apple Music");
+        assert_eq!(
+            select_cached(&entry, &only_plain, 2).unwrap().source,
+            "Apple Music"
+        );
         entry.preferred_source = Some("LRCLIB".to_owned());
         assert_eq!(select_cached(&entry, &order, 2).unwrap().source, "LRCLIB");
         let mut credited = CacheEntry::default();
-        credited.insert("Musixmatch".to_owned(), FetchResult::from_lines(vec![line(None, "la")], "Musixmatch"));
+        credited.insert(
+            "Musixmatch".to_owned(),
+            FetchResult::from_lines(vec![line(None, "la")], "Musixmatch"),
+        );
         let yt = [Provider::YouTubeMusic];
-        assert_eq!(select_cached(&credited, &yt, 1).unwrap().source, "Musixmatch");
+        assert_eq!(
+            select_cached(&credited, &yt, 1).unwrap().source,
+            "Musixmatch"
+        );
         assert!(select_cached(&credited, &[Provider::Lrclib], 1).is_none());
     }
 
@@ -3143,7 +3179,10 @@ mod tests {
         let value = serde_json::to_value(&stored).unwrap();
         assert_eq!(value["pipeline"], 12);
         assert_eq!(value["results"]["NetEase"]["lines"][0]["start"], 1.5);
-        assert_eq!(value["results"]["NetEase"]["lines"][0]["romanization"], "hello");
+        assert_eq!(
+            value["results"]["NetEase"]["lines"][0]["romanization"],
+            "hello"
+        );
         let back: StoredCache = serde_json::from_value(value).unwrap();
         assert_eq!(back.preferred_source.as_deref(), Some("NetEase"));
         assert_eq!(back.results.0.len(), 1);
@@ -3157,8 +3196,18 @@ mod tests {
                 start: Some(1.0),
                 text: "Hello 千本".to_owned(),
                 parts: vec![
-                    FetchPart { start: Some(1.0), end: Some(1.5), text: "Hello".to_owned(), space_after: true },
-                    FetchPart { start: Some(1.5), end: Some(2.0), text: "千本".to_owned(), space_after: false },
+                    FetchPart {
+                        start: Some(1.0),
+                        end: Some(1.5),
+                        text: "Hello".to_owned(),
+                        space_after: true,
+                    },
+                    FetchPart {
+                        start: Some(1.5),
+                        end: Some(2.0),
+                        text: "千本".to_owned(),
+                        space_after: false,
+                    },
                 ],
                 ..FetchLine::default()
             }],

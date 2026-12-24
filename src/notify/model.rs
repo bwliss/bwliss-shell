@@ -548,10 +548,7 @@ impl NotificationStore {
                 popup: false,
             };
         }
-        let summary = sanitize_string(
-            &strip_notification_markup(&input.summary),
-            MAX_SUMMARY_LEN,
-        );
+        let summary = sanitize_string(&strip_notification_markup(&input.summary), MAX_SUMMARY_LEN);
         let body = sanitize_string(&strip_notification_markup(&input.body), MAX_BODY_LEN);
         let app_icon = optional_sanitized(&input.app_icon, MAX_APP_ICON_LEN);
         let category = input
@@ -600,10 +597,7 @@ impl NotificationStore {
         let visible_popup = self.popup_delivery_allowed(urgency);
         let (popup_deadline_ms, popup_remaining_ms) =
             if visible_popup && timeout_ms > 0 && !self.popup_expiry_paused {
-                (
-                    Some(now.saturating_add(u64::from(timeout_ms))),
-                    None,
-                )
+                (Some(now.saturating_add(u64::from(timeout_ms))), None)
             } else if visible_popup && timeout_ms > 0 {
                 (None, Some(timeout_ms))
             } else {
@@ -903,10 +897,11 @@ impl NotificationStore {
             .iter()
             .find(|entry| entry.notification.id == id)
             .and_then(|entry| {
-                entry
-                    .closed
-                    .map(|closed| closed.reason)
-                    .or_else(|| entry.expired_at_ms.map(|_| NotificationCloseReason::EXPIRED))
+                entry.closed.map(|closed| closed.reason).or_else(|| {
+                    entry
+                        .expired_at_ms
+                        .map(|_| NotificationCloseReason::EXPIRED)
+                })
             })
     }
 
@@ -1058,13 +1053,14 @@ pub fn strip_notification_markup(input: &str) -> String {
                         "quot" => Some('"'),
                         "apos" => Some('\''),
                         _ => {
-                            let code = entity.strip_prefix("#x").and_then(|hex| {
-                                u32::from_str_radix(hex, 16).ok()
-                            }).or_else(|| {
-                                entity
-                                    .strip_prefix('#')
-                                    .and_then(|dec| dec.parse::<u32>().ok())
-                            });
+                            let code = entity
+                                .strip_prefix("#x")
+                                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                                .or_else(|| {
+                                    entity
+                                        .strip_prefix('#')
+                                        .and_then(|dec| dec.parse::<u32>().ok())
+                                });
                             code.and_then(char::from_u32)
                         }
                     };
@@ -1387,10 +1383,15 @@ mod markup_tests {
             "Family Brother \nDear Bekarys, & welcome"
         );
         assert_eq!(
-            strip_notification_markup("<i>a</i> <a href=\"https://x\">link</a> &#128512; &#x1F600;"),
+            strip_notification_markup(
+                "<i>a</i> <a href=\"https://x\">link</a> &#128512; &#x1F600;"
+            ),
             "a link \u{1F600} \u{1F600}"
         );
-        assert_eq!(strip_notification_markup("one<br>two<br/>three"), "one\ntwo\nthree");
+        assert_eq!(
+            strip_notification_markup("one<br>two<br/>three"),
+            "one\ntwo\nthree"
+        );
     }
 
     #[test]

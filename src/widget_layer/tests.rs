@@ -5,9 +5,7 @@ use bwliss_shell::look::LucidPrefs;
 use bwliss_shell::status::{BatteryStatus, MediaStatus, PlaybackState};
 use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widget_paint::{DrawItem, TextAnchor, WidgetBounds, WidgetDrawList};
-use bwliss_shell::widgets::{
-    DateTime, MediaInfo, WidgetBoard, WidgetData, WidgetKind,
-};
+use bwliss_shell::widgets::{DateTime, MediaInfo, WidgetBoard, WidgetData, WidgetKind};
 
 fn fixture_theme() -> ThemePalette {
     let mut theme = ThemePalette::default();
@@ -30,11 +28,7 @@ fn empty_adapter() -> WidgetAdapter {
     WidgetAdapter::new()
 }
 
-pub(super) fn fixture_list(
-    items: Vec<DrawItem>,
-    z_order: i32,
-    visible: bool,
-) -> WidgetDrawList {
+pub(super) fn fixture_list(items: Vec<DrawItem>, z_order: i32, visible: bool) -> WidgetDrawList {
     WidgetDrawList {
         uid: "fixture".to_string(),
         kind: WidgetKind::Github,
@@ -71,8 +65,7 @@ fn paint_uses_look_glass_alpha_and_corner_scale() {
     look.corner_scale = 0.5;
     assert!((look.glass_alpha - 0.575).abs() < 1e-5);
     let mut adapter = empty_adapter();
-    let lists =
-        adapter.paint_draw_lists(&board, &data, &theme, &look, 1920.0, 1080.0, "", true);
+    let lists = adapter.paint_draw_lists(&board, &data, &theme, &look, 1920.0, 1080.0, "", true);
     assert_eq!(lists.len(), 1);
     let list = &lists[0];
     assert_eq!(list.radius, 12.0);
@@ -131,9 +124,7 @@ fn glance_shadow_text_weight_follows_persisted_font_family() {
         list.items
             .iter()
             .filter_map(|item| match item {
-                DrawItem::Text { text, weight, .. } if text == "Friday, 18 Dec" => {
-                    Some(*weight)
-                }
+                DrawItem::Text { text, weight, .. } if text == "Friday, 18 Dec" => Some(*weight),
                 _ => None,
             })
             .collect::<Vec<u16>>()
@@ -456,8 +447,7 @@ fn data_dirty_detection_compares_all_fields() {
 
     let mut next = data.clone();
     next.weather = Some(
-        bwliss_shell::widgets::WeatherInfo::parse_cache(br#"{"tempC":10,"isDay":true}"#)
-            .unwrap(),
+        bwliss_shell::widgets::WeatherInfo::parse_cache(br#"{"tempC":10,"isDay":true}"#).unwrap(),
     );
     assert!(replace_if_changed(&mut data, next));
 }
@@ -678,9 +668,7 @@ fn cached_github_parser_is_bounded_and_read_only() {
         other => panic!("unexpected status {other:?}"),
     }
     assert!(parse_cached_github(answer, "someone").is_none());
-    assert!(
-        parse_cached_github(br#"{"ok":false,"error":"notfound","user":"x"}"#, "x").is_none()
-    );
+    assert!(parse_cached_github(br#"{"ok":false,"error":"notfound","user":"x"}"#, "x").is_none());
     assert!(parse_cached_github(b"not json", "x").is_none());
     assert!(parse_cached_github(answer, "").is_none());
 }
@@ -752,8 +740,7 @@ fn github_html_parser_extracts_days_counts_streaks_and_errors() {
         <td id="c" data-date="2026-12-16" data-level="1"></td>
         <td id="d" data-date="2026-12-17"></td>
         <td id="e" data-date="2026-12-18"></td>"#;
-    let GithubStatus::Ready(run) =
-        parse_github_contributions_html(page, "user", (2026, 12, 18))
+    let GithubStatus::Ready(run) = parse_github_contributions_html(page, "user", (2026, 12, 18))
     else {
         panic!("expected run");
     };
@@ -898,9 +885,7 @@ fn github_action_url_is_pure_and_validated() {
 
 #[test]
 fn status_builders_cover_network_toggles_and_shortcuts() {
-    use bwliss_shell::status::{
-        AudioStatus, BluetoothStatus, NetworkKind, NetworkStatus,
-    };
+    use bwliss_shell::status::{AudioStatus, BluetoothStatus, NetworkKind, NetworkStatus};
     let net = NetworkStatus {
         connected: true,
         label: "HomeNet".into(),
@@ -921,9 +906,19 @@ fn status_builders_cover_network_toggles_and_shortcuts() {
     let status = SystemStatus {
         wifi_enabled: Some(true),
         network: Some(net),
-        bluetooth: Some(BluetoothStatus { powered: true, connected: 2, devices: Vec::new() }),
-        audio: Some(AudioStatus { volume_percent: 64, muted: false }),
-        mic: Some(AudioStatus { volume_percent: 50, muted: true }),
+        bluetooth: Some(BluetoothStatus {
+            powered: true,
+            connected: 2,
+            devices: Vec::new(),
+        }),
+        audio: Some(AudioStatus {
+            volume_percent: 64,
+            muted: false,
+        }),
+        mic: Some(AudioStatus {
+            volume_percent: 50,
+            muted: true,
+        }),
         ..SystemStatus::default()
     };
     let toggles = toggles_from_status(&status, true, false, true, false, false);
@@ -952,7 +947,6 @@ fn status_builders_cover_network_toggles_and_shortcuts() {
     assert_eq!(apps[0].name, "Firefox");
     assert_eq!(apps[0].app_id, "firefox");
 }
-
 
 #[test]
 fn palette_hex_covers_roles_ramp_and_scheme() {
@@ -1025,9 +1019,18 @@ fn photo_next_advances_and_wraps() {
 #[test]
 fn todo_toggle_and_later_preserve_order_and_bounds() {
     let items = vec![
-        TodoItem { text: "a".into(), done: false },
-        TodoItem { text: "b".into(), done: true },
-        TodoItem { text: "c".into(), done: false },
+        TodoItem {
+            text: "a".into(),
+            done: false,
+        },
+        TodoItem {
+            text: "b".into(),
+            done: true,
+        },
+        TodoItem {
+            text: "c".into(),
+            done: false,
+        },
     ];
     let toggled = todo_toggled(items.clone(), 1).unwrap();
     assert_eq!(toggled[1].done, false);
@@ -1035,7 +1038,10 @@ fn todo_toggle_and_later_preserve_order_and_bounds() {
     assert!(todo_toggled(items.clone(), 3).is_none());
     let later = todo_later(items.clone(), 0).unwrap();
     assert_eq!(
-        later.iter().map(|item| item.text.as_str()).collect::<Vec<_>>(),
+        later
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>(),
         vec!["b", "c", "a"]
     );
     assert!(todo_later(items, 9).is_none());
@@ -1085,11 +1091,41 @@ fn oval_clock_proof_when_requested() {
     collapsed.primary = [24, 44, 92];
 
     let cases: [(&str, &ThemePalette, f32, f32, [f32; 4]); 5] = [
-        ("oval-dark-220.png", &dark, 220.0, 220.0, [0.10, 0.11, 0.13, 1.0]),
-        ("oval-light-220.png", &light, 220.0, 220.0, [0.92, 0.91, 0.88, 1.0]),
-        ("oval-light-collapsed-220.png", &collapsed, 220.0, 220.0, [0.92, 0.91, 0.88, 1.0]),
-        ("oval-light-small-88.png", &light, 88.0, 88.0, [0.92, 0.91, 0.88, 1.0]),
-        ("oval-dark-wide-440x180.png", &dark, 440.0, 180.0, [0.10, 0.11, 0.13, 1.0]),
+        (
+            "oval-dark-220.png",
+            &dark,
+            220.0,
+            220.0,
+            [0.10, 0.11, 0.13, 1.0],
+        ),
+        (
+            "oval-light-220.png",
+            &light,
+            220.0,
+            220.0,
+            [0.92, 0.91, 0.88, 1.0],
+        ),
+        (
+            "oval-light-collapsed-220.png",
+            &collapsed,
+            220.0,
+            220.0,
+            [0.92, 0.91, 0.88, 1.0],
+        ),
+        (
+            "oval-light-small-88.png",
+            &light,
+            88.0,
+            88.0,
+            [0.92, 0.91, 0.88, 1.0],
+        ),
+        (
+            "oval-dark-wide-440x180.png",
+            &dark,
+            440.0,
+            180.0,
+            [0.10, 0.11, 0.13, 1.0],
+        ),
     ];
     for (name, theme, bw, bh, bg) in cases {
         let mut inst = board.instance("w18").unwrap().clone();

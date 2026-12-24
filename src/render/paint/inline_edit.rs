@@ -46,7 +46,5 @@ pub fn paint_inline_text_edit(
         leading: text_color,
         trailing: text_color,
     };
-    glint::field::paint_inline_edit(
-        scene, text_x, center_y, size, weight, max_w, &spec, &colors,
-    );
+    glint::field::paint_inline_edit(scene, text_x, center_y, size, weight, max_w, &spec, &colors);
 }

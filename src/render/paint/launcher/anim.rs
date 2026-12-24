@@ -395,8 +395,14 @@ impl LauncherMotion {
     /// keep a stale tab under sliding pills.
     pub fn tab_animating(&self) -> bool {
         !self.entrance_tabs.is_empty()
-            || self.tab_width.iter().any(|(_, spring)| !spring.is_settled())
-            || self.tab_alpha.iter().any(|(_, spring)| !spring.is_settled())
+            || self
+                .tab_width
+                .iter()
+                .any(|(_, spring)| !spring.is_settled())
+            || self
+                .tab_alpha
+                .iter()
+                .any(|(_, spring)| !spring.is_settled())
             || (self.outgoing_model.is_some()
                 && (!self.out_slide.is_settled() || !self.out_fade.is_settled()))
     }
@@ -694,7 +700,8 @@ impl LauncherMotion {
         // over each other at the crossing point, without the calmer
         // slide reading as a long throw.
         let travel = (layout.panel.w * 0.18).max(look.dp(18.0));
-        self.picker_sb.sync(self.picker_sb_hovered, self.picker_sb_pressed);
+        self.picker_sb
+            .sync(self.picker_sb_hovered, self.picker_sb_pressed);
         self.sync_tabs(model, look, travel);
         self.sync_picker(model, look, &layout);
         self.last_model = Some(model.clone());
@@ -1264,12 +1271,14 @@ pub fn launcher_morph_scene(
         let dy = end_panel.y - layout.panel.y;
         let body_alpha = content_alpha * anim.content_fade.clamp(0.0, 1.0);
         let body_offset = (dx + anim.content_slide_x, dy);
-        let outgoing_alpha = anim
-            .outgoing
-            .as_ref()
-            .map_or(0.0, |outgoing| content_alpha * outgoing.fade.clamp(0.0, 1.0));
+        let outgoing_alpha = anim.outgoing.as_ref().map_or(0.0, |outgoing| {
+            content_alpha * outgoing.fade.clamp(0.0, 1.0)
+        });
         let outgoing_offset = (
-            dx + anim.outgoing.as_ref().map_or(0.0, |outgoing| outgoing.slide_x),
+            dx + anim
+                .outgoing
+                .as_ref()
+                .map_or(0.0, |outgoing| outgoing.slide_x),
             dy,
         );
         if content_alpha < 0.98 {
@@ -1367,12 +1376,13 @@ pub(super) fn launcher_scene_in(
     let offset = (0.0, rise);
     let body_alpha = content_alpha * anim.content_fade.clamp(0.0, 1.0);
     let body_offset = (anim.content_slide_x, rise);
-    let outgoing_alpha = anim
-        .outgoing
-        .as_ref()
-        .map_or(0.0, |outgoing| content_alpha * outgoing.fade.clamp(0.0, 1.0));
+    let outgoing_alpha = anim.outgoing.as_ref().map_or(0.0, |outgoing| {
+        content_alpha * outgoing.fade.clamp(0.0, 1.0)
+    });
     let outgoing_offset = (
-        anim.outgoing.as_ref().map_or(0.0, |outgoing| outgoing.slide_x),
+        anim.outgoing
+            .as_ref()
+            .map_or(0.0, |outgoing| outgoing.slide_x),
         rise,
     );
     if content_alpha > 0. && content_alpha < 0.98 {

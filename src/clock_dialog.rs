@@ -15,9 +15,7 @@ use bwliss_shell::widgets::{days_in_month, local_utc_offset_minutes, DateTime, W
 use serde::{Deserialize, Serialize};
 
 use crate::render::paint::{cubic_bezier_ease, paint_inline_text_edit, Rect};
-use crate::render::{
-    line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
-};
+use crate::render::{line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 
 mod calendar;
 mod state;
@@ -75,7 +73,8 @@ impl ClockUi {
     }
 
     pub fn hit(&self, x: f32, y: f32) -> ClockHit {
-        self.hit_entry(x, y).map_or(ClockHit::Outside, |(_, hit)| hit)
+        self.hit_entry(x, y)
+            .map_or(ClockHit::Outside, |(_, hit)| hit)
     }
 }
 
@@ -104,7 +103,14 @@ fn weather_icon_and_label(code: u16, is_day: bool) -> (&'static str, &'static st
     // are local to this dialog.
     match code {
         0 => (if is_day { "sunny" } else { "clear_night" }, "Clear"),
-        1..=3 => (if is_day { "partly_cloudy_day" } else { "partly_cloudy_night" }, "Partly cloudy"),
+        1..=3 => (
+            if is_day {
+                "partly_cloudy_day"
+            } else {
+                "partly_cloudy_night"
+            },
+            "Partly cloudy",
+        ),
         4..=48 => ("foggy", "Fog"),
         49..=67 => ("rainy", "Rain"),
         68..=77 => ("weather_snowy", "Snow"),
@@ -145,7 +151,14 @@ fn ring_arc(
     );
 }
 
-fn state_overlay(scene: &mut Scene, r: Rect, rad: f32, theme: &ThemePalette, hit: &ClockHit, state: &ClockDialogState) {
+fn state_overlay(
+    scene: &mut Scene,
+    r: Rect,
+    rad: f32,
+    theme: &ThemePalette,
+    hit: &ClockHit,
+    state: &ClockDialogState,
+) {
     let alpha = if state.pressed.as_ref() == Some(hit) {
         STATE_PRESSED
     } else if state.hover.as_ref() == Some(hit) {
@@ -154,7 +167,14 @@ fn state_overlay(scene: &mut Scene, r: Rect, rad: f32, theme: &ThemePalette, hit
         0.0
     };
     if alpha > 0.0 {
-        scene.round_rect(r.x, r.y, r.w, r.h, rad, with_alpha(rgba(theme.on_surface, 1.0), alpha));
+        scene.round_rect(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            rad,
+            with_alpha(rgba(theme.on_surface, 1.0), alpha),
+        );
     }
     paint_ripple(scene, r, rad, theme, hit, state);
 }
@@ -164,7 +184,14 @@ fn state_overlay(scene: &mut Scene, r: Rect, rad: f32, theme: &ThemePalette, hit
 /// the wave grows from the press point recorded relative to the parent
 /// rect, so it tracks the parent through chooser slides, paging drags,
 /// settles and the dialog entrance transform — never an overlay orphan.
-fn paint_ripple(scene: &mut Scene, r: Rect, rad: f32, theme: &ThemePalette, hit: &ClockHit, state: &ClockDialogState) {
+fn paint_ripple(
+    scene: &mut Scene,
+    r: Rect,
+    rad: f32,
+    theme: &ThemePalette,
+    hit: &ClockHit,
+    state: &ClockDialogState,
+) {
     let Some((ripple_hit, local, tween)) = &state.ripple else {
         return;
     };
@@ -200,12 +227,17 @@ pub fn build_clock_dialog(
     let tabs_h = look.dp(TABS_H);
     let tab_gap = look.dp(TAB_GAP);
     let view_h = look.dp(VIEWPORT_H);
-    let panel_w = look.dp(PANEL_MAX_W).min((screen_w - look.dp(34.0)).max(320.0));
+    let panel_w = look
+        .dp(PANEL_MAX_W)
+        .min((screen_w - look.dp(34.0)).max(320.0));
     let panel_h = (pad + tabs_h + tab_gap + view_h + pad)
         .min((screen_h - bar_offset - look.dp(16.0)).max(260.0));
     let panel_x = anchor
         .map_or((screen_w - panel_w) * 0.5, |a| a.cx() - panel_w * 0.5)
-        .clamp(look.dp(12.0), (screen_w - panel_w - look.dp(12.0)).max(look.dp(12.0)));
+        .clamp(
+            look.dp(12.0),
+            (screen_w - panel_w - look.dp(12.0)).max(look.dp(12.0)),
+        );
     let panel_y = if look.bar.position == "bottom" {
         (screen_h - bar_offset - panel_h).max(look.dp(12.0))
     } else {
@@ -227,7 +259,15 @@ pub fn build_clock_dialog(
 
     let mut scene = Scene::new([0.0; 4]);
     let mut hits = vec![
-        (Rect { x: 0.0, y: 0.0, w: screen_w, h: screen_h }, ClockHit::Outside),
+        (
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: screen_w,
+                h: screen_h,
+            },
+            ClockHit::Outside,
+        ),
         (panel, ClockHit::Panel),
     ];
     scene.outlined_round_rect(
@@ -288,7 +328,12 @@ pub fn build_clock_dialog(
             ink,
             ink,
         );
-        if let Some(item) = scene.texts.iter_mut().rev().find(|t| t.family == FontFamily::Icons) {
+        if let Some(item) = scene
+            .texts
+            .iter_mut()
+            .rev()
+            .find(|t| t.family == FontFamily::Icons)
+        {
             item.icon_fill = Some(fill);
         }
         hits.push((rect, hit));
@@ -330,14 +375,30 @@ pub fn build_clock_dialog(
             continue;
         }
         let offset = state.tab_slides.offset(tab.index(), vp.w);
-        let page_rect = Rect { x: vp.x + offset, ..vp };
+        let page_rect = Rect {
+            x: vp.x + offset,
+            ..vp
+        };
         let mut page_hits = Vec::new();
         let target = if clipped { &mut pages } else { &mut scene };
         match tab {
-            ClockTab::Today => paint_today(target, &mut page_hits, page_rect, state, now, weather, theme, look),
-            ClockTab::Calendar => paint_calendar(target, &mut page_hits, page_rect, state, now, theme, look),
+            ClockTab::Today => paint_today(
+                target,
+                &mut page_hits,
+                page_rect,
+                state,
+                now,
+                weather,
+                theme,
+                look,
+            ),
+            ClockTab::Calendar => {
+                paint_calendar(target, &mut page_hits, page_rect, state, now, theme, look)
+            }
             ClockTab::Timer => paint_timers(target, &mut page_hits, page_rect, state, theme, look),
-            ClockTab::Stopwatch => paint_stopwatch(target, &mut page_hits, page_rect, state, theme, look),
+            ClockTab::Stopwatch => {
+                paint_stopwatch(target, &mut page_hits, page_rect, state, theme, look)
+            }
             ClockTab::World => paint_world(
                 target,
                 world_chooser_visible.then_some(&mut under),
@@ -393,23 +454,31 @@ pub fn clock_entrance_frame(
     }
     let fraction = |elapsed_ms: f32, duration_ms: f32| -> f32 {
         if duration_ms <= 0.0 {
-            if elapsed_ms >= 0.0 { 1.0 } else { 0.0 }
+            if elapsed_ms >= 0.0 {
+                1.0
+            } else {
+                0.0
+            }
         } else {
             (elapsed_ms / duration_ms).clamp(0.0, 1.0)
         }
     };
     let morph_ms = look.bar_ms(360.0);
     let (duration_ms, elapsed_ms) = if let Some(closed) = closing_at {
-        (look.bar_ms(200.0), now.saturating_duration_since(closed).as_secs_f32() * 1000.0)
+        (
+            look.bar_ms(200.0),
+            now.saturating_duration_since(closed).as_secs_f32() * 1000.0,
+        )
     } else {
-        (morph_ms, now.saturating_duration_since(shown_at).as_secs_f32() * 1000.0)
+        (
+            morph_ms,
+            now.saturating_duration_since(shown_at).as_secs_f32() * 1000.0,
+        )
     };
     if closing_at.is_some() && elapsed_ms >= duration_ms {
         return (Scene::new([0.0; 4]), false, true);
     }
-    if closing_at.is_none()
-        && elapsed_ms >= morph_ms.max(look.bar_ms(70.0) + look.bar_ms(180.0))
-    {
+    if closing_at.is_none() && elapsed_ms >= morph_ms.max(look.bar_ms(70.0) + look.bar_ms(180.0)) {
         return (scene, false, false);
     }
     let linear = fraction(elapsed_ms, duration_ms);
@@ -517,13 +586,21 @@ mod tests {
 
     #[test]
     fn builds_all_five_tabs_and_routes_hits() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = ClockDialogState::new(now, "Europe/London,Asia/Tokyo");
         for tab in ClockTab::ALL {
             state.set_tab(tab, true);
-            let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
+            let ui =
+                build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
             assert!(!ui.scene.rects.is_empty());
             assert_eq!(ui.hit(4.0, 4.0), ClockHit::Outside);
         }
@@ -538,7 +615,14 @@ mod tests {
 
     #[test]
     fn tab_icons_morph_fill_from_indicator_position() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = ClockDialogState::new(now, "Europe/London");
@@ -589,7 +673,14 @@ mod tests {
 
     #[test]
     fn world_search_finds_catalog_zone_and_adds_it() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = ClockDialogState::new(now, "Europe/London");
@@ -599,13 +690,18 @@ mod tests {
         assert!(state.zone_catalog.iter().any(|z| z == "Asia/Tokyo"));
         state.activate(ClockHit::WorldToggleSearch, now, true);
         state.world_query = "tokyo".to_owned();
-        assert_eq!(state.world_results(3).first().map(String::as_str), Some("Asia/Tokyo"));
+        assert_eq!(
+            state.world_results(3).first().map(String::as_str),
+            Some("Asia/Tokyo")
+        );
         assert!(state.world_match_count() >= 1);
         state.set_tab(ClockTab::World, true);
         state.tick(0.0, now, &look, true);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         assert!(
-            ui.hits.iter().any(|(_, hit)| matches!(hit, ClockHit::WorldAddZone(z) if z == "Asia/Tokyo")),
+            ui.hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, ClockHit::WorldAddZone(z) if z == "Asia/Tokyo")),
             "search grid exposes the Tokyo result as a hit"
         );
         let saved = state.activate(ClockHit::WorldAddZone("Asia/Tokyo".to_owned()), now, true);
@@ -616,11 +712,20 @@ mod tests {
             assert_eq!(state.zone_offset("Asia/Tokyo"), Some(540));
         }
         // Duplicate adds are no-ops and keep the persisted CSV unchanged.
-        assert!(state.activate(ClockHit::WorldAddZone("Asia/Tokyo".to_owned()), now, true).is_none());
+        assert!(state
+            .activate(ClockHit::WorldAddZone("Asia/Tokyo".to_owned()), now, true)
+            .is_none());
     }
 
     fn world_state() -> ClockDialogState {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let mut state = ClockDialogState::new(now, "");
         state.zones.clear();
         state.zone_catalog = (0..30).map(|i| format!("Test/Zone{i:02}")).collect();
@@ -631,20 +736,29 @@ mod tests {
     /// True when `expected` is painted as centre-anchored text whose
     /// anchor point sits on the page viewport's horizontal centre.
     fn centred_page_label(ui: &ClockUi, expected: &str) -> bool {
-        [Some(&ui.scene), ui.sliding_content.as_ref(), ui.under_content.as_ref()]
-            .into_iter()
-            .flatten()
-            .flat_map(|scene| scene.texts.iter())
-            .any(|t| {
-                t.text == expected
-                    && t.anchor == TextAnchor::Center
-                    && (t.x - ui.vp.cx()).abs() < 1.0
-            })
+        [
+            Some(&ui.scene),
+            ui.sliding_content.as_ref(),
+            ui.under_content.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|scene| scene.texts.iter())
+        .any(|t| {
+            t.text == expected && t.anchor == TextAnchor::Center && (t.x - ui.vp.cx()).abs() < 1.0
+        })
     }
 
     #[test]
     fn world_gallery_pages_and_resets() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let mut state = world_state();
         assert_eq!(state.world_match_count(), 30);
         assert_eq!(state.world_page_count(), 3); // 30 zones / 12 = 3 pages
@@ -679,14 +793,30 @@ mod tests {
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
-        assert!(ui.hits.iter().any(|(_, hit)| matches!(hit, ClockHit::WorldPrevPage)));
-        assert!(ui.hits.iter().any(|(_, hit)| matches!(hit, ClockHit::WorldNextPage)));
-        assert!(centred_page_label(&ui, "Page 1 of 3"), "page label must be centred");
+        assert!(ui
+            .hits
+            .iter()
+            .any(|(_, hit)| matches!(hit, ClockHit::WorldPrevPage)));
+        assert!(ui
+            .hits
+            .iter()
+            .any(|(_, hit)| matches!(hit, ClockHit::WorldNextPage)));
+        assert!(
+            centred_page_label(&ui, "Page 1 of 3"),
+            "page label must be centred"
+        );
     }
 
     #[test]
     fn world_slide_targets_and_deferred_dismissal() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let look = LookConfig::default();
         let mut state = world_state();
         state.set_tab(ClockTab::World, true);
@@ -702,7 +832,10 @@ mod tests {
         // Close (X / Escape route to the same hit) defers dismissal.
         state.activate(ClockHit::WorldCloseSearch, now, false);
         assert!(!state.world_open);
-        assert!(state.world_searching, "chooser stays visible while sliding out");
+        assert!(
+            state.world_searching,
+            "chooser stays visible while sliding out"
+        );
         assert_eq!(state.world_query, "Zone1");
         assert!(state.tick(0.05, now, &look, false));
         assert!(state.world_slide() > 0.0);
@@ -724,7 +857,14 @@ mod tests {
 
     #[test]
     fn world_drag_follow_and_page_snap() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let mut state = world_state();
         state.activate(ClockHit::WorldToggleSearch, now, true);
         state.begin_world_drag(100.0, 600.0);
@@ -732,7 +872,11 @@ mod tests {
         assert_eq!(state.world_pager.drag_offset(), -80.0);
         assert!(state.end_world_drag(48.0, 600.0, true));
         assert_eq!(state.world_pager.page(), 1);
-        assert_eq!(state.world_pager.position(), 1.0, "reduced release lands exactly");
+        assert_eq!(
+            state.world_pager.position(),
+            1.0,
+            "reduced release lands exactly"
+        );
         assert_eq!(state.world_pager.drag_offset(), 0.0);
         // Dragging right goes back; a short drag does not change pages.
         state.begin_world_drag(20.0, 600.0);
@@ -752,7 +896,14 @@ mod tests {
 
     #[test]
     fn world_chooser_has_no_dot_row_with_many_pages() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = world_state();
@@ -765,14 +916,30 @@ mod tests {
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         // The footer is just the centred page label: no dot row is
         // painted or hit-tested no matter how many pages there are.
-        assert!(centred_page_label(&ui, "Page 50 of 50"), "page label must be centred");
-        assert!(ui.hits.iter().any(|(_, hit)| matches!(hit, ClockHit::WorldPrevPage)));
-        assert!(ui.hits.iter().any(|(_, hit)| matches!(hit, ClockHit::WorldNextPage)));
+        assert!(
+            centred_page_label(&ui, "Page 50 of 50"),
+            "page label must be centred"
+        );
+        assert!(ui
+            .hits
+            .iter()
+            .any(|(_, hit)| matches!(hit, ClockHit::WorldPrevPage)));
+        assert!(ui
+            .hits
+            .iter()
+            .any(|(_, hit)| matches!(hit, ClockHit::WorldNextPage)));
     }
 
     #[test]
     fn world_chooser_slide_frames_stay_inside_viewport() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = world_state();
@@ -782,7 +949,8 @@ mod tests {
         let mut saw_partial = false;
         for slide in [1.0, 0.75, 0.5, 0.25, 0.05, 0.0] {
             state.world_sheet.seek(slide);
-            let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
+            let ui =
+                build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
             // The chooser must live in a clipped layer, never the base scene.
             let layer = ui
                 .sliding_content
@@ -794,9 +962,10 @@ mod tests {
             if slide < 1.0 && slide > 0.0 {
                 // A partially intersecting element survives painting (it is
                 // cropped by the layer clip rather than culled in the painter).
-                let partial = layer.rects.iter().any(|r| {
-                    r.y < clip_bottom && r.y + r.h > clip_bottom && r.x + r.w > clip[0]
-                });
+                let partial = layer
+                    .rects
+                    .iter()
+                    .any(|r| r.y < clip_bottom && r.y + r.h > clip_bottom && r.x + r.w > clip[0]);
                 if partial {
                     saw_partial = true;
                 }
@@ -816,7 +985,10 @@ mod tests {
                 let y = r.y.max(clip[1]);
                 let w = (r.x + r.w).min(clip[0] + clip[2]) - x;
                 let h = (r.y + r.h).min(clip_bottom) - y;
-                assert!(w > 0.0 && h > 0.0, "live chooser hit outside clip at slide {slide}");
+                assert!(
+                    w > 0.0 && h > 0.0,
+                    "live chooser hit outside clip at slide {slide}"
+                );
             }
         }
         assert!(
@@ -826,7 +998,14 @@ mod tests {
     }
 
     fn world_four_saved_state() -> ClockDialogState {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let mut state = ClockDialogState::new(
             now,
             "Europe/London,Asia/Tokyo,America/New_York,Australia/Sydney",
@@ -852,7 +1031,14 @@ mod tests {
 
     #[test]
     fn world_saved_clocks_visible_throughout_chooser_slide() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = world_four_saved_state();
@@ -863,12 +1049,22 @@ mod tests {
         assert!(state.world_open && state.world_searching);
         for slide in [0.0, 0.25, 0.5, 0.75] {
             state.world_sheet.seek(slide);
-            let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
+            let ui =
+                build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
             let texts = layer_texts(&ui);
-            assert!(texts.iter().any(|t| t == "London"), "saved London missing at slide {slide}: {texts:?}");
-            assert!(texts.iter().any(|t| t == "Add a city"), "saved header missing at slide {slide}");
+            assert!(
+                texts.iter().any(|t| t == "London"),
+                "saved London missing at slide {slide}: {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t == "Add a city"),
+                "saved header missing at slide {slide}"
+            );
             if slide >= 0.25 {
-                assert!(texts.iter().any(|t| t == "Zone00"), "chooser chip missing at slide {slide}: {texts:?}");
+                assert!(
+                    texts.iter().any(|t| t == "Zone00"),
+                    "chooser chip missing at slide {slide}: {texts:?}"
+                );
             }
             if slide == 0.5 {
                 // Saved cards live in the under-layer; the chooser sheet in
@@ -876,7 +1072,10 @@ mod tests {
                 // the sheet truly covers saved texts/dials — within one
                 // scene the renderer's kind-batching would draw saved
                 // texts over the sheet).
-                let under = ui.under_content.as_ref().expect("saved under-layer at slide 0.5");
+                let under = ui
+                    .under_content
+                    .as_ref()
+                    .expect("saved under-layer at slide 0.5");
                 assert!(
                     under.texts.iter().any(|t| t.text == "London"),
                     "saved texts must be in the under-layer, not the chooser layer"
@@ -887,7 +1086,10 @@ mod tests {
                     "saved texts must not be in the chooser layer"
                 );
                 assert!(
-                    under.rects.iter().any(|r| (r.h - look.dp(140.0)).abs() < 0.01),
+                    under
+                        .rects
+                        .iter()
+                        .any(|r| (r.h - look.dp(140.0)).abs() < 0.01),
                     "saved card rects must be in the under-layer"
                 );
                 let chooser_top = ui.vp.y + 0.5 * ui.vp.h;
@@ -898,15 +1100,24 @@ mod tests {
                     .expect("chooser sheet rect");
                 // Full-height sheet travelling with the content; its lower
                 // part extends past the viewport foot and is clip-cropped.
-                assert!((sheet.h - ui.vp.h).abs() < 0.01, "sheet must be full viewport height: {sheet:?}");
-                assert!(sheet.y + sheet.h > ui.vp.bottom(), "sheet slides with content past the foot");
+                assert!(
+                    (sheet.h - ui.vp.h).abs() < 0.01,
+                    "sheet must be full viewport height: {sheet:?}"
+                );
+                assert!(
+                    sheet.y + sheet.h > ui.vp.bottom(),
+                    "sheet slides with content past the foot"
+                );
             }
         }
         // Settled open: saved layer gone entirely.
         state.world_sheet.seek(1.0);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         let texts = layer_texts(&ui);
-        assert!(!texts.iter().any(|t| t == "London"), "saved layer must be gone when settled open");
+        assert!(
+            !texts.iter().any(|t| t == "London"),
+            "saved layer must be gone when settled open"
+        );
         assert!(!texts.iter().any(|t| t == "Add a city"));
         assert!(texts.iter().any(|t| t == "Zone00"));
 
@@ -916,10 +1127,17 @@ mod tests {
         assert!(!state.world_open && state.world_searching);
         for slide in [0.75, 0.5, 0.25] {
             state.world_sheet.seek(slide);
-            let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
+            let ui =
+                build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
             let texts = layer_texts(&ui);
-            assert!(texts.iter().any(|t| t == "London"), "saved London missing on slide-out {slide}");
-            assert!(texts.iter().any(|t| t == "Zone00"), "chooser missing on slide-out {slide}");
+            assert!(
+                texts.iter().any(|t| t == "London"),
+                "saved London missing on slide-out {slide}"
+            );
+            assert!(
+                texts.iter().any(|t| t == "Zone00"),
+                "chooser missing on slide-out {slide}"
+            );
         }
         // Fully closed: chooser gone, saved layer settled.
         state.tick(0.05, now, &look, true);
@@ -927,15 +1145,26 @@ mod tests {
         state.set_tab(ClockTab::World, true);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         assert!(
-            ui.scene.texts.iter().any(|t| t.text == "London") || layer_texts(&ui).iter().any(|t| t == "London"),
+            ui.scene.texts.iter().any(|t| t.text == "London")
+                || layer_texts(&ui).iter().any(|t| t == "London"),
             "saved London missing when closed"
         );
-        assert!(!layer_texts(&ui).iter().any(|t| t == "Zone00"), "chooser must be gone when closed");
+        assert!(
+            !layer_texts(&ui).iter().any(|t| t == "Zone00"),
+            "chooser must be gone when closed"
+        );
     }
 
     #[test]
     fn world_chooser_input_only_when_settled_and_saved_hits_uncovered() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = world_four_saved_state();
@@ -958,45 +1187,73 @@ mod tests {
         };
         for slide in [0.25, 0.5, 0.75] {
             state.world_sheet.seek(slide);
-            let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
-            assert_eq!(chooser_hits(&ui), 0, "chooser must not accept input mid-slide at {slide}");
+            let ui =
+                build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
+            assert_eq!(
+                chooser_hits(&ui),
+                0,
+                "chooser must not accept input mid-slide at {slide}"
+            );
         }
         // Saved remove hits: row 0 stays live while the sheet top is below
         // it, row 1 (covered at slide 0.5) must not be clickable.
         state.world_sheet.seek(0.5);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         assert!(
-            ui.hits.iter().any(|(_, h)| matches!(h, ClockHit::WorldRemove(z) if z == "Europe/London")),
+            ui.hits
+                .iter()
+                .any(|(_, h)| matches!(h, ClockHit::WorldRemove(z) if z == "Europe/London")),
             "uncovered row-0 remove must stay live"
         );
         assert!(
-            !ui.hits.iter().any(|(_, h)| matches!(h, ClockHit::WorldRemove(z) if z == "Australia/Sydney")),
+            !ui.hits
+                .iter()
+                .any(|(_, h)| matches!(h, ClockHit::WorldRemove(z) if z == "Australia/Sydney")),
             "sheet-covered remove must not accept hits"
         );
         assert!(
-            ui.hits.iter().any(|(_, h)| matches!(h, ClockHit::WorldToggleSearch)),
+            ui.hits
+                .iter()
+                .any(|(_, h)| matches!(h, ClockHit::WorldToggleSearch)),
             "uncovered Add button must stay live during slide-in"
         );
         // Slide-out mid-way: still no chooser input.
         state.activate(ClockHit::WorldCloseSearch, now, false);
         state.world_sheet.seek(0.5);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
-        assert_eq!(chooser_hits(&ui), 0, "chooser must not accept input while sliding out");
+        assert_eq!(
+            chooser_hits(&ui),
+            0,
+            "chooser must not accept input while sliding out"
+        );
         // Settled open: chips and chevrons live; saved hits gone.
         state.activate(ClockHit::WorldToggleSearch, now, true);
         assert_eq!(state.world_slide(), 1.0);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         assert_eq!(
-            ui.hits.iter().filter(|(_, h)| matches!(h, ClockHit::WorldAddZone(_))).count(),
+            ui.hits
+                .iter()
+                .filter(|(_, h)| matches!(h, ClockHit::WorldAddZone(_)))
+                .count(),
             ClockDialogState::WORLD_PAGE_SIZE,
             "settled chooser exposes the full page of chips"
         );
-        assert!(!ui.hits.iter().any(|(_, h)| matches!(h, ClockHit::WorldRemove(_))));
+        assert!(!ui
+            .hits
+            .iter()
+            .any(|(_, h)| matches!(h, ClockHit::WorldRemove(_))));
     }
 
     #[test]
     fn world_drag_paints_adjacent_page_and_settles_without_snapping() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = world_state();
@@ -1014,18 +1271,35 @@ mod tests {
         assert!(cont > 0.15 && cont < 0.21, "drag cont {cont}");
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         let texts = layer_texts(&ui);
-        assert!(texts.iter().any(|t| t == "Zone00"), "current page must paint mid-drag: {texts:?}");
-        assert!(texts.iter().any(|t| t == "Zone12"), "next page must slide in mid-drag: {texts:?}");
-        assert!(!texts.iter().any(|t| t == "Zone24"), "page after next must not paint");
+        assert!(
+            texts.iter().any(|t| t == "Zone00"),
+            "current page must paint mid-drag: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "Zone12"),
+            "next page must slide in mid-drag: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|t| t == "Zone24"),
+            "page after next must not paint"
+        );
 
         // Release past threshold: target page flips but the painted
         // position continues from the finger and settles smoothly.
         assert!(state.end_world_drag(48.0, page_w, false));
         assert_eq!(state.world_pager.page(), 1);
-        assert!(state.world_pager.position() > 0.15 && state.world_pager.position() < 0.21, "settle must continue from drag, got {}", state.world_pager.position());
+        assert!(
+            state.world_pager.position() > 0.15 && state.world_pager.position() < 0.21,
+            "settle must continue from drag, got {}",
+            state.world_pager.position()
+        );
         assert!(state.world_pager.is_animating());
         state.tick(0.05, now, &look, false);
-        assert!(state.world_pager.position() > 0.21 && state.world_pager.position() < 1.0, "settle intermediate {}", state.world_pager.position());
+        assert!(
+            state.world_pager.position() > 0.21 && state.world_pager.position() < 1.0,
+            "settle intermediate {}",
+            state.world_pager.position()
+        );
         for _ in 0..8 {
             state.tick(0.05, now, &look, false);
         }
@@ -1037,7 +1311,11 @@ mod tests {
         state.update_world_drag(530.0, false);
         assert!(!state.end_world_drag(48.0, page_w, false));
         assert_eq!(state.world_pager.page(), 1);
-        assert!(state.world_pager.position() < 1.0 && state.world_pager.position() > 0.9, "settle-back start {}", state.world_pager.position());
+        assert!(
+            state.world_pager.position() < 1.0 && state.world_pager.position() > 0.9,
+            "settle-back start {}",
+            state.world_pager.position()
+        );
         for _ in 0..20 {
             state.tick(0.05, now, &look, false);
         }
@@ -1054,7 +1332,14 @@ mod tests {
 
     #[test]
     fn world_ripple_is_baked_into_parent_and_follows_drag() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = world_state();
@@ -1084,7 +1369,9 @@ mod tests {
             (ripple_rect.x - chip_rect.x).abs() < 0.1 && (ripple_rect.y - chip_rect.y).abs() < 0.1,
             "ripple must sit on its parent chip: {ripple_rect:?} vs {chip_rect:?}"
         );
-        assert!((ripple_rect.w - chip_rect.w).abs() < 0.1 && (ripple_rect.h - chip_rect.h).abs() < 0.1);
+        assert!(
+            (ripple_rect.w - chip_rect.w).abs() < 0.1 && (ripple_rect.h - chip_rect.h).abs() < 0.1
+        );
 
         // Drag the gallery: the parent chip (and its ripple) move together.
         state.begin_world_drag(500.0, page_w);
@@ -1109,14 +1396,27 @@ mod tests {
         state.tick(0.05, now, &look, false);
         assert!(state.ripple_active());
         state.tick(0.05, now, &look, true);
-        assert!(!state.ripple_active(), "reduced tick must snap the ripple off");
+        assert!(
+            !state.ripple_active(),
+            "reduced tick must snap the ripple off"
+        );
         state.start_ripple(chip_hit, (10.0, 12.0), true, 1.0);
-        assert!(!state.ripple_active(), "reduced press must not start a ripple");
+        assert!(
+            !state.ripple_active(),
+            "reduced press must not start a ripple"
+        );
     }
 
     #[test]
     fn world_chevrons_reserve_grid_space() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut state = world_state();
@@ -1150,7 +1450,10 @@ mod tests {
             .iter()
             .find_map(|(r, h)| matches!(h, ClockHit::WorldNextPage).then_some(*r))
             .unwrap();
-        assert!(last.right() <= next.x, "last chip must end left of the next chevron");
+        assert!(
+            last.right() <= next.x,
+            "last chip must end left of the next chevron"
+        );
         // Chevrons are vertically centred on the four-row grid, not on one row.
         let chips: Vec<Rect> = ui
             .hits
@@ -1158,7 +1461,10 @@ mod tests {
             .filter_map(|(r, h)| matches!(h, ClockHit::WorldAddZone(_)).then_some(*r))
             .collect();
         let grid_top = chips.iter().map(|r| r.y).fold(f32::INFINITY, f32::min);
-        let grid_bottom = chips.iter().map(|r| r.bottom()).fold(f32::NEG_INFINITY, f32::max);
+        let grid_bottom = chips
+            .iter()
+            .map(|r| r.bottom())
+            .fold(f32::NEG_INFINITY, f32::max);
         let grid_cy = (grid_top + grid_bottom) * 0.5;
         assert!(
             (nav.cy() - grid_cy).abs() < 0.5,
@@ -1175,7 +1481,11 @@ mod tests {
             .iter()
             .find(|t| t.text.starts_with("Page "))
             .expect("page label");
-        assert!(label.y > grid_bottom && label.y < grid_bottom + look.dp(28.0), "footer label y {}", label.y);
+        assert!(
+            label.y > grid_bottom && label.y < grid_bottom + look.dp(28.0),
+            "footer label y {}",
+            label.y
+        );
         let edit = glint::text_input::TextEdit::from_parts("Zone1".to_owned(), 5, 5);
         assert!(state.store_world_edit(edit));
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
@@ -1197,7 +1507,12 @@ mod tests {
     fn clock_entrance_frame_preserves_transformed_clip() {
         use std::time::Duration;
         let look = LookConfig::default();
-        let anchor = Rect { x: 600.0, y: 40.0, w: 120.0, h: 24.0 };
+        let anchor = Rect {
+            x: 600.0,
+            y: 40.0,
+            w: 120.0,
+            h: 24.0,
+        };
         let mut clipped = Scene::new([0.0; 4]);
         clipped.clip = Some([300.0, 120.0, 688.0, 440.0]);
         clipped.rect(300.0, 120.0, 688.0, 440.0, [1.0, 0.0, 0.0, 1.0]);
@@ -1206,7 +1521,12 @@ mod tests {
         // Opening mid-flight: clip survives, scaled toward the anchor.
         let (frame, animating, _) = clock_entrance_frame(
             clipped.clone(),
-            Rect { x: 300.0, y: 120.0, w: 688.0, h: 440.0 },
+            Rect {
+                x: 300.0,
+                y: 120.0,
+                w: 688.0,
+                h: 440.0,
+            },
             Some(anchor),
             now - Duration::from_millis(40),
             None,
@@ -1215,14 +1535,27 @@ mod tests {
             false,
         );
         assert!(animating);
-        let clip = frame.clip.expect("opening frame must keep the viewport clip");
-        assert!(clip[2] > 200.0 && clip[2] < 688.0, "opening clip is the morph rect: {clip:?}");
-        assert!(clip[3] > 100.0 && clip[3] < 440.0, "opening clip height morphs: {clip:?}");
+        let clip = frame
+            .clip
+            .expect("opening frame must keep the viewport clip");
+        assert!(
+            clip[2] > 200.0 && clip[2] < 688.0,
+            "opening clip is the morph rect: {clip:?}"
+        );
+        assert!(
+            clip[3] > 100.0 && clip[3] < 440.0,
+            "opening clip height morphs: {clip:?}"
+        );
 
         // Closing mid-flight: clip likewise preserved and transformed.
         let (frame, animating, _) = clock_entrance_frame(
             clipped.clone(),
-            Rect { x: 300.0, y: 120.0, w: 688.0, h: 440.0 },
+            Rect {
+                x: 300.0,
+                y: 120.0,
+                w: 688.0,
+                h: 440.0,
+            },
             Some(anchor),
             now - Duration::from_secs(5),
             Some(now - Duration::from_millis(40)),
@@ -1231,8 +1564,13 @@ mod tests {
             false,
         );
         assert!(animating);
-        let clip = frame.clip.expect("closing frame must keep the viewport clip");
-        assert!(clip[2] < 688.0 && clip[2] > 600.0, "closing clip scaled: {clip:?}");
+        let clip = frame
+            .clip
+            .expect("closing frame must keep the viewport clip");
+        assert!(
+            clip[2] < 688.0 && clip[2] > 600.0,
+            "closing clip scaled: {clip:?}"
+        );
 
         // The wayland combine step (base + clipped content, then entrance)
         // must also end up clipped — this mirrors `render_clock_dialog`.
@@ -1243,7 +1581,12 @@ mod tests {
         combined.clip = clipped.clip;
         let (frame, animating, _) = clock_entrance_frame(
             combined,
-            Rect { x: 280.0, y: 60.0, w: 720.0, h: 560.0 },
+            Rect {
+                x: 280.0,
+                y: 60.0,
+                w: 720.0,
+                h: 560.0,
+            },
             Some(anchor),
             now - Duration::from_millis(40),
             None,
@@ -1252,12 +1595,20 @@ mod tests {
             false,
         );
         assert!(animating);
-        assert!(frame.clip.is_some(), "combined entrance frame must stay clipped");
+        assert!(
+            frame.clip.is_some(),
+            "combined entrance frame must stay clipped"
+        );
 
         // Settled: the original scene and clip pass through untouched.
         let (frame, animating, _) = clock_entrance_frame(
             clipped.clone(),
-            Rect { x: 300.0, y: 120.0, w: 688.0, h: 440.0 },
+            Rect {
+                x: 300.0,
+                y: 120.0,
+                w: 688.0,
+                h: 440.0,
+            },
             Some(anchor),
             now - Duration::from_secs(5),
             None,
@@ -1271,10 +1622,18 @@ mod tests {
 
     #[test]
     fn world_cards_keep_long_names_and_remove_target_inside_insets() {
-        let now = DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second: 45 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second: 45,
+        };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
-        let mut state = ClockDialogState::new(now, "Europe/London,America/Argentina/Comodoro_Rivadavia");
+        let mut state =
+            ClockDialogState::new(now, "Europe/London,America/Argentina/Comodoro_Rivadavia");
         state.set_tab(ClockTab::World, true);
         state.tick(0.0, now, &look, true);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
@@ -1286,9 +1645,16 @@ mod tests {
             .iter()
             .filter_map(|(rect, hit)| matches!(hit, ClockHit::WorldRemove(_)).then_some(rect))
             .collect();
-        assert_eq!(removes.len(), 2, "one remove target per saved card: {removes:?}");
+        assert_eq!(
+            removes.len(),
+            2,
+            "one remove target per saved card: {removes:?}"
+        );
         for rect in removes {
-            assert!(rect.w >= 28.0 && rect.h >= 28.0, "remove target too small: {rect:?}");
+            assert!(
+                rect.w >= 28.0 && rect.h >= 28.0,
+                "remove target too small: {rect:?}"
+            );
         }
         // Long city names paint truncated rather than overflowing the card.
         let texts: Vec<&str> = ui.scene.texts.iter().map(|t| t.text.as_str()).collect();
@@ -1296,12 +1662,21 @@ mod tests {
             texts.iter().any(|t| t.contains('…')),
             "expected an elided long city name, got {texts:?}"
         );
-        assert!(!texts.iter().any(|t| t.contains("Comodoro Rivadavia") && !t.ends_with('…')));
+        assert!(!texts
+            .iter()
+            .any(|t| t.contains("Comodoro Rivadavia") && !t.ends_with('…')));
     }
 
     #[test]
     fn second_hand_glides_over_260ms_with_overshoot_and_snaps_when_reduced() {
-        let at = |second: u8| DateTime { year: 2026, month: 12, day: 19, hour: 15, minute: 30, second };
+        let at = |second: u8| DateTime {
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 15,
+            minute: 30,
+            second,
+        };
         let mut anim = SecondHandAnim::new();
         assert!(anim.advance(0.0, at(10), false));
         assert_eq!(anim.angle_deg(), 60.0);
@@ -1321,7 +1696,10 @@ mod tests {
         assert!(anim.advance(0.13, at(11), false));
         assert!((anim.angle_deg() - 66.0).abs() < 0.01);
         assert!(!anim.is_animating());
-        assert!(!anim.advance(0.5, at(11), false), "resting hand does not repaint");
+        assert!(
+            !anim.advance(0.5, at(11), false),
+            "resting hand does not repaint"
+        );
         // Reduced motion snaps straight to the new second.
         let mut reduced = SecondHandAnim::new();
         reduced.advance(0.0, at(10), true);
@@ -1330,8 +1708,23 @@ mod tests {
         assert!(!reduced.is_animating());
         // Minute wrap glides clockwise across 360 instead of jumping back.
         let mut wrap = SecondHandAnim::new();
-        wrap.advance(0.0, DateTime { second: 59, ..at(10) }, false);
-        wrap.advance(0.26, DateTime { second: 0, minute: 31, ..at(10) }, false);
+        wrap.advance(
+            0.0,
+            DateTime {
+                second: 59,
+                ..at(10)
+            },
+            false,
+        );
+        wrap.advance(
+            0.26,
+            DateTime {
+                second: 0,
+                minute: 31,
+                ..at(10)
+            },
+            false,
+        );
         assert_eq!(wrap.angle_deg(), 0.0);
     }
 
@@ -1354,7 +1747,14 @@ mod tests {
 
     #[test]
     fn today_weather_paints_forecast_without_cached_report_text() {
-        let now = DateTime { year: 2026, month: 12, day: 21, hour: 6, minute: 11, second: 26 };
+        let now = DateTime {
+            year: 2026,
+            month: 12,
+            day: 21,
+            hour: 6,
+            minute: 11,
+            second: 26,
+        };
         let mut state = ClockDialogState::new(now, "");
         state.set_tab(ClockTab::Today, true);
         let day = |date: &str, mx: i16, mn: i16| bwliss_shell::widgets::WeatherDay {
@@ -1405,19 +1805,48 @@ mod tests {
         };
         let theme = ThemePalette::default();
         let look = LookConfig::default();
-        let ui = build_clock_dialog(&state, now, Some(&weather), &theme, &look, 1280.0, 800.0, None, 54.0);
-        let texts: Vec<&str> = [Some(&ui.scene), ui.sliding_content.as_ref(), ui.under_content.as_ref()]
-            .into_iter()
-            .flatten()
-            .flat_map(|scene| scene.texts.iter().map(|t| t.text.as_str()))
-            .collect();
-        assert!(texts.iter().all(|t| !t.contains("cached report")), "cached-report text must be gone");
+        let ui = build_clock_dialog(
+            &state,
+            now,
+            Some(&weather),
+            &theme,
+            &look,
+            1280.0,
+            800.0,
+            None,
+            54.0,
+        );
+        let texts: Vec<&str> = [
+            Some(&ui.scene),
+            ui.sliding_content.as_ref(),
+            ui.under_content.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|scene| scene.texts.iter().map(|t| t.text.as_str()))
+        .collect();
+        assert!(
+            texts.iter().all(|t| !t.contains("cached report")),
+            "cached-report text must be gone"
+        );
         // Today's hi/lo rides on the condition label (Lucid ClockToday).
-        assert!(texts.iter().any(|t| t.contains("3° / -1°")), "today hi/lo missing: {texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("3° / -1°")),
+            "today hi/lo missing: {texts:?}"
+        );
         // Hourly strip starts at Now; daily strip shows the next five days.
-        assert!(texts.iter().any(|t| *t == "Now"), "hourly Now label missing");
-        assert!(texts.iter().any(|t| *t == "Tue"), "daily Tue missing: {texts:?}");
-        assert!(texts.iter().any(|t| *t == "4° 0°"), "daily range missing: {texts:?}");
+        assert!(
+            texts.iter().any(|t| *t == "Now"),
+            "hourly Now label missing"
+        );
+        assert!(
+            texts.iter().any(|t| *t == "Tue"),
+            "daily Tue missing: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| *t == "4° 0°"),
+            "daily range missing: {texts:?}"
+        );
         assert!(texts.iter().any(|t| *t == "Sat"), "daily Sat missing");
     }
 

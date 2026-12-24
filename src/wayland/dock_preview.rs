@@ -3,11 +3,11 @@
 
 use super::*;
 use crate::render::paint::{
-    apply_dock_preview_pointer, dock_preview_delay_ms, dock_preview_enter_ms,
-    dock_preview_exit_ms, dock_preview_hit, dock_preview_input_rects, dock_preview_layout,
-    dock_preview_leave_grace_ms, dock_preview_scene, dock_preview_segment_transform,
-    DockPreviewAction, DockPreviewCard, DockPreviewLayout, DockPreviewModel,
-    DockPreviewPointerEvent, DockPreviewPointerState, DOCK_PREVIEW_CLOSED_SCALE,
+    apply_dock_preview_pointer, dock_preview_delay_ms, dock_preview_enter_ms, dock_preview_exit_ms,
+    dock_preview_hit, dock_preview_input_rects, dock_preview_layout, dock_preview_leave_grace_ms,
+    dock_preview_scene, dock_preview_segment_transform, DockPreviewAction, DockPreviewCard,
+    DockPreviewLayout, DockPreviewModel, DockPreviewPointerEvent, DockPreviewPointerState,
+    DOCK_PREVIEW_CLOSED_SCALE,
 };
 use crate::wayland::export_protocol::export_gen::hyprland_toplevel_export_frame_v1;
 use crate::wayland::export_protocol::export_gen::hyprland_toplevel_export_frame_v1::HyprlandToplevelExportFrameV1;
@@ -335,11 +335,14 @@ pub fn match_preview_toplevels(
     let mut used = vec![false; toplevels.len()];
     let mut out = vec![None; windows.len()];
     let window_app = |window: &KitClient| -> String {
-        window.app_id.as_deref().map(normalized_app_id).unwrap_or_default()
+        window
+            .app_id
+            .as_deref()
+            .map(normalized_app_id)
+            .unwrap_or_default()
     };
-    let window_title = |window: &KitClient| -> String {
-        window.title.as_deref().unwrap_or("").trim().to_owned()
-    };
+    let window_title =
+        |window: &KitClient| -> String { window.title.as_deref().unwrap_or("").trim().to_owned() };
     for (wi, window) in windows.iter().enumerate() {
         let app = window_app(window);
         let title = window_title(window);
@@ -379,9 +382,11 @@ pub fn match_preview_toplevels(
         if title.is_empty() {
             continue;
         }
-        if let Some((ti, _)) = toplevels.iter().enumerate().find(|(ti, toplevel)| {
-            !used[*ti] && !toplevel.closed && toplevel.title.trim() == title
-        }) {
+        if let Some((ti, _)) = toplevels
+            .iter()
+            .enumerate()
+            .find(|(ti, toplevel)| !used[*ti] && !toplevel.closed && toplevel.title.trim() == title)
+        {
             used[ti] = true;
             out[wi] = Some(ti);
         }
@@ -405,7 +410,9 @@ pub fn decode_preview_capture(
         .checked_mul(4)
         .ok_or_else(|| "capture width overflow".to_owned())?;
     if stride < min_stride {
-        return Err(format!("capture stride {stride} is smaller than {min_stride}"));
+        return Err(format!(
+            "capture stride {stride} is smaller than {min_stride}"
+        ));
     }
     let needed = (stride as usize)
         .checked_mul(height as usize)
@@ -432,15 +439,15 @@ pub fn decode_preview_capture(
         [bytes[off + 2], bytes[off + 1], bytes[off], bytes[off + 3]]
     };
     for oy in 0..out_h {
-        let sy0 = (((oy as f32 + 0.25) * height as f32 / out_h as f32).floor() as u32)
-            .min(height - 1);
-        let sy1 = (((oy as f32 + 0.75) * height as f32 / out_h as f32).floor() as u32)
-            .min(height - 1);
+        let sy0 =
+            (((oy as f32 + 0.25) * height as f32 / out_h as f32).floor() as u32).min(height - 1);
+        let sy1 =
+            (((oy as f32 + 0.75) * height as f32 / out_h as f32).floor() as u32).min(height - 1);
         for ox in 0..out_w {
-            let sx0 = (((ox as f32 + 0.25) * width as f32 / out_w as f32).floor() as u32)
-                .min(width - 1);
-            let sx1 = (((ox as f32 + 0.75) * width as f32 / out_w as f32).floor() as u32)
-                .min(width - 1);
+            let sx0 =
+                (((ox as f32 + 0.25) * width as f32 / out_w as f32).floor() as u32).min(width - 1);
+            let sx1 =
+                (((ox as f32 + 0.75) * width as f32 / out_w as f32).floor() as u32).min(width - 1);
             let samples = [
                 sample(sx0, sy0),
                 sample(sx1, sy0),
@@ -495,7 +502,9 @@ pub fn decode_reveal_window_capture(
         .checked_mul(4)
         .ok_or_else(|| "capture width overflow".to_owned())?;
     if stride < min_stride {
-        return Err(format!("capture stride {stride} is smaller than {min_stride}"));
+        return Err(format!(
+            "capture stride {stride} is smaller than {min_stride}"
+        ));
     }
     let needed = (stride as usize)
         .checked_mul(height as usize)
@@ -628,10 +637,7 @@ impl App {
         }
     }
 
-    pub(super) fn on_wlr_manager_event(
-        &mut self,
-        event: zwlr_foreign_toplevel_manager_v1::Event,
-    ) {
+    pub(super) fn on_wlr_manager_event(&mut self, event: zwlr_foreign_toplevel_manager_v1::Event) {
         use zwlr_foreign_toplevel_manager_v1::Event;
         match event {
             Event::Toplevel { toplevel } => {
@@ -993,7 +999,8 @@ impl App {
                 }
             }
             Event::Ready => {
-                let Some(mut entry) = self.dock_preview.protocol.kit_frames.remove(&frame_id) else {
+                let Some(mut entry) = self.dock_preview.protocol.kit_frames.remove(&frame_id)
+                else {
                     return;
                 };
                 let key = entry.toplevel_key.clone();
@@ -1122,7 +1129,10 @@ impl App {
                     return;
                 }
                 let Ok(mut pool) = RawPool::new(size as usize, &self.shm) else {
-                    self.fail_export_frame(&frame_id, "could not allocate capture buffer".to_owned());
+                    self.fail_export_frame(
+                        &frame_id,
+                        "could not allocate capture buffer".to_owned(),
+                    );
                     return;
                 };
                 let buffer = pool.create_buffer(
@@ -1163,7 +1173,12 @@ impl App {
                                 force_opaque,
                             )
                         } else {
-                            decode_preview_capture(entry.width, entry.height, entry.stride, &map[..len])
+                            decode_preview_capture(
+                                entry.width,
+                                entry.height,
+                                entry.stride,
+                                &map[..len],
+                            )
                         }
                     }
                     None => Err("capture finished without a buffer".to_owned()),
@@ -1283,7 +1298,11 @@ impl App {
         Some(key)
     }
 
-    pub(super) fn start_reveal_window_capture(&mut self, index: usize, now: Instant) -> Option<ObjectId> {
+    pub(super) fn start_reveal_window_capture(
+        &mut self,
+        index: usize,
+        now: Instant,
+    ) -> Option<ObjectId> {
         let manager = self.dock_preview.protocol.export_manager.clone()?;
         let (handle, key) = self
             .dock_preview
@@ -1393,14 +1412,15 @@ impl App {
         &self,
     ) -> Option<(DockPreviewModel, DockPreviewLayout, Vec<PreviewCardTarget>)> {
         let state = self.dock_preview.surface.as_ref()?;
-        let item = self.dock_items.iter().find(|item| item.key == state.item_key)?;
+        let item = self
+            .dock_items
+            .iter()
+            .find(|item| item.key == state.item_key)?;
         let targets = self.preview_card_targets_for_item(item);
         if targets.is_empty() {
             return None;
         }
-        let (width, height) = self
-            .screen_logical_size()
-            .unwrap_or((1280, 800));
+        let (width, height) = self.screen_logical_size().unwrap_or((1280, 800));
         let app_icon = self
             .dock_icons
             .get(&item.key)
@@ -1437,9 +1457,7 @@ impl App {
             .slots
             .iter()
             .find(|slot| slot.index == display_index)?;
-        let (_, screen_h) = self
-            .screen_logical_size()
-            .unwrap_or((dock.logical_w, 800));
+        let (_, screen_h) = self.screen_logical_size().unwrap_or((dock.logical_w, 800));
         let dock_top = (screen_h as f32 - dock.logical_h as f32) + layout.panel.y;
         Some((slot.icon.cx(), dock_top))
     }
@@ -1692,7 +1710,12 @@ impl App {
         else {
             return;
         };
-        if self.dock_preview.surface.as_ref().is_some_and(|state| state.closing) {
+        if self
+            .dock_preview
+            .surface
+            .as_ref()
+            .is_some_and(|state| state.closing)
+        {
             return;
         }
         let targets = self.dock_preview_targets_for_key(&open_key);
@@ -1743,11 +1766,7 @@ impl App {
         }
     }
 
-    fn update_dock_preview_input_region(
-        &mut self,
-        layout: &DockPreviewLayout,
-        closing: bool,
-    ) {
+    fn update_dock_preview_input_region(&mut self, layout: &DockPreviewLayout, closing: bool) {
         let quantized: Vec<[i32; 4]> = if closing {
             Vec::new()
         } else {
@@ -1814,13 +1833,7 @@ impl App {
             .as_ref()
             .is_some_and(|state| state.closing);
         self.update_dock_preview_input_region(&layout, closing);
-        let scene = dock_preview_scene(
-            &model,
-            self.motion.theme(),
-            &self.look,
-            alpha,
-            scale,
-        );
+        let scene = dock_preview_scene(&model, self.motion.theme(), &self.look, alpha, scale);
         let outcome = {
             let Some(state) = self.dock_preview.surface.as_mut() else {
                 self.dirty_dock_preview = false;
@@ -1857,11 +1870,7 @@ impl App {
         }
     }
 
-    pub(super) fn dock_preview_pointer(
-        &mut self,
-        kind: &PointerEventKind,
-        position: (f64, f64),
-    ) {
+    pub(super) fn dock_preview_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
         let Some((_, layout, targets)) = self.dock_preview_state_now() else {
             return;
         };
@@ -1903,8 +1912,7 @@ impl App {
         if leaves {
             if self.dock_preview.close_at.is_none() {
                 let grace = dock_preview_leave_grace_ms(&self.look).max(0.0) as u64;
-                self.dock_preview.close_at =
-                    Some(Instant::now() + Duration::from_millis(grace));
+                self.dock_preview.close_at = Some(Instant::now() + Duration::from_millis(grace));
             }
         } else {
             self.dock_preview.close_at = None;
@@ -2023,8 +2031,7 @@ impl App {
             .flat_map(|item| item.windows.iter().map(|window| window.id))
             .collect();
         self.dock_preview.closing_requested.retain(|id, at| {
-            present.contains(id)
-                && now.saturating_duration_since(*at) < PREVIEW_CLOSE_FORGET
+            present.contains(id) && now.saturating_duration_since(*at) < PREVIEW_CLOSE_FORGET
         });
         if !self.look.dock.enabled
             || self.lockscreen.is_some()
@@ -2049,7 +2056,10 @@ impl App {
                 self.dirty_dock_preview = true;
             }
         }
-        let dock_hover = self.dock_surface.as_ref().and_then(|dock| dock.pointer.hover);
+        let dock_hover = self
+            .dock_surface
+            .as_ref()
+            .and_then(|dock| dock.pointer.hover);
         let dock_pressed = self
             .dock_surface
             .as_ref()
@@ -2148,13 +2158,11 @@ impl App {
         {
             if let Some((key, count)) = self.dock_preview_display_item_info(index) {
                 if count >= 2 {
-                    let same = self
-                        .dock_preview
-                        .hover_candidate
-                        .as_ref()
-                        .is_some_and(|(candidate_index, candidate_key, _)| {
+                    let same = self.dock_preview.hover_candidate.as_ref().is_some_and(
+                        |(candidate_index, candidate_key, _)| {
                             *candidate_index == index && *candidate_key == key
-                        });
+                        },
+                    );
                     if !same {
                         self.dock_preview.hover_candidate = Some((index, key.clone(), now));
                     }
@@ -2166,9 +2174,11 @@ impl App {
                     let delay = dock_preview_delay_ms(&self.look, self.motion.reduced).max(0.0);
                     let elapsed_ms = now.saturating_duration_since(since).as_secs_f32() * 1000.0;
                     if elapsed_ms >= delay {
-                        let open_same = self.dock_preview.surface.as_ref().is_some_and(|state| {
-                            !state.closing && state.item_key == key
-                        });
+                        let open_same = self
+                            .dock_preview
+                            .surface
+                            .as_ref()
+                            .is_some_and(|state| !state.closing && state.item_key == key);
                         if !open_same {
                             self.open_dock_preview(index, key);
                         }

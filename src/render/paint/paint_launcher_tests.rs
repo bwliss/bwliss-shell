@@ -218,9 +218,7 @@ fn launcher_caret_and_selection_follow_model_state() {
     let type_px = |v: f32| (v * scale * look.type_scale).round().max(1.);
     let expected_caret = text_x + full_text_width("fi", query_size, 0.0) + type_px(1.0);
     assert!(scene.rects.iter().any(|rect| {
-        (rect.x - expected_caret).abs() < 1.0
-            && rect.w == type_px(1.5)
-            && rect.h == type_px(18.0)
+        (rect.x - expected_caret).abs() < 1.0 && rect.w == type_px(1.5) && rect.h == type_px(18.0)
     }));
     // The selected prefix "fi" paints a highlight behind the text.
     let selected_w = full_text_width("fi", query_size, 0.0);
@@ -233,9 +231,7 @@ fn launcher_caret_and_selection_follow_model_state() {
     model.caret_visible = false;
     let hidden_caret = launcher_scene(&model);
     assert!(!hidden_caret.rects.iter().any(|rect| {
-        (rect.x - expected_caret).abs() < 1.0
-            && rect.w == type_px(1.5)
-            && rect.h == type_px(18.0)
+        (rect.x - expected_caret).abs() < 1.0 && rect.w == type_px(1.5) && rect.h == type_px(18.0)
     }));
     model.focused = false;
     let unfocused = launcher_scene(&model);

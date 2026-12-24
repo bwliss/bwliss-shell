@@ -431,17 +431,21 @@ fn normalize_query(raw: &str) -> String {
     // Preserve exact emoticon tokens like ":)", ":(", ":D", ":'(", "<3".
     let looks_like_emoticon = trimmed.len() <= 5
         && !trimmed.chars().any(char::is_whitespace)
-        && trimmed.chars().any(|c| !c.is_ascii_alphanumeric() && c != '_' && c != ':');
+        && trimmed
+            .chars()
+            .any(|c| !c.is_ascii_alphanumeric() && c != '_' && c != ':');
     if looks_like_emoticon {
         return trimmed.to_owned();
     }
-    trimmed
-        .trim_matches(':')
-        .trim()
-        .to_ascii_lowercase()
+    trimmed.trim_matches(':').trim().to_ascii_lowercase()
 }
 
-fn score_emoji(entry: &EmojiRecord, raw_q: &str, q: &str, words: &[&str]) -> Option<(u8, usize, usize)> {
+fn score_emoji(
+    entry: &EmojiRecord,
+    raw_q: &str,
+    q: &str,
+    words: &[&str],
+) -> Option<(u8, usize, usize)> {
     // 0: exact emoticon (case-sensitive or lowercased, e.g. "<3", ":)", "xD")
     if entry
         .emoticons
@@ -460,11 +464,7 @@ fn score_emoji(entry: &EmojiRecord, raw_q: &str, q: &str, words: &[&str]) -> Opt
         return Some((1, entry.shortcode.len(), entry.search_name.len()));
     }
     // 2: exact alias shortcode
-    if entry
-        .shortcodes
-        .iter()
-        .any(|s| s == q || s == &q_slug)
-    {
+    if entry.shortcodes.iter().any(|s| s == q || s == &q_slug) {
         return Some((2, entry.shortcode.len(), entry.search_name.len()));
     }
     // 3: prefix match on primary Discord shortcode
@@ -532,9 +532,7 @@ impl EmojiRegistry {
         let mut glyph_index = HashMap::with_capacity(entries.len() * 2);
         for (idx, entry) in entries.iter().enumerate() {
             glyph_index.entry(entry.glyph.clone()).or_insert(idx);
-            glyph_index
-                .entry(strip_fe0f(&entry.glyph))
-                .or_insert(idx);
+            glyph_index.entry(strip_fe0f(&entry.glyph)).or_insert(idx);
             if let Some(tones) = &entry.tones {
                 for tone in tones {
                     glyph_index.entry(tone.clone()).or_insert(idx);
@@ -563,8 +561,8 @@ impl EmojiRegistry {
 
     #[must_use]
     pub fn load_fresh() -> Arc<Self> {
-        let (mut groups, mut entries) = parse_emoji_registry_json(EMOJI_DATA_JSON)
-            .unwrap_or_else(|_| (Vec::new(), Vec::new()));
+        let (mut groups, mut entries) =
+            parse_emoji_registry_json(EMOJI_DATA_JSON).unwrap_or_else(|_| (Vec::new(), Vec::new()));
 
         let mut seen: HashSet<String> = entries.iter().map(|e| strip_fe0f(&e.glyph)).collect();
         let mut kaomoji_groups = Vec::new();
@@ -617,15 +615,14 @@ impl EmojiRegistry {
         if raw_trimmed.is_empty() || q.is_empty() {
             return Vec::new();
         }
-        let words: Vec<&str> = q
-            .split_whitespace()
-            .filter(|w| !w.is_empty())
-            .collect();
+        let words: Vec<&str> = q.split_whitespace().filter(|w| !w.is_empty()).collect();
         let mut ranked: Vec<((u8, usize, usize), usize)> = self
             .entries
             .iter()
             .enumerate()
-            .filter_map(|(idx, entry)| score_emoji(entry, raw_trimmed, &q, &words).map(|s| (s, idx)))
+            .filter_map(|(idx, entry)| {
+                score_emoji(entry, raw_trimmed, &q, &words).map(|s| (s, idx))
+            })
             .collect();
         ranked.sort_by_key(|(score, idx)| (*score, *idx));
         ranked.into_iter().map(|(_, idx)| idx).collect()
@@ -873,7 +870,11 @@ impl EmojiPickerState {
             EmojiTab::Kaomoji => !self.prefs.recent_kaomoji.is_empty(),
             EmojiTab::Tenor | EmojiTab::Klipy => false,
         };
-        if has_recents { 0 } else { 2 }
+        if has_recents {
+            0
+        } else {
+            2
+        }
     }
 
     #[must_use]
@@ -1164,10 +1165,7 @@ impl EmojiPickerState {
     pub fn caption(&mut self) -> String {
         let count = self.items().len();
         if self.searching() {
-            return format!(
-                "{count} {}",
-                if count == 1 { "result" } else { "results" }
-            );
+            return format!("{count} {}", if count == 1 { "result" } else { "results" });
         }
         let name = self.category_name(self.category).to_owned();
         if self.category <= 1 && count == 0 {
@@ -1243,15 +1241,16 @@ mod tests {
     #[test]
     fn registry_retains_lucid_and_prioritizes_discord_shortcodes() {
         let reg = EmojiRegistry::load_default();
-        assert!(reg.entries.len() >= 1946, "got {} entries", reg.entries.len());
+        assert!(
+            reg.entries.len() >= 1946,
+            "got {} entries",
+            reg.entries.len()
+        );
         assert_eq!(reg.groups.len(), 9);
 
         let check = |query: &str, expected_glyph: &str| {
             let hits = reg.search(query);
-            assert!(
-                !hits.is_empty(),
-                "expected matches for query {query:?}"
-            );
+            assert!(!hits.is_empty(), "expected matches for query {query:?}");
             let first = &reg.entries[hits[0]];
             assert_eq!(
                 strip_fe0f(&first.glyph),
@@ -1289,7 +1288,10 @@ mod tests {
                 .map(|i| strip_fe0f(&reg.entries[i].glyph))
                 .collect()
         };
-        assert!(top_glyphs("lmao").contains(&"😂".to_owned()) || top_glyphs("lmao").contains(&"🤣".to_owned()));
+        assert!(
+            top_glyphs("lmao").contains(&"😂".to_owned())
+                || top_glyphs("lmao").contains(&"🤣".to_owned())
+        );
         assert!(top_glyphs("lgtm").contains(&"👍".to_owned()));
         assert!(top_glyphs("ded").contains(&"💀".to_owned()));
         assert!(top_glyphs("o7").contains(&"🫡".to_owned()));

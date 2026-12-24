@@ -25,8 +25,8 @@ pub const IDLE_STEPS: [u32; 13] = [
     30, 60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200,
 ];
 pub const IDLE_STEP_LABELS: [&str; 13] = [
-    "30 sec", "1 min", "2 min", "3 min", "5 min", "10 min", "15 min", "20 min", "30 min",
-    "45 min", "1 hour", "90 min", "2 hours",
+    "30 sec", "1 min", "2 min", "3 min", "5 min", "10 min", "15 min", "20 min", "30 min", "45 min",
+    "1 hour", "90 min", "2 hours",
 ];
 
 const MAX_LUCID_PREFS_BYTES: u64 = 1024 * 1024;
@@ -58,7 +58,9 @@ pub fn step_at(index: usize) -> u32 {
 
 /// Snaps a timeout to the ladder and clamps it to the supported range.
 pub fn snap_timeout(sec: u32) -> u32 {
-    step_at(step_index(sec.clamp(IDLE_STEPS[0], IDLE_STEPS[IDLE_STEPS.len() - 1])))
+    step_at(step_index(
+        sec.clamp(IDLE_STEPS[0], IDLE_STEPS[IDLE_STEPS.len() - 1]),
+    ))
 }
 
 /// Human label for a timeout, as `Idle.durationText` formats it.
@@ -432,7 +434,8 @@ impl IdleState {
     }
 
     pub fn add_inhibitor(&mut self, inhibitor: Inhibitor) {
-        self.inhibitors.retain(|existing| existing.id != inhibitor.id);
+        self.inhibitors
+            .retain(|existing| existing.id != inhibitor.id);
         if self.inhibitors.len() >= MAX_INHIBITORS {
             // Drop the oldest entry; the set stays bounded no matter how many
             // clients create idle inhibitors.
@@ -453,9 +456,9 @@ impl IdleState {
     }
 
     fn active_inhibitor(&self, scope: InhibitScope) -> bool {
-        self.inhibitors
-            .iter()
-            .any(|inhibitor| matches!(inhibitor.scope, InhibitScope::All) || inhibitor.scope == scope)
+        self.inhibitors.iter().any(|inhibitor| {
+            matches!(inhibitor.scope, InhibitScope::All) || inhibitor.scope == scope
+        })
     }
 
     fn idle_paused(&self) -> bool {
@@ -524,7 +527,12 @@ impl IdleState {
     }
 
     /// Keep-awake toggle (caffeine). Either way the idle countdown restarts.
-    pub fn set_keep_awake(&mut self, keep_awake: bool, now_ms: u64, look: &LookConfig) -> Vec<IdleAction> {
+    pub fn set_keep_awake(
+        &mut self,
+        keep_awake: bool,
+        now_ms: u64,
+        look: &LookConfig,
+    ) -> Vec<IdleAction> {
         if self.config.keep_awake == keep_awake {
             return Vec::new();
         }
@@ -648,7 +656,10 @@ impl IdleState {
         }
 
         // DPMS off stage.
-        if self.config.screen_off && !self.fired_dpms && self.config.screen_off_after_secs <= idle_secs_u32 {
+        if self.config.screen_off
+            && !self.fired_dpms
+            && self.config.screen_off_after_secs <= idle_secs_u32
+        {
             self.fired_dpms = true;
             if !media_guard && !self.dpms_off {
                 self.dpms_off = true;
@@ -657,7 +668,10 @@ impl IdleState {
         }
 
         // Suspend stage (last, with battery/AC exclusions and lock-before-sleep).
-        if self.config.suspend && !self.fired_suspend && self.config.suspend_after_secs <= idle_secs_u32 {
+        if self.config.suspend
+            && !self.fired_suspend
+            && self.config.suspend_after_secs <= idle_secs_u32
+        {
             let suspend_inhibited =
                 self.config.respect_inhibitors && self.active_inhibitor(InhibitScope::Suspend);
             if !suspend_inhibited {
@@ -712,9 +726,7 @@ pub fn build_idle_status_ui(
     width: f32,
     height: f32,
 ) -> IdleStatusUi {
-    use crate::render::{
-        icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, TextAnchor,
-    };
+    use crate::render::{icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, TextAnchor};
 
     fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
         [
@@ -725,13 +737,22 @@ pub fn build_idle_status_ui(
         ]
     }
 
-    let width = if width.is_finite() && width > 0.0 { width } else { 1920.0 };
-    let height = if height.is_finite() && height > 0.0 { height } else { 1080.0 };
+    let width = if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        1920.0
+    };
+    let height = if height.is_finite() && height > 0.0 {
+        height
+    } else {
+        1080.0
+    };
     let summary = config.summary(caps);
     let text_size = look.fs(13.0).max(10.0);
     let pad_x = look.dp(18.0);
     let pill_h = look.dp(48.0);
-    let pill_w = (summary.chars().count() as f32 * text_size * 0.55 + pad_x * 2.0).min(width - look.dp(32.0));
+    let pill_w = (summary.chars().count() as f32 * text_size * 0.55 + pad_x * 2.0)
+        .min(width - look.dp(32.0));
     let rect = Rect {
         x: ((width - pill_w) * 0.5).round(),
         y: height - look.dp(84.0) - pill_h,
@@ -746,7 +767,10 @@ pub fn build_idle_status_ui(
         rect.h,
         look.pill(rect.h),
         1.0,
-        with_alpha(rgba(theme.surface_container, 1.0), look.glass_alpha.max(0.85)),
+        with_alpha(
+            rgba(theme.surface_container, 1.0),
+            look.glass_alpha.max(0.85),
+        ),
         with_alpha(rgba(theme.outline_variant, 1.0), 0.45),
     );
     let icon = if config.enabled && !config.keep_awake {
@@ -1085,7 +1109,10 @@ mod tests {
         state.tick(70_000, &look);
         assert!(!state.inhibitors.iter().any(|i| i.id == "short"));
         assert_eq!(InhibitScope::from_logind_what("idle"), InhibitScope::Idle);
-        assert_eq!(InhibitScope::from_logind_what("sleep"), InhibitScope::Suspend);
+        assert_eq!(
+            InhibitScope::from_logind_what("sleep"),
+            InhibitScope::Suspend
+        );
         assert_eq!(InhibitScope::from_logind_what("lock"), InhibitScope::Lock);
     }
 

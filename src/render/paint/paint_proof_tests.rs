@@ -31,12 +31,7 @@ fn thumbnail(top: [u8; 3], bottom: [u8; 3], accent: [u8; 3]) -> Arc<IconAsset> {
     Arc::new(IconAsset::from_premultiplied_rgba(w, h, pixels).expect("thumbnail asset"))
 }
 
-fn save_crop(
-    image: &crate::render::RenderedImage,
-    rect: Rect,
-    scale: u32,
-    path: PathBuf,
-) {
+fn save_crop(image: &crate::render::RenderedImage, rect: Rect, scale: u32, path: PathBuf) {
     let img = match image::RgbaImage::from_raw(image.width, image.height, image.rgba.clone()) {
         Some(img) => img,
         None => return,
@@ -102,7 +97,12 @@ fn write_visual_proofs_when_requested() {
             w: ws.w + 8.0,
             h: ws.h + 16.0,
         };
-        save_crop(&bar_image, crop, 5, dir.join("workspace-hover-numbers-5x.png"));
+        save_crop(
+            &bar_image,
+            crop,
+            5,
+            dir.join("workspace-hover-numbers-5x.png"),
+        );
     }
     let volume_group = layout
         .system_parts

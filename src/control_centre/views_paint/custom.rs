@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Custom main layout painting.
 
-use super::*;
-use super::super::{BigTileLayout, SmallTileLayout, capped_text, text_width, tile_shapes_enabled};
 use super::super::views;
-use super::{sliders::{paint_generic_horizontal_slider, paint_vertical_slider},
-             weather::{paint_agenda_block, paint_network_stats, paint_weather_block}};
+use super::super::{capped_text, text_width, tile_shapes_enabled, BigTileLayout, SmallTileLayout};
+use super::*;
+use super::{
+    sliders::{paint_generic_horizontal_slider, paint_vertical_slider},
+    weather::{paint_agenda_block, paint_network_stats, paint_weather_block},
+};
 
 pub fn paint_custom_main(
     scene: &mut Scene,
@@ -44,7 +46,9 @@ pub fn paint_custom_main(
             );
         }
         match block.kind {
-            ControlCentreBlockKind::Sliders => paint_custom_sliders(scene, model, theme, look, block, anim),
+            ControlCentreBlockKind::Sliders => {
+                paint_custom_sliders(scene, model, theme, look, block, anim)
+            }
             ControlCentreBlockKind::BigTiles => {
                 for (tile, big_layout) in &block.big_tiles {
                     paint_tile(scene, model, theme, look, tile, Some(big_layout), None);
@@ -70,7 +74,14 @@ pub fn paint_custom_main(
                 }
             }
             ControlCentreBlockKind::Weather => {
-                paint_block_surface(scene, model, theme, look, block, ControlCentreBlockKind::Weather);
+                paint_block_surface(
+                    scene,
+                    model,
+                    theme,
+                    look,
+                    block,
+                    ControlCentreBlockKind::Weather,
+                );
                 paint_weather_block(
                     scene,
                     model,
@@ -81,15 +92,36 @@ pub fn paint_custom_main(
                 );
             }
             ControlCentreBlockKind::Network => {
-                paint_block_surface(scene, model, theme, look, block, ControlCentreBlockKind::Network);
+                paint_block_surface(
+                    scene,
+                    model,
+                    theme,
+                    look,
+                    block,
+                    ControlCentreBlockKind::Network,
+                );
                 paint_network_stats(scene, model, block.sub_rect, theme, look);
             }
             ControlCentreBlockKind::Power => {
-                paint_block_surface(scene, model, theme, look, block, ControlCentreBlockKind::Power);
+                paint_block_surface(
+                    scene,
+                    model,
+                    theme,
+                    look,
+                    block,
+                    ControlCentreBlockKind::Power,
+                );
                 paint_power_buttons(scene, model, block, theme, look, anim);
             }
             ControlCentreBlockKind::Agenda => {
-                paint_block_surface(scene, model, theme, look, block, ControlCentreBlockKind::Agenda);
+                paint_block_surface(
+                    scene,
+                    model,
+                    theme,
+                    look,
+                    block,
+                    ControlCentreBlockKind::Agenda,
+                );
                 paint_agenda_block(scene, model, block.sub_rect, theme, look, false);
             }
         }
@@ -138,7 +170,9 @@ pub fn paint_custom_sliders(
         let muted = model.slider_is_muted(entry.slider).unwrap_or(false);
         let glyph = slider_glyph(model, entry.slider, percent, muted);
         if entry.vertical {
-            paint_vertical_slider(scene, model, anim, theme, look, entry, percent, muted, glyph);
+            paint_vertical_slider(
+                scene, model, anim, theme, look, entry, percent, muted, glyph,
+            );
         } else if let Some(kind) = entry.slider.as_kind() {
             draw_slider(
                 scene,
@@ -314,7 +348,11 @@ pub fn tile_visual(model: &ControlCentreModel, tile: &CustomTileLayout) -> TileV
             }
         }
         "dnd" => TileVisual {
-            label: if tile.big { "Do not disturb".to_owned() } else { "Silence".to_owned() },
+            label: if tile.big {
+                "Do not disturb".to_owned()
+            } else {
+                "Silence".to_owned()
+            },
             glyph: if model.dnd {
                 "notifications_off".to_owned()
             } else {
@@ -325,7 +363,11 @@ pub fn tile_visual(model: &ControlCentreModel, tile: &CustomTileLayout) -> TileV
             has_page: false,
         },
         "mic" => TileVisual {
-            label: if tile.big { "Microphone".to_owned() } else { "Mic".to_owned() },
+            label: if tile.big {
+                "Microphone".to_owned()
+            } else {
+                "Mic".to_owned()
+            },
             glyph: if model.mic_muted { "mic_off" } else { "mic" }.to_owned(),
             checked: !model.mic_muted,
             subtitle: if model.mic_muted { "Muted" } else { "On" }.to_owned(),
@@ -351,31 +393,55 @@ pub fn tile_visual(model: &ControlCentreModel, tile: &CustomTileLayout) -> TileV
             has_page: true,
         },
         "awake" => TileVisual {
-            label: if tile.big { "Stay awake".to_owned() } else { "Awake".to_owned() },
+            label: if tile.big {
+                "Stay awake".to_owned()
+            } else {
+                "Awake".to_owned()
+            },
             glyph: "coffee".to_owned(),
             checked: model.keep_awake,
-            subtitle: if model.keep_awake { "Staying awake".to_owned() } else { "Idle allowed".to_owned() },
+            subtitle: if model.keep_awake {
+                "Staying awake".to_owned()
+            } else {
+                "Idle allowed".to_owned()
+            },
             has_page: false,
         },
         "dark" => TileVisual {
-            label: if tile.big { "Dark mode".to_owned() } else { "Dark".to_owned() },
+            label: if tile.big {
+                "Dark mode".to_owned()
+            } else {
+                "Dark".to_owned()
+            },
             glyph: "dark_mode".to_owned(),
             checked: model.dark_mode,
-            subtitle: if model.dark_mode { "Dark".to_owned() } else { "Light".to_owned() },
+            subtitle: if model.dark_mode {
+                "Dark".to_owned()
+            } else {
+                "Light".to_owned()
+            },
             has_page: false,
         },
         "airplane" => TileVisual {
             label: "Airplane".to_owned(),
             glyph: "flight".to_owned(),
             checked: model.airplane_mode,
-            subtitle: if model.airplane_mode { "Radios off".to_owned() } else { "Off".to_owned() },
+            subtitle: if model.airplane_mode {
+                "Radios off".to_owned()
+            } else {
+                "Off".to_owned()
+            },
             has_page: false,
         },
         "location" => TileVisual {
             label: "Location".to_owned(),
             glyph: "location_on".to_owned(),
             checked: model.gps_enabled,
-            subtitle: if model.gps_enabled { "On".to_owned() } else { "Off".to_owned() },
+            subtitle: if model.gps_enabled {
+                "On".to_owned()
+            } else {
+                "Off".to_owned()
+            },
             has_page: false,
         },
         "capture" => TileVisual {
@@ -386,8 +452,16 @@ pub fn tile_visual(model: &ControlCentreModel, tile: &CustomTileLayout) -> TileV
             has_page: false,
         },
         "record" => TileVisual {
-            label: if model.recording_active { "Recording".to_owned() } else { "Record".to_owned() },
-            glyph: if model.recording_active { "stop_circle".to_owned() } else { "screen_record".to_owned() },
+            label: if model.recording_active {
+                "Recording".to_owned()
+            } else {
+                "Record".to_owned()
+            },
+            glyph: if model.recording_active {
+                "stop_circle".to_owned()
+            } else {
+                "screen_record".to_owned()
+            },
             checked: model.recording_active,
             subtitle: String::new(),
             has_page: false,
@@ -429,7 +503,12 @@ pub fn tile_visual(model: &ControlCentreModel, tile: &CustomTileLayout) -> TileV
             }
             .to_owned(),
             checked: model.night_light_active,
-            subtitle: if model.night_light_active { "On" } else { "Off" }.to_owned(),
+            subtitle: if model.night_light_active {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
             has_page: true,
         },
         _ => TileVisual {
@@ -605,14 +684,30 @@ pub fn paint_tile(
                 );
             }
         } else {
-            draw_shape_morph_tile(scene, small.shape_rect, &config.key, visual.checked, fill, shapes, checked_radius);
+            draw_shape_morph_tile(
+                scene,
+                small.shape_rect,
+                &config.key,
+                visual.checked,
+                fill,
+                shapes,
+                checked_radius,
+            );
             if let Some(alpha) = state {
                 let ink = if visual.checked {
                     rgba(theme.on_primary, alpha * 0.8)
                 } else {
                     rgba(theme.on_surface, alpha * 0.8)
                 };
-                draw_shape_morph_tile(scene, small.shape_rect, &config.key, visual.checked, ink, shapes, checked_radius);
+                draw_shape_morph_tile(
+                    scene,
+                    small.shape_rect,
+                    &config.key,
+                    visual.checked,
+                    ink,
+                    shapes,
+                    checked_radius,
+                );
             }
         }
         focus_outline(
@@ -745,7 +840,11 @@ pub fn paint_power_buttons(
                 btn.h,
                 radii,
                 rgba(
-                    if on { theme.on_primary } else { theme.on_surface },
+                    if on {
+                        theme.on_primary
+                    } else {
+                        theme.on_surface
+                    },
                     alpha * 0.8,
                 ),
             );

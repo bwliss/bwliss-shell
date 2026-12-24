@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     pub(super) fn poll_wallpaper(&mut self) {
         self.poll_wallpaper_jobs();
         let now = Instant::now();
@@ -51,9 +50,7 @@ impl App {
             if self.settings_is_visible() {
                 self.dirty_settings = true;
             }
-        } else if self.wallpaper_thumbs.lock().map_or(0, |g| g.len())
-            != self.wallpaper_thumb_seen
-        {
+        } else if self.wallpaper_thumbs.lock().map_or(0, |g| g.len()) != self.wallpaper_thumb_seen {
             // Worker populated new thumbnails since the last poll.
             self.wallpaper_thumb_seen = self.wallpaper_thumbs.lock().map_or(0, |g| g.len());
             if self.settings_is_visible() {

@@ -137,11 +137,7 @@ fn paint_pause_dots(
             0.0
         };
         let r = (radius * (1.0 + swell)).max(0.4);
-        let alpha = if current {
-            0.32 + 0.68 * fill
-        } else {
-            0.32
-        };
+        let alpha = if current { 0.32 + 0.68 * fill } else { 0.32 };
         let cx = if centered {
             anchor_x + (index as f32 - 1.0) * spacing
         } else {
@@ -452,7 +448,10 @@ fn paint_lyrics_words(
         } else {
             vec![(0..words.len()).collect::<Vec<usize>>()]
         };
-        let page_no = pages.iter().position(|page| page.contains(&word_idx)).unwrap_or(0);
+        let page_no = pages
+            .iter()
+            .position(|page| page.contains(&word_idx))
+            .unwrap_or(0);
         let shown: Vec<usize> = pages.get(page_no).cloned().unwrap_or_default();
         let hollow: Option<usize> = if inst.opts.lyrics_outline && shown.len() >= 2 {
             let key = format!("{}\u{1}{}", lyrics.lines[idx].text, page_no);
@@ -484,8 +483,8 @@ fn paint_lyrics_words(
         };
         let avail_w = (canvas.w - pad * 2.0).max(1.0);
         let avail_h = (canvas.h - pad * 2.0).max(1.0);
-        let base_px = (canvas.h * if two_rows { 0.30 } else { 0.42 })
-            .clamp(canvas.u(16.0), canvas.u(72.0));
+        let base_px =
+            (canvas.h * if two_rows { 0.30 } else { 0.42 }).clamp(canvas.u(16.0), canvas.u(72.0));
         let measure = |px: f32, row: &[usize]| -> f32 {
             let spacing = (px * 0.28).round();
             let mut total = 0.0;
@@ -497,7 +496,10 @@ fn paint_lyrics_words(
             }
             total
         };
-        let max_row_w = rows.iter().map(|r| measure(base_px, r)).fold(0.0f32, f32::max);
+        let max_row_w = rows
+            .iter()
+            .map(|r| measure(base_px, r))
+            .fold(0.0f32, f32::max);
         let raw_h = line_height(base_px) * rows.len() as f32
             - (base_px * 0.12).round() * rows.len().saturating_sub(1) as f32;
         let fit_scale = (avail_w / max_row_w.max(1.0))
@@ -533,17 +535,7 @@ fn paint_lyrics_words(
                         Some(with_alpha(fg_lit, opacity * 0.85))
                     };
                     paint_widget_word_expr(
-                        canvas,
-                        shadow,
-                        x,
-                        y,
-                        w,
-                        px,
-                        760,
-                        color,
-                        pos,
-                        glow,
-                        true,
+                        canvas, shadow, x, y, w, px, 760, color, pos, glow, true,
                     );
                 }
                 x += ww + if w.space_after { spacing } else { 0.0 };
@@ -618,7 +610,10 @@ fn paint_lyrics_words(
                     let age = pos - w.start_ms;
                     let opacity = (age as f32 / 180.0).clamp(0.0, 1.0);
                     let now = pos < w.end_ms;
-                    let color = with_alpha(if now { fg_lit } else { fg }, (if now { fg_lit } else { fg })[3] * opacity);
+                    let color = with_alpha(
+                        if now { fg_lit } else { fg },
+                        (if now { fg_lit } else { fg })[3] * opacity,
+                    );
                     let glow = Some(with_alpha(fg_lit, opacity * 0.85));
                     paint_widget_word_expr(
                         canvas,
@@ -698,18 +693,7 @@ fn paint_karaoke_row(
     let mut x = cx - row_w * 0.5;
     for w in words {
         paint_widget_karaoke_word(
-            canvas,
-            shadow,
-            x,
-            cy,
-            w,
-            px,
-            weight,
-            base,
-            lit,
-            glow_color,
-            pos,
-            allow_glow,
+            canvas, shadow, x, cy, w, px, weight, base, lit, glow_color, pos, allow_glow,
         );
         x += text_width(&w.text, px, weight) + if w.space_after { spacing } else { 0.0 };
     }
@@ -747,28 +731,14 @@ fn paint_lyrics_karaoke(
     else {
         if let Some(l) = lyrics.filter(|l| !l.lines.is_empty()) {
             let first = &l.lines[0];
-            paint_pause_center(
-                canvas,
-                ctx,
-                base_px,
-                pause_gap01(first, pos),
-                fg_lit,
-                true,
-            );
+            paint_pause_center(canvas, ctx, base_px, pause_gap01(first, pos), fg_lit, true);
             return;
         }
         paint_lyrics_waiting(canvas, ctx, fg_faint, shadow);
         return;
     };
     if line.text.trim().is_empty() {
-        paint_pause_center(
-            canvas,
-            ctx,
-            base_px,
-            pause_gap01(line, pos),
-            fg_lit,
-            true,
-        );
+        paint_pause_center(canvas, ctx, base_px, pause_gap01(line, pos), fg_lit, true);
         return;
     }
     let group = lyrics.line_group(idx);
@@ -779,14 +749,7 @@ fn paint_lyrics_karaoke(
         .collect();
     let words = lyric_line_words(line);
     if words.is_empty() {
-        paint_pause_center(
-            canvas,
-            ctx,
-            base_px,
-            pause_gap01(line, pos),
-            fg_lit,
-            true,
-        );
+        paint_pause_center(canvas, ctx, base_px, pause_gap01(line, pos), fg_lit, true);
         return;
     }
     let has_bg = group_lines
@@ -1222,10 +1185,9 @@ fn paint_lyrics_classic(
             let target = target_for_block(block_index);
             let start_ms = match blocks.get(block_index).map(|b| &b.kind) {
                 Some(ClassicBlockKind::Interlude { start_ms, .. }) => *start_ms,
-                Some(ClassicBlockKind::Line(index)) => lyrics
-                    .lines
-                    .get(*index)
-                    .map_or(0, |line| line.start_ms),
+                Some(ClassicBlockKind::Line(index)) => {
+                    lyrics.lines.get(*index).map_or(0, |line| line.start_ms)
+                }
                 None => 0,
             };
             let age = pos.saturating_sub(start_ms);
@@ -1422,7 +1384,12 @@ fn paint_lyrics_classic(
     }
 }
 
-pub fn paint_lyrics(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_lyrics(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let card_on = inst.opts.lyrics_card;
     let shadow = !card_on;
     let (fg, fg_lit, fg_faint) = if card_on {

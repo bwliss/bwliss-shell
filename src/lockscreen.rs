@@ -22,9 +22,7 @@ use bwliss_shell::shapes::MaterialShape;
 use bwliss_shell::theme::ThemePalette;
 
 use crate::render::paint::Rect;
-use crate::render::{
-    line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
-};
+use crate::render::{line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 use crate::session::SessionAction;
 
 pub const PAM_SERVICE_DEFAULT: &str = "login";
@@ -46,27 +44,27 @@ pub const LOCK_POWER_ACTIONS: [SessionAction; 5] = [
 ];
 
 mod auth;
-mod state;
-mod motion;
 mod layout;
+mod motion;
 mod paint;
+mod state;
 
 pub use auth::*;
-pub use state::*;
-pub use motion::*;
 pub use layout::*;
+pub use motion::*;
 pub use paint::*;
+pub use state::*;
 
+#[cfg(test)]
+pub use glint::auth_field::{
+    bead_dot_diameter, bead_pick, bead_slot_width, revealed_slot_layout, revealed_slot_width,
+};
 /// The shared password input widget now lives in libglint
 /// (`glint::auth_field`); re-exported here so lockscreen/polkit call
 /// sites keep their paths. KitWM's fallback lock uses the same state.
 pub use glint::auth_field::{
     draw_auth_field, draw_glyph, draw_password_beads_for, elide_to_width, AuthFieldColors,
     AuthFieldMetrics, AuthFieldSpec, AuthFieldSubmit, LockField,
-};
-#[cfg(test)]
-pub use glint::auth_field::{
-    bead_dot_diameter, bead_pick, bead_slot_width, revealed_slot_layout, revealed_slot_width,
 };
 
 /// Scales for [`AuthFieldMetrics`] from the shell look.
@@ -249,12 +247,24 @@ mod tests {
         let mut state = LockscreenState::new(LockUser::new("miles", "Miles Davis"));
         state.lock(0);
         assert!(!state.focused);
-        assert_eq!(state.handle_key(LockKey::Char('s'), 10), LockAction::Changed);
+        assert_eq!(
+            state.handle_key(LockKey::Char('s'), 10),
+            LockAction::Changed
+        );
         assert!(state.focused);
         assert_eq!(state.field.text(), "s");
-        assert_eq!(state.handle_key(LockKey::Char('e'), 20), LockAction::Changed);
-        assert_eq!(state.handle_key(LockKey::Char('c'), 30), LockAction::Changed);
-        assert_eq!(state.handle_key(LockKey::Backspace, 40), LockAction::Changed);
+        assert_eq!(
+            state.handle_key(LockKey::Char('e'), 20),
+            LockAction::Changed
+        );
+        assert_eq!(
+            state.handle_key(LockKey::Char('c'), 30),
+            LockAction::Changed
+        );
+        assert_eq!(
+            state.handle_key(LockKey::Backspace, 40),
+            LockAction::Changed
+        );
         assert_eq!(state.field.text(), "se");
         // Escape clears text and reveal.
         state.field.reveal = true;
@@ -351,15 +361,15 @@ mod tests {
             .iter()
             .map(|b| lk.ms(*b))
             .sum();
-        let later = state.shake_offset(
-            100 + lk.ms(45.0) as u64 + (lk.ms(90.0) * 0.75) as u64,
-            &lk,
-        );
+        let later = state.shake_offset(100 + lk.ms(45.0) as u64 + (lk.ms(90.0) * 0.75) as u64, &lk);
         assert!(later > 0.0, "expected positive swing, got {later}");
         assert_eq!(state.shake_offset(100 + mid_total as u64 + 5, &lk), 0.0);
         // Typing engages and clears failed phase.
         state.focused = false;
-        assert_eq!(state.handle_key(LockKey::Char('y'), 600), LockAction::Changed);
+        assert_eq!(
+            state.handle_key(LockKey::Char('y'), 600),
+            LockAction::Changed
+        );
         assert_eq!(state.phase, LockPhase::Idle);
         assert!(state.focused);
         assert_eq!(state.status_text(0), "");
@@ -474,7 +484,10 @@ mod tests {
         );
         // Cancel.
         state.click(LockscreenTarget::Power(SessionAction::Reboot), 2_300);
-        assert_eq!(state.click(LockscreenTarget::PowerCancel, 2_400), LockAction::Changed);
+        assert_eq!(
+            state.click(LockscreenTarget::PowerCancel, 2_400),
+            LockAction::Changed
+        );
         assert_eq!(state.power_pending, None);
     }
 
@@ -696,7 +709,11 @@ mod tests {
         let mid = draw_power_bar(&sleepy, &theme, &lk, 100.0, 700.0, 1_190);
         let pill = mid.confirm.expect("pill mid-expansion");
         assert!((pill.x - first.x).abs() < 0.01, "left pill anchors left");
-        assert!(pill.w > first.w && pill.w < normal.bar.w, "pill growing: {}", pill.w);
+        assert!(
+            pill.w > first.w && pill.w < normal.bar.w,
+            "pill growing: {}",
+            pill.w
+        );
 
         // Shutdown (rightmost): pill anchored at its right edge, grows left.
         let mut doomed = locked_state();
@@ -707,11 +724,19 @@ mod tests {
             (pill.right() - last.right()).abs() < 0.01,
             "right pill anchors right"
         );
-        assert!(pill.w > last.w && pill.w < normal.bar.w, "pill growing: {}", pill.w);
+        assert!(
+            pill.w > last.w && pill.w < normal.bar.w,
+            "pill growing: {}",
+            pill.w
+        );
         // Settled pill fits just the label.
         let done = draw_power_bar(&doomed, &theme, &lk, 100.0, 700.0, 5_000);
         let pill = done.confirm.expect("settled pill");
-        assert!(pill.w < normal.bar.w * 0.6, "settled pill just fits: {}", pill.w);
+        assert!(
+            pill.w < normal.bar.w * 0.6,
+            "settled pill just fits: {}",
+            pill.w
+        );
     }
 
     #[test]
@@ -795,15 +820,26 @@ mod tests {
         // 520ms instead of popping.
         state.engage(5_100);
         let ff = state.frame_at(5_200, &lk);
-        assert!(ff.focus_k > 0.0 && ff.focus_k < 1.0, "focus_k {}", ff.focus_k);
+        assert!(
+            ff.focus_k > 0.0 && ff.focus_k < 1.0,
+            "focus_k {}",
+            ff.focus_k
+        );
         assert!(ff.blur_radius > f_end.blur_radius);
         let settled = state.frame_at(5_100 + lk.ms(520.0) as u64 + 1, &lk);
         assert_eq!(settled.focus_k, 1.0);
         // Disengage ramps back down.
         state.disengage(6_000);
         let mid = state.frame_at(6_100, &lk);
-        assert!(mid.focus_k > 0.0 && mid.focus_k < 1.0, "focus_k {}", mid.focus_k);
-        assert_eq!(state.frame_at(6_000 + lk.ms(520.0) as u64 + 1, &lk).focus_k, 0.0);
+        assert!(
+            mid.focus_k > 0.0 && mid.focus_k < 1.0,
+            "focus_k {}",
+            mid.focus_k
+        );
+        assert_eq!(
+            state.frame_at(6_000 + lk.ms(520.0) as u64 + 1, &lk).focus_k,
+            0.0
+        );
         // Wrong-password shake offset is non-zero during animation and zero after.
         state.fail("nope", 6_000);
         assert!(state.shake_offset(6_010, &lk) < 0.0);
@@ -839,8 +875,18 @@ mod tests {
             field.insert_char(ch);
             field.sync_beads(1_000);
         }
-        assert_eq!(field.beads.iter().filter(|b| b.dying_since.is_none()).count(), 3);
-        assert!(field.beads.iter().all(|b| b.born_ms == 1_000 && b.lag_ms == 0));
+        assert_eq!(
+            field
+                .beads
+                .iter()
+                .filter(|b| b.dying_since.is_none())
+                .count(),
+            3
+        );
+        assert!(field
+            .beads
+            .iter()
+            .all(|b| b.born_ms == 1_000 && b.lag_ms == 0));
         // Shapes dealt without immediate repeats.
         let shapes: Vec<_> = field.beads.iter().map(|b| b.shape).collect();
         assert!(shapes.windows(2).all(|w| w[0] != w[1]));
@@ -848,16 +894,34 @@ mod tests {
         // Backspace: last bead dies in place, others stay live.
         field.backspace();
         field.sync_beads(2_000);
-        let dying: Vec<_> = field.beads.iter().filter(|b| b.dying_since == Some(2_000)).collect();
+        let dying: Vec<_> = field
+            .beads
+            .iter()
+            .filter(|b| b.dying_since == Some(2_000))
+            .collect();
         assert_eq!(dying.len(), 1);
-        assert_eq!(field.beads.iter().filter(|b| b.dying_since.is_none()).count(), 2);
+        assert_eq!(
+            field
+                .beads
+                .iter()
+                .filter(|b| b.dying_since.is_none())
+                .count(),
+            2
+        );
 
         // Mid-string insert deals one bead at the cursor.
         field.move_home(false);
         field.insert_char('X');
         field.sync_beads(3_000);
         assert_eq!(field.text(), "Xab");
-        assert_eq!(field.beads.iter().filter(|b| b.dying_since.is_none()).count(), 3);
+        assert_eq!(
+            field
+                .beads
+                .iter()
+                .filter(|b| b.dying_since.is_none())
+                .count(),
+            3
+        );
         assert_eq!(field.beads[0].born_ms, 3_000);
 
         // Paste staggers by 24ms per char, capped at the 13th.
@@ -873,7 +937,14 @@ mod tests {
         // Clear-all marks every bead dying with the hold flag.
         paste.clear();
         paste.sync_beads(6_000);
-        assert!(paste.beads.iter().filter(|b| b.dying_since.is_some()).count() >= 14);
+        assert!(
+            paste
+                .beads
+                .iter()
+                .filter(|b| b.dying_since.is_some())
+                .count()
+                >= 14
+        );
         assert!(paste.beads.iter().take(14).all(|b| b.hold));
 
         // Dying beads prune after the death window.
@@ -894,7 +965,14 @@ mod tests {
         let sel = field.selection();
         let metrics = auth_field_metrics(&lk);
         let at = |idx: usize, now: u64| {
-            bead_pick(&field.beads[idx], idx, now, sel, field.pick_since_ms, &metrics)
+            bead_pick(
+                &field.beads[idx],
+                idx,
+                now,
+                sel,
+                field.pick_since_ms,
+                &metrics,
+            )
         };
         assert_eq!(at(0, 2_000), 0.0);
         assert!(at(0, 2_100) > 0.3);
@@ -912,7 +990,10 @@ mod tests {
         assert!((bead_dot_diameter(dot, 1.0, 0.0) - 18.0).abs() < 1e-6);
         assert!((bead_dot_diameter(dot, 1.0, 0.5) - 15.0).abs() < 1e-6);
         assert!((bead_slot_width(pitch, 1.0, 1.0) - pitch).abs() < 1e-6);
-        assert!(bead_slot_width(pitch, 1.0, 0.0) > pitch, "landing bead opens");
+        assert!(
+            bead_slot_width(pitch, 1.0, 0.0) > pitch,
+            "landing bead opens"
+        );
         assert!((bead_slot_width(pitch, 0.0, 0.0) - pitch * 0.30).abs() < 1e-6);
     }
 
@@ -926,7 +1007,8 @@ mod tests {
             "wide glyph gets its own advance plus a third of the gap"
         );
         let chars: Vec<char> = "iWi".chars().collect();
-        let measure = |text: &str, size: f32| crate::render::paint::full_text_width(text, size, 0.0);
+        let measure =
+            |text: &str, size: f32| crate::render::paint::full_text_width(text, size, 0.0);
         let (widths, shift) = revealed_slot_layout(&chars, pitch, gap, 30.0, 1000.0, &measure);
         assert_eq!(widths.len(), 3);
         assert!(widths.iter().all(|w| *w >= pitch - 1e-6));
@@ -1017,7 +1099,14 @@ mod tests {
         // Hour and minute glyph boxes sit in adjacent 0.82*unit slots:
         // their line-box tops differ by exactly one slot height.
         let state = locked_state();
-        let ui = build_lockscreen_ui(&state, &ThemePalette::default(), &lk, 1920.0, 1080.0, 1_000_000);
+        let ui = build_lockscreen_ui(
+            &state,
+            &ThemePalette::default(),
+            &lk,
+            1920.0,
+            1080.0,
+            1_000_000,
+        );
         let display: Vec<_> = ui
             .scene
             .texts
@@ -1072,7 +1161,10 @@ mod tests {
     fn caret_blinks_when_idle_and_resets_on_keyboard_activity() {
         let lk = look();
         let mut state = locked_state();
-        assert_eq!(state.handle_key(LockKey::Char('a'), 100), LockAction::Changed);
+        assert_eq!(
+            state.handle_key(LockKey::Char('a'), 100),
+            LockAction::Changed
+        );
         assert!(state.focused);
         assert!(state.caret_visible);
         assert_eq!(state.field.caret_blink.epoch_ms(), 100);
@@ -1087,9 +1179,11 @@ mod tests {
         // Cursor movement resets the blink to solid immediately.
         state.tick(1_700, &lk);
         assert!(!state.caret_visible);
-        assert_eq!(state.handle_key(LockKey::WordLeft, 1_800), LockAction::Changed);
+        assert_eq!(
+            state.handle_key(LockKey::WordLeft, 1_800),
+            LockAction::Changed
+        );
         assert!(state.caret_visible);
         assert_eq!(state.field.caret_blink.epoch_ms(), 1_800);
     }
-
 }

@@ -21,8 +21,14 @@ fn popup_expiry_pause(
 /// (active in history/popups). A closed/replaced notification must not keep
 /// reply state alive and freeze popup expiry indefinitely.
 fn reply_target_present(snapshot: &NotificationStoreSnapshot, id: u32) -> bool {
-    snapshot.history.iter().any(|notification| notification.id == id)
-        || snapshot.popups.iter().any(|notification| notification.id == id)
+    snapshot
+        .history
+        .iter()
+        .any(|notification| notification.id == id)
+        || snapshot
+            .popups
+            .iter()
+            .any(|notification| notification.id == id)
 }
 
 /// Popup and shade lifetime is independent from overlays stacked above it.
@@ -79,7 +85,6 @@ fn place_reply_click(
 }
 
 impl App {
-
     pub(super) fn notification_quiet_now(&self) -> bool {
         if !self.notification_prefs.quiet_hours {
             return false;
@@ -165,11 +170,7 @@ impl App {
             {
                 continue;
             }
-            if let Some(rect) = surface
-                .ui
-                .as_ref()
-                .and_then(|ui| ui.popup_rect(leaving.id))
-            {
+            if let Some(rect) = surface.ui.as_ref().and_then(|ui| ui.popup_rect(leaving.id)) {
                 surface.popup_leaving.push(PopupLeaving {
                     notification: leaving.clone(),
                     started: now,
@@ -255,12 +256,9 @@ impl App {
 
     pub(super) fn sync_notify_keyboard_interactivity(&mut self) {
         let exclusive = self.notifications_open
-            || self
-                .notify_surface
-                .as_ref()
-                .is_some_and(|surface| {
-                    surface.closing_at.is_none() && surface.state.reply_open.is_some()
-                });
+            || self.notify_surface.as_ref().is_some_and(|surface| {
+                surface.closing_at.is_none() && surface.state.reply_open.is_some()
+            });
         if let Some(surface) = self.notify_surface.as_mut() {
             if surface.closing_at.is_some() {
                 return;
@@ -376,9 +374,7 @@ impl App {
                 }
                 let before = surface.popup_leaving.len();
                 surface.popup_leaving.retain(|leaving| {
-                    let t = now
-                        .saturating_duration_since(leaving.started)
-                        .as_secs_f32()
+                    let t = now.saturating_duration_since(leaving.started).as_secs_f32()
                         / look_ms_leave.max(0.001);
                     t < 1.0
                 });
@@ -533,7 +529,9 @@ impl App {
                 surface.drag = None;
                 surface.pointer_pos = None;
                 surface.keyboard_exclusive = false;
-                surface.layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                surface
+                    .layer
+                    .set_keyboard_interactivity(KeyboardInteractivity::None);
                 // Pass input through while the blur-out animation runs.
                 if let Ok(region) = Region::new(&self.compositor_state) {
                     surface
@@ -908,7 +906,10 @@ impl App {
         }
     }
 
-    fn notify_reply_text_geometry(&self, id: u32) -> Option<(crate::notify_ui::HitBox, f32, f32, f32)> {
+    fn notify_reply_text_geometry(
+        &self,
+        id: u32,
+    ) -> Option<(crate::notify_ui::HitBox, f32, f32, f32)> {
         let surface = self.notify_surface.as_ref()?;
         if surface.state.reply_open != Some(id) {
             return None;
@@ -933,15 +934,7 @@ impl App {
             .as_ref()
             .map(|surface| surface.state.reply_edit())
             .unwrap_or_default();
-        let _ = place_reply_click(
-            &mut edit,
-            x,
-            text_x,
-            max_w,
-            body_size,
-            extend,
-            select_word,
-        );
+        let _ = place_reply_click(&mut edit, x, text_x, max_w, body_size, extend, select_word);
         let now_ms = unix_millis_now();
         if let Some(surface) = self.notify_surface.as_mut() {
             surface.state.store_reply_edit(edit);
@@ -1051,11 +1044,7 @@ impl App {
                         surface.state.hover = Some(NotifyHit::ReplyInput(id));
                         surface.state.pressed = None;
                         surface.drag = None;
-                        surface.reply_last_click = if double {
-                            None
-                        } else {
-                            Some(Instant::now())
-                        };
+                        surface.reply_last_click = if double { None } else { Some(Instant::now()) };
                     }
                     self.notify_reply_place_caret(id, x, false, double);
                     return;
@@ -1181,14 +1170,10 @@ impl App {
                         vertical.discrete,
                         vertical.value120,
                     );
-                    (
-                        glint::scroll::scroll_px(notches, area.h),
-                        ui.max_scroll,
-                    )
+                    (glint::scroll::scroll_px(notches, area.h), ui.max_scroll)
                 };
                 if let Some(surface) = self.notify_surface.as_mut() {
-                    let target =
-                        (surface.scroll_target + px).clamp(0.0, max_scroll.max(0.0));
+                    let target = (surface.scroll_target + px).clamp(0.0, max_scroll.max(0.0));
                     if (target - surface.scroll_target).abs() > 0.01 {
                         surface.scroll_target = target;
                         surface.state.hover = None;
@@ -1267,10 +1252,9 @@ impl App {
                         .popup_leaving
                         .iter()
                         .filter_map(|leaving| {
-                            let progress = now
-                                .saturating_duration_since(leaving.started)
-                                .as_secs_f32()
-                                / leave_secs;
+                            let progress =
+                                now.saturating_duration_since(leaving.started).as_secs_f32()
+                                    / leave_secs;
                             (progress < 1.0).then(|| LeavingPopup {
                                 notification: leaving.notification.clone(),
                                 progress: progress.clamp(0.0, 1.0),
@@ -1282,17 +1266,12 @@ impl App {
                 .unwrap_or_default();
             let mut icons: std::collections::HashMap<u32, Arc<IconAsset>> =
                 std::collections::HashMap::new();
-            for notification in snap
-                .history
-                .iter()
-                .chain(snap.popups.iter())
-                .chain(
-                    self.notify_surface
-                        .as_ref()
-                        .into_iter()
-                        .flat_map(|surface| surface.popup_leaving.iter().map(|l| &l.notification)),
-                )
-            {
+            for notification in snap.history.iter().chain(snap.popups.iter()).chain(
+                self.notify_surface
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|surface| surface.popup_leaving.iter().map(|l| &l.notification)),
+            ) {
                 if let Some(asset) = resolve_notification_icon(&mut self.icons, notification) {
                     icons.insert(notification.id, asset);
                 }
@@ -1377,16 +1356,18 @@ impl App {
             return;
         }
 
-        let entry_frame = (!self.motion.reduced).then(|| {
-            let surface = self.notify_surface.as_mut()?;
-            let ui = surface.ui.as_ref()?;
-            if surface.entry.is_none_or(|(shade, _)| shade != open) {
-                surface.entry = Some((open, Instant::now()));
-            }
-            let (_, start) = surface.entry?;
-            let elapsed = start.elapsed().as_secs_f32() * 1000.0;
-            ui.entry_frame(anchor, open, elapsed, &self.look)
-        }).flatten();
+        let entry_frame = (!self.motion.reduced)
+            .then(|| {
+                let surface = self.notify_surface.as_mut()?;
+                let ui = surface.ui.as_ref()?;
+                if surface.entry.is_none_or(|(shade, _)| shade != open) {
+                    surface.entry = Some((open, Instant::now()));
+                }
+                let (_, start) = surface.entry?;
+                let elapsed = start.elapsed().as_secs_f32() * 1000.0;
+                ui.entry_frame(anchor, open, elapsed, &self.look)
+            })
+            .flatten();
         let rects: Vec<[f32; 4]> = {
             let Some(surface) = self.notify_surface.as_ref() else {
                 return;
@@ -1435,7 +1416,9 @@ impl App {
                 .as_ref()
                 .and_then(|surface| surface.entry)
                 .map_or(0., |(_, start)| start.elapsed().as_secs_f32() * 1000.);
-            scene.blurred((1. - elapsed / self.look.bar_ms(200.).max(1.)).max(0.) * self.look.dp(16.))
+            scene.blurred(
+                (1. - elapsed / self.look.bar_ms(200.).max(1.)).max(0.) * self.look.dp(16.),
+            )
         });
         let outcome = {
             let Some(surface) = self.notify_surface.as_mut() else {
@@ -1679,7 +1662,15 @@ mod tests {
         assert_eq!(edit.selected_text(), "world");
         // Double click selects the word under the pointer.
         let mut doubled = glint::text_input::TextEdit::with_text("hello world");
-        place_reply_click(&mut doubled, world_start + 2.0, text_x, max_w, size, false, true);
+        place_reply_click(
+            &mut doubled,
+            world_start + 2.0,
+            text_x,
+            max_w,
+            size,
+            false,
+            true,
+        );
         assert_eq!(doubled.selected_text(), "world");
         // Clicks outside the text clamp to the start/end and keep the selection.
         let mut clamped = glint::text_input::TextEdit::with_text("abc");
@@ -1688,5 +1679,4 @@ mod tests {
         place_reply_click(&mut clamped, 9999.0, text_x, max_w, size, false, false);
         assert_eq!(clamped.cursor(), 3);
     }
-
 }

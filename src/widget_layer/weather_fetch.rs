@@ -470,9 +470,13 @@ mod tests {
 
     #[test]
     fn open_meteo_reply_normalizes_to_lucid_report() {
-        let (cache, info) =
-            parse_open_meteo(SAMPLE.as_bytes(), 51.5081, -0.1278, "London, United Kingdom")
-                .expect("sample parses");
+        let (cache, info) = parse_open_meteo(
+            SAMPLE.as_bytes(),
+            51.5081,
+            -0.1278,
+            "London, United Kingdom",
+        )
+        .expect("sample parses");
         assert_eq!(info.temp_c, 8);
         assert_eq!(info.temp_f, 47);
         assert_eq!(info.feels_c, 6);
@@ -500,10 +504,7 @@ mod tests {
         assert!(!empty.gps);
 
         let mut extra = serde_json::Map::new();
-        extra.insert(
-            "locationLat".into(),
-            serde_json::Value::from(999.0),
-        );
+        extra.insert("locationLat".into(), serde_json::Value::from(999.0));
         extra.insert("locationLon".into(), serde_json::Value::from(-0.1278));
         extra.insert(
             "locationLabel".into(),

@@ -531,8 +531,9 @@ fn worker_loop(
                         pinned_player.as_deref().and_then(sanitize_player_instance);
                     let instance_output = match pinned_instance {
                         Some(ref instance) => Some(instance.clone()),
-                        None => runner
-                            .run("playerctl", &["metadata", "--format", "{{playerInstance}}"]),
+                        None => {
+                            runner.run("playerctl", &["metadata", "--format", "{{playerInstance}}"])
+                        }
                     };
                     if let Some(instance) = instance_output {
                         if let Some(args) = raise_args(instance.trim()) {
@@ -578,31 +579,28 @@ fn worker_loop(
     }
 }
 
-
-
 pub use lyrics::{
     extract_embedded_lyrics, file_path_from_url, interlude_dot_fill, interlude_dot_swell,
-    line_has_bg_word_timings, line_has_word_timings, load_lyrics, lyric_interludes,
-    lyric_line_bg_words, lyric_line_words, lyrics_query_for_media,
-    lyrics_scroll_start, lrclib_get_url, muse_cache_path, parse_lrclib_response, parse_lrc,
-    parse_muse_cache, resolve_lyrics, resolve_lyrics_for_media, word_glow_pulse,
-    word_long_weight, word_sung_fraction, LyricLine, LyricWord, Lyrics,
-    LyricsFetcher, LyricsQuery, LyricsState, MAX_EMBEDDED_SCAN_BYTES, MAX_LYRICS_FILE_BYTES,
-    MAX_LYRICS_LINES,
+    line_has_bg_word_timings, line_has_word_timings, load_lyrics, lrclib_get_url, lyric_interludes,
+    lyric_line_bg_words, lyric_line_words, lyrics_query_for_media, lyrics_scroll_start,
+    muse_cache_path, parse_lrc, parse_lrclib_response, parse_muse_cache, resolve_lyrics,
+    resolve_lyrics_for_media, word_glow_pulse, word_long_weight, word_sung_fraction, LyricLine,
+    LyricWord, Lyrics, LyricsFetcher, LyricsQuery, LyricsState, MAX_EMBEDDED_SCAN_BYTES,
+    MAX_LYRICS_FILE_BYTES, MAX_LYRICS_LINES,
 };
 pub use visualizer::{
     cava_config_text, compute_pcm_bands, parse_cava_frame, parse_default_sink, shared_visualizer,
     smooth_visualizer_levels, SharedVisualizer, VisualizerFrame, VisualizerSource,
-    VISUALIZER_CONSUMER_AUDIO_CONTROLS, VISUALIZER_CONSUMER_MEDIA, VISUALIZER_CONSUMER_WIDGET, VISUALIZER_DEFAULT_BANDS,
-    VISUALIZER_MAX_BANDS, VISUALIZER_MIN_BANDS, VISUALIZER_SAMPLE_RATE,
+    VISUALIZER_CONSUMER_AUDIO_CONTROLS, VISUALIZER_CONSUMER_MEDIA, VISUALIZER_CONSUMER_WIDGET,
+    VISUALIZER_DEFAULT_BANDS, VISUALIZER_MAX_BANDS, VISUALIZER_MIN_BANDS, VISUALIZER_SAMPLE_RATE,
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use std::fs;
     use std::path::PathBuf;
-    use std::collections::HashMap;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Mutex as StdMutex;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1196,7 +1194,9 @@ mod tests {
             thread::sleep(Duration::from_millis(40));
             active_runner.fetch_sub(1, Ordering::SeqCst);
             match (program, args) {
-                ("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"]) => Some("Volume: 0.40".to_owned()),
+                ("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"]) => {
+                    Some("Volume: 0.40".to_owned())
+                }
                 ("nmcli", ["radio", "wifi"]) => Some("enabled".to_owned()),
                 ("bluetoothctl", ["show"]) => Some("Powered: yes".to_owned()),
                 ("bluetoothctl", ["devices", "Connected"]) => Some(String::new()),
@@ -1270,10 +1270,7 @@ mod tests {
         assert_eq!(wheel_seek_target(118_000, Some(120_000), 3), 120_000);
         assert_eq!(wheel_seek_target(10_000, None, 1), 15_000);
 
-        assert_eq!(
-            WheelCommand::PlayerVolume(42).program(),
-            "playerctl"
-        );
+        assert_eq!(WheelCommand::PlayerVolume(42).program(), "playerctl");
         assert_eq!(
             WheelCommand::PlayerVolume(42).args(),
             vec!["volume", "0.42"]
@@ -1303,9 +1300,8 @@ mod tests {
 
     #[test]
     fn player_list_selection_and_switcher_mirror_lucid() {
-        let names = parse_playerctl_players(
-            "spotify\nfirefox.instance123\nplayerctld\nspotify\n\n",
-        );
+        let names =
+            parse_playerctl_players("spotify\nfirefox.instance123\nplayerctld\nspotify\n\n");
         assert_eq!(names, vec!["spotify", "firefox.instance123"]);
 
         let summaries = parse_player_summaries(
@@ -1390,9 +1386,8 @@ mod tests {
 
     #[test]
     fn queue_model_parses_playerctl_and_mpris_metadata() {
-        let entries = parse_queue_output(
-            "First\tArtist\tart=file:///tmp/a.jpg\tlen=180000000\nSecond\t\n",
-        );
+        let entries =
+            parse_queue_output("First\tArtist\tart=file:///tmp/a.jpg\tlen=180000000\nSecond\t\n");
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].title, "First");
         assert_eq!(entries[0].artist, "Artist");
@@ -1403,8 +1398,7 @@ mod tests {
         let mut map = HashMap::new();
         map.insert(
             "xesam:title".to_owned(),
-            zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::from("Queued"))
-                .unwrap(),
+            zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::from("Queued")).unwrap(),
         );
         map.insert(
             "xesam:artist".to_owned(),
@@ -1556,9 +1550,10 @@ mod tests {
         assert_eq!(synced.lines[0].text, "synced line");
         assert_eq!(synced.lines[0].start_ms, 1500);
         assert_eq!(synced.source.as_deref(), Some("lrclib"));
-        let plain =
-            parse_lrclib_response(br#"{"instrumental":false,"plainLyrics":"plain line\n","syncedLyrics":""}"#)
-                .expect("lrclib plain");
+        let plain = parse_lrclib_response(
+            br#"{"instrumental":false,"plainLyrics":"plain line\n","syncedLyrics":""}"#,
+        )
+        .expect("lrclib plain");
         assert!(!plain.synced);
         assert_eq!(plain.lines[0].text, "plain line");
         let instrumental =
@@ -1603,7 +1598,9 @@ mod tests {
         let words = lyric_line_words(&line);
         assert_eq!(words.len(), 3);
         assert_eq!(words[0].text, "one");
-        assert!(words.iter().all(|w| w.start_ms == 1_000 && w.end_ms == 1_000));
+        assert!(words
+            .iter()
+            .all(|w| w.start_ms == 1_000 && w.end_ms == 1_000));
         assert!(!line_has_word_timings(&line));
 
         let short = LyricLine {
@@ -1622,8 +1619,18 @@ mod tests {
             end_ms: 1_000,
             text: "a b".to_owned(),
             words: vec![
-                LyricWord { start_ms: 100, end_ms: 400, text: "a".to_owned(), space_after: true },
-                LyricWord { start_ms: 400, end_ms: 900, text: "b".to_owned(), space_after: true },
+                LyricWord {
+                    start_ms: 100,
+                    end_ms: 400,
+                    text: "a".to_owned(),
+                    space_after: true,
+                },
+                LyricWord {
+                    start_ms: 400,
+                    end_ms: 900,
+                    text: "b".to_owned(),
+                    space_after: true,
+                },
             ],
             ..LyricLine::default()
         };
@@ -1631,13 +1638,23 @@ mod tests {
         assert!(line_has_word_timings(&explicit));
         assert!(lyric_line_words(&LyricLine::default()).is_empty());
 
-        let word = LyricWord { start_ms: 1_000, end_ms: 2_000, text: "a".to_owned(), space_after: true };
+        let word = LyricWord {
+            start_ms: 1_000,
+            end_ms: 2_000,
+            text: "a".to_owned(),
+            space_after: true,
+        };
         assert_eq!(word_sung_fraction(&word, 500), 0.0);
         assert_eq!(word_sung_fraction(&word, 1_000), 0.0);
         assert!((word_sung_fraction(&word, 1_500) - 0.5).abs() < 1e-6);
         assert_eq!(word_sung_fraction(&word, 2_000), 1.0);
         assert_eq!(word_sung_fraction(&word, 2_500), 1.0);
-        let instant = LyricWord { start_ms: 1_000, end_ms: 1_000, text: "x".to_owned(), space_after: true };
+        let instant = LyricWord {
+            start_ms: 1_000,
+            end_ms: 1_000,
+            text: "x".to_owned(),
+            space_after: true,
+        };
         assert_eq!(word_sung_fraction(&instant, 1_000), 0.0);
         assert_eq!(word_sung_fraction(&instant, 1_001), 1.0);
     }
@@ -1715,7 +1732,10 @@ mod tests {
             ..LyricLine::default()
         };
         let words = lyric_line_words(&cjk);
-        assert_eq!(words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["千", "本", "桜"]);
+        assert_eq!(
+            words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+            ["千", "本", "桜"]
+        );
         assert!(words.iter().all(|w| !w.space_after));
         let bg = LyricLine {
             start_ms: 0,
@@ -1742,7 +1762,9 @@ mod tests {
         assert!(config.contains("bar_delimiter = 32"));
 
         assert_eq!(
-            parse_default_sink("Server Name: pipewire\nDefault Sink: alsa_output.pci-0000_00_1f.3.analog-stereo\n"),
+            parse_default_sink(
+                "Server Name: pipewire\nDefault Sink: alsa_output.pci-0000_00_1f.3.analog-stereo\n"
+            ),
             Some("alsa_output.pci-0000_00_1f.3.analog-stereo".to_owned())
         );
         assert_eq!(parse_default_sink("Default Sink: "), None);
@@ -1752,8 +1774,7 @@ mod tests {
         assert!(silence.iter().all(|value| *value < 0.05));
         let sine: Vec<i16> = (0..1024)
             .map(|index| {
-                let phase =
-                    2.0 * std::f64::consts::PI * 440.0 * index as f64 / 22_050.0;
+                let phase = 2.0 * std::f64::consts::PI * 440.0 * index as f64 / 22_050.0;
                 (phase.sin() * 30_000.0) as i16
             })
             .collect();

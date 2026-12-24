@@ -293,8 +293,9 @@ fn workspace_slot_count_honours_shown_but_keeps_meaningful_workspaces() {
     let focused_nine: Vec<(u32, bool, bool)> = (1..=10).map(|id| (id, id == 9, id <= 3)).collect();
     assert_eq!(full_workspace_slot_count(&bar(&focused_nine), &look), 9);
     // An occupied workspace past the count likewise.
-    let occupied_eight: Vec<(u32, bool, bool)> =
-        (1..=10).map(|id| (id, id == 2, id <= 3 || id == 8)).collect();
+    let occupied_eight: Vec<(u32, bool, bool)> = (1..=10)
+        .map(|id| (id, id == 2, id <= 3 || id == 8))
+        .collect();
     assert_eq!(full_workspace_slot_count(&bar(&occupied_eight), &look), 8);
     // A larger configured count still wins outright.
     look.bar.workspaces_shown = 10;
@@ -505,7 +506,9 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     let flare_items: Vec<_> = scene
         .shapes
         .iter()
-        .filter(|s| (s.y - 31.0).abs() < 1e-4 && (s.w - 15.0).abs() < 1e-4 && s.fill == palette.container)
+        .filter(|s| {
+            (s.y - 31.0).abs() < 1e-4 && (s.w - 15.0).abs() < 1e-4 && s.fill == palette.container
+        })
         .collect();
     assert_eq!(flare_items.len(), 2);
     assert!(flare_items.iter().any(|s| s.x.abs() < 1e-4));
@@ -639,10 +642,9 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     // the two line boxes, not fixed pixel offsets.
     let hour_center = hour.y + crate::render::line_height(hour.size) * 0.5;
     let date_center = date.y + crate::render::line_height(date.size) * 0.5;
-    let expected_gap = (crate::render::line_height(hour.size)
-        + crate::render::line_height(date.size))
-        * 0.5
-        - look.bar_dp(2.0);
+    let expected_gap =
+        (crate::render::line_height(hour.size) + crate::render::line_height(date.size)) * 0.5
+            - look.bar_dp(2.0);
     assert!(
         (date_center - hour_center - expected_gap).abs() < 0.1,
         "stacked line gap {} vs expected {expected_gap}",
@@ -732,14 +734,14 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     );
     assert_eq!(outline.fill, [0.0; 4]);
     assert!(
-        !scene
-            .rects
-            .iter()
-            .any(|r| r.fill == [1.0, 1.0, 1.0, 0.15]),
+        !scene.rects.iter().any(|r| r.fill == [1.0, 1.0, 1.0, 0.15]),
         "flat outline rects must not duplicate the perimeter stroke"
     );
     assert!(
-        !scene.rects.iter().any(|r| r.border.is_some() && (r.w - 1920.0).abs() < 1e-4),
+        !scene
+            .rects
+            .iter()
+            .any(|r| r.border.is_some() && (r.w - 1920.0).abs() < 1e-4),
         "flare outline must not draw a square around the surface"
     );
 }
@@ -769,12 +771,12 @@ fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
         let expected = bar_outline_color(&palette, &look);
         let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
 
-        let outlines: Vec<_> = scene
-            .shapes
-            .iter()
-            .filter(|s| s.border.is_some())
-            .collect();
-        assert_eq!(outlines.len(), 1, "one outline shape (lw {lw}, mode {mode})");
+        let outlines: Vec<_> = scene.shapes.iter().filter(|s| s.border.is_some()).collect();
+        assert_eq!(
+            outlines.len(),
+            1,
+            "one outline shape (lw {lw}, mode {mode})"
+        );
         let outline = outlines[0];
         assert_eq!(outline.border, Some((lw, expected)));
         assert_eq!(
@@ -837,8 +839,14 @@ fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
         // The flattened stroke path stays inside the surface.
         for p in geometry.flatten(0.01) {
             let [x, y] = scale(p);
-            assert!(x >= half - 0.01 && x <= 1920.0 - half + 0.01, "x {x} outside inset");
-            assert!(y >= half - 0.01 && y <= height + corner - drop + 0.01, "y {y} outside inset");
+            assert!(
+                x >= half - 0.01 && x <= 1920.0 - half + 0.01,
+                "x {x} outside inset"
+            );
+            assert!(
+                y >= half - 0.01 && y <= height + corner - drop + 0.01,
+                "y {y} outside inset"
+            );
         }
     }
 }
@@ -855,9 +863,10 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
     let anim = BarAnim::snap_with_look(&model, &look);
     let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
     assert!(!scene.shapes.iter().any(|s| s.border.is_some()));
-    assert!(scene.rects.iter().any(|r| {
-        r.border == Some((lw, [1.0, 1.0, 1.0, 0.15])) && (r.w - 1920.0).abs() < 1e-4
-    }));
+    assert!(scene
+        .rects
+        .iter()
+        .any(|r| { r.border == Some((lw, [1.0, 1.0, 1.0, 0.15])) && (r.w - 1920.0).abs() < 1e-4 }));
 
     // Bottom position mirrors the same single perimeter shape.
     let mut look = live_full_look();
@@ -890,10 +899,7 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
         // Notch style paints the bar's own notched outline pill; island keeps
         // per-pill outlines. Both must keep at least one bordered pill.
         let bordered = scene.rects.iter().filter(|r| r.border.is_some()).count();
-        assert!(
-            bordered >= 1,
-            "{style} pills keep their own outlines"
-        );
+        assert!(bordered >= 1, "{style} pills keep their own outlines");
     }
 }
 

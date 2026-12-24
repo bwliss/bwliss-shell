@@ -24,7 +24,12 @@ fn glance_weather_glyph(weather: &WeatherInfo) -> &'static str {
     }
 }
 
-pub fn paint_glance(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_glance(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let bare = inst.variant == "line";
     let now = ctx.data.now;
     let date_size = canvas.u(28.0);
@@ -198,4 +203,3 @@ pub fn paint_glance(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
         );
     }
 }
-

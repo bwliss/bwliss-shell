@@ -7,7 +7,12 @@ use super::*;
 // GitHub
 // ---------------------------------------------------------------------------
 
-pub fn paint_github(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_github(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let opts = &inst.opts;
     let editing = ctx
         .editing_user
@@ -215,20 +220,30 @@ pub fn paint_github_asking_edit(
     let shown_w = text_width(&shown, size, 420);
     let left = cx - shown_w * 0.5;
     if !typed.is_empty() {
-        if let Some((sx, sw)) = inline_selection_band(
-            &shown,
-            cursor,
-            anchor,
-            left,
-            max_w.max(shown_w),
-            size,
-            420,
-        ) {
+        if let Some((sx, sw)) =
+            inline_selection_band(&shown, cursor, anchor, left, max_w.max(shown_w), size, 420)
+        {
             let lh = line_height(size);
-            canvas.rect(sx, cy - lh * 0.5, sw, lh, 3.0, with_alpha(style.accent, 0.28));
+            canvas.rect(
+                sx,
+                cy - lh * 0.5,
+                sw,
+                lh,
+                3.0,
+                with_alpha(style.accent, 0.28),
+            );
         }
     }
-    canvas.text_at(cx, cy, shown.as_str(), size, 420, ink, TextAnchor::Center, Some(max_w));
+    canvas.text_at(
+        cx,
+        cy,
+        shown.as_str(),
+        size,
+        420,
+        ink,
+        TextAnchor::Center,
+        Some(max_w),
+    );
     let caret_x = inline_caret_x(
         if typed.is_empty() { "" } else { &shown },
         if typed.is_empty() { 0 } else { cursor },
@@ -263,7 +278,12 @@ pub fn paint_github_asking_edit(
     );
 }
 
-pub fn paint_github_asking(canvas: &mut Canvas, style: &Style, typed: Option<&str>, stored_user: &str) {
+pub fn paint_github_asking(
+    canvas: &mut Canvas,
+    style: &Style,
+    typed: Option<&str>,
+    stored_user: &str,
+) {
     let width = (canvas.w - canvas.u(40.0)).max(1.0);
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
@@ -621,4 +641,3 @@ pub fn paint_github_streak(
         // Lucid streak cells are click-only (profile), no hover day state.
     }
 }
-

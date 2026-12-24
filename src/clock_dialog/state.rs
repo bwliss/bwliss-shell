@@ -63,7 +63,11 @@ pub enum ClockHit {
     CalPrev,
     CalNext,
     CalToday,
-    CalDay { year: i32, month: u8, day: u8 },
+    CalDay {
+        year: i32,
+        month: u8,
+        day: u8,
+    },
     ReminderRepeat(&'static str),
     ReminderHour(i32),
     ReminderMinute(i32),
@@ -119,7 +123,8 @@ impl Reminder {
             }
             "weekly" => {
                 (year, month, day) >= (self.year, self.month, self.day)
-                    && weekday_mon0(year, month, day) == weekday_mon0(self.year, self.month, self.day)
+                    && weekday_mon0(year, month, day)
+                        == weekday_mon0(self.year, self.month, self.day)
             }
             _ => (self.year, self.month, self.day) == (year, month, day),
         }
@@ -376,7 +381,11 @@ impl ClockDialogState {
             return;
         }
         let mut tween = glint::widgets::RippleTween::new();
-        tween.duration_scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        tween.duration_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
         tween.start();
         self.ripple = Some((hit, local, tween));
     }
@@ -437,7 +446,8 @@ impl ClockDialogState {
         self.world_anchor = anchor;
         self.world_history = history;
         if changed {
-            self.world_pager.set_page_count(self.world_page_count().max(1));
+            self.world_pager
+                .set_page_count(self.world_page_count().max(1));
             self.world_pager.snap_to(0);
         }
         changed
@@ -473,7 +483,13 @@ impl ClockDialogState {
                 .filter(|zone| !self.zones.contains(zone))
                 .count()
         } else {
-            search_zones(&self.zone_catalog, &self.world_query, &self.zones, usize::MAX).len()
+            search_zones(
+                &self.zone_catalog,
+                &self.world_query,
+                &self.zones,
+                usize::MAX,
+            )
+            .len()
         }
     }
 
@@ -489,7 +505,10 @@ impl ClockDialogState {
     #[cfg(test)]
     pub fn world_page_results(&self) -> Vec<String> {
         let all = self.world_results(usize::MAX);
-        let start = self.world_pager.page().min(self.world_page_count().saturating_sub(1))
+        let start = self
+            .world_pager
+            .page()
+            .min(self.world_page_count().saturating_sub(1))
             * Self::WORLD_PAGE_SIZE;
         all.into_iter()
             .skip(start)
@@ -598,7 +617,8 @@ impl ClockDialogState {
         self.world_cursor = 0;
         self.world_anchor = 0;
         self.world_history = glint::text_input::TextEditHistory::default();
-        self.world_pager.set_page_count(self.world_page_count().max(1));
+        self.world_pager
+            .set_page_count(self.world_page_count().max(1));
         self.world_pager.snap_to(0);
         self.hover = None;
         self.pressed = None;
@@ -619,10 +639,12 @@ impl ClockDialogState {
     /// flashing Calendar accent-coloured on a Today→Timer switch.)
     pub fn tab_icon_fill(&self, idx: usize) -> f32 {
         let dest = self.tab.index() as f32;
-        if !self.tab_indicator_animating
-            || (self.tab_indicator_from - dest).abs() < 0.001
-        {
-            return if (idx as f32 - dest).abs() < 0.5 { 1.0 } else { 0.0 };
+        if !self.tab_indicator_animating || (self.tab_indicator_from - dest).abs() < 0.001 {
+            return if (idx as f32 - dest).abs() < 0.5 {
+                1.0
+            } else {
+                0.0
+            };
         }
         let span = dest - self.tab_indicator_from;
         let p = ((self.tab_indicator_pos - self.tab_indicator_from) / span).clamp(0.0, 1.0);
@@ -828,7 +850,11 @@ impl ClockDialogState {
             changed = true;
         }
         if self.month_slide_x.abs() > 0.05 {
-            let dur = if reduced { 0.0 } else { (look.ms(320.0) / 1000.0).max(0.05) };
+            let dur = if reduced {
+                0.0
+            } else {
+                (look.ms(320.0) / 1000.0).max(0.05)
+            };
             if dur <= 0.0 {
                 self.month_slide_x = 0.0;
             } else {
@@ -849,7 +875,11 @@ impl ClockDialogState {
         );
         let today_target = if today_hot { 1.0 } else { 0.0 };
         if (self.today_hover_t - today_target).abs() > 0.002 {
-            let step = if reduced { 1.0 } else { (dt * 10.0).clamp(0.0, 1.0) };
+            let step = if reduced {
+                1.0
+            } else {
+                (dt * 10.0).clamp(0.0, 1.0)
+            };
             self.today_hover_t += (today_target - self.today_hover_t) * step;
             changed = true;
         }
@@ -896,7 +926,8 @@ impl ClockDialogState {
         self.world_open = open;
         if open {
             self.world_searching = true;
-            self.world_pager.set_page_count(self.world_page_count().max(1));
+            self.world_pager
+                .set_page_count(self.world_page_count().max(1));
             self.world_pager.snap_to(0);
         } else {
             self.world_pager.snap();
@@ -957,7 +988,8 @@ impl ClockDialogState {
             ClockHit::CalPrev => self.page_month(-1, reduced),
             ClockHit::CalNext => self.page_month(1, reduced),
             ClockHit::CalToday => {
-                let delta = (now.year - self.view_year) * 12 + (now.month as i32 - self.view_month as i32);
+                let delta =
+                    (now.year - self.view_year) * 12 + (now.month as i32 - self.view_month as i32);
                 if delta != 0 {
                     self.page_month(delta, reduced);
                 }
@@ -967,7 +999,8 @@ impl ClockDialogState {
             }
             ClockHit::CalDay { year, month, day } => {
                 if (year, month) != (self.view_year, self.view_month) {
-                    let delta = (year - self.view_year) * 12 + (month as i32 - self.view_month as i32);
+                    let delta =
+                        (year - self.view_year) * 12 + (month as i32 - self.view_month as i32);
                     self.page_month(delta, reduced);
                 }
                 self.sel_year = year;

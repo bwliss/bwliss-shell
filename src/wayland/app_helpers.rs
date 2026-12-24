@@ -429,7 +429,11 @@ pub fn panel_transition_params(
     }
     let fraction = |elapsed_ms: f32, duration_ms: f32| -> f32 {
         if duration_ms <= 0.0 {
-            if elapsed_ms >= 0.0 { 1.0 } else { 0.0 }
+            if elapsed_ms >= 0.0 {
+                1.0
+            } else {
+                0.0
+            }
         } else {
             (elapsed_ms / duration_ms).clamp(0.0, 1.0)
         }
@@ -464,13 +468,8 @@ pub fn panel_transition_params(
     if elapsed_ms >= morph_ms.max(delay_ms + fade_ms) {
         return (origin, 1.0, 0.0, 1.0, 0.0, false, false);
     }
-    let progress = crate::render::paint::cubic_bezier_ease(
-        fraction(elapsed_ms, morph_ms),
-        0.05,
-        0.7,
-        0.1,
-        1.,
-    );
+    let progress =
+        crate::render::paint::cubic_bezier_ease(fraction(elapsed_ms, morph_ms), 0.05, 0.7, 0.1, 1.);
     let fade_t = fraction(elapsed_ms - delay_ms, fade_ms);
     (
         origin,
@@ -597,16 +596,26 @@ pub fn panel_rect_morph(
 ) -> PanelRectMorph {
     let fraction = |elapsed_ms: f32, duration_ms: f32| -> f32 {
         if duration_ms <= 0.0 {
-            if elapsed_ms >= 0.0 { 1.0 } else { 0.0 }
+            if elapsed_ms >= 0.0 {
+                1.0
+            } else {
+                0.0
+            }
         } else {
             (elapsed_ms / duration_ms).clamp(0.0, 1.0)
         }
     };
     let morph_ms = look.bar_ms(360.0);
     let (duration_ms, elapsed_ms) = if let Some(closed) = closing {
-        (look.bar_ms(200.0), now.saturating_duration_since(closed).as_secs_f32() * 1000.0)
+        (
+            look.bar_ms(200.0),
+            now.saturating_duration_since(closed).as_secs_f32() * 1000.0,
+        )
     } else {
-        (morph_ms, now.saturating_duration_since(shown).as_secs_f32() * 1000.0)
+        (
+            morph_ms,
+            now.saturating_duration_since(shown).as_secs_f32() * 1000.0,
+        )
     };
     if reduced {
         let done = closing.is_some();
@@ -647,8 +656,7 @@ pub fn panel_rect_morph(
     // saturate at the settled size mid-flight, freeze there, then
     // pop its border in when the animation ends.
     let p = if closing.is_some() {
-        (1.0 - crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15))
-            .clamp(0.0, 1.0)
+        (1.0 - crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15)).clamp(0.0, 1.0)
     } else if overshoot {
         crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.12).max(0.0)
     } else {
@@ -709,7 +717,15 @@ pub fn panel_rect_morph_content(
     overshoot: bool,
 ) -> (Scene, f32, bool, bool) {
     let morph = panel_rect_morph(
-        face, face_radius, anchor, shown, closing, now, look, reduced, overshoot,
+        face,
+        face_radius,
+        anchor,
+        shown,
+        closing,
+        now,
+        look,
+        reduced,
+        overshoot,
     );
     if morph.done {
         return (Scene::new([0.; 4]), 0.0, false, true);
@@ -995,9 +1011,13 @@ mod tests {
         assert!(blur > look.dp(25.0));
         let (_, _, _, opacity, _, _, _) = params(at(look.bar_ms(140.0)));
         assert_eq!(opacity, 0.0, "fade must not start before the delay");
-        let (_, _, _, opacity, _, animating, _) = params(at(look.bar_ms(150.0) + look.bar_ms(110.0)));
+        let (_, _, _, opacity, _, animating, _) =
+            params(at(look.bar_ms(150.0) + look.bar_ms(110.0)));
         assert!(animating);
-        assert!((opacity - 0.875).abs() < 0.02, "cubic-out midpoint: {opacity}");
+        assert!(
+            (opacity - 0.875).abs() < 0.02,
+            "cubic-out midpoint: {opacity}"
+        );
         // The fade (150+220) outlasts the 320ms morph: still
         // animating at 340ms, settled once both have elapsed.
         let (_, scale, dy, opacity, blur, animating, _) = params(at(look.bar_ms(340.0)));
@@ -1030,13 +1050,22 @@ mod tests {
         assert!(animating && !done);
         assert!((scale - 1.0).abs() < 1e-4 && (opacity - 1.0).abs() < 1e-4 && blur.abs() < 1e-4);
         let (_, _, _, opacity, blur, animating, done) = params(at(look.bar_ms(200.0)));
-        assert!(animating && !done, "exit must visibly finish before destroy");
+        assert!(
+            animating && !done,
+            "exit must visibly finish before destroy"
+        );
         assert!(opacity < 0.2 && blur > look.dp(10.0));
         let (_, _, _, opacity, _, animating, done) = params(at(look.bar_ms(219.0)));
         assert!(animating && !done && opacity > 0.0);
         let (_, _, _, opacity, _, animating, done) = params(at(look.bar_ms(221.0)));
         assert!(!animating && done && opacity == 0.0);
-        assert!(!panel_pointer_settled(shown, Some(closed), at(0.0), &look, false));
+        assert!(!panel_pointer_settled(
+            shown,
+            Some(closed),
+            at(0.0),
+            &look,
+            false
+        ));
         // Reduced motion: no entry animation, close is done at once.
         let (_, scale, _, opacity, _, animating, done) =
             panel_transition_params(None, shown, None, at(0.0), &look, true);

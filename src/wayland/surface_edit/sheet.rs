@@ -12,8 +12,8 @@ use glint::context_menu::{
 use glint::dropdown::DropdownMenu;
 use glint::motion::{press_morph_spring, Spring};
 use glint::render::slider::{fraction_at, Slider};
-use glint::SlideView;
 use glint::render::{icon_vcenter, text_vcenter, FontFamily, Rgba, TextAnchor};
+use glint::SlideView;
 use palette::{hex, parse_hex, rgb_to_hsl, ColorEditor, Format};
 
 const MODULES: &[(FullModuleKey, &str, &str, &str)] = &[
@@ -357,7 +357,11 @@ impl SurfaceSheet {
 }
 
 fn char_dir(from: f32, to: f32) -> f32 {
-    if to < from { -1.0 } else { 1.0 }
+    if to < from {
+        -1.0
+    } else {
+        1.0
+    }
 }
 
 impl App {
@@ -461,7 +465,10 @@ impl App {
         // The colour row lives on Appearance; slide there (settled) so
         // the popup anchors to the real row on the next paint.
         self.surface_edit.sheet.switch_tab(Tab::Style);
-        self.surface_edit.sheet.tab_slides.snap_to(tab_index(Tab::Style));
+        self.surface_edit
+            .sheet
+            .tab_slides
+            .snap_to(tab_index(Tab::Style));
         self.activate_surface_control(Action::OpenColor);
     }
 
@@ -510,8 +517,14 @@ impl App {
             || sheet.detail_slides.is_animating()
             || sheet.header_tx.is_some()
             || (sheet.scroll - sheet.scroll_target).abs() > 0.2
-            || sheet.dropdown.as_ref().is_some_and(|d| d.widget.is_animating())
-            || sheet.color_popup.as_ref().is_some_and(|p| !p.reveal.settled())
+            || sheet
+                .dropdown
+                .as_ref()
+                .is_some_and(|d| d.widget.is_animating())
+            || sheet
+                .color_popup
+                .as_ref()
+                .is_some_and(|p| !p.reveal.settled())
             || sheet.press_radii.values().any(|(s, _)| !s.is_settled())
             || sheet.switches.values().any(|r| !r.settled())
     }
@@ -544,7 +557,10 @@ impl App {
         moving |= sheet.tab_slides.is_animating();
         moving |= sheet.detail_slides.advance(dt);
         moving |= sheet.detail_slides.is_animating();
-        if !sheet.detail_slides.is_animating() && sheet.detail_slides.page() == 0 && matches!(sheet.view, View::Home) {
+        if !sheet.detail_slides.is_animating()
+            && sheet.detail_slides.page() == 0
+            && matches!(sheet.view, View::Home)
+        {
             sheet.detail_view = None;
         }
         let pressed_key = sheet.pressed.as_ref().and_then(action_spring_key);
@@ -619,7 +635,11 @@ impl App {
         }
     }
 
-    pub(in crate::wayland) fn surface_sheet_scene(&mut self, w: f32, h: f32) -> (Scene, Scene, Scene) {
+    pub(in crate::wayland) fn surface_sheet_scene(
+        &mut self,
+        w: f32,
+        h: f32,
+    ) -> (Scene, Scene, Scene) {
         let mut chrome = Scene::new([0.0; 4]);
         let mut body = Scene::new([0.0; 4]);
         let mut popup = Scene::new([0.0; 4]);
@@ -688,7 +708,10 @@ impl App {
             back: !sheet.stack.is_empty(),
         };
         if let Some(prev) = &sheet.header_last {
-            if prev.title != cur_header.title || prev.subtitle != cur_header.subtitle || prev.icon != cur_header.icon {
+            if prev.title != cur_header.title
+                || prev.subtitle != cur_header.subtitle
+                || prev.icon != cur_header.icon
+            {
                 let dir = if sheet.content_dir < 0.0 { -1.0 } else { 1.0 };
                 sheet.header_tx = Some(HeaderTransition {
                     from: HeaderSnapshot {
@@ -838,7 +861,12 @@ impl App {
             let pill_x = tabs.x + seg_w * (lo as f32 + frac * (hi - lo) as f32);
             chip(
                 &mut chrome,
-                rect(pill_x + dp(3.0), tabs.y + dp(3.0), (seg_w - dp(6.0)).max(1.0), (tabs.h - dp(6.0)).max(1.0)),
+                rect(
+                    pill_x + dp(3.0),
+                    tabs.y + dp(3.0),
+                    (seg_w - dp(6.0)).max(1.0),
+                    (tabs.h - dp(6.0)).max(1.0),
+                ),
                 dp(17.0),
                 ink(theme.secondary_container, tab_alpha),
             );
@@ -851,7 +879,12 @@ impl App {
                 if !selected && sheet.hover == Some(Action::Tab(tab)) {
                     chip(
                         &mut chrome,
-                        rect(r.x + dp(3.0), r.y + dp(3.0), (r.w - dp(6.0)).max(1.0), (r.h - dp(6.0)).max(1.0)),
+                        rect(
+                            r.x + dp(3.0),
+                            r.y + dp(3.0),
+                            (r.w - dp(6.0)).max(1.0),
+                            (r.h - dp(6.0)).max(1.0),
+                        ),
                         dp(17.0),
                         ink(theme.on_surface, tab_alpha * 0.07),
                     );
@@ -875,7 +908,10 @@ impl App {
                 }
             }
         }
-        let clip_top = badge.bottom() + dp(16.0) + (dp(40.0) + dp(12.0)) * home_pos + dp(2.0) * (1.0 - home_pos);
+        let clip_top = badge.bottom()
+            + dp(16.0)
+            + (dp(40.0) + dp(12.0)) * home_pos
+            + dp(2.0) * (1.0 - home_pos);
         let viewport = rect(
             bounds.x,
             clip_top,
@@ -895,12 +931,14 @@ impl App {
             .map(|d| d.key);
         let mut active_max_scroll = 0.0f32;
         let detail_pages: Vec<usize> = sheet.detail_slides.visible_range().collect();
-        let active_detail = if sheet.detail_slides.page() == 0 && !matches!(sheet.view, View::Home) {
+        let active_detail = if sheet.detail_slides.page() == 0 && !matches!(sheet.view, View::Home)
+        {
             Some(&sheet.view)
         } else {
-            sheet.detail_view.as_ref().or_else(|| {
-                (!matches!(sheet.view, View::Home)).then_some(&sheet.view)
-            })
+            sheet
+                .detail_view
+                .as_ref()
+                .or_else(|| (!matches!(sheet.view, View::Home)).then_some(&sheet.view))
         };
         let home_scroll_saved = if matches!(sheet.view, View::Home) {
             sheet.scroll
@@ -931,7 +969,11 @@ impl App {
                         scene: &mut body,
                         theme,
                         look,
-                        alpha: if matches!(sheet.view, View::Home) { alpha } else { alpha * 0.9 },
+                        alpha: if matches!(sheet.view, View::Home) {
+                            alpha
+                        } else {
+                            alpha * 0.9
+                        },
                         x: page_rect.x + dp(20.0),
                         width,
                         y: top_p,
@@ -1023,8 +1065,7 @@ impl App {
                 let metrics = dropdown_metrics();
                 let (menu_w, _) = dropdown.widget.menu().measure(scale, &metrics);
                 // Right-align the compact popup flush below the pill trigger.
-                let anchor_x = (dropdown.anchor.right() - menu_w)
-                    .max(bounds.x + dp(12.0));
+                let anchor_x = (dropdown.anchor.right() - menu_w).max(bounds.x + dp(12.0));
                 dropdown.widget.reposition(
                     (anchor_x, dropdown.anchor.bottom() + dp(4.0)),
                     bounds,
@@ -1032,13 +1073,9 @@ impl App {
                     &metrics,
                 );
                 let theme_copy = *theme;
-                dropdown.widget.paint_popup(
-                    &mut popup,
-                    scale,
-                    &metrics,
-                    &theme_copy,
-                    popup_glass,
-                );
+                dropdown
+                    .widget
+                    .paint_popup(&mut popup, scale, &metrics, &theme_copy, popup_glass);
             }
         }
         if let Some(color_popup) = &mut sheet.color_popup {
@@ -1054,9 +1091,10 @@ impl App {
             let anchor = color_popup.anchor;
             let pw = dp(372.0).min(bounds.w - dp(24.0)).max(dp(200.0));
             let ph = dp(560.0).min(bounds.h - dp(24.0)).max(dp(300.0));
-            let px = anchor
-                .x
-                .clamp(bounds.x + dp(12.0), (bounds.right() - pw - dp(12.0)).max(bounds.x + dp(12.0)));
+            let px = anchor.x.clamp(
+                bounds.x + dp(12.0),
+                (bounds.right() - pw - dp(12.0)).max(bounds.x + dp(12.0)),
+            );
             let py_below = anchor.bottom() + dp(8.0);
             let py = if py_below + ph <= bounds.bottom() - dp(12.0) {
                 py_below
@@ -1068,13 +1106,7 @@ impl App {
             let prect = rect(px, py, pw, ph);
             color_popup.rect = prect;
             let reveal = color_popup.reveal.value.clamp(0.0, 1.0);
-            let eased = glint::motion::cubic_bezier_ease(
-                reveal,
-                0.05,
-                0.7,
-                0.1,
-                1.0,
-            );
+            let eased = glint::motion::cubic_bezier_ease(reveal, 0.05, 0.7, 0.1, 1.0);
             glint::widgets::shadow(
                 &mut popup,
                 prect,
@@ -1082,7 +1114,12 @@ impl App {
                 glint::widgets::Elevation::High,
                 theme,
             );
-            chip(&mut popup, prect, dp(28.0), ink(theme.surface_container_high, alpha * popup_glass));
+            chip(
+                &mut popup,
+                prect,
+                dp(28.0),
+                ink(theme.surface_container_high, alpha * popup_glass),
+            );
             let mut temp = Scene::new([0.0; 4]);
             {
                 let editor = &color_popup.editor;
@@ -1196,20 +1233,27 @@ impl App {
                         dropdown.widget.pointer_motion(x, y, scale, &metrics);
                     }
                     if before
-                        != sheet.dropdown.as_ref().and_then(|d| d.widget.menu().hover())
+                        != sheet
+                            .dropdown
+                            .as_ref()
+                            .and_then(|d| d.widget.menu().hover())
                     {
                         self.mark_widgets_dirty();
                     }
                     return true;
                 }
-                PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                PointerEventKind::Press {
+                    button: BTN_LEFT, ..
+                } => {
                     if let Some(dropdown) = &mut sheet.dropdown {
                         dropdown.widget.pointer_press(x, y, scale, &metrics);
                     }
                     self.mark_widgets_dirty();
                     return true;
                 }
-                PointerEventKind::Release { button: BTN_LEFT, .. } => {
+                PointerEventKind::Release {
+                    button: BTN_LEFT, ..
+                } => {
                     let activation = sheet.dropdown.as_mut().and_then(|dropdown| {
                         dropdown
                             .widget
@@ -1411,9 +1455,8 @@ impl App {
                     let PrefControl::Choice { options, .. } = row.control else {
                         return;
                     };
-                    let current =
-                        prefs::current_choice_with(&self.look, &self.prefs.extra, key)
-                            .unwrap_or_default();
+                    let current = prefs::current_choice_with(&self.look, &self.prefs.extra, key)
+                        .unwrap_or_default();
                     let entries: Vec<ContextMenuEntry> = options
                         .iter()
                         .map(|opt| {
@@ -1429,17 +1472,24 @@ impl App {
                         .find(|(_, a)| *a == action)
                         .map(|(r, _)| *r)
                         .unwrap_or_else(|| {
-                            sheet.bounds.unwrap_or(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+                            sheet.bounds.unwrap_or(Rect {
+                                x: 0.0,
+                                y: 0.0,
+                                w: 1.0,
+                                h: 1.0,
+                            })
                         });
-                    let bounds = sheet
-                        .bounds
-                        .unwrap_or(Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 });
+                    let bounds = sheet.bounds.unwrap_or(Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        w: 1920.0,
+                        h: 1080.0,
+                    });
                     let scale = self.look.dp(1.0);
                     // Focus the current value in the popup.
-                    let focused = widget
-                        .entries()
-                        .iter()
-                        .position(|e| matches!(e, ContextMenuEntry::Item(item) if item.id == current));
+                    let focused = widget.entries().iter().position(
+                        |e| matches!(e, ContextMenuEntry::Item(item) if item.id == current),
+                    );
                     widget.open_at(
                         (anchor.x, anchor.bottom() + self.look.dp(4.0)),
                         bounds,
@@ -1475,8 +1525,8 @@ impl App {
                 if sheet.color_popup.is_some() {
                     sheet.color_popup = None;
                 } else {
-                    let rgb =
-                        parse_hex(&self.look.bar.outline_color).unwrap_or(self.motion.theme().primary);
+                    let rgb = parse_hex(&self.look.bar.outline_color)
+                        .unwrap_or(self.motion.theme().primary);
                     sheet.copied = false;
                     sheet.dropdown = None;
                     let anchor = sheet
@@ -1485,7 +1535,12 @@ impl App {
                         .find(|(_, a)| *a == Action::OpenColor)
                         .map(|(r, _)| *r)
                         .unwrap_or_else(|| {
-                            sheet.bounds.unwrap_or(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+                            sheet.bounds.unwrap_or(Rect {
+                                x: 0.0,
+                                y: 0.0,
+                                w: 1.0,
+                                h: 1.0,
+                            })
                         });
                     sheet.color_popup = Some(ColorPopup {
                         editor: ColorEditor::new(rgb, true),
@@ -1877,13 +1932,7 @@ impl Form<'_> {
         }
         let left = if symbol.is_empty() { 16.0 } else { 48.0 };
         let width = (self.width - self.dp(left + end)).max(self.dp(40.0));
-        let lines = glint::desktop_widgets::wrap_text(
-            detail,
-            self.dp(12.0),
-            450,
-            width,
-            4,
-        );
+        let lines = glint::desktop_widgets::wrap_text(detail, self.dp(12.0), 450, width, 4);
         let extra = (lines.len().saturating_sub(1)) as f32 * 16.0;
         (lines, 62.0 + extra)
     }
@@ -1896,20 +1945,18 @@ impl Form<'_> {
         let hovered = action.is_some() && self.hover == action;
         let pressed = action.is_some() && self.pressed == action;
         let color = if pressed {
-            lerp_rgb(self.theme.surface_container_highest, self.theme.on_surface, 0.06)
+            lerp_rgb(
+                self.theme.surface_container_highest,
+                self.theme.on_surface,
+                0.06,
+            )
         } else if hovered {
             self.theme.surface_container_highest
         } else {
             self.theme.surface_container_high
         };
-        self.scene.round_rect_radii(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            radii,
-            ink(color, self.alpha * 0.90),
-        );
+        self.scene
+            .round_rect_radii(r.x, r.y, r.w, r.h, radii, ink(color, self.alpha * 0.90));
     }
 
     fn card(&mut self, r: Rect, action: Option<&Action>) {
@@ -1991,7 +2038,8 @@ impl Form<'_> {
                 let press_t = sheet_press_t(self.press_radii, &format!("choice:{key}"));
                 let pill_h = self.dp(32.0);
                 let max_text_w = self.dp(110.0);
-                let label_text = glint::desktop_widgets::fit_text(end, self.dp(12.5), 620, max_text_w);
+                let label_text =
+                    glint::desktop_widgets::fit_text(end, self.dp(12.5), 620, max_text_w);
                 let text_w = glint::desktop_widgets::text_width(&label_text, self.dp(12.5), 620);
                 let chevron_sz = self.dp(16.0);
                 let pill_w = (self.dp(14.0) + text_w + self.dp(6.0) + chevron_sz + self.dp(10.0))
@@ -2008,7 +2056,11 @@ impl Form<'_> {
                 let fill = if is_open {
                     self.theme.secondary_container
                 } else if self.hover == Some(&action) {
-                    lerp_rgb(self.theme.surface_container_highest, self.theme.primary, 0.14)
+                    lerp_rgb(
+                        self.theme.surface_container_highest,
+                        self.theme.primary,
+                        0.14,
+                    )
                 } else {
                     self.theme.surface_container_highest
                 };
@@ -2038,7 +2090,14 @@ impl Form<'_> {
                     self.scene,
                     chevron_box,
                     progress,
-                    ink(if is_open { self.theme.on_secondary_container } else { self.theme.on_surface_variant }, self.alpha),
+                    ink(
+                        if is_open {
+                            self.theme.on_secondary_container
+                        } else {
+                            self.theme.on_surface_variant
+                        },
+                        self.alpha,
+                    ),
                 );
             }
             _ => {
@@ -2140,7 +2199,11 @@ impl Form<'_> {
             .or_insert_with(|| Reveal::new(f32::from(on)))
             .value
             .clamp(0.0, 1.0);
-        let track_fill = lerp_rgb(self.theme.surface_container_highest, self.theme.primary, position);
+        let track_fill = lerp_rgb(
+            self.theme.surface_container_highest,
+            self.theme.primary,
+            position,
+        );
         let track_border = lerp_rgb(self.theme.outline_variant, self.theme.primary, position);
         let knob_fill = lerp_rgb(self.theme.outline, self.theme.on_primary, position);
         self.scene.outlined_round_rect(
@@ -2268,7 +2331,13 @@ impl Form<'_> {
         // else in the shell (Configure System, media).
         let pressed = self.pressed == Some(&action);
         let hovered = self.hover == Some(&action);
-        let handle_w = self.dp(if pressed { 2.0 } else if hovered { 6.0 } else { 4.0 });
+        let handle_w = self.dp(if pressed {
+            2.0
+        } else if hovered {
+            6.0
+        } else {
+            4.0
+        });
         let slider = Slider {
             track: rect(bar.x, bar.cy() - self.dp(8.0), bar.w, self.dp(16.0)),
             handle_w,
@@ -2353,7 +2422,12 @@ impl Form<'_> {
                     if self.visible(r) {
                         glyph(
                             self.scene,
-                            rect(r.cx() - self.dp(20.0), r.y + self.dp(34.0), self.dp(40.0), self.dp(40.0)),
+                            rect(
+                                r.cx() - self.dp(20.0),
+                                r.y + self.dp(34.0),
+                                self.dp(40.0),
+                                self.dp(40.0),
+                            ),
                             "visibility_off",
                             self.dp(28.0),
                             ink(self.theme.on_surface_variant, self.alpha * 0.65),
@@ -2419,7 +2493,12 @@ impl Form<'_> {
                     if self.visible(r) {
                         glyph(
                             self.scene,
-                            rect(r.cx() - self.dp(20.0), r.y + self.dp(34.0), self.dp(40.0), self.dp(40.0)),
+                            rect(
+                                r.cx() - self.dp(20.0),
+                                r.y + self.dp(34.0),
+                                self.dp(40.0),
+                                self.dp(40.0),
+                            ),
                             "visibility_off",
                             self.dp(28.0),
                             ink(self.theme.on_surface_variant, self.alpha * 0.65),
@@ -2497,7 +2576,11 @@ impl Form<'_> {
             return;
         };
         let enabled = prefs::current_bool_with(self.look, self.prefs, pref).unwrap_or(false);
-        let subtitle = if enabled { "Shown in bar" } else { "Hidden from bar" };
+        let subtitle = if enabled {
+            "Shown in bar"
+        } else {
+            "Hidden from bar"
+        };
         self.toggle(name, subtitle, icon, pref, None);
         if enabled {
             if matches!(

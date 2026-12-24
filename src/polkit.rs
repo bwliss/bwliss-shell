@@ -280,7 +280,9 @@ fn unescape_helper_text(raw: &str) -> String {
             Some(first @ '0'..='7') => {
                 let mut value = first.to_digit(8).unwrap_or(0);
                 for _ in 0..2 {
-                    let Some(next) = chars.clone().next() else { break };
+                    let Some(next) = chars.clone().next() else {
+                        break;
+                    };
                     if let Some(digit) = next.to_digit(8) {
                         chars.next();
                         value = value * 8 + digit;
@@ -388,7 +390,7 @@ pub fn parse_stat_start_time(stat: &str) -> Option<u64> {
     let rest = stat.get(close + 1..)?;
     let mut fields = rest.split_whitespace();
     let _state = fields.next()?; // field 3
-    // field 22 is 19 tokens after the state field (field 4 is index 1).
+                                 // field 22 is 19 tokens after the state field (field 4 is index 1).
     fields.nth(18)?.parse::<u64>().ok()
 }
 
@@ -530,7 +532,10 @@ fn resolve_identities(
                 });
                 let name = gid
                     .and_then(|gid| groups.get(&gid).cloned())
-                    .unwrap_or_else(|| gid.map(|gid| gid.to_string()).unwrap_or_else(|| "group".to_owned()));
+                    .unwrap_or_else(|| {
+                        gid.map(|gid| gid.to_string())
+                            .unwrap_or_else(|| "group".to_owned())
+                    });
                 out.push(PolkitIdentity {
                     display_name: name.clone(),
                     name,
@@ -641,9 +646,7 @@ type PolkitSubject = (String, HashMap<String, OwnedValue>);
 fn valid_session_id(session_id: &str) -> bool {
     !session_id.is_empty()
         && session_id.len() <= 128
-        && session_id
-            .chars()
-            .all(|ch| !ch.is_control() && ch != '\0')
+        && session_id.chars().all(|ch| !ch.is_control() && ch != '\0')
 }
 
 fn env_session_id() -> Option<String> {
@@ -670,9 +673,14 @@ fn registration_body(session_id: &str, locale: String) -> (PolkitSubject, String
 }
 
 async fn fetch_session_id(conn: &zbus::Connection, session_path: &str) -> Result<String, String> {
-    let session = zbus::Proxy::new(conn, LOGIN1_BUS_NAME, session_path, LOGIN1_SESSION_INTERFACE)
-        .await
-        .map_err(|error| format!("logind session proxy: {error}"))?;
+    let session = zbus::Proxy::new(
+        conn,
+        LOGIN1_BUS_NAME,
+        session_path,
+        LOGIN1_SESSION_INTERFACE,
+    )
+    .await
+    .map_err(|error| format!("logind session proxy: {error}"))?;
     session
         .get_property::<String>("Id")
         .await
@@ -1108,7 +1116,9 @@ enum WorkerCommand {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn emit_event(events: &Sender<PolkitEvent>) {
@@ -1515,7 +1525,9 @@ fn run_worker(worker: &mut AuthWorker, commands: Receiver<WorkerCommand>) {
             match message.event {
                 HelperEvent::Line(line) => worker.handle_line(&line),
                 HelperEvent::Eof => {
-                    worker.fail_attempt(Some("The authentication helper exited unexpectedly.".to_owned()));
+                    worker.fail_attempt(Some(
+                        "The authentication helper exited unexpectedly.".to_owned(),
+                    ));
                 }
                 HelperEvent::Stderr(line) => worker.record_stderr(line),
             }
@@ -1706,12 +1718,8 @@ impl AgentInterface {
         let spawn_result = thread::Builder::new()
             .name("bwliss-polkit-auth".to_owned())
             .spawn(move || {
-                let mut worker = AuthWorker::new(
-                    start,
-                    worker_shared,
-                    worker_events,
-                    worker_completion,
-                );
+                let mut worker =
+                    AuthWorker::new(start, worker_shared, worker_events, worker_completion);
                 run_worker(&mut worker, command_rx);
             });
         if let Err(error) = spawn_result {
@@ -1866,7 +1874,10 @@ async fn runtime_main(
     }
     shutdown.wait().await;
     {
-        let tx = lock(&shared).active.as_ref().map(|active| active.tx.clone());
+        let tx = lock(&shared)
+            .active
+            .as_ref()
+            .map(|active| active.tx.clone());
         if let Some(tx) = tx {
             let _ = tx.send(WorkerCommand::Cancel);
         }
@@ -2045,9 +2056,7 @@ impl PolkitHandle {
     pub fn pick_identity(&self, index: usize) {
         {
             let mut state = lock(&self.inner.shared);
-            if index >= state.snapshot.identities.len()
-                || index == state.snapshot.identity_index
-            {
+            if index >= state.snapshot.identities.len() || index == state.snapshot.identity_index {
                 return;
             }
             let username = state
@@ -2077,8 +2086,7 @@ impl PolkitHandle {
                 } else {
                     state.restarting = false;
                     state.snapshot.prompting = true;
-                    state.snapshot.error_text =
-                        "Only user accounts can authenticate.".to_owned();
+                    state.snapshot.error_text = "Only user accounts can authenticate.".to_owned();
                 }
             }
             state.refresh_busy();
@@ -2095,9 +2103,8 @@ impl PolkitHandle {
             .position(|identity| identity.uid == Some(current))
             .unwrap_or(0);
         let action_id = "org.freedesktop.policykit.exec";
-        let message = humanise(
-            "Authentication is needed to run `/usr/bin/lucid-preview' as the super user",
-        );
+        let message =
+            humanise("Authentication is needed to run `/usr/bin/lucid-preview' as the super user");
         let glyph = glyph_for(action_id, "");
         let generation;
         {
@@ -2212,10 +2219,7 @@ mod tests {
             humanise("Authentication is needed to run `/usr/bin/foo' as the super user"),
             "Authentication is needed to run “/usr/bin/foo” as the super user"
         );
-        assert_eq!(
-            humanise("Run `a' and `b' now"),
-            "Run “a” and “b” now"
-        );
+        assert_eq!(humanise("Run `a' and `b' now"), "Run “a” and “b” now");
         assert_eq!(humanise("stray ` backtick"), "stray ` backtick");
         assert_eq!(humanise("plain text"), "plain text");
     }
@@ -2223,21 +2227,48 @@ mod tests {
     #[test]
     fn glyph_for_matches_lucid_rules() {
         assert_eq!(glyph_for("org.freedesktop.policykit.exec", ""), "terminal");
-        assert_eq!(glyph_for("org.freedesktop.udisks2.filesystem-mount", ""), "drive");
+        assert_eq!(
+            glyph_for("org.freedesktop.udisks2.filesystem-mount", ""),
+            "drive"
+        );
         assert_eq!(glyph_for("io.systemd.mount", ""), "drive");
         assert_eq!(glyph_for("org.example.thing", "drive-harddisk"), "drive");
         assert_eq!(glyph_for("org.freedesktop.login1.reboot", ""), "power");
-        assert_eq!(glyph_for("org.freedesktop.systemd1.manage-units", ""), "power");
+        assert_eq!(
+            glyph_for("org.freedesktop.systemd1.manage-units", ""),
+            "power"
+        );
         assert_eq!(glyph_for("org.freedesktop.sysupdate1.update", ""), "power");
-        assert_eq!(glyph_for("org.freedesktop.NetworkManager.network-control", ""), "network");
-        assert_eq!(glyph_for("org.freedesktop.network1.set-link", ""), "network");
+        assert_eq!(
+            glyph_for("org.freedesktop.NetworkManager.network-control", ""),
+            "network"
+        );
+        assert_eq!(
+            glyph_for("org.freedesktop.network1.set-link", ""),
+            "network"
+        );
         assert_eq!(glyph_for("org.freedesktop.resolve1.set-dns", ""), "network");
-        assert_eq!(glyph_for("org.freedesktop.ModemManager.control", ""), "network");
-        assert_eq!(glyph_for("org.freedesktop.accounts.change-own-user-data", ""), "user");
+        assert_eq!(
+            glyph_for("org.freedesktop.ModemManager.control", ""),
+            "network"
+        );
+        assert_eq!(
+            glyph_for("org.freedesktop.accounts.change-own-user-data", ""),
+            "user"
+        );
         assert_eq!(glyph_for("org.freedesktop.home1.create-home", ""), "user");
-        assert_eq!(glyph_for("org.freedesktop.machine1.manage-machines", ""), "user");
-        assert_eq!(glyph_for("org.freedesktop.packagekit.install", ""), "package");
-        assert_eq!(glyph_for("org.freedesktop.Flatpak.app-install", ""), "package");
+        assert_eq!(
+            glyph_for("org.freedesktop.machine1.manage-machines", ""),
+            "user"
+        );
+        assert_eq!(
+            glyph_for("org.freedesktop.packagekit.install", ""),
+            "package"
+        );
+        assert_eq!(
+            glyph_for("org.freedesktop.Flatpak.app-install", ""),
+            "package"
+        );
         assert_eq!(glyph_for("org.example.action", "software-store"), "package");
         assert_eq!(glyph_for("org.example.action", ""), "shield");
         assert_eq!(glyph_symbol("shield"), "shield_lock");
@@ -2339,7 +2370,8 @@ mod tests {
 
     #[test]
     fn parses_process_start_time_with_spaces_in_comm() {
-        let stat = "1234 (my weird ) proc) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 1432853 20 21";
+        let stat =
+            "1234 (my weird ) proc) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 1432853 20 21";
         assert_eq!(parse_stat_start_time(stat), Some(1432853));
         assert_eq!(parse_stat_start_time("bad"), None);
     }
@@ -2380,14 +2412,15 @@ mod tests {
         assert_eq!(locale, "en_US.UTF-8");
         assert_eq!(path, AGENT_PATH);
 
-        let unregister = zbus::Message::method_call(AUTHORITY_PATH, "UnregisterAuthenticationAgent")
-            .unwrap()
-            .destination(AUTHORITY_BUS_NAME)
-            .unwrap()
-            .interface(AUTHORITY_INTERFACE)
-            .unwrap()
-            .build(&(session_subject("2"), AGENT_PATH))
-            .unwrap();
+        let unregister =
+            zbus::Message::method_call(AUTHORITY_PATH, "UnregisterAuthenticationAgent")
+                .unwrap()
+                .destination(AUTHORITY_BUS_NAME)
+                .unwrap()
+                .interface(AUTHORITY_INTERFACE)
+                .unwrap()
+                .build(&(session_subject("2"), AGENT_PATH))
+                .unwrap();
         assert_eq!(
             unregister.body().signature().to_string_no_parens(),
             "(sa{sv})s"

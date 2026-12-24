@@ -17,11 +17,7 @@ fn current_photo<'a>(inst: &WidgetInstance, ctx: &PaintContext<'a>) -> Option<&'
     if count == 0 {
         return None;
     }
-    if let Some((_, index)) = ctx
-        .photo_overrides
-        .iter()
-        .find(|(uid, _)| uid == &inst.uid)
-    {
+    if let Some((_, index)) = ctx.photo_overrides.iter().find(|(uid, _)| uid == &inst.uid) {
         return ctx.data.photos.get(index % count);
     }
     let now_secs = ctx.data.now.naive_unix_seconds();
@@ -41,11 +37,7 @@ fn photo_crossfade<'a>(
     if count < 2 || every == 0 {
         return None;
     }
-    if ctx
-        .photo_overrides
-        .iter()
-        .any(|(uid, _)| uid == &inst.uid)
-    {
+    if ctx.photo_overrides.iter().any(|(uid, _)| uid == &inst.uid) {
         return None;
     }
     let step_ms = u64::from(every) * 60_000;
@@ -78,7 +70,9 @@ fn paint_photo_empty(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style) 
             match std::env::var_os("HOME") {
                 Some(home) => {
                     let home = home.to_string_lossy().to_string();
-                    s.strip_prefix(&home).map(|rest| format!("~{rest}")).unwrap_or(s)
+                    s.strip_prefix(&home)
+                        .map(|rest| format!("~{rest}"))
+                        .unwrap_or(s)
                 }
                 None => s,
             }
@@ -89,10 +83,26 @@ fn paint_photo_empty(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style) 
     let lines = wrap_text(&text, text_size, 520, avail_w);
     let col_h = icon_d + canvas.u(6.0) + line_height(text_size) * lines.len().max(1) as f32;
     let top = ((canvas.h - col_h) * 0.5).max(0.0);
-    canvas.icon_centered("photo_library", canvas.w * 0.5, top + icon_d * 0.5, icon_d, style.faint, 1.0);
+    canvas.icon_centered(
+        "photo_library",
+        canvas.w * 0.5,
+        top + icon_d * 0.5,
+        icon_d,
+        style.faint,
+        1.0,
+    );
     let mut y = top + icon_d + canvas.u(6.0) + line_height(text_size) * 0.5;
     for line in &lines {
-        canvas.text_at(canvas.w * 0.5, y, line.clone(), text_size, 520, style.dim, TextAnchor::Center, Some(avail_w));
+        canvas.text_at(
+            canvas.w * 0.5,
+            y,
+            line.clone(),
+            text_size,
+            520,
+            style.dim,
+            TextAnchor::Center,
+            Some(avail_w),
+        );
         y += line_height(text_size);
     }
 }
@@ -128,7 +138,12 @@ fn card_corner(canvas: &Canvas) -> f32 {
     }
 }
 
-pub fn paint_photo(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_photo(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let photo = current_photo(inst, ctx);
     let Some(photo) = photo else {
         paint_photo_empty(canvas, inst, style);
@@ -155,9 +170,29 @@ pub fn paint_photo(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
             );
             if let Some((prev, alpha)) = fade {
                 let prev_source = prev.path.to_string_lossy().to_string();
-                photo_image(canvas, x, y, side, side, &prev_source, Some(shape_name.clone()), 0.0, 1.0 - alpha);
+                photo_image(
+                    canvas,
+                    x,
+                    y,
+                    side,
+                    side,
+                    &prev_source,
+                    Some(shape_name.clone()),
+                    0.0,
+                    1.0 - alpha,
+                );
             }
-            photo_image(canvas, x, y, side, side, &source, Some(shape_name), 0.0, 1.0);
+            photo_image(
+                canvas,
+                x,
+                y,
+                side,
+                side,
+                &source,
+                Some(shape_name),
+                0.0,
+                1.0,
+            );
         }
         "polaroid" => {
             // Print card with a faint ink wash (the card shows through),
@@ -166,12 +201,39 @@ pub fn paint_photo(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
             let margin = canvas.u(12.0);
             let strip = canvas.u(34.0);
             let print_h = (canvas.h - margin * 2.0 - strip).max(1.0);
-            canvas.rect(margin, margin, canvas.w - margin * 2.0, print_h, canvas.u(10.0), with_alpha(style.ink, 0.06));
+            canvas.rect(
+                margin,
+                margin,
+                canvas.w - margin * 2.0,
+                print_h,
+                canvas.u(10.0),
+                with_alpha(style.ink, 0.06),
+            );
             if let Some((prev, alpha)) = fade {
                 let prev_source = prev.path.to_string_lossy().to_string();
-                photo_image(canvas, margin, margin, canvas.w - margin * 2.0, print_h, &prev_source, None, canvas.u(10.0), 1.0 - alpha);
+                photo_image(
+                    canvas,
+                    margin,
+                    margin,
+                    canvas.w - margin * 2.0,
+                    print_h,
+                    &prev_source,
+                    None,
+                    canvas.u(10.0),
+                    1.0 - alpha,
+                );
             }
-            photo_image(canvas, margin, margin, canvas.w - margin * 2.0, print_h, &source, None, canvas.u(10.0), 1.0);
+            photo_image(
+                canvas,
+                margin,
+                margin,
+                canvas.w - margin * 2.0,
+                print_h,
+                &source,
+                None,
+                canvas.u(10.0),
+                1.0,
+            );
             let label = photo_date_label(photo.modified_secs);
             if !label.is_empty() {
                 let cap_y = margin + print_h + canvas.u(6.0) + line_height(canvas.u(14.0)) * 0.5;
@@ -191,12 +253,31 @@ pub fn paint_photo(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
             // Frame: full-bleed, card-corner clip, faint wash behind,
             // translucent date chip at the bottom-left.
             let corner = card_corner(canvas);
-            canvas.rect(0.0, 0.0, canvas.w, canvas.h, corner, with_alpha(style.ink, 0.06));
+            canvas.rect(
+                0.0,
+                0.0,
+                canvas.w,
+                canvas.h,
+                corner,
+                with_alpha(style.ink, 0.06),
+            );
             if let Some((prev, alpha)) = fade {
                 let prev_source = prev.path.to_string_lossy().to_string();
-                photo_image(canvas, 0.0, 0.0, canvas.w, canvas.h, &prev_source, None, corner, 1.0 - alpha);
+                photo_image(
+                    canvas,
+                    0.0,
+                    0.0,
+                    canvas.w,
+                    canvas.h,
+                    &prev_source,
+                    None,
+                    corner,
+                    1.0 - alpha,
+                );
             }
-            photo_image(canvas, 0.0, 0.0, canvas.w, canvas.h, &source, None, corner, 1.0);
+            photo_image(
+                canvas, 0.0, 0.0, canvas.w, canvas.h, &source, None, corner, 1.0,
+            );
             if inst.opts.photo_show_date {
                 let label = photo_date_label(photo.modified_secs);
                 if !label.is_empty() {
@@ -204,8 +285,24 @@ pub fn paint_photo(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
                     let chip_h = canvas.u(26.0);
                     let x = canvas.u(12.0);
                     let y = canvas.h - chip_h - canvas.u(12.0);
-                    canvas.rect(x, y, chip_w, chip_h, chip_h * 0.5, with_alpha(style.card_fill, 0.78));
-                    canvas.text_at(x + chip_w * 0.5, y + chip_h * 0.5, label, canvas.u(12.0), 560, style.ink, TextAnchor::Center, None);
+                    canvas.rect(
+                        x,
+                        y,
+                        chip_w,
+                        chip_h,
+                        chip_h * 0.5,
+                        with_alpha(style.card_fill, 0.78),
+                    );
+                    canvas.text_at(
+                        x + chip_w * 0.5,
+                        y + chip_h * 0.5,
+                        label,
+                        canvas.u(12.0),
+                        560,
+                        style.ink,
+                        TextAnchor::Center,
+                        None,
+                    );
                 }
             }
         }

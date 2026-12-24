@@ -897,7 +897,10 @@ fn panel_size_springs_between_settled_sizes() {
         .collect();
     let many = sample_model(many_rows, Some(0));
     let tall = launcher_layout_for_model(&many, &look).panel;
-    assert!(tall.h > settled_few.h + 50.0, "fixture must resize the panel");
+    assert!(
+        tall.h > settled_few.h + 50.0,
+        "fixture must resize the panel"
+    );
     motion.sync(&many, &look);
     motion.advance(1.0 / 120.0);
     let mid = motion.snapshot();
@@ -947,14 +950,28 @@ fn outgoing_body_is_preserved_and_interrupted_transitions_do_not_pop() {
         motion.advance(1.0 / 120.0);
     }
     let mid = motion.snapshot();
-    let out_mid = mid.outgoing.as_ref().expect("outgoing should persist mid-flight");
+    let out_mid = mid
+        .outgoing
+        .as_ref()
+        .expect("outgoing should persist mid-flight");
     assert!(out_mid.fade < 1.0 && out_mid.fade > 0.0);
-    assert!(out_mid.slide_x < 0.0, "outgoing slides out left: {}", out_mid.slide_x);
+    assert!(
+        out_mid.slide_x < 0.0,
+        "outgoing slides out left: {}",
+        out_mid.slide_x
+    );
     assert!(mid.content_slide_x > 0.0);
-    let scene =
-        launcher_scene_animated_with_look(&commands, &ThemePalette::default(), &mid, &look);
-    let apps_text = scene.texts.iter().find(|t| t.text == "AppsRow").expect("outgoing row painted");
-    let lock_text = scene.texts.iter().find(|t| t.text == "Lock").expect("incoming row painted");
+    let scene = launcher_scene_animated_with_look(&commands, &ThemePalette::default(), &mid, &look);
+    let apps_text = scene
+        .texts
+        .iter()
+        .find(|t| t.text == "AppsRow")
+        .expect("outgoing row painted");
+    let lock_text = scene
+        .texts
+        .iter()
+        .find(|t| t.text == "Lock")
+        .expect("incoming row painted");
     assert!(apps_text.x < lock_text.x);
 
     // Interrupt to Clipboard: the outgoing snapshot becomes the Commands
@@ -968,10 +985,17 @@ fn outgoing_body_is_preserved_and_interrupted_transitions_do_not_pop() {
     let out2 = interrupted.outgoing.expect("interrupted outgoing missing");
     assert_eq!(out2.model.mode, LauncherMode::Commands);
     assert_eq!(out2.model.rows[0].name, "Lock");
-    assert!((out2.fade - before_interrupt.content_fade).abs() < 1e-6,
-        "outgoing fade {} continues incoming fade {} without a pop", out2.fade, before_interrupt.content_fade);
+    assert!(
+        (out2.fade - before_interrupt.content_fade).abs() < 1e-6,
+        "outgoing fade {} continues incoming fade {} without a pop",
+        out2.fade,
+        before_interrupt.content_fade
+    );
     assert!((out2.slide_x - before_interrupt.content_slide_x).abs() < 1e-6);
-    assert!(interrupted.content_slide_x > 0.0, "forward interruption enters from right");
+    assert!(
+        interrupted.content_slide_x > 0.0,
+        "forward interruption enters from right"
+    );
 
     settle_motion(&mut motion);
     let settled = motion.snapshot();
@@ -989,10 +1013,19 @@ fn outgoing_body_is_preserved_and_interrupted_transitions_do_not_pop() {
     }
     let mid_expansion = motion.snapshot().tab_expansion(LauncherMode::Commands);
     motion.sync(&apps, &look);
-    assert_eq!(motion.snapshot().tab_expansion(LauncherMode::Commands), mid_expansion);
-    assert_eq!(motion.snapshot().outgoing.unwrap().model.mode, LauncherMode::Commands);
+    assert_eq!(
+        motion.snapshot().tab_expansion(LauncherMode::Commands),
+        mid_expansion
+    );
+    assert_eq!(
+        motion.snapshot().outgoing.unwrap().model.mode,
+        LauncherMode::Commands
+    );
     settle_motion(&mut motion);
-    assert_eq!(motion.snapshot().tab_expansion(LauncherMode::Apps), Some(1.0));
+    assert_eq!(
+        motion.snapshot().tab_expansion(LauncherMode::Apps),
+        Some(1.0)
+    );
 }
 
 #[test]
@@ -1003,9 +1036,16 @@ fn staggered_tab_entrance_assembles_in_order_and_snaps() {
     motion.start_open();
     motion.sync(&model, &look);
     let at_open = motion.snapshot();
-    let apps = at_open.tab_entrance(LauncherMode::Apps).expect("entrance present");
-    let power = at_open.tab_entrance(LauncherMode::Power).expect("entrance present");
-    assert!(apps.1 <= 0.01 && power.1 <= 0.01, "opacity starts at zero: {apps:?} {power:?}");
+    let apps = at_open
+        .tab_entrance(LauncherMode::Apps)
+        .expect("entrance present");
+    let power = at_open
+        .tab_entrance(LauncherMode::Power)
+        .expect("entrance present");
+    assert!(
+        apps.1 <= 0.01 && power.1 <= 0.01,
+        "opacity starts at zero: {apps:?} {power:?}"
+    );
     assert!(apps.0 < 0.8 && power.0 < 0.8);
 
     // After ~200ms the first tab has largely arrived; the last is behind it.
@@ -1015,7 +1055,12 @@ fn staggered_tab_entrance_assembles_in_order_and_snaps() {
     let mid = motion.snapshot();
     let apps_mid = mid.tab_entrance(LauncherMode::Apps).unwrap_or((1.0, 1.0));
     let power_mid = mid.tab_entrance(LauncherMode::Power).unwrap_or((1.0, 1.0));
-    assert!(apps_mid.1 > power_mid.1, "stagger: apps {} ahead of power {}", apps_mid.1, power_mid.1);
+    assert!(
+        apps_mid.1 > power_mid.1,
+        "stagger: apps {} ahead of power {}",
+        apps_mid.1,
+        power_mid.1
+    );
     assert!(motion.tab_animating());
 
     settle_motion(&mut motion);
@@ -1046,7 +1091,12 @@ fn tab_springs_respect_motion_scale() {
         while steps < 2400 {
             motion.advance(1.0 / 120.0);
             steps += 1;
-            if motion.snapshot().tab_expansion(LauncherMode::Commands).unwrap_or(0.0) > 0.99 {
+            if motion
+                .snapshot()
+                .tab_expansion(LauncherMode::Commands)
+                .unwrap_or(0.0)
+                > 0.99
+            {
                 break;
             }
         }
@@ -1055,8 +1105,14 @@ fn tab_springs_respect_motion_scale() {
     let fast = steps_to_expand(0.5);
     let normal = steps_to_expand(1.0);
     let slow = steps_to_expand(2.0);
-    assert!(fast < normal, "scale 0.5 ({fast}) faster than 1.0 ({normal})");
-    assert!(slow > normal, "scale 2.0 ({slow}) slower than 1.0 ({normal})");
+    assert!(
+        fast < normal,
+        "scale 0.5 ({fast}) faster than 1.0 ({normal})"
+    );
+    assert!(
+        slow > normal,
+        "scale 2.0 ({slow}) slower than 1.0 ({normal})"
+    );
 }
 
 #[test]
@@ -1096,14 +1152,25 @@ fn hit_testing_tracks_animated_tab_geometry() {
             )
         })
         .collect();
-    let animated =
-        launcher_animated_mode_tabs(&settled_layout, &look, &metrics, LauncherMode::Commands, &mid.tab_expansions);
+    let animated = launcher_animated_mode_tabs(
+        &settled_layout,
+        &look,
+        &metrics,
+        LauncherMode::Commands,
+        &mid.tab_expansions,
+    );
     let (_, animated_commands) = animated
         .iter()
         .find(|(mode, _)| *mode == LauncherMode::Commands)
         .unwrap();
     assert_eq!(
-        launcher_hit_animated_look(&commands, animated_commands.cx(), animated_commands.cy(), &look, &mid),
+        launcher_hit_animated_look(
+            &commands,
+            animated_commands.cx(),
+            animated_commands.cy(),
+            &look,
+            &mid
+        ),
         LauncherHit::Mode(LauncherMode::Commands)
     );
     let (_, settled_commands) = settled_layout
@@ -1150,11 +1217,7 @@ fn hit_testing_tracks_animated_tab_geometry() {
     );
 }
 
-fn picker_model(
-    style: &str,
-    count: usize,
-    current: usize,
-) -> WallpaperPickerModel {
+fn picker_model(style: &str, count: usize, current: usize) -> WallpaperPickerModel {
     let mut config = bwliss_shell::launcher::WallpaperPickerConfig::default();
     config.style = style.to_owned();
     WallpaperPickerModel {
@@ -1191,7 +1254,11 @@ fn bento_slots_match_lucid_geometry() {
     };
     let hero = at(0);
     assert!(hero.opacity > 0.99);
-    assert!((hero.rect.w - 900.0 * 0.34).abs() < 2.0, "hero share: {}", hero.rect.w);
+    assert!(
+        (hero.rect.w - 900.0 * 0.34).abs() < 2.0,
+        "hero share: {}",
+        hero.rect.w
+    );
     assert!((hero.rect.h - area.h).abs() < 0.01);
     // Prev column: two stacked halves at the left edge.
     let prev = at(-1);
@@ -1226,10 +1293,13 @@ fn strip_and_pills_slots_keep_current_visible() {
         assert_eq!(current.opacity, 1.0, "{style}");
         assert!(
             current.rect.x >= area.x && current.rect.right() <= area.right() + 1.0,
-            "{style} current card off-stage: {:?}", current.rect
+            "{style} current card off-stage: {:?}",
+            current.rect
         );
         assert!(
-            slots.iter().any(|slot| slot.item_index != picker.current && slot.opacity > 0.5),
+            slots
+                .iter()
+                .any(|slot| slot.item_index != picker.current && slot.opacity > 0.5),
             "{style} neighbours visible"
         );
     }
@@ -1255,7 +1325,9 @@ fn tiles_slots_scroll_to_contain_current() {
     let current = slots.iter().find(|slot| slot.item_index == 18).unwrap();
     assert!(
         current.rect.x >= area.x && current.rect.right() <= area.right() + 1.0,
-        "current tile contained: {:?} in {:?}", current.rect, area
+        "current tile contained: {:?} in {:?}",
+        current.rect,
+        area
     );
     // Tiles flow top-to-bottom: 18 is column 9, row 0 at two rows.
     assert!((current.rect.y - area.y - 5.0).abs() < 6.0);
@@ -1282,8 +1354,17 @@ fn picker_layout_sizes_panel_and_hits_cards() {
         LauncherHit::Entry(hero.result_index)
     );
     // The settled scene paints image cards (bg tiles) for the picker.
-    let scene = launcher_scene_animated_with_look(&model, &ThemePalette::default(), &LauncherAnim::snap(&model), &look);
-    assert!(scene.rects.len() > 10, "picker cards painted: {}", scene.rects.len());
+    let scene = launcher_scene_animated_with_look(
+        &model,
+        &ThemePalette::default(),
+        &LauncherAnim::snap(&model),
+        &look,
+    );
+    assert!(
+        scene.rects.len() > 10,
+        "picker cards painted: {}",
+        scene.rects.len()
+    );
 }
 
 fn picker_current(model: &LauncherModel) -> usize {

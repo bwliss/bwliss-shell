@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Weather, network stats and agenda subview painting.
 
-use super::*;
-use super::super::{NetworkStats, capped_text, text_width};
+use super::super::{capped_text, text_width, NetworkStats};
 use super::controls::paint_button;
+use super::*;
 
 pub fn paint_weather_block(
     scene: &mut Scene,
@@ -17,7 +17,12 @@ pub fn paint_weather_block(
         let color = rgba(theme.on_surface_variant, 0.82);
         draw_icon(
             scene,
-            rect(area.x, area.cy() - look.dp(14.0), look.dp(28.0), look.dp(28.0)),
+            rect(
+                area.x,
+                area.cy() - look.dp(14.0),
+                look.dp(28.0),
+                look.dp(28.0),
+            ),
             "partly_cloudy_day",
             look.dp(22.0),
             color,
@@ -82,7 +87,12 @@ pub fn paint_weather_block(
     }
     draw_icon(
         scene,
-        rect(area.right() - look.dp(42.0), area.y, look.dp(28.0), look.dp(28.0)),
+        rect(
+            area.right() - look.dp(42.0),
+            area.y,
+            look.dp(28.0),
+            look.dp(28.0),
+        ),
         report.glyph(),
         look.dp(22.0),
         rgba(theme.primary, 1.0),
@@ -328,10 +338,7 @@ pub fn paint_network_stats(
     // The interface name rides along in the wide network view only; in a
     // half-width block it would collide with the Up rate.
     if area.w >= look.dp(300.0).max(200.0) {
-        if let Some(interface) = stats
-            .map(|s| s.interface.trim())
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(interface) = stats.map(|s| s.interface.trim()).filter(|s| !s.is_empty()) {
             scene.text_anchored(
                 area.right(),
                 area.y,

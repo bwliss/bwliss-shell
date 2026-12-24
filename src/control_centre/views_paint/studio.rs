@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! PanelStudio painting.
 
-use super::*;
-use super::super::{StudioAction, capped_text};
+use super::super::{capped_text, StudioAction};
 use super::controls::{paint_icon_button, paint_small_chip};
+use super::*;
 
 pub fn paint_studio(
     scene: &mut Scene,
@@ -18,10 +18,28 @@ pub fn paint_studio(
     let sub = &layout.subview;
     for (preset, rect) in &studio.preset_buttons {
         let target = ControlCentreTarget::Studio(StudioAction::Preset(*preset));
-        paint_small_chip(scene, *rect, preset.label(), model, &target, theme, look, false);
+        paint_small_chip(
+            scene,
+            *rect,
+            preset.label(),
+            model,
+            &target,
+            theme,
+            look,
+            false,
+        );
     }
     let reset_target = ControlCentreTarget::Studio(StudioAction::ResetLayout);
-    paint_small_chip(scene, studio.reset, "Reset", model, &reset_target, theme, look, false);
+    paint_small_chip(
+        scene,
+        studio.reset,
+        "Reset",
+        model,
+        &reset_target,
+        theme,
+        look,
+        false,
+    );
 
     let section_x = sub.header.x;
     let blocks_y = studio
@@ -142,9 +160,7 @@ pub fn paint_studio(
             .studio_notice
             .as_deref()
             .map(|n| capped_text(n, sub.header.w - 8.0, look.fs(9.5).max(8.0)))
-            .unwrap_or_else(|| {
-                "Changes save to bwliss/control_centre.json.".to_owned()
-            }),
+            .unwrap_or_else(|| "Changes save to bwliss/control_centre.json.".to_owned()),
         look.fs(9.5).max(8.0),
         500,
         rgba(theme.on_surface_variant, 0.85),
@@ -232,11 +248,7 @@ pub fn paint_studio_block_row(
         "expand_more",
         StudioAction::MoveBlockDown(row.index),
     );
-    ctrl!(
-        row.remove,
-        "delete",
-        StudioAction::RemoveBlock(row.index),
-    );
+    ctrl!(row.remove, "delete", StudioAction::RemoveBlock(row.index),);
     if row.lie.w > 0.0 {
         let target = ControlCentreTarget::Studio(StudioAction::ToggleLie(row.index));
         paint_small_chip(
@@ -387,9 +399,5 @@ pub fn paint_studio_tile_row(
         if tile.big { "check" } else { "crop_square" },
         StudioAction::ToggleTileBig(row.index),
     );
-    ctrl!(
-        row.remove,
-        "delete",
-        StudioAction::RemoveTile(row.index),
-    );
+    ctrl!(row.remove, "delete", StudioAction::RemoveTile(row.index),);
 }

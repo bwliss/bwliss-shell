@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Low-level launcher painting: mode bar, empty state, calc rows and content.
 
-use crate::render::icon_vcenter;
 use super::*;
+use crate::render::icon_vcenter;
 
 pub(super) const BODY_LARGE: f32 = 15.0;
 pub(super) const BODY_MEDIUM: f32 = 13.0;
@@ -100,8 +100,7 @@ pub(super) fn paint_launcher_mode_bar(
             .clamp(0.0, 1.0);
         // Staggered entrance (Lucid `arrive`): the whole pill scales from
         // 0.6 about its centre and fades in, per tab in row order.
-        let (entrance_scale, entrance_alpha) =
-            anim.tab_entrance(*mode).unwrap_or((1.0, 1.0));
+        let (entrance_scale, entrance_alpha) = anim.tab_entrance(*mode).unwrap_or((1.0, 1.0));
         let entrance_alpha = entrance_alpha.clamp(0.0, 1.0);
         if entrance_alpha <= 0.005 {
             continue;
@@ -585,8 +584,9 @@ fn accent_disc_asset(rgb: [u8; 3]) -> Arc<IconAsset> {
         }
     }
     let asset = Arc::new(
-        IconAsset::from_premultiplied_rgba(DISC, DISC, pixels)
-            .unwrap_or_else(|_| IconAsset::from_premultiplied_rgba(1, 1, vec![0, 0, 0, 0]).unwrap()),
+        IconAsset::from_premultiplied_rgba(DISC, DISC, pixels).unwrap_or_else(|_| {
+            IconAsset::from_premultiplied_rgba(1, 1, vec![0, 0, 0, 0]).unwrap()
+        }),
     );
     if let Ok(mut map) = cache.lock() {
         map.insert(rgb, Arc::clone(&asset));
@@ -647,8 +647,12 @@ pub(super) fn paint_wallpaper_picker(
         if is_tiles {
             let open = hot || is_current;
             let frac = if open { 0.34 } else { 0.26 };
-            radius = (if open { look.rad(28.0 * scale) } else { look.rad(16.0 * scale) })
-                .min(rect.w.min(rect.h) * frac);
+            radius = (if open {
+                look.rad(28.0 * scale)
+            } else {
+                look.rad(16.0 * scale)
+            })
+            .min(rect.w.min(rect.h) * frac);
             let grow = if pressed {
                 1.0 - 4.0 / rect.w.max(1.0)
             } else if open {
@@ -756,7 +760,11 @@ pub(super) fn paint_wallpaper_picker(
                 (palette.primary[2].clamp(0.0, 1.0) * 255.0).round() as u8,
             ];
             if wide {
-                let size = if is_tiles { look.dp(22.0) } else { look.dp(24.0) };
+                let size = if is_tiles {
+                    look.dp(22.0)
+                } else {
+                    look.dp(24.0)
+                };
                 let inset = if is_tiles { 0.0 } else { look.dp(10.0) };
                 let badge = Rect {
                     x: rect.right() - size - inset,
@@ -799,10 +807,12 @@ pub(super) fn paint_wallpaper_picker(
         }
     }
 
-
     // Caption for the hovered or selected wallpaper.
     let hovered = match model.hover {
-        Some(LauncherHit::Entry(entry)) => picker.items.iter().position(|item| item.result_index == entry),
+        Some(LauncherHit::Entry(entry)) => picker
+            .items
+            .iter()
+            .position(|item| item.result_index == entry),
         _ => None,
     };
     let index = hovered.unwrap_or(picker.current);
@@ -814,26 +824,57 @@ pub(super) fn paint_wallpaper_picker(
         let counter = format!("{} / {}", index + 1, picker.items.len());
         let show_pill = picker.config.style == "strip" && item.applied;
         let pill_size = scaled(LABEL_SMALL);
-        let pill_w = "On the desktop".chars().count() as f32 * pill_size * TEXT_CHAR_WIDTH + px(16.0);
+        let pill_w =
+            "On the desktop".chars().count() as f32 * pill_size * TEXT_CHAR_WIDTH + px(16.0);
         let gap = px(10.0);
         let area = layout.picker_area;
         let cy = area.bottom() + px(12.0) + launcher_line_height(size) * 0.5;
         let name_w = item.name.chars().count() as f32 * size * TEXT_CHAR_WIDTH;
         // Slack so a name measured at exactly its own width is not
         // float-elided to `chars-2 + …`.
-        let name = capped_text(&item.name, name_w.min((area.w - px(200.0)).max(px(60.0))) * 1.05 + 4.0, size);
+        let name = capped_text(
+            &item.name,
+            name_w.min((area.w - px(200.0)).max(px(60.0))) * 1.05 + 4.0,
+            size,
+        );
         let shown_w = name.chars().count() as f32 * size * TEXT_CHAR_WIDTH;
         let counter_w = counter.chars().count() as f32 * counter_size * TEXT_CHAR_WIDTH;
-        let mut x = area.cx() - (shown_w + gap + if show_pill { pill_w + gap } else { 0.0 } + counter_w) * 0.5;
-        scene.text(x, text_vcenter(cy, size), &name, size, 500, palette.on_surface, FontFamily::Sans);
+        let mut x = area.cx()
+            - (shown_w + gap + if show_pill { pill_w + gap } else { 0.0 } + counter_w) * 0.5;
+        scene.text(
+            x,
+            text_vcenter(cy, size),
+            &name,
+            size,
+            500,
+            palette.on_surface,
+            FontFamily::Sans,
+        );
         x += shown_w + gap;
         if show_pill {
             let h = px(22.0);
             scene.round_rect(x, cy - h * 0.5, pill_w, h, h * 0.5, palette.primary);
-            scene.text_anchored(x + pill_w * 0.5, text_vcenter(cy, pill_size), "On the desktop", pill_size, 560, palette.fg_on_fill, FontFamily::Sans, TextAnchor::Center);
+            scene.text_anchored(
+                x + pill_w * 0.5,
+                text_vcenter(cy, pill_size),
+                "On the desktop",
+                pill_size,
+                560,
+                palette.fg_on_fill,
+                FontFamily::Sans,
+                TextAnchor::Center,
+            );
             x += pill_w + gap;
         }
-        scene.text(x, text_vcenter(cy, counter_size), &counter, counter_size, 420, with_alpha(palette.on_surface_variant, 0.88), FontFamily::Sans);
+        scene.text(
+            x,
+            text_vcenter(cy, counter_size),
+            &counter,
+            counter_size,
+            420,
+            with_alpha(palette.on_surface_variant, 0.88),
+            FontFamily::Sans,
+        );
 
         // Horizontal scrollbar under the caption so browsing position
         // is visible (and grabbable) across all styles (bento, strip,
@@ -880,7 +921,6 @@ pub(super) fn paint_wallpaper_picker(
             );
         }
     }
-
 }
 
 /// Everything below the mode head: search field, results and footer. The

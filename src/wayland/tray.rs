@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     pub(super) fn poll_tray(&mut self) {
         let mut latest: Option<Arc<TraySnapshot>> = None;
         while let Ok(event) = self.tray_events.try_recv() {
@@ -771,11 +770,13 @@ impl App {
                     };
                     if let Some(item_key) = item_key {
                         let horizontal_axis = notches_v == 0.0 && notches_h != 0.0;
-                        let source = if horizontal_axis { notches_h } else { notches_v };
-                        let (delta, remainder) = glint::scroll::accumulate_steps(
-                            self.tray_ui_state.axis_accum,
-                            source,
-                        );
+                        let source = if horizontal_axis {
+                            notches_h
+                        } else {
+                            notches_v
+                        };
+                        let (delta, remainder) =
+                            glint::scroll::accumulate_steps(self.tray_ui_state.axis_accum, source);
                         self.tray_ui_state.axis_accum = remainder;
                         if delta != 0 {
                             let sent = if horizontal_axis {
@@ -963,7 +964,9 @@ impl App {
             });
             if morph.is_some_and(|morph| morph.done) {
                 (None, false, true)
-            } else if let (Some(face_rect), Some(morph)) = (face_rect, morph.filter(|m| m.animating)) {
+            } else if let (Some(face_rect), Some(morph)) =
+                (face_rect, morph.filter(|m| m.animating))
+            {
                 if surface.closing_at.is_none() {
                     // Clip input to the morphing panel while entering;
                     // closing already emptied the region at close time.
@@ -991,7 +994,11 @@ impl App {
                     self.motion.reduced,
                     true,
                 );
-                let scene = if blur > 0.05 { scene.blurred(blur) } else { scene };
+                let scene = if blur > 0.05 {
+                    scene.blurred(blur)
+                } else {
+                    scene
+                };
                 (Some(scene), true, false)
             } else {
                 if surface.closing_at.is_none() {

@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     /// Whether KitWM currently draws compositor titlebars (which already
     /// provide the window close button). KitWM publishes this flag live in
     /// the runtime directory so toggling titlebars updates existing windows;
@@ -26,7 +25,7 @@ impl App {
             .unwrap_or(false)
     }
 
-        pub(super) fn settings_is_visible(&self) -> bool {
+    pub(super) fn settings_is_visible(&self) -> bool {
         self.settings.as_ref().is_some_and(|s| s.visible)
     }
 
@@ -268,7 +267,9 @@ impl App {
             wallpaper_thumbs: self
                 .wallpaper_candidates
                 .iter()
-                .map(|path| bwliss_shell::wallpaper::wallpaper_thumb_cache_get(&self.wallpaper_thumbs, path))
+                .map(|path| {
+                    bwliss_shell::wallpaper::wallpaper_thumb_cache_get(&self.wallpaper_thumbs, path)
+                })
                 .collect(),
             wallpaper_current: self.wallpaper_snapshot.current.clone(),
             wallpaper_scroll: self.motion.settings.wallpaper_scroll.value,
@@ -353,18 +354,13 @@ impl App {
         ) {
             return;
         }
-        let current = bwliss_shell::prefs_schema::current_choice_with(
-            &self.look,
-            &self.prefs.extra,
-            key,
-        )
-        .unwrap_or_default();
-        let families = std::sync::Arc::new(
-            bwliss_shell::prefs_schema::font_families_with_current(
-                &bwliss_shell::prefs_schema::installed_font_families(),
-                &current,
-            ),
-        );
+        let current =
+            bwliss_shell::prefs_schema::current_choice_with(&self.look, &self.prefs.extra, key)
+                .unwrap_or_default();
+        let families = std::sync::Arc::new(bwliss_shell::prefs_schema::font_families_with_current(
+            &bwliss_shell::prefs_schema::installed_font_families(),
+            &current,
+        ));
         let highlighted =
             bwliss_shell::prefs_schema::font_family_index(&families, &current).unwrap_or(0);
         let mut dropdown = FontDropdownState {
@@ -374,8 +370,7 @@ impl App {
             filter_cursor: 0,
             filter_anchor: 0,
             highlighted,
-            first_visible: highlighted
-                .saturating_sub(crate::render::paint::FONT_VISIBLE_ROWS / 2),
+            first_visible: highlighted.saturating_sub(crate::render::paint::FONT_VISIBLE_ROWS / 2),
             scroll_accum: 0.0,
         };
         let total = dropdown.families.len();
@@ -430,14 +425,14 @@ impl App {
     }
 
     /// Horizontal strip scroll limit + metrics for the current model.
-    fn wallpaper_strip_geometry(
-        &self,
-    ) -> Option<(crate::render::paint::SettingsLayout, f32, f32)> {
+    fn wallpaper_strip_geometry(&self) -> Option<(crate::render::paint::SettingsLayout, f32, f32)> {
         let model = self.settings_model_for(None, None, String::new())?;
         let layout = crate::render::paint::settings_layout_for(&model, model.height, model.page);
         let wallpaper = layout.wallpaper.as_ref()?;
-        let limit =
-            crate::render::paint::wallpaper_scroll_limit(model.wallpaper_candidates.len(), wallpaper.strip.w);
+        let limit = crate::render::paint::wallpaper_scroll_limit(
+            model.wallpaper_candidates.len(),
+            wallpaper.strip.w,
+        );
         Some((layout, limit, model.wallpaper_scroll))
     }
 
@@ -500,8 +495,7 @@ impl App {
         let Some(model) = self.settings_model_for(None, None, String::new()) else {
             return;
         };
-        let layout =
-            crate::render::paint::settings_layout_for(&model, model.height, model.page);
+        let layout = crate::render::paint::settings_layout_for(&model, model.height, model.page);
         let Some(metrics) =
             crate::render::paint::settings_rail_scrollbar_metrics(&layout, model.height)
         else {
@@ -519,7 +513,10 @@ impl App {
     }
 
     /// Builds the shared edit state for a text field from its storage.
-    pub(super) fn field_edit(&self, field: SettingsTextField) -> Option<glint::text_input::TextEdit> {
+    pub(super) fn field_edit(
+        &self,
+        field: SettingsTextField,
+    ) -> Option<glint::text_input::TextEdit> {
         let settings = self.settings.as_ref()?;
         Some(match field {
             SettingsTextField::RailSearch | SettingsTextField::SearchPage => {
@@ -543,7 +540,11 @@ impl App {
     }
 
     /// Writes a shared edit state back to its field's storage.
-    pub(super) fn store_field_edit(&mut self, field: SettingsTextField, edit: glint::text_input::TextEdit) {
+    pub(super) fn store_field_edit(
+        &mut self,
+        field: SettingsTextField,
+        edit: glint::text_input::TextEdit,
+    ) {
         let history = edit.history();
         let (text, cursor, anchor) = edit.into_parts();
         let Some(settings) = self.settings.as_mut() else {
@@ -608,7 +609,11 @@ impl App {
         } else {
             SettingsTextField::RailSearch
         };
-        if self.settings.as_ref().is_some_and(|s| s.text_menu.is_some()) {
+        if self
+            .settings
+            .as_ref()
+            .is_some_and(|s| s.text_menu.is_some())
+        {
             if event.keysym == Keysym::Escape {
                 self.close_text_menu();
                 return true;
@@ -647,11 +652,9 @@ impl App {
                 let Some(mut edit) = self.field_edit(field) else {
                     return true;
                 };
-                let Some(key) = super::text_input::text_input_key(
-                    event,
-                    self.ctrl_pressed,
-                    self.alt_pressed,
-                ) else {
+                let Some(key) =
+                    super::text_input::text_input_key(event, self.ctrl_pressed, self.alt_pressed)
+                else {
                     return true;
                 };
                 let outcome = super::text_input::apply_text_key_limited(
@@ -788,27 +791,27 @@ impl App {
     }
 
     pub(super) fn font_scrollbar_to(&mut self, y: f32, key: &'static str) {
-        let window =
-            self.settings_model_for(None, None, String::new())
-                .and_then(|model| {
-                    let content_height = self
-                        .settings
-                        .as_ref()
-                        .map(|settings| settings.content_height)
-                        .unwrap_or(model.height);
-                    let scroll = self
-                        .settings
-                        .as_ref()
-                        .map(|settings| settings.scroll)
-                        .unwrap_or(0.0);
-                    crate::render::paint::font_dropdown_window_at_point(
-                        &model,
-                        y,
-                        content_height,
-                        scroll,
-                        key,
-                    )
-                });
+        let window = self
+            .settings_model_for(None, None, String::new())
+            .and_then(|model| {
+                let content_height = self
+                    .settings
+                    .as_ref()
+                    .map(|settings| settings.content_height)
+                    .unwrap_or(model.height);
+                let scroll = self
+                    .settings
+                    .as_ref()
+                    .map(|settings| settings.scroll)
+                    .unwrap_or(0.0);
+                crate::render::paint::font_dropdown_window_at_point(
+                    &model,
+                    y,
+                    content_height,
+                    scroll,
+                    key,
+                )
+            });
         let Some((first, visible_rows, total)) = window else {
             return;
         };
@@ -826,11 +829,8 @@ impl App {
 
     pub(super) fn choose_font_family(&mut self, key: &'static str, family: String) {
         self.close_font_dropdown(true);
-        let current = bwliss_shell::prefs_schema::current_choice_with(
-            &self.look,
-            &self.prefs.extra,
-            key,
-        );
+        let current =
+            bwliss_shell::prefs_schema::current_choice_with(&self.look, &self.prefs.extra, key);
         if current.as_deref() != Some(family.as_str()) {
             self.save_look_preference(key, serde_json::Value::String(family));
         }
@@ -843,7 +843,11 @@ impl App {
         let Some(key) = self.font_dropdown_open_key() else {
             return;
         };
-        if self.settings.as_ref().is_some_and(|s| s.text_menu.is_some()) {
+        if self
+            .settings
+            .as_ref()
+            .is_some_and(|s| s.text_menu.is_some())
+        {
             if event.keysym == Keysym::Escape {
                 self.close_text_menu();
                 return;
@@ -858,10 +862,9 @@ impl App {
             }
             Keysym::Return | Keysym::KP_Enter => {
                 let chosen = self.settings.as_ref().and_then(|settings| {
-                    settings
-                        .font_dropdown
-                        .as_ref()
-                        .and_then(|dropdown| dropdown.matches().into_iter().nth(dropdown.highlighted))
+                    settings.font_dropdown.as_ref().and_then(|dropdown| {
+                        dropdown.matches().into_iter().nth(dropdown.highlighted)
+                    })
                 });
                 if let Some(family) = chosen {
                     self.choose_font_family(key, family);
@@ -887,14 +890,12 @@ impl App {
         // jumps); Up/Down/Page/Home/End keep driving the list below.
         {
             use glint::text_input::TextInputKey;
-            let text_key = match super::text_input::text_input_key(
-                event,
-                self.ctrl_pressed,
-                self.alt_pressed,
-            ) {
-                Some(TextInputKey::Home | TextInputKey::End) => None,
-                other => other,
-            };
+            let text_key =
+                match super::text_input::text_input_key(event, self.ctrl_pressed, self.alt_pressed)
+                {
+                    Some(TextInputKey::Home | TextInputKey::End) => None,
+                    other => other,
+                };
             if let Some(text_key) = text_key {
                 let field = SettingsTextField::FontFilter;
                 if let Some(mut edit) = self.field_edit(field) {
@@ -951,8 +952,8 @@ impl App {
                 dirty = true;
             }
             Keysym::Page_Down => {
-                dropdown.highlighted = (dropdown.highlighted + page_rows.max(1) as usize)
-                    .min(total.saturating_sub(1));
+                dropdown.highlighted =
+                    (dropdown.highlighted + page_rows.max(1) as usize).min(total.saturating_sub(1));
                 dirty = true;
             }
             Keysym::Home => {
@@ -1093,24 +1094,26 @@ impl App {
             BarHit::Configure => self.open_settings(None),
             BarHit::System => self.toggle_control_centre(),
             BarHit::Notifications => self.toggle_notifications_center(),
-            BarHit::Media => {
-                match self.media_bar_control_at(x, y) {
-                    Some("play-pause") => { self.play_pause_active_media(); }
-                    Some("") => {}
-                    Some(action) => { self.send_active_media_command(action); }
-                    None => self.toggle_media_dialog(),
+            BarHit::Media => match self.media_bar_control_at(x, y) {
+                Some("play-pause") => {
+                    self.play_pause_active_media();
                 }
-            }
+                Some("") => {}
+                Some(action) => {
+                    self.send_active_media_command(action);
+                }
+                None => self.toggle_media_dialog(),
+            },
             BarHit::Workspace(id) => {
                 let now = Instant::now();
-                let is_double = self.last_workspace_click.is_some_and(
-                    |(last, last_id, lx, ly)| {
+                let is_double = self
+                    .last_workspace_click
+                    .is_some_and(|(last, last_id, lx, ly)| {
                         last_id == Some(id)
                             && (x - lx).abs() <= 6.0
                             && (y - ly).abs() <= 6.0
                             && now.duration_since(last) <= Duration::from_millis(320)
-                    },
-                );
+                    });
                 if is_double {
                     self.last_workspace_click = None;
                     self.toggle_overview();
@@ -1121,14 +1124,14 @@ impl App {
             }
             BarHit::Workspaces => {
                 let now = Instant::now();
-                let is_double = self.last_workspace_click.is_some_and(
-                    |(last, last_id, lx, ly)| {
+                let is_double = self
+                    .last_workspace_click
+                    .is_some_and(|(last, last_id, lx, ly)| {
                         last_id.is_none()
                             && (x - lx).abs() <= 6.0
                             && (y - ly).abs() <= 6.0
                             && now.duration_since(last) <= Duration::from_millis(320)
-                    },
-                );
+                    });
                 if is_double {
                     self.last_workspace_click = None;
                     self.toggle_overview();
@@ -1290,7 +1293,9 @@ impl App {
             SettingsHit::PrefFontChoice(key, family) => {
                 self.choose_font_family(key, family);
             }
-            SettingsHit::PrefAction("chooseOutlineColor") => self.open_outline_picker_from_settings(),
+            SettingsHit::PrefAction("chooseOutlineColor") => {
+                self.open_outline_picker_from_settings()
+            }
             SettingsHit::PrefAction(key) => {
                 if action_confirmed {
                     // Lucid's confirm dialog resolving to its action:
@@ -1341,9 +1346,7 @@ impl App {
             }
             SettingsHit::SearchResult(page, key) => {
                 self.change_page(page);
-                if let Some(model) =
-                    self.settings_model_for(None, None, String::new())
-                {
+                if let Some(model) = self.settings_model_for(None, None, String::new()) {
                     if let Some(scroll) =
                         crate::render::paint::settings_reveal_scroll(&model, page, key)
                     {
@@ -1369,8 +1372,7 @@ impl App {
                 } else {
                     self.close_font_dropdown(false);
                     let mut prefs = self.prefs.clone();
-                    if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, page.slug())
-                    {
+                    if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, page.slug()) {
                         self.save_preferences_direct(prefs);
                         if let Some(settings) = self.settings.as_mut() {
                             settings.scroll = 0.0;
@@ -1525,7 +1527,10 @@ impl App {
 
     pub(super) fn apply_saved_preference_effect(&mut self, key: &str, value: &serde_json::Value) {
         match key {
-            "widgetsEnabled" | "widgetsSnap" | "widgetsPinAll" | "widgetsAbove"
+            "widgetsEnabled"
+            | "widgetsSnap"
+            | "widgetsPinAll"
+            | "widgetsAbove"
             | "widgetsHideFullscreen" => {
                 self.sync_widget_behaviors();
                 self.sync_widget_surface_mode();
@@ -1572,9 +1577,16 @@ impl App {
             // settings files under the GTK scope and to existing
             // qt5ct/qt6ct configs under the Qt scope. Fire-and-forget on
             // a thread, as envtool's apply is.
-            "fontFamily" | "envAppFont" | "envAppFontSize" | "envFontSync"
-            | "envDocumentFont" | "envDocumentFontSize" | "envMonoFont"
-            | "envMonoFontSize" | "envApplyGtk" | "envApplyQt" => {
+            "fontFamily"
+            | "envAppFont"
+            | "envAppFontSize"
+            | "envFontSync"
+            | "envDocumentFont"
+            | "envDocumentFontSize"
+            | "envMonoFont"
+            | "envMonoFontSize"
+            | "envApplyGtk"
+            | "envApplyQt" => {
                 spawn_env_font_apply(&self.look, &self.prefs.extra);
                 // Syncing turns the Application font row off; drop its
                 // keyboard focus so the invisible ring cannot strand it.
@@ -1589,10 +1601,14 @@ impl App {
             "kittyOpacity" | "glassAmount" => {
                 let opacity = if key == "kittyOpacity" {
                     value.as_f64().unwrap_or_else(|| {
-                        f64::from(bwliss_shell::prefs_schema::glass::kitty_opacity(self.look.blur))
+                        f64::from(bwliss_shell::prefs_schema::glass::kitty_opacity(
+                            self.look.blur,
+                        ))
                     })
                 } else {
-                    f64::from(bwliss_shell::prefs_schema::glass::kitty_opacity(self.look.blur))
+                    f64::from(bwliss_shell::prefs_schema::glass::kitty_opacity(
+                        self.look.blur,
+                    ))
                 };
                 self.apply_kitty_glass(opacity.clamp(0.0, 1.0) as f32);
             }
@@ -1621,10 +1637,8 @@ impl App {
                 || key.starts_with("capture") =>
             {
                 self.screenshot_settings = screenshot::CaptureSettings::from_prefs_json(
-                    &serde_json::to_vec(&serde_json::Value::Object(
-                        self.prefs.extra.clone(),
-                    ))
-                    .unwrap_or_default(),
+                    &serde_json::to_vec(&serde_json::Value::Object(self.prefs.extra.clone()))
+                        .unwrap_or_default(),
                 );
             }
             _ => {}
@@ -1822,7 +1836,8 @@ impl App {
         self.corner_target = next_corner_target;
         let look_changed = !looks_equal_except_corner(&next_look, &self.look);
         if !look_changed {
-            self.launcher_state.apply_preferences(&self.look, &self.prefs);
+            self.launcher_state
+                .apply_preferences(&self.look, &self.prefs);
             return;
         }
         let old_metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
@@ -1842,7 +1857,8 @@ impl App {
         if punched != self.motion.theme_to {
             self.motion.start_theme(punched);
         }
-        self.launcher_state.apply_preferences(&self.look, &self.prefs);
+        self.launcher_state
+            .apply_preferences(&self.look, &self.prefs);
         self.invalidate_notify_ui();
         self.sync_dock_visibility();
         self.sync_dock_visualiser();
@@ -1869,12 +1885,13 @@ impl App {
         if self.dock_surface.is_some() {
             self.sync_dock_icons();
             if let Some(dock) = self.dock_surface.as_ref() {
-                dock.layer
-                    .set_exclusive_zone(if self.look.dock.auto_hide || !self.look.dock.enabled {
+                dock.layer.set_exclusive_zone(
+                    if self.look.dock.auto_hide || !self.look.dock.enabled {
                         0
                     } else {
                         DOCK_EXCLUSIVE_ZONE as i32
-                    });
+                    },
+                );
                 dock.layer.commit();
                 self.dirty_dock = true;
             }
@@ -2220,10 +2237,10 @@ impl App {
             settings.scroll_limit = scroll_limit;
             settings.scroll = scroll.min(scroll_limit);
             settings.scroll_target = settings.scroll_target.clamp(0.0, scroll_limit);
-            settings
-                .target
-                .as_mut()
-                .map(|target| self.renderer.render_layers(target, &[&base, &content, &chrome]))
+            settings.target.as_mut().map(|target| {
+                self.renderer
+                    .render_layers(target, &[&base, &content, &chrome])
+            })
         });
         match outcome {
             Some(Ok(RenderOutcome::Presented)) => {
@@ -2282,17 +2299,25 @@ impl App {
         );
         match field {
             SettingsTextField::RailSearch => {
-                let layout = crate::render::paint::settings_layout_for(&model, model.height, model.page);
+                let layout =
+                    crate::render::paint::settings_layout_for(&model, model.height, model.page);
                 Some((layout.search, layout.search.x + 38.0, rail_size))
             }
             SettingsTextField::SearchPage => {
-                let content_height = self.settings.as_ref().map_or(model.height, |s| s.content_height);
-                let layout = crate::render::paint::settings_layout_for(&model, content_height, model.page);
+                let content_height = self
+                    .settings
+                    .as_ref()
+                    .map_or(model.height, |s| s.content_height);
+                let layout =
+                    crate::render::paint::settings_layout_for(&model, content_height, model.page);
                 let rect = crate::render::paint::settings_search_field_rect(&layout);
                 Some((rect, rect.x + 42.0, search_size))
             }
             SettingsTextField::FontFilter => {
-                let content_height = self.settings.as_ref().map_or(model.height, |s| s.content_height);
+                let content_height = self
+                    .settings
+                    .as_ref()
+                    .map_or(model.height, |s| s.content_height);
                 let layout = crate::render::paint::with_pref_layout(
                     crate::render::paint::settings_layout_for(&model, content_height, model.page),
                     &model,
@@ -2308,7 +2333,13 @@ impl App {
     /// Places (or extends) a field's caret from a pointer x. `y` is only
     /// needed by callers that already hit-tested the field; geometry is
     /// re-derived here so click, drag and right-click agree.
-    pub(super) fn place_field_caret(&mut self, field: SettingsTextField, x: f32, _y: f32, extend: bool) -> usize {
+    pub(super) fn place_field_caret(
+        &mut self,
+        field: SettingsTextField,
+        x: f32,
+        _y: f32,
+        extend: bool,
+    ) -> usize {
         let Some((_, text_x, size)) = self.text_field_geometry(field) else {
             return 0;
         };
@@ -2326,7 +2357,13 @@ impl App {
     /// pointer, and select the word on a double-click.
     pub(super) fn field_press(&mut self, field: SettingsTextField, x: f32, y: f32) {
         let now = Instant::now();
-        let double = self.settings.as_ref().and_then(|settings| settings.last_field_click).is_some_and(|(f, at)| f == field && now.duration_since(at) < Duration::from_millis(400));
+        let double = self
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.last_field_click)
+            .is_some_and(|(f, at)| {
+                f == field && now.duration_since(at) < Duration::from_millis(400)
+            });
         let index = self.place_field_caret(field, x, y, false);
         if double {
             if let Some(mut edit) = self.field_edit(field) {
@@ -2374,7 +2411,10 @@ impl App {
     /// Which text field (if any) owns window point `(x, y)`.
     pub(super) fn text_field_at(&self, x: f32, y: f32) -> Option<SettingsTextField> {
         if self.font_dropdown_open_key().is_some()
-            && matches!(self.settings_hit_at(x, y), Some(SettingsHit::PrefFontSearch(_)))
+            && matches!(
+                self.settings_hit_at(x, y),
+                Some(SettingsHit::PrefFontSearch(_))
+            )
         {
             return Some(SettingsTextField::FontFilter);
         }
@@ -2385,8 +2425,12 @@ impl App {
         }
         if self.page == SettingsPage::Search {
             let scroll = self.settings.as_ref().map_or(0.0, |s| s.scroll);
-            let content_height = self.settings.as_ref().map_or(model.height, |s| s.content_height);
-            let content_layout = crate::render::paint::settings_layout_for(&model, content_height, model.page);
+            let content_height = self
+                .settings
+                .as_ref()
+                .map_or(model.height, |s| s.content_height);
+            let content_layout =
+                crate::render::paint::settings_layout_for(&model, content_height, model.page);
             let field = crate::render::paint::settings_search_field_rect(&content_layout);
             if field.contains(x, y + scroll) {
                 return Some(SettingsTextField::SearchPage);
@@ -2427,19 +2471,15 @@ impl App {
                     // eaten everywhere else.
                     let over_list = matches!(
                         self.settings_hit_at(x, y),
-                        Some(
-                            SettingsHit::PrefFontChoice(..)
-                                | SettingsHit::PrefFontScrollbar(..)
-                        )
+                        Some(SettingsHit::PrefFontChoice(..) | SettingsHit::PrefFontScrollbar(..))
                     );
                     if over_list {
                         if let Some(settings) = self.settings.as_mut() {
                             if let Some(dropdown) = settings.font_dropdown.as_mut() {
                                 // Three rows per notch, accumulated in
                                 // the dropdown's pixel accumulator.
-                                dropdown.scroll_accum += notches_v
-                                    * crate::render::paint::FONT_ITEM_H
-                                    * 3.0;
+                                dropdown.scroll_accum +=
+                                    notches_v * crate::render::paint::FONT_ITEM_H * 3.0;
                                 let step = (dropdown.scroll_accum
                                     / crate::render::paint::FONT_ITEM_H)
                                     .trunc() as i32;
@@ -2489,15 +2529,17 @@ impl App {
                         } else {
                             notches_v
                         };
-                        let strip_delta =
-                            glint::scroll::scroll_px(effective, strip_w);
+                        let strip_delta = glint::scroll::scroll_px(effective, strip_w);
                         let next = (base + strip_delta).clamp(0.0, limit);
                         self.set_wallpaper_scroll(next);
                     }
                     return;
                 }
-                if let Some(layout) = self.settings_model_for(None, None, String::new())
-                    .map(|model| crate::render::paint::settings_layout_for(&model, model.height, model.page))
+                if let Some(layout) = self
+                    .settings_model_for(None, None, String::new())
+                    .map(|model| {
+                        crate::render::paint::settings_layout_for(&model, model.height, model.page)
+                    })
                     .filter(|layout| x < layout.rail_w && y >= layout.search.bottom())
                 {
                     if let Some(settings) = self.settings.as_mut() {
@@ -2517,8 +2559,7 @@ impl App {
                     return;
                 }
                 if let Some(settings) = self.settings.as_mut() {
-                    let target =
-                        (settings.scroll_target + delta).clamp(0.0, settings.scroll_limit);
+                    let target = (settings.scroll_target + delta).clamp(0.0, settings.scroll_limit);
                     if target != settings.scroll_target {
                         settings.scroll_target = target;
                         if self.motion.reduced {
@@ -2588,21 +2629,35 @@ impl App {
                     }
                 }
                 // Dragging inside a text field extends its selection.
-                let drag_field = self.settings.as_ref().and_then(|settings| {
-                    match &settings.pressed {
-                        Some(SettingsHit::SearchFocus) => {
-                            if self.page == SettingsPage::Search {
-                                Some(SettingsTextField::SearchPage)
-                            } else {
-                                Some(SettingsTextField::RailSearch)
+                let drag_field =
+                    self.settings
+                        .as_ref()
+                        .and_then(|settings| match &settings.pressed {
+                            Some(SettingsHit::SearchFocus) => {
+                                if self.page == SettingsPage::Search {
+                                    Some(SettingsTextField::SearchPage)
+                                } else {
+                                    Some(SettingsTextField::RailSearch)
+                                }
                             }
-                        }
-                        Some(SettingsHit::PrefFontSearch(_)) => Some(SettingsTextField::FontFilter),
-                        _ => None,
-                    }
-                });
+                            Some(SettingsHit::PrefFontSearch(_)) => {
+                                Some(SettingsTextField::FontFilter)
+                            }
+                            _ => None,
+                        });
                 if let Some(field) = drag_field {
-                    self.place_field_caret(field, x, y + self.settings.as_ref().map_or(0.0, |s| if field == SettingsTextField::RailSearch { 0.0 } else { s.scroll }), true);
+                    self.place_field_caret(
+                        field,
+                        x,
+                        y + self.settings.as_ref().map_or(0.0, |s| {
+                            if field == SettingsTextField::RailSearch {
+                                0.0
+                            } else {
+                                s.scroll
+                            }
+                        }),
+                        true,
+                    );
                 }
                 let hit = self.settings_hit_at(x, y);
                 if let Some(settings) = self.settings.as_mut() {
@@ -2653,7 +2708,11 @@ impl App {
                 let hit = self.settings_hit_at(x, y);
                 // An open text menu captures the next left press: a menu
                 // item runs, anything else only dismisses.
-                if self.settings.as_ref().is_some_and(|s| s.text_menu.is_some()) {
+                if self
+                    .settings
+                    .as_ref()
+                    .is_some_and(|s| s.text_menu.is_some())
+                {
                     if let Some(SettingsHit::TextMenuItem(index)) = hit {
                         self.activate_text_menu_item(index);
                     } else {

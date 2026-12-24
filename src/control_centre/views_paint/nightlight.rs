@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Night-light subview and warmth slider painting.
 
+use super::super::{capped_text, SliderLayout};
 use super::*;
-use super::super::{SliderLayout, capped_text};
 
 pub fn paint_night_light(
     scene: &mut Scene,
@@ -234,7 +234,11 @@ pub fn paint_warmth_slider(
             y,
             seg_w,
             h,
-            if i == 0 || i + 1 == segments { h * 0.5 } else { 0.0 },
+            if i == 0 || i + 1 == segments {
+                h * 0.5
+            } else {
+                0.0
+            },
             color,
         );
     }
@@ -242,8 +246,7 @@ pub fn paint_warmth_slider(
     let handle_w = look.dp(6.0).max(4.0);
     let handle_h = look.dp(26.0).max(20.0).min(slider.row.h);
     scene.outlined_round_rect(
-        (handle_x - handle_w * 0.5)
-            .clamp(track.x - handle_w * 0.5, track.right() - handle_w * 0.5),
+        (handle_x - handle_w * 0.5).clamp(track.x - handle_w * 0.5, track.right() - handle_w * 0.5),
         slider.row.cy() - handle_h * 0.5,
         handle_w,
         handle_h,

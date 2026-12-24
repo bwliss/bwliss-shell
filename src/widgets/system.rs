@@ -157,8 +157,12 @@ pub fn parse_net_dev(text: &str) -> Option<(u64, u64)> {
         if fields.len() < 9 {
             continue;
         }
-        let Ok(r) = fields[0].parse::<u64>() else { continue };
-        let Ok(t) = fields[8].parse::<u64>() else { continue };
+        let Ok(r) = fields[0].parse::<u64>() else {
+            continue;
+        };
+        let Ok(t) = fields[8].parse::<u64>() else {
+            continue;
+        };
         rx = rx.saturating_add(r);
         tx = tx.saturating_add(t);
         any = true;
@@ -249,8 +253,8 @@ impl SystemSampler {
         .filter(|v| v.is_finite())
         .map(|v| (v / 100.0).clamp(0.0, 1.0));
 
-        if let Some(load1) = read_text_bounded(Path::new("/proc/loadavg"), 64)
-            .and_then(|text| parse_loadavg(&text))
+        if let Some(load1) =
+            read_text_bounded(Path::new("/proc/loadavg"), 64).and_then(|text| parse_loadavg(&text))
         {
             info.load1 = load1;
         }
@@ -318,27 +322,25 @@ pub fn read_hwmon_fans() -> Vec<FanInfo> {
             else {
                 continue;
             };
-            let label = read_text_bounded(
-                &chip.path().join(name.replace("_input", "_label")),
-                128,
-            )
-            .map(|s| bounded_text(s.trim(), 32))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                if chip_name.is_empty() {
-                    name.trim_end_matches("_input").to_string()
-                } else {
-                    chip_name.clone()
-                }
+            let label = read_text_bounded(&chip.path().join(name.replace("_input", "_label")), 128)
+                .map(|s| bounded_text(s.trim(), 32))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if chip_name.is_empty() {
+                        name.trim_end_matches("_input").to_string()
+                    } else {
+                        chip_name.clone()
+                    }
+                });
+            let peak_rpm = read_text_bounded(&chip.path().join(name.replace("_input", "_max")), 64)
+                .and_then(|text| text.trim().parse::<f32>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(0.0);
+            out.push(FanInfo {
+                name: label,
+                rpm,
+                peak_rpm,
             });
-            let peak_rpm = read_text_bounded(
-                &chip.path().join(name.replace("_input", "_max")),
-                64,
-            )
-            .and_then(|text| text.trim().parse::<f32>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(0.0);
-            out.push(FanInfo { name: label, rpm, peak_rpm });
             if out.len() >= 8 {
                 return out;
             }
@@ -404,4 +406,3 @@ pub fn run_df(mount: &str) -> Option<String> {
 pub fn plural(count: u32, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
-

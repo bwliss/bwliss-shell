@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Shared colour, layout, hit-test and draw helpers.
 
-use crate::render::icon_vcenter;
 use super::*;
+use crate::render::icon_vcenter;
 
 pub fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
     [
@@ -108,7 +108,10 @@ pub fn build_slider(row: Rect, look: &LookConfig, with_foot: bool) -> SliderLayo
 /// (filled play between the skips), text beside the cover, and the wavy
 /// progress under the text, 14dp up from the card's foot.
 pub fn build_media_card(card: Rect, look: &LookConfig, enabled: bool) -> MediaLayout {
-    let art_size = look.dp(64.0).max(40.0).min(card.h - look.dp(16.0).max(10.0));
+    let art_size = look
+        .dp(64.0)
+        .max(40.0)
+        .min(card.h - look.dp(16.0).max(10.0));
     let art = Rect {
         x: card.x + look.dp(10.0).max(6.0),
         y: card.cy() - art_size * 0.5,
@@ -214,10 +217,7 @@ pub fn build_small_tile(cell: Rect, box_size: f32, look: &LookConfig) -> SmallTi
 /// Computes the panel and every block's geometry. The panel hangs below the
 /// System pill, centers on it, clamps inside the output and caps its width at
 /// Lucid's 400 dp panel size.
-pub fn control_centre_layout(
-    model: &ControlCentreModel,
-    look: &LookConfig,
-) -> ControlCentreLayout {
+pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> ControlCentreLayout {
     let screen_w = finite_positive(model.screen_w).unwrap_or(1280.0);
     let screen_h = finite_positive(model.screen_h).unwrap_or(800.0);
     let side = look.dp(17.0).max(8.0);
@@ -265,16 +265,11 @@ pub fn control_centre_layout(
     let media_h = look.dp(84.0).max(72.0);
     let gauge_pad = look.dp(8.0).max(6.0);
     let gauge_gap = look.dp(6.0).max(4.0);
-    let gauge_cell_w =
-        ((content_w - gauge_pad * 2.0 - gauge_gap * 3.0) / 4.0).max(24.0);
-    let ring = look
-        .dp(42.0)
-        .max(30.0)
-        .min((gauge_cell_w - 4.0).max(24.0));
+    let gauge_cell_w = ((content_w - gauge_pad * 2.0 - gauge_gap * 3.0) / 4.0).max(24.0);
+    let ring = look.dp(42.0).max(30.0).min((gauge_cell_w - 4.0).max(24.0));
     let gauge_label_size = look.fs(11.5).max(9.0);
     let gauge_detail_size = look.fs(9.5).max(8.0);
-    let gauge_text_h =
-        line_height(gauge_label_size) + line_height(gauge_detail_size);
+    let gauge_text_h = line_height(gauge_label_size) + line_height(gauge_detail_size);
     let gauge_inner_h = ring + look.dp(3.0).max(2.0) + gauge_text_h;
     let gauges_h = gauge_pad * 2.0 + gauge_inner_h;
 
@@ -289,7 +284,8 @@ pub fn control_centre_layout(
     };
     let content_h = if model.view == ControlCentreView::Main {
         if default_main {
-            pad_y + pad_x
+            pad_y
+                + pad_x
                 + header_h
                 + look.dp(4.)
                 + sliders_h
@@ -301,7 +297,11 @@ pub fn control_centre_layout(
                 + media_h
                 + gap
                 + gauges_h
-                + if power_block_h > 0.0 { gap + power_block_h } else { 0.0 }
+                + if power_block_h > 0.0 {
+                    gap + power_block_h
+                } else {
+                    0.0
+                }
         } else {
             let probe = views::build_custom_main(model, look, 0.0, 0.0, content_w);
             pad_y + pad_x + header_h + look.dp(4.) + probe.height
@@ -318,7 +318,9 @@ pub fn control_centre_layout(
     let max_x = (screen_w - side - panel_w).max(side);
     let panel_x = desired_x.clamp(side, max_x.max(side));
     let desired_y = match model.anchor {
-        Some(anchor) if look.bar.position == "bottom" => anchor.y - look.dp(8.0).max(6.0) - content_h,
+        Some(anchor) if look.bar.position == "bottom" => {
+            anchor.y - look.dp(8.0).max(6.0) - content_h
+        }
         Some(anchor) => anchor.bottom() + look.dp(8.0).max(6.0),
         None => margin_top,
     };
@@ -384,7 +386,15 @@ pub fn control_centre_layout(
         h: 0.0,
     };
     let title_x = header.x + look.dp(4.0);
-    let title_y = text_vcenter(header.cy() - if model.uptime.is_empty() { 0. } else { look.dp(9.) }, title_size);
+    let title_y = text_vcenter(
+        header.cy()
+            - if model.uptime.is_empty() {
+                0.
+            } else {
+                look.dp(9.)
+            },
+        title_size,
+    );
 
     let mut cursor_y = header.bottom() + look.dp(4.);
 
@@ -492,8 +502,7 @@ pub fn control_centre_layout(
             cell
         },
         ring: {
-            let cell_x =
-                content_x + gauge_pad + index as f32 * (gauge_cell_w + gauge_gap);
+            let cell_x = content_x + gauge_pad + index as f32 * (gauge_cell_w + gauge_gap);
             let cell_cx = cell_x + gauge_cell_w * 0.5;
             Rect {
                 x: cell_cx - ring * 0.5,
@@ -503,12 +512,7 @@ pub fn control_centre_layout(
             }
         },
     };
-    let gauges_layout = [
-        gauge_rect(0),
-        gauge_rect(1),
-        gauge_rect(2),
-        gauge_rect(3),
-    ];
+    let gauges_layout = [gauge_rect(0), gauge_rect(1), gauge_rect(2), gauge_rect(3)];
 
     let (power_head, power_profile_buttons) = if power_block_h > 0.0 {
         let head_y = gauges.bottom() + gap;
@@ -553,7 +557,9 @@ pub fn control_centre_layout(
     };
     let custom = if model.view == ControlCentreView::Main && !default_main {
         let y = header.bottom() + look.dp(4.);
-        Some(views::build_custom_main(model, look, content_x, y, content_w))
+        Some(views::build_custom_main(
+            model, look, content_x, y, content_w,
+        ))
     } else {
         None
     };
@@ -679,7 +685,11 @@ pub fn lit_shape(key: &str) -> MaterialShape {
 }
 
 pub fn tile_shapes_enabled(model: &ControlCentreModel, block: &str) -> bool {
-    model.panel.block_styles.get(block).is_some_and(|look| look == "shapes")
+    model
+        .panel
+        .block_styles
+        .get(block)
+        .is_some_and(|look| look == "shapes")
 }
 
 pub fn draw_shape_morph_tile(
@@ -703,7 +713,6 @@ pub fn draw_shape_morph_tile(
     );
 }
 
-
 pub fn state_layer(model: &ControlCentreModel, hit: ControlCentreHit) -> Option<f32> {
     if model.pressed == Some(hit) {
         Some(STATE_PRESSED)
@@ -714,13 +723,7 @@ pub fn state_layer(model: &ControlCentreModel, hit: ControlCentreHit) -> Option<
     }
 }
 
-pub fn draw_icon(
-    scene: &mut Scene,
-    rect: Rect,
-    glyph: &str,
-    size: f32,
-    color: Rgba,
-) {
+pub fn draw_icon(scene: &mut Scene, rect: Rect, glyph: &str, size: f32, color: Rgba) {
     scene.text_anchored(
         rect.cx(),
         icon_vcenter(rect.cy(), size),

@@ -700,10 +700,7 @@ mod tests {
         );
         // Drain the arrival StoreChanged.
         while events_rx.try_recv().is_ok() {}
-        assert_eq!(
-            handle.tick_expired(1_749),
-            Vec::new()
-        );
+        assert_eq!(handle.tick_expired(1_749), Vec::new());
         assert_eq!(
             handle.tick_expired(1_750),
             vec![(outcome.id, NotificationCloseReason::EXPIRED)]

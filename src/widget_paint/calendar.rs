@@ -253,7 +253,12 @@ pub fn paint_calendar_month(
         let selected = cal.selected_day == Some((day.year, day.month, day.day));
         if selected && !day.today {
             // Lucid picked fill: a circle of cell - 4dp.
-            canvas.circle(cx, cy, (cell - canvas.u(4.0)) * 0.5, mul_alpha(style.ink, 0.1 * alpha));
+            canvas.circle(
+                cx,
+                cy,
+                (cell - canvas.u(4.0)) * 0.5,
+                mul_alpha(style.ink, 0.1 * alpha),
+            );
         }
         if day.today {
             // Lucid today pentagon is exactly cell-sized (scaled by hover).
@@ -629,4 +634,3 @@ pub fn paint_calendar_agenda(canvas: &mut Canvas, style: &Style, ctx: &PaintCont
         );
     }
 }
-

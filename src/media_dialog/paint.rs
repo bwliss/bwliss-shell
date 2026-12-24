@@ -58,8 +58,7 @@ pub fn draw_icon_button_animated(
         h: bh.max(1.0),
     };
     let rest_r = (box_rect.h * 0.5).min(look.pill(box_rect.h));
-    let radius =
-        glint::widgets::press_corner_radius(rest_r, box_rect.w.min(box_rect.h), radius_t);
+    let radius = glint::widgets::press_corner_radius(rest_r, box_rect.w.min(box_rect.h), radius_t);
     if let Some(fill) = active_container {
         if fill[3] > 0.002 {
             scene.round_rect(box_rect.x, box_rect.y, box_rect.w, box_rect.h, radius, fill);
@@ -293,7 +292,10 @@ fn vinyl_art(art: &IconAsset, phase: usize) -> Option<Arc<IconAsset>> {
     let phase = phase % FRAMES;
     VINYL_FRAMES.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(index) = cache.iter().position(|(key, frame, _)| key == &art.key && *frame == phase) {
+        if let Some(index) = cache
+            .iter()
+            .position(|(key, frame, _)| key == &art.key && *frame == phase)
+        {
             let entry = cache.remove(index);
             let image = Arc::clone(&entry.2);
             cache.push(entry);
@@ -312,10 +314,11 @@ fn vinyl_art(art: &IconAsset, phase: usize) -> Option<Arc<IconAsset>> {
                 let dy = (y as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0;
                 let rx = dx * cos + dy * sin;
                 let ry = -dx * sin + dy * cos;
-                let phase = ry.atan2(rx).rem_euclid(std::f32::consts::TAU)
-                    / std::f32::consts::TAU * radii.len() as f32;
+                let phase = ry.atan2(rx).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU
+                    * radii.len() as f32;
                 let index = phase as usize % radii.len();
-                let radius = radii[index] + (radii[(index + 1) % radii.len()] - radii[index]) * phase.fract();
+                let radius = radii[index]
+                    + (radii[(index + 1) % radii.len()] - radii[index]) * phase.fract();
                 let coverage = ((radius - rx.hypot(ry)) * SIZE as f32 * 0.5 + 0.5).clamp(0.0, 1.0);
                 if coverage <= 0.0 {
                     continue;
@@ -328,12 +331,16 @@ fn vinyl_art(art: &IconAsset, phase: usize) -> Option<Arc<IconAsset>> {
                 let y0 = sy as u32;
                 let x1 = (x0 + 1).min(art.width - 1);
                 let y1 = (y0 + 1).min(art.height - 1);
-                let sample = |x, y, channel| art.pixels[((y * art.width + x) * 4) as usize + channel] as f32;
+                let sample =
+                    |x, y, channel| art.pixels[((y * art.width + x) * 4) as usize + channel] as f32;
                 let dst = ((y * SIZE + x) * 4) as usize;
                 for channel in 0..4 {
-                    let top = sample(x0, y0, channel) * (1.0 - sx.fract()) + sample(x1, y0, channel) * sx.fract();
-                    let bottom = sample(x0, y1, channel) * (1.0 - sx.fract()) + sample(x1, y1, channel) * sx.fract();
-                    pixels[dst + channel] = ((top * (1.0 - sy.fract()) + bottom * sy.fract()) * coverage).round() as u8;
+                    let top = sample(x0, y0, channel) * (1.0 - sx.fract())
+                        + sample(x1, y0, channel) * sx.fract();
+                    let bottom = sample(x0, y1, channel) * (1.0 - sx.fract())
+                        + sample(x1, y1, channel) * sx.fract();
+                    pixels[dst + channel] =
+                        ((top * (1.0 - sy.fract()) + bottom * sy.fract()) * coverage).round() as u8;
                 }
             }
         }
@@ -417,19 +424,15 @@ pub fn paint_cover(
             (rect, true)
         }
     };
-    let fit_tile = model.panel_style != MediaPanelStyle::Vinyl
-        && model.panel_style != MediaPanelStyle::Cover;
+    let fit_tile =
+        model.panel_style != MediaPanelStyle::Vinyl && model.panel_style != MediaPanelStyle::Cover;
     if let Some(tr) = transition {
         let t = tr.t.clamp(0.0, 1.0);
         let old_rect = inset_cover(0.05 * t);
         match &tr.from.art {
             Some(old_art) => {
                 let (draw_rect, needs_crop) = if fit_tile {
-                    fit_width_rect(
-                        old_rect,
-                        old_art.width as f32,
-                        old_art.height as f32,
-                    )
+                    fit_width_rect(old_rect, old_art.width as f32, old_art.height as f32)
                 } else {
                     (old_rect, false)
                 };
@@ -445,7 +448,9 @@ pub fn paint_cover(
                     },
                     if model.panel_style == MediaPanelStyle::Vinyl {
                         vinyl_art(old_art, 0).unwrap_or_else(|| Arc::clone(old_art))
-                    } else { Arc::clone(old_art) },
+                    } else {
+                        Arc::clone(old_art)
+                    },
                     1.0 - t,
                 );
                 if model.panel_style == MediaPanelStyle::Cover || needs_crop {
@@ -698,8 +703,7 @@ pub fn paint_progress(
                 0.0
             };
             (
-                (tr.from.position_ms as f32
-                    + (position as f32 - tr.from.position_ms as f32) * tr.t)
+                (tr.from.position_ms as f32 + (position as f32 - tr.from.position_ms as f32) * tr.t)
                     .round()
                     .max(0.0) as u64,
                 (tr.from.length_ms as f32 + (length as f32 - tr.from.length_ms as f32) * tr.t)
@@ -713,13 +717,9 @@ pub fn paint_progress(
 
     if length > 0 {
         let raw_progress = (position as f32 / length as f32).clamp(0.0, 1.0);
-        let seek_anim = extras
-            .anim
-            .as_ref()
-            .filter(|anim| anim.seek_progress_ready);
-        let progress = eff_fraction.unwrap_or_else(|| {
-            seek_anim.map_or(raw_progress, |anim| anim.seek_progress)
-        });
+        let seek_anim = extras.anim.as_ref().filter(|anim| anim.seek_progress_ready);
+        let progress = eff_fraction
+            .unwrap_or_else(|| seek_anim.map_or(raw_progress, |anim| anim.seek_progress));
         // Glide the displayed timestamp in lockstep with the waveform handle
         // whenever a seek/restart tween is running.
         let disp_position = if model.track_transition.is_some() {
@@ -739,10 +739,7 @@ pub fn paint_progress(
             },
             |anim| anim.wave_hover_t,
         );
-        let wave_drag_t = extras
-            .anim
-            .as_ref()
-            .map_or(0.0, |anim| anim.wave_drag_t);
+        let wave_drag_t = extras.anim.as_ref().map_or(0.0, |anim| anim.wave_drag_t);
         let white: Rgba = [1.0, 1.0, 1.0, 1.0];
         let active_color = lerp_color(accent, white, wave_drag_t * 0.24);
         let handle_color = lerp_color(accent, white, wave_drag_t * 0.62);
@@ -894,7 +891,10 @@ pub fn paint_progress(
         );
         let len_color = lerp_color(time_color, rgba(theme.on_surface, 1.0), len_hover_t);
         let len_label = if extras.show_remaining {
-            format!("-{}", format_time_ms(eff_length.saturating_sub(disp_position)))
+            format!(
+                "-{}",
+                format_time_ms(eff_length.saturating_sub(disp_position))
+            )
         } else {
             format_time_ms(eff_length)
         };
@@ -1035,14 +1035,7 @@ pub fn media_dialog_backdrop_overlay_scene(
     // panel opacity, unlike the full-strength lockscreen scrim.
     let tone = glint::backdrop::ImageTone::from_asset(art);
     let dim = tone.dim_color(theme.surface);
-    bg.round_rect(
-        p.x,
-        p.y,
-        p.w,
-        p.h,
-        layout.radius,
-        color_alpha(dim, 0.82),
-    );
+    bg.round_rect(p.x, p.y, p.w, p.h, layout.radius, color_alpha(dim, 0.82));
     Some(bg)
 }
 
@@ -1080,7 +1073,14 @@ pub fn media_dialog_backdrop_wrap_transformed(
         ),
         None => ([p.x, p.y, p.w, p.h], layout.radius),
     };
-    content.blurred_clipped(look.dp(28.0), crate::render::BlurClip { rect, radius, feather: 0.0 })
+    content.blurred_clipped(
+        look.dp(28.0),
+        crate::render::BlurClip {
+            rect,
+            radius,
+            feather: 0.0,
+        },
+    )
 }
 
 /// Wraps (possibly enter/exit-transformed) backdrop content as the
@@ -1222,24 +1222,34 @@ pub fn media_dialog_scene_with_slide(
     }
     let layout = media_dialog_layout(model, look);
     let mut panel = Scene::new([0.0; 4]);
-    paint_dialog_panel(&mut panel, &layout, theme, look, if model.panel_style_backdrop && model.art.is_some() { 0.0 } else { 1.0 });
+    paint_dialog_panel(
+        &mut panel,
+        &layout,
+        theme,
+        look,
+        if model.panel_style_backdrop && model.art.is_some() {
+            0.0
+        } else {
+            1.0
+        },
+    );
     let mut content = Scene::new([0.0; 4]);
     // The slide view supplies the panel-width page stride and visible page
     // offsets; the layered content scene is clipped 1px inside the panel
     // border so pages never paint over the panel stroke.
-    slides.paint_into(&mut content, layout.panel, |page_index, page_rect, content| {
-        let Some(page) = MediaDialogPage::ALL.get(page_index).copied() else {
-            return;
-        };
-        let mut page_extras = extras.clone();
-        page_extras.page = page;
-        let page_scene = media_dialog_page_scene(model, theme, look, &page_extras, false);
-        content.append_transformed(
-            &page_scene,
-            (page_rect.x - layout.panel.x, 0.0),
-            1.0,
-        );
-    });
+    slides.paint_into(
+        &mut content,
+        layout.panel,
+        |page_index, page_rect, content| {
+            let Some(page) = MediaDialogPage::ALL.get(page_index).copied() else {
+                return;
+            };
+            let mut page_extras = extras.clone();
+            page_extras.page = page;
+            let page_scene = media_dialog_page_scene(model, theme, look, &page_extras, false);
+            content.append_transformed(&page_scene, (page_rect.x - layout.panel.x, 0.0), 1.0);
+        },
+    );
     content.clip = Some([
         layout.panel.x + 1.0,
         layout.panel.y + 1.0,
@@ -1424,7 +1434,17 @@ pub fn media_dialog_player_scene(
     let layout = media_dialog_layout(model, look);
     let mut scene = Scene::new([0.0; 4]);
     if include_panel {
-        paint_dialog_panel(&mut scene, &layout, theme, look, if model.panel_style_backdrop && model.art.is_some() { 0.0 } else { 1.0 });
+        paint_dialog_panel(
+            &mut scene,
+            &layout,
+            theme,
+            look,
+            if model.panel_style_backdrop && model.art.is_some() {
+                0.0
+            } else {
+                1.0
+            },
+        );
     }
 
     paint_cover(&mut scene, &layout, model, theme, look, extras);
@@ -1468,17 +1488,7 @@ pub fn media_dialog_player_scene(
             );
         }
         None => draw_track_header(
-            &mut scene,
-            &layout,
-            look,
-            theme,
-            model,
-            extras,
-            &title,
-            &artist,
-            &player,
-            0.0,
-            1.0,
+            &mut scene, &layout, look, theme, model, extras, &title, &artist, &player, 0.0, 1.0,
             true,
         ),
     }
@@ -2051,14 +2061,19 @@ pub fn media_dialog_player_scene(
                 bar.w,
                 bar.h,
                 bar.w * 0.5,
-                lerp_color(rgba(theme.primary, boosted_alpha), [1.0, 1.0, 1.0, boosted_alpha], viz_h * 0.22),
+                lerp_color(
+                    rgba(theme.primary, boosted_alpha),
+                    [1.0, 1.0, 1.0, boosted_alpha],
+                    viz_h * 0.22,
+                ),
             );
         }
         if viz_h > 0.04 {
             let badge_h = look.dp(17.0);
             let badge_size = look.fs(9.5).max(8.5);
             let label = "EQ";
-            let badge_w = look.dp(18.0) + text_width_weighted(label, badge_size, 700) + look.dp(6.0);
+            let badge_w =
+                look.dp(18.0) + text_width_weighted(label, badge_size, 700) + look.dp(6.0);
             let bx = strip.cx() - badge_w * 0.5;
             let by = strip.cy() - badge_h * 0.5;
             scene.outlined_round_rect(
@@ -2196,7 +2211,6 @@ fn paint_lyrics_empty_state(
     );
 }
 
-
 #[allow(clippy::too_many_arguments)]
 fn paint_lyrics_pause_dots(
     scene: &mut Scene,
@@ -2276,20 +2290,44 @@ fn paint_media_word(
     let wave_amp = (2.0 + 4.0 * long_w) * (size / 22.0).max(0.75);
     let pin = long_w > 0.01;
     if frac <= 0.0 {
-        scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, unsung, FontFamily::Sans);
+        scene.text(
+            x,
+            top,
+            &wb.text,
+            size,
+            LYRICS_WEIGHT,
+            unsung,
+            FontFamily::Sans,
+        );
         if pin {
             scene.pin_last_text_subpixel();
         }
         return;
     }
     if frac >= 1.0 {
-        scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, bright, FontFamily::Sans);
+        scene.text(
+            x,
+            top,
+            &wb.text,
+            size,
+            LYRICS_WEIGHT,
+            bright,
+            FontFamily::Sans,
+        );
         if pin {
             scene.pin_last_text_subpixel();
         }
         return;
     }
-    scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, unsung, FontFamily::Sans);
+    scene.text(
+        x,
+        top,
+        &wb.text,
+        size,
+        LYRICS_WEIGHT,
+        unsung,
+        FontFamily::Sans,
+    );
     if is_wave {
         scene.text_glyph_wave(frac, wave_amp, 0.0);
     } else if pin {
@@ -2298,7 +2336,15 @@ fn paint_media_word(
     let sung_w = (width * frac).max(0.25);
     let feather = (width * 0.16).clamp(0.75, 2.5);
     let start = (sung_w - feather).max(0.0);
-    scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, bright, FontFamily::Sans);
+    scene.text(
+        x,
+        top,
+        &wb.text,
+        size,
+        LYRICS_WEIGHT,
+        bright,
+        FontFamily::Sans,
+    );
     if let Some(item) = scene.texts.last_mut() {
         if sung_w < width - 0.25 {
             item.fade_right = Some((start, sung_w.max(start + 0.25)));
@@ -2369,7 +2415,9 @@ fn monotone_cubic_samples(points: &[(f32, f32)], steps_per_seg: usize) -> Vec<(f
     out
 }
 
-fn normalized_shape_from_poly(points: &[(f32, f32)]) -> Option<(f32, f32, f32, f32, glint::shapes::ShapeGeometry)> {
+fn normalized_shape_from_poly(
+    points: &[(f32, f32)],
+) -> Option<(f32, f32, f32, f32, glint::shapes::ShapeGeometry)> {
     if points.len() < 3 || !points.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
         return None;
     }
@@ -2416,7 +2464,10 @@ fn normalized_shape_from_poly(points: &[(f32, f32)]) -> Option<(f32, f32, f32, f
     ))
 }
 
-fn stroked_curve_ribbon(samples: &[(f32, f32)], half_thickness: f32) -> Option<(f32, f32, f32, f32, glint::shapes::ShapeGeometry)> {
+fn stroked_curve_ribbon(
+    samples: &[(f32, f32)],
+    half_thickness: f32,
+) -> Option<(f32, f32, f32, f32, glint::shapes::ShapeGeometry)> {
     if samples.len() < 2 || half_thickness <= 0.05 {
         return None;
     }
@@ -2509,7 +2560,14 @@ pub fn media_dialog_equalizer_scene(
             rgba(theme.on_surface, if bb_press { 0.14 } else { 0.08 }),
         );
     } else {
-        scene.round_rect(bb.x, bb.y, bb.w, bb.h, bb_r, rgba(theme.secondary_container, 0.48));
+        scene.round_rect(
+            bb.x,
+            bb.y,
+            bb.w,
+            bb.h,
+            bb_r,
+            rgba(theme.secondary_container, 0.48),
+        );
     }
     scene.text_anchored(
         bb.x + look.dp(13.0),
@@ -2539,7 +2597,11 @@ pub fn media_dialog_equalizer_scene(
             "tune",
             MediaDialogExtraAction::EqOpenEasyEffects,
         ),
-        (eq_layout.reset_btn, "restart_alt", MediaDialogExtraAction::EqReset),
+        (
+            eq_layout.reset_btn,
+            "restart_alt",
+            MediaDialogExtraAction::EqReset,
+        ),
     ] {
         let hovered = extras.hover_extra == Some(action);
         let pressed = extras.pressed_extra == Some(action);
@@ -2605,7 +2667,11 @@ pub fn media_dialog_equalizer_scene(
     let thumb_min_x = sw.x + sw.h * 0.5;
     let thumb_max_x = sw.right() - sw.h * 0.5;
     let thumb_cx = thumb_min_x + (thumb_max_x - thumb_min_x) * enabled_t;
-    let thumb_color = lerp_color(rgba(theme.outline, 1.0), rgba(theme.on_primary, 1.0), enabled_t);
+    let thumb_color = lerp_color(
+        rgba(theme.outline, 1.0),
+        rgba(theme.on_primary, 1.0),
+        enabled_t,
+    );
     scene.circle(thumb_cx, sw.cy(), thumb_r, thumb_color);
     let sw_icon_sz = (thumb_r * 1.25).max(8.5);
     scene.text_anchored(
@@ -2644,13 +2710,24 @@ pub fn media_dialog_equalizer_scene(
     for db in [-12.0f32, -6.0, 0.0, 6.0, 12.0] {
         let gy = eq_y_for_db(eq_layout.fader_area, db);
         let is_zero = db.abs() < 0.1;
-        let line_h = if is_zero { look.dp(1.25).max(1.0) } else { look.dp(0.75).max(0.6) };
+        let line_h = if is_zero {
+            look.dp(1.25).max(1.0)
+        } else {
+            look.dp(0.75).max(0.6)
+        };
         let line_col = if is_zero {
             color_alpha(eff_accent, 0.34 * active_dim)
         } else {
             rgba(theme.outline_variant, 0.20)
         };
-        scene.round_rect(grid_left, gy - line_h * 0.5, grid_right - grid_left, line_h, line_h * 0.5, line_col);
+        scene.round_rect(
+            grid_left,
+            gy - line_h * 0.5,
+            grid_right - grid_left,
+            line_h,
+            line_h * 0.5,
+            line_col,
+        );
     }
 
     // Smooth monotone cubic Hermite response curve (zero overshoot, high
@@ -2685,16 +2762,20 @@ pub fn media_dialog_equalizer_scene(
                 color_alpha(eff_accent, 0.13 * active_dim),
             );
         }
-        let any_drag = extras
-            .eq_band_drag_t
-            .iter()
-            .copied()
-            .fold(0.0f32, f32::max);
+        let any_drag = extras.eq_band_drag_t.iter().copied().fold(0.0f32, f32::max);
         let bloom_col = lerp_color(eff_accent, white, any_drag * 0.25);
         let core_col = lerp_color(eff_accent, white, 0.18 + 0.26 * any_drag);
         for (half_w, col, alpha) in [
-            (look.dp(3.8 + 1.2 * any_drag), bloom_col, 0.08 + 0.06 * any_drag),
-            (look.dp(2.3 + 0.6 * any_drag), bloom_col, 0.14 + 0.08 * any_drag),
+            (
+                look.dp(3.8 + 1.2 * any_drag),
+                bloom_col,
+                0.08 + 0.06 * any_drag,
+            ),
+            (
+                look.dp(2.3 + 0.6 * any_drag),
+                bloom_col,
+                0.14 + 0.08 * any_drag,
+            ),
             (look.dp(1.55), core_col, 0.34),
             (look.dp(0.95), core_col, 0.94),
         ] {
@@ -2783,7 +2864,14 @@ pub fn media_dialog_equalizer_scene(
                     ),
                 );
             }
-            scene.round_rect(tx, active_top, tw, active_bot - active_top, track_r, fill_color);
+            scene.round_rect(
+                tx,
+                active_top,
+                tw,
+                active_bot - active_top,
+                track_r,
+                fill_color,
+            );
         }
 
         // M3 Expressive horizontal pill handle with Gaussian glow & white-on-drag bloom.
@@ -2999,7 +3087,10 @@ pub fn media_dialog_equalizer_scene(
         p_hw,
         p_hh,
         p_hw * 0.5,
-        color_alpha(lerp_color(eff_accent, white, 0.16 * p_hover + 0.84 * p_drag), active_dim),
+        color_alpha(
+            lerp_color(eff_accent, white, 0.16 * p_hover + 0.84 * p_drag),
+            active_dim,
+        ),
     );
     scene.text_anchored(
         pr.right() - look.dp(2.0),
@@ -3028,7 +3119,17 @@ pub fn media_dialog_lyrics_scene(
     let layout = media_dialog_layout(model, look);
     let mut scene = Scene::new([0.0; 4]);
     if include_panel {
-        paint_dialog_panel(&mut scene, &layout, theme, look, if model.panel_style_backdrop && model.art.is_some() { 0.0 } else { 1.0 });
+        paint_dialog_panel(
+            &mut scene,
+            &layout,
+            theme,
+            look,
+            if model.panel_style_backdrop && model.art.is_some() {
+                0.0
+            } else {
+                1.0
+            },
+        );
     }
     let (title, artist, _) = display_fields(model.media.as_ref());
     let header = if artist.is_empty() {
@@ -3349,7 +3450,17 @@ pub fn media_dialog_queue_scene(
     let layout = media_dialog_layout(model, look);
     let mut scene = Scene::new([0.0; 4]);
     if include_panel {
-        paint_dialog_panel(&mut scene, &layout, theme, look, if model.panel_style_backdrop && model.art.is_some() { 0.0 } else { 1.0 });
+        paint_dialog_panel(
+            &mut scene,
+            &layout,
+            theme,
+            look,
+            if model.panel_style_backdrop && model.art.is_some() {
+                0.0
+            } else {
+                1.0
+            },
+        );
     }
     let active_index = extras.active_player_index();
     let header = match active_index.and_then(|index| extras.players.get(index)) {
@@ -3522,9 +3633,8 @@ mod backdrop_tests {
     fn backdrop_vignette_uses_wide_smooth_mask() {
         let look = LookConfig::default();
         let theme = ThemePalette::default();
-        let art = Arc::new(
-            IconAsset::from_premultiplied_rgba(1, 1, vec![120, 80, 160, 255]).unwrap(),
-        );
+        let art =
+            Arc::new(IconAsset::from_premultiplied_rgba(1, 1, vec![120, 80, 160, 255]).unwrap());
         let mut model = MediaDialogModel::new(
             1280.0,
             800.0,
@@ -3602,7 +3712,11 @@ mod backdrop_tests {
                 .unwrap();
         let tone = glint::backdrop::ImageTone::from_asset(&art);
         // Bright-pass (p85) of [white=1.0, linear red=0.2126] is white.
-        assert!((tone.luminance - 1.0).abs() < 0.02, "lum {}", tone.luminance);
+        assert!(
+            (tone.luminance - 1.0).abs() < 0.02,
+            "lum {}",
+            tone.luminance
+        );
         assert!((tone.chroma - 0.5).abs() < 0.02, "chroma {}", tone.chroma);
     }
 }

@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     pub(super) fn init_widgets(&mut self) {
         let board = match WidgetBoard::load_default() {
             Ok(board) => board,
@@ -103,20 +102,12 @@ impl App {
                 data.shortcuts = shortcuts_from_pinned(&pinned);
             }
         }
-        if board
-            .instances
-            .iter()
-            .any(|i| i.kind == WidgetKind::Games)
-        {
+        if board.instances.iter().any(|i| i.kind == WidgetKind::Games) {
             let (found, games) = widgets::scan_steam_library();
             data.games_found = found;
             data.games = games;
         }
-        if board
-            .instances
-            .iter()
-            .any(|i| i.kind == WidgetKind::Photo)
-        {
+        if board.instances.iter().any(|i| i.kind == WidgetKind::Photo) {
             let mut seen_sources: Vec<String> = Vec::new();
             let mut photos: Vec<widgets::PhotoItem> = Vec::new();
             for inst in &board.instances {
@@ -137,11 +128,7 @@ impl App {
             }
             data.photos = photos;
         }
-        if board
-            .instances
-            .iter()
-            .any(|i| i.kind == WidgetKind::Fetch)
-        {
+        if board.instances.iter().any(|i| i.kind == WidgetKind::Fetch) {
             data.fetch = Some(widgets::sample_fetch_info(&data.system));
         }
         data.frame_ms = std::time::SystemTime::now()
@@ -252,7 +239,11 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn activate_widget_action(&mut self, uid: String, action: bwliss_shell::widget_paint::WidgetAction) {
+    pub(super) fn activate_widget_action(
+        &mut self,
+        uid: String,
+        action: bwliss_shell::widget_paint::WidgetAction,
+    ) {
         use bwliss_shell::widget_paint::WidgetAction;
         match action {
             WidgetAction::Clock | WidgetAction::Glance => {
@@ -278,7 +269,10 @@ impl App {
                 // is only a fallback for clicks that slip past routing.
                 if let Some(anchor) = self.widget_card_center(&uid) {
                     let route = if let Some(widgets) = self.widgets.as_mut() {
-                        widgets.adapter.input.open_menu(&mut widgets.board, &uid, anchor)
+                        widgets
+                            .adapter
+                            .input
+                            .open_menu(&mut widgets.board, &uid, anchor)
                     } else {
                         Default::default()
                     };
@@ -304,12 +298,7 @@ impl App {
                 let reduced = self.motion.reduced;
                 if let Some(widgets) = self.widgets.as_mut() {
                     if let Some(inst) = widgets.board.instance(&uid) {
-                        let open = inst
-                            .opts
-                            .todo_items
-                            .iter()
-                            .filter(|it| !it.done)
-                            .count();
+                        let open = inst.opts.todo_items.iter().filter(|it| !it.done).count();
                         widgets
                             .adapter
                             .todo_anims
@@ -324,12 +313,7 @@ impl App {
                 let reduced = self.motion.reduced;
                 if let Some(widgets) = self.widgets.as_mut() {
                     if let Some(inst) = widgets.board.instance(&uid) {
-                        let open = inst
-                            .opts
-                            .todo_items
-                            .iter()
-                            .filter(|it| !it.done)
-                            .count();
+                        let open = inst.opts.todo_items.iter().filter(|it| !it.done).count();
                         widgets
                             .adapter
                             .todo_anims
@@ -366,8 +350,11 @@ impl App {
             }
             WidgetAction::TimerPreset(mins) => {
                 let now = self.clock_now();
-                self.clock_state
-                    .activate(ClockHit::TimerPreset(u64::from(mins) * 60), now, self.motion.reduced);
+                self.clock_state.activate(
+                    ClockHit::TimerPreset(u64::from(mins) * 60),
+                    now,
+                    self.motion.reduced,
+                );
                 self.clock_state
                     .activate(ClockHit::TimerPrimary, now, self.motion.reduced);
                 self.sync_widget_status();
@@ -380,7 +367,8 @@ impl App {
                     _ => None,
                 };
                 if let Some(hit) = hit {
-                    self.clock_state.activate(hit, self.clock_now(), self.motion.reduced);
+                    self.clock_state
+                        .activate(hit, self.clock_now(), self.motion.reduced);
                     self.sync_widget_status();
                     self.mark_widgets_dirty();
                 } else {
@@ -456,12 +444,7 @@ impl App {
             "bluetooth" => {
                 let on = self
                     .widget_toggle_on(key)
-                    .unwrap_or_else(|| {
-                        self.status
-                            .bluetooth
-                            .as_ref()
-                            .is_some_and(|bt| bt.powered)
-                    });
+                    .unwrap_or_else(|| self.status.bluetooth.as_ref().is_some_and(|bt| bt.powered));
                 let _ = status::send_radio_command(status::RadioCommand::Bluetooth(!on));
             }
             "dnd" => {
@@ -601,8 +584,10 @@ impl App {
                 let Some(inst) = widgets.board.instance(uid) else {
                     return;
                 };
-                let ordered =
-                    bwliss_shell::widgets::games_ordered(&widgets.data.games, inst.opts.games_by_name);
+                let ordered = bwliss_shell::widgets::games_ordered(
+                    &widgets.data.games,
+                    inst.opts.games_by_name,
+                );
                 let Some(game) = ordered.get(index).cloned() else {
                     return;
                 };
@@ -868,24 +853,30 @@ impl App {
         if let Some(widgets) = self.widgets.as_mut() {
             widgets.adapter.input.behaviors = values;
             if widgets.adapter.input.edit_state().snap_enabled != values[0] {
-                widgets.adapter.input.edit_state_mut().set_snap_enabled(values[0]);
+                widgets
+                    .adapter
+                    .input
+                    .edit_state_mut()
+                    .set_snap_enabled(values[0]);
             }
             if widgets.adapter.input.edit_state().lock_all != values[1] {
-                widgets.adapter.input.edit_state_mut().set_lock_all(values[1]);
+                widgets
+                    .adapter
+                    .input
+                    .edit_state_mut()
+                    .set_lock_all(values[1]);
             }
         }
     }
 
     pub(super) fn widget_sheets_open(&self) -> bool {
-        self.widgets
-            .as_ref()
-            .is_some_and(|widgets| {
-                widgets.adapter.input.panel_up()
-                    || self.surface_sheet_open()
-                    || widgets.adapter.input.menu.is_some()
-                    || widgets.adapter.input.desktop_menu.open
-                    || widgets.adapter.input.text_editing()
-            })
+        self.widgets.as_ref().is_some_and(|widgets| {
+            widgets.adapter.input.panel_up()
+                || self.surface_sheet_open()
+                || widgets.adapter.input.menu.is_some()
+                || widgets.adapter.input.desktop_menu.open
+                || widgets.adapter.input.text_editing()
+        })
     }
 
     /// Fullscreen + Hide-for-fullscreen hides the board (sheets aside).
@@ -986,9 +977,14 @@ impl App {
                 UiAction::ExitImmersive => self.finish_widget_edit(),
                 UiAction::BehaviorToggle(key) => {
                     let key: &'static str = key;
-                    let index = ["widgetsSnap", "widgetsPinAll", "widgetsAbove", "widgetsHideFullscreen"]
-                        .iter()
-                        .position(|candidate| *candidate == key);
+                    let index = [
+                        "widgetsSnap",
+                        "widgetsPinAll",
+                        "widgetsAbove",
+                        "widgetsHideFullscreen",
+                    ]
+                    .iter()
+                    .position(|candidate| *candidate == key);
                     let value = index
                         .and_then(|index| {
                             self.widgets
@@ -1014,7 +1010,11 @@ impl App {
             DesktopRow::new("theme", "Change Theme", "palette"),
             DesktopRow::new(
                 "editMode",
-                if edit_active { "Done Editing" } else { "Edit Desktop" },
+                if edit_active {
+                    "Done Editing"
+                } else {
+                    "Edit Desktop"
+                },
                 if edit_active { "check" } else { "edit" },
             )
             .with_divider(),
@@ -1191,9 +1191,7 @@ impl App {
         {
             return;
         }
-        if self.widget_fs_hidden()
-            && !matches!(kind, PointerEventKind::Leave { .. })
-        {
+        if self.widget_fs_hidden() && !matches!(kind, PointerEventKind::Leave { .. }) {
             return;
         }
         let screens = self.output_names();
@@ -1234,7 +1232,9 @@ impl App {
                         widgets.adapter.calendar.leave();
                     }
                 }
-                PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                PointerEventKind::Press {
+                    button: BTN_LEFT, ..
+                } => {
                     route = widgets.adapter.input.press_left(
                         &mut widgets.board,
                         x,
@@ -1248,7 +1248,12 @@ impl App {
                     if widgets.adapter.input.hovered_action()
                         == Some(bwliss_shell::widget_paint::WidgetAction::TodoFocusTrack)
                     {
-                        if let Some(uid) = widgets.adapter.input.hovered_widget_uid().map(str::to_owned) {
+                        if let Some(uid) = widgets
+                            .adapter
+                            .input
+                            .hovered_widget_uid()
+                            .map(str::to_owned)
+                        {
                             widgets
                                 .adapter
                                 .todo_anims
@@ -1262,14 +1267,18 @@ impl App {
                         widgets.adapter.calendar.press(x, y);
                     }
                 }
-                PointerEventKind::Release { button: BTN_LEFT, .. } => {
-                    let todo_uids: Vec<String> = widgets.adapter.todo_anims.keys().cloned().collect();
+                PointerEventKind::Release {
+                    button: BTN_LEFT, ..
+                } => {
+                    let todo_uids: Vec<String> =
+                        widgets.adapter.todo_anims.keys().cloned().collect();
                     for uid in todo_uids {
                         let (open, card_w) = widgets
                             .board
                             .instance(&uid)
                             .map(|inst| {
-                                let open = inst.opts.todo_items.iter().filter(|it| !it.done).count();
+                                let open =
+                                    inst.opts.todo_items.iter().filter(|it| !it.done).count();
                                 (open, (inst.bw * inst.zoom).max(120.0))
                             })
                             .unwrap_or((0, 120.0));
@@ -1290,26 +1299,24 @@ impl App {
                         &primary,
                     );
                     if !route.consumed {
-                        let _ = widgets.adapter.calendar.release(
-                            x,
-                            y,
-                            &self.look,
-                            self.motion.reduced,
-                        );
+                        let _ =
+                            widgets
+                                .adapter
+                                .calendar
+                                .release(x, y, &self.look, self.motion.reduced);
                         let release = widgets.adapter.input.release_pointer(x, y);
                         media_control = release.media;
                         pending_action = widgets.adapter.take_widget_action();
                         seek_preview = widgets.adapter.input.preview.take();
-                        media_duration = widgets
-                            .data
-                            .media
-                            .as_ref()
-                            .map_or(0.0, |m| m.duration_secs);
+                        media_duration =
+                            widgets.data.media.as_ref().map_or(0.0, |m| m.duration_secs);
                     } else if route.suppress_click {
                         widgets.adapter.calendar.leave();
                     }
                 }
-                PointerEventKind::Press { button: BTN_RIGHT, .. } => {
+                PointerEventKind::Press {
+                    button: BTN_RIGHT, ..
+                } => {
                     route = widgets.adapter.input.press_right(
                         &mut widgets.board,
                         x,
@@ -1319,13 +1326,19 @@ impl App {
                         &primary,
                     );
                 }
-                PointerEventKind::Release { button: BTN_RIGHT, .. } => {
+                PointerEventKind::Release {
+                    button: BTN_RIGHT, ..
+                } => {
                     route = widgets
                         .adapter
                         .input
                         .release_right(&mut widgets.board, x, y);
                 }
-                PointerEventKind::Axis { vertical, horizontal, .. } => {
+                PointerEventKind::Axis {
+                    vertical,
+                    horizontal,
+                    ..
+                } => {
                     // Fractional notches (route_wheel converts with
                     // each container's viewport); touchpad micro-
                     // events stay fractional instead of truncating.
@@ -1409,7 +1422,12 @@ impl App {
     }
 
     pub(super) fn poll_widgets(&mut self, dt: f32) {
-        if self.surface_sheet_open() && self.widgets.as_ref().is_some_and(|w| w.adapter.input.panel_up()) {
+        if self.surface_sheet_open()
+            && self
+                .widgets
+                .as_ref()
+                .is_some_and(|w| w.adapter.input.panel_up())
+        {
             self.close_surface_sheet();
         }
         self.advance_surface_sheet(dt);
@@ -1452,7 +1470,9 @@ impl App {
             })
             .max();
         if let Some(bands) = visualiser_bands {
-            changed |= widgets.adapter.poll_visualiser(&mut widgets.data, bands, now);
+            changed |= widgets
+                .adapter
+                .poll_visualiser(&mut widgets.data, bands, now);
         } else {
             widgets.adapter.stop_visualiser();
         }
@@ -1502,13 +1522,13 @@ impl App {
             changed = true;
         }
         let pending_desktop = widgets.adapter.input.take_pending_desktop_action();
-        let sheets_open = surface_sheet_open || widgets.adapter.input.panel_up()
+        let sheets_open = surface_sheet_open
+            || widgets.adapter.input.panel_up()
             || widgets.adapter.input.menu.is_some()
             || widgets.adapter.input.desktop_menu.open
             || widgets.adapter.input.text_editing();
-        let fs_hidden = widgets.adapter.input.behaviors[3]
-            && self.fullscreen_active
-            && !sheets_open;
+        let fs_hidden =
+            widgets.adapter.input.behaviors[3] && self.fullscreen_active && !sheets_open;
         if widgets.hidden != fs_hidden {
             widgets.hidden = fs_hidden;
             changed = true;
@@ -1595,9 +1615,7 @@ impl App {
             if let Some(media_status) = self.status.media.as_ref().cloned() {
                 let key = format!("{}\u{1f}{}", media_status.title, media_status.artist);
                 let resolved = match &self.lyrics_resolved {
-                    Some((resolved_key, lyrics)) if *resolved_key == key => {
-                        Some(lyrics.clone())
-                    }
+                    Some((resolved_key, lyrics)) if *resolved_key == key => Some(lyrics.clone()),
                     _ => None,
                 };
                 match resolved {
@@ -1688,11 +1706,7 @@ impl App {
                     || input.text_editing();
                 let hide_fs = input.behaviors[3] && self.fullscreen_active;
                 let disabled = !self.pref_bool("widgetsEnabled", true);
-                (
-                    hide_fs && !sheets_open,
-                    disabled || hide_fs,
-                    hide_fs,
-                )
+                (hide_fs && !sheets_open, disabled || hide_fs, hide_fs)
             }
             None => (false, false, false),
         };
@@ -1759,8 +1773,7 @@ impl App {
             .as_ref()
             .is_none_or(|widgets| !widgets.scene_valid);
         if needs_build && !fs_hidden {
-            let (sheet_chrome, sheet_body, sheet_popup) =
-                self.surface_sheet_scene(width, height);
+            let (sheet_chrome, sheet_body, sheet_popup) = self.surface_sheet_scene(width, height);
             let surface_sheet_region = self.surface_sheet_region();
             let marks = self.surface_edit_marks(width, height);
             let mut surface_foreground = self.surface_edit_foreground(width, height);
@@ -1792,7 +1805,13 @@ impl App {
                     scale,
                     media_animation,
                 );
-            surface_foreground.append_scaled_transformed(&toolbar_scene, (0.0, 0.0), 1.0, (0.0, 0.0), 1.0);
+            surface_foreground.append_scaled_transformed(
+                &toolbar_scene,
+                (0.0, 0.0),
+                1.0,
+                (0.0, 0.0),
+                1.0,
+            );
             super::surface_edit::paint_marks(&mut surface_foreground, &marks, &theme);
             widgets.scene = base_scene;
             widgets.toolbar_scene = surface_foreground;
@@ -1862,9 +1881,10 @@ impl App {
                 self.dirty_widgets = false;
                 return;
             };
-            let widgets_outcome = surface.target.as_mut().map(|target| {
-                self.renderer.render(target, scene)
-            });
+            let widgets_outcome = surface
+                .target
+                .as_mut()
+                .map(|target| self.renderer.render(target, scene));
             let is_nonempty = |s: &Scene| {
                 !s.rects.is_empty()
                     || !s.shapes.is_empty()
@@ -1883,7 +1903,14 @@ impl App {
                 // `widget_popup_surface` above so KitWM blurs the sheet
                 // behind them.
                 let mut layers: Vec<&Scene> = Vec::new();
-                for layer in [overlay, pages, &widgets.surface_sheet_chrome, &widgets.surface_sheet_body, foot, toolbar] {
+                for layer in [
+                    overlay,
+                    pages,
+                    &widgets.surface_sheet_chrome,
+                    &widgets.surface_sheet_body,
+                    foot,
+                    toolbar,
+                ] {
                     if is_nonempty(layer) {
                         layers.push(layer);
                     }
@@ -1931,9 +1958,7 @@ impl App {
                 }
                 (Some(Ok(RenderOutcome::Presented)), _, _)
                 | (_, Some(Ok(RenderOutcome::Presented)), _)
-                | (_, _, Some(Ok(RenderOutcome::Presented))) => {
-                    Some(Ok(RenderOutcome::Presented))
-                }
+                | (_, _, Some(Ok(RenderOutcome::Presented))) => Some(Ok(RenderOutcome::Presented)),
                 (Some(Ok(RenderOutcome::Deferred)), _, _)
                 | (_, Some(Ok(RenderOutcome::Deferred)), _)
                 | (_, _, Some(Ok(RenderOutcome::Deferred))) => Some(Ok(RenderOutcome::Deferred)),

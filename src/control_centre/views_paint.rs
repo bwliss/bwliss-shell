@@ -7,9 +7,7 @@ use bwliss_shell::look::LookConfig;
 use bwliss_shell::theme::ThemePalette;
 
 use crate::render::paint::Rect;
-use crate::render::{
-    line_height, text_vcenter, FontFamily, Rgba, Scene, TextAnchor,
-};
+use crate::render::{line_height, text_vcenter, FontFamily, Rgba, Scene, TextAnchor};
 
 use super::views::{
     rect, CustomBlockLayout, CustomSliderLayout, CustomTileLayout, PasswordLayout,
@@ -17,10 +15,10 @@ use super::views::{
 };
 use super::{
     color_alpha, draw_icon, draw_media, draw_shape_morph_tile, draw_slider, gauge_readings,
-    glass_alpha, mix_rgba, paint_gauge, paint_lucid_horizontal_slider, paint_slider_foot,
-    rgba, ControlCentreAnim, ControlCentreBlockKind, ControlCentreHit,
-    ControlCentreLayout, ControlCentreModel, ControlCentreSlider, ControlCentreTarget,
-    ControlCentreView, GaugeRole, NightLightSchedule, PowerActionKind, PowerProfile, WeatherReport,
+    glass_alpha, mix_rgba, paint_gauge, paint_lucid_horizontal_slider, paint_slider_foot, rgba,
+    ControlCentreAnim, ControlCentreBlockKind, ControlCentreHit, ControlCentreLayout,
+    ControlCentreModel, ControlCentreSlider, ControlCentreTarget, ControlCentreView, GaugeRole,
+    NightLightSchedule, PowerActionKind, PowerProfile, WeatherReport,
 };
 
 pub fn target_state(model: &ControlCentreModel, target: &ControlCentreTarget) -> Option<f32> {
@@ -85,7 +83,9 @@ pub fn paint_subview(
     let mut body = Scene::new([0.0; 4]);
     match model.view {
         ControlCentreView::Wifi => paint_wifi(&mut body, model, theme, look, layout, anim),
-        ControlCentreView::Bluetooth => paint_bluetooth(&mut body, model, theme, look, layout, anim),
+        ControlCentreView::Bluetooth => {
+            paint_bluetooth(&mut body, model, theme, look, layout, anim)
+        }
         ControlCentreView::Audio => paint_audio(&mut body, model, theme, look, layout, anim),
         ControlCentreView::Power => paint_power(&mut body, model, theme, look, layout),
         ControlCentreView::PowerProfile => {
@@ -120,14 +120,7 @@ fn paint_subview_header(
             rgba(theme.on_surface, alpha),
         );
     }
-    focus_outline(
-        scene,
-        sub.back,
-        &target,
-        model,
-        theme,
-        sub.back.w * 0.5,
-    );
+    focus_outline(scene, sub.back, &target, model, theme, sub.back.w * 0.5);
     draw_icon(
         scene,
         sub.back,
@@ -172,11 +165,7 @@ fn paint_subview_header(
         );
         let knob = toggle.h - 6.0;
         let knob_x = toggle.x + 3.0 + (toggle.w - knob - 6.0) * blend;
-        let knob_fill = mix_rgba(
-            rgba(theme.outline, 1.0),
-            rgba(theme.on_primary, 1.0),
-            blend,
-        );
+        let knob_fill = mix_rgba(rgba(theme.outline, 1.0), rgba(theme.on_primary, 1.0), blend);
         scene.circle(knob_x + knob * 0.5, toggle.cy(), knob * 0.5, knob_fill);
         if let Some(alpha) = target_state(model, &target) {
             scene.round_rect(
@@ -192,23 +181,22 @@ fn paint_subview_header(
     }
 }
 
-
-mod network;
-mod power;
-mod nightlight;
-mod weather;
-mod sliders;
 mod controls;
-mod studio;
 mod custom;
+mod network;
+mod nightlight;
+mod power;
+mod sliders;
+mod studio;
+mod weather;
 
-pub use network::*;
-pub use power::*;
-pub use nightlight::*;
-pub use weather::*;
-#[allow(unused_imports)]
-pub use sliders::*;
 #[allow(unused_imports)]
 pub use controls::*;
-pub use studio::*;
 pub use custom::*;
+pub use network::*;
+pub use nightlight::*;
+pub use power::*;
+#[allow(unused_imports)]
+pub use sliders::*;
+pub use studio::*;
+pub use weather::*;

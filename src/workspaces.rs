@@ -325,7 +325,10 @@ fn kit_request_line(kit_path: &std::path::Path, request: &str) -> Option<String>
             Err(_) => return None,
         }
     }
-    let newline = bytes.iter().position(|byte| *byte == b'\n').unwrap_or(bytes.len());
+    let newline = bytes
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .unwrap_or(bytes.len());
     String::from_utf8(bytes[..newline].to_vec()).ok()
 }
 
@@ -448,10 +451,7 @@ fn poll_loop(
                             }
                             Ok(None) => {}
                             Err(err) => {
-                                break Some(format!(
-                                    "Kit IPC {}: {err}",
-                                    kit.path().display()
-                                ));
+                                break Some(format!("Kit IPC {}: {err}", kit.path().display()));
                             }
                         }
                     };
@@ -468,8 +468,7 @@ fn poll_loop(
                     if initialized {
                         watch_disabled = true;
                     } else {
-                        watch_failure =
-                            Some(format!("Kit IPC {}: {err}", kit.path().display()));
+                        watch_failure = Some(format!("Kit IPC {}: {err}", kit.path().display()));
                     }
                 }
             }
@@ -541,7 +540,6 @@ fn poll_loop(
         watch_disabled = true;
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -679,7 +677,11 @@ mod tests {
         }
     }
 
-    fn wait_for_update<F>(service: &WorkspaceService, timeout: Duration, mut done: F) -> Vec<WorkspaceUpdate>
+    fn wait_for_update<F>(
+        service: &WorkspaceService,
+        timeout: Duration,
+        mut done: F,
+    ) -> Vec<WorkspaceUpdate>
     where
         F: FnMut(&WorkspaceUpdate) -> bool,
     {
@@ -746,9 +748,7 @@ mod tests {
 
     #[test]
     fn selection_shows_all_ten_standard_workspaces() {
-        let tags: Vec<(u32, bool, bool)> = (1..=10)
-            .map(|id| (id, id == 5, id % 2 == 0))
-            .collect();
+        let tags: Vec<(u32, bool, bool)> = (1..=10).map(|id| (id, id == 5, id % 2 == 0)).collect();
         let selection = select_workspaces(&[monitor("eDP-1", &tags)]);
         let ids: Vec<u32> = selection.bar.workspaces.iter().map(|w| w.id).collect();
         assert_eq!(ids, (1..=10).collect::<Vec<_>>());
@@ -759,9 +759,8 @@ mod tests {
 
     #[test]
     fn selection_overflow_prefers_first_tags_and_keeps_active_visible() {
-        let twelve: Vec<(u32, bool, bool)> = (1..=12)
-            .map(|id| (id, id == 12, id % 2 == 0))
-            .collect();
+        let twelve: Vec<(u32, bool, bool)> =
+            (1..=12).map(|id| (id, id == 12, id % 2 == 0)).collect();
         let selection = select_workspaces(&[monitor("eDP-1", &twelve)]);
         let ids: Vec<u32> = selection.bar.workspaces.iter().map(|w| w.id).collect();
         assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 12]);
@@ -769,9 +768,8 @@ mod tests {
         assert_eq!(selection.bar.hidden, 2);
         assert!(selection.bar.workspaces.last().unwrap().focused);
 
-        let active_inside: Vec<(u32, bool, bool)> = (1..=14)
-            .map(|id| (id, id == 4, false))
-            .collect();
+        let active_inside: Vec<(u32, bool, bool)> =
+            (1..=14).map(|id| (id, id == 4, false)).collect();
         let selection = select_workspaces(&[monitor("eDP-1", &active_inside)]);
         let ids: Vec<u32> = selection.bar.workspaces.iter().map(|w| w.id).collect();
         assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -899,11 +897,8 @@ mod tests {
             }
         });
         let kit = Kit::at(server.path()).unwrap();
-        let service = WorkspaceService::start(
-            Ok(kit),
-            Duration::from_secs(10),
-            Duration::from_millis(80),
-        );
+        let service =
+            WorkspaceService::start(Ok(kit), Duration::from_secs(10), Duration::from_millis(80));
 
         wait_for_update(&service, Duration::from_secs(2), |update| {
             matches!(
@@ -1041,11 +1036,8 @@ mod tests {
             }
         });
         let kit = Kit::at(server.path()).unwrap();
-        let mut service = WorkspaceService::start(
-            Ok(kit),
-            Duration::from_secs(10),
-            Duration::from_secs(10),
-        );
+        let mut service =
+            WorkspaceService::start(Ok(kit), Duration::from_secs(10), Duration::from_secs(10));
         assert_eq!(service.dispatch_view(7), DispatchOutcome::Queued);
         assert_eq!(service.dispatch_view(7), DispatchOutcome::AlreadyPending);
 

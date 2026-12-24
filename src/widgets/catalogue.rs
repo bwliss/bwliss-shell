@@ -129,62 +129,150 @@ const fn v(id: &'static str, name: &'static str, blurb: &'static str) -> Variant
 }
 
 const CLOCK_VARIANTS: &[VariantInfo] = &[
-    v("digital", "Digital", "Time over the date, weighted like a headline."),
-    v("stack", "Stacked", "Hour above minute, the way the bar draws it."),
-    v("analog", "Analog", "Hands and ticks. Turn on seconds for a sweep."),
-    v("shape", "Shape", "The time set inside one big expressive shape."),
-    v("minimal", "Minimal", "One line of time, no container behind it."),
-    v("world", "World", "Three cities at once, with their offsets."),
-    v("oval", "Oval", "The time on a band across a round face, the day over it."),
-    v("dial", "Dial", "Bold hands on a scalloped face, the seconds as a dot."),
-    v("poster", "Poster", "Hour over minute in huge figures, no container behind it."),
+    v(
+        "digital",
+        "Digital",
+        "Time over the date, weighted like a headline.",
+    ),
+    v(
+        "stack",
+        "Stacked",
+        "Hour above minute, the way the bar draws it.",
+    ),
+    v(
+        "analog",
+        "Analog",
+        "Hands and ticks. Turn on seconds for a sweep.",
+    ),
+    v(
+        "shape",
+        "Shape",
+        "The time set inside one big expressive shape.",
+    ),
+    v(
+        "minimal",
+        "Minimal",
+        "One line of time, no container behind it.",
+    ),
+    v(
+        "world",
+        "World",
+        "Three cities at once, with their offsets.",
+    ),
+    v(
+        "oval",
+        "Oval",
+        "The time on a band across a round face, the day over it.",
+    ),
+    v(
+        "dial",
+        "Dial",
+        "Bold hands on a scalloped face, the seconds as a dot.",
+    ),
+    v(
+        "poster",
+        "Poster",
+        "Hour over minute in huge figures, no container behind it.",
+    ),
 ];
 
 const CALENDAR_VARIANTS: &[VariantInfo] = &[
     v("month", "Month", "The full grid, today marked."),
     v("week", "Week", "Seven days on a strip."),
     v("today", "Today", "One enormous date and its weekday."),
-    v("agenda", "Agenda", "Today's date beside your next reminders."),
+    v(
+        "agenda",
+        "Agenda",
+        "Today's date beside your next reminders.",
+    ),
 ];
 
 const PROGRESS_VARIANTS: &[VariantInfo] = &[
     v("ring", "Ring", "One wavy ring for the stretch you pick."),
     v("bars", "Bars", "Day, week, month and year, a bar each."),
-    v("dots", "Year", "Every day of the year as a dot, the ones gone filled in."),
+    v(
+        "dots",
+        "Year",
+        "Every day of the year as a dot, the ones gone filled in.",
+    ),
 ];
 
 const SYSTEM_VARIANTS: &[VariantInfo] = &[
-    v("rings", "Rings", "A thick ring per reading, its icon inside."),
+    v(
+        "rings",
+        "Rings",
+        "A thick ring per reading, its icon inside.",
+    ),
     v("bars", "Meters", "Labelled bars stacked in a column."),
     v("graph", "Graph", "Two minutes of the processor, drawn."),
-    v("tiles", "Tiles", "Each reading in its own tile, filling as it climbs."),
-    v("network", "Network", "What is coming in and going out, live."),
+    v(
+        "tiles",
+        "Tiles",
+        "Each reading in its own tile, filling as it climbs.",
+    ),
+    v(
+        "network",
+        "Network",
+        "What is coming in and going out, live.",
+    ),
     v("compact", "Compact", "Just the numbers, in a row."),
 ];
 
 const THERMAL_VARIANTS: &[VariantInfo] = &[
-    v("detail", "Detail", "The graphics card in full, each fan, and the power profile."),
-    v("rings", "Rings", "GPU heat and load, CPU heat and the fans as arc gauges."),
-    v("compact", "Compact", "Two temperatures and a fan speed, in a row."),
+    v(
+        "detail",
+        "Detail",
+        "The graphics card in full, each fan, and the power profile.",
+    ),
+    v(
+        "rings",
+        "Rings",
+        "GPU heat and load, CPU heat and the fans as arc gauges.",
+    ),
+    v(
+        "compact",
+        "Compact",
+        "Two temperatures and a fan speed, in a row.",
+    ),
 ];
 
 const NETWORK_VARIANTS: &[VariantInfo] = &[
     v("graph", "Graph", "A minute of download and upload, drawn."),
-    v("detail", "Detail", "Address, signal, VPN and whether the internet answers."),
+    v(
+        "detail",
+        "Detail",
+        "Address, signal, VPN and whether the internet answers.",
+    ),
     v("compact", "Compact", "Down and up, as two numbers."),
 ];
 
 const BATTERY_VARIANTS: &[VariantInfo] = &[
-    v("ring", "Ring", "A thick ring, turning a shape while it charges."),
+    v(
+        "ring",
+        "Ring",
+        "A thick ring, turning a shape while it charges.",
+    ),
     v("bar", "Bar", "The cell itself, filling side on."),
     v("detail", "Detail", "Charge, state, time left and draw."),
-    v("devices", "Devices", "This computer and every wireless battery beside it."),
+    v(
+        "devices",
+        "Devices",
+        "This computer and every wireless battery beside it.",
+    ),
 ];
 
 const TOGGLES_VARIANTS: &[VariantInfo] = &[
-    v("shapes", "Shapes", "Round switches that turn into shapes as they come on."),
+    v(
+        "shapes",
+        "Shapes",
+        "Round switches that turn into shapes as they come on.",
+    ),
     v("row", "Row", "A pill of buttons that square up when on."),
-    v("tiles", "Tiles", "Quick Settings tiles, with each one's state spelled out."),
+    v(
+        "tiles",
+        "Tiles",
+        "Quick Settings tiles, with each one's state spelled out.",
+    ),
 ];
 
 const MEDIA_VARIANTS: &[VariantInfo] = &[
@@ -199,100 +287,241 @@ const MEDIA_VARIANTS: &[VariantInfo] = &[
 ];
 
 const VISUALISER_VARIANTS: &[VariantInfo] = &[
-    v("bars", "Bars", "Columns off the baseline. Stretch it the width of the screen."),
-    v("mirror", "Mirror", "The same bands, opened out from a centre line."),
+    v(
+        "bars",
+        "Bars",
+        "Columns off the baseline. Stretch it the width of the screen.",
+    ),
+    v(
+        "mirror",
+        "Mirror",
+        "The same bands, opened out from a centre line.",
+    ),
     v("wave", "Wave", "One filled curve instead of separate bars."),
 ];
 
 const LYRICS_VARIANTS: &[VariantInfo] = &[
-    v("words", "Word by word", "Words pop in as they're sung, like video captions."),
-    v("karaoke", "Karaoke", "The line fills letter by letter as it is sung."),
-    v("classic", "Classic", "The whole song scrolling by, the sung line lit."),
+    v(
+        "words",
+        "Word by word",
+        "Words pop in as they're sung, like video captions.",
+    ),
+    v(
+        "karaoke",
+        "Karaoke",
+        "The line fills letter by letter as it is sung.",
+    ),
+    v(
+        "classic",
+        "Classic",
+        "The whole song scrolling by, the sung line lit.",
+    ),
 ];
 
 const GAMES_VARIANTS: &[VariantInfo] = &[
-    v("shelf", "Shelf", "Covers in a row, last played first. Drag an edge to fit more."),
-    v("hero", "Last played", "The game you played last, over its artwork."),
+    v(
+        "shelf",
+        "Shelf",
+        "Covers in a row, last played first. Drag an edge to fit more.",
+    ),
+    v(
+        "hero",
+        "Last played",
+        "The game you played last, over its artwork.",
+    ),
     v("list", "List", "One row per game."),
 ];
 
 const SHORTCUTS_VARIANTS: &[VariantInfo] = &[
-    v("shapes", "Shapes", "Four apps on four shapes, straight on the wallpaper."),
+    v(
+        "shapes",
+        "Shapes",
+        "Four apps on four shapes, straight on the wallpaper.",
+    ),
     v("row", "Row", "A pill of apps that bloom under the pointer."),
-    v("folder", "Folder", "Four apps with their names, like a folder on a phone."),
+    v(
+        "folder",
+        "Folder",
+        "Four apps with their names, like a folder on a phone.",
+    ),
 ];
 
 const SEARCH_VARIANTS: &[VariantInfo] = &[
-    v("pill", "Pill", "A search bar like a phone's, emoji and the clipboard at its end."),
-    v("bar", "With modes", "The search bar over the launcher's modes, each on a shape."),
+    v(
+        "pill",
+        "Pill",
+        "A search bar like a phone's, emoji and the clipboard at its end.",
+    ),
+    v(
+        "bar",
+        "With modes",
+        "The search bar over the launcher's modes, each on a shape.",
+    ),
 ];
 
 const GITHUB_VARIANTS: &[VariantInfo] = &[
-    v("year", "Year", "The contribution graph. Drag an edge to fit more weeks."),
-    v("streak", "Streak", "Days in a row, today and the year, over the last few days."),
+    v(
+        "year",
+        "Year",
+        "The contribution graph. Drag an edge to fit more weeks.",
+    ),
+    v(
+        "streak",
+        "Streak",
+        "Days in a row, today and the year, over the last few days.",
+    ),
 ];
 
 const WEATHER_VARIANTS: &[VariantInfo] = &[
-    v("current", "Current", "Temperature, condition and the feel of it."),
+    v(
+        "current",
+        "Current",
+        "Temperature, condition and the feel of it.",
+    ),
     v("forecast", "Forecast", "Today plus the next three days."),
     v("compact", "Compact", "An icon and a number."),
-    v("hourly", "Hourly", "The next twelve hours as a temperature curve."),
-    v("detail", "Details", "Feels like, high and low, rain, humidity and wind beside the reading."),
+    v(
+        "hourly",
+        "Hourly",
+        "The next twelve hours as a temperature curve.",
+    ),
+    v(
+        "detail",
+        "Details",
+        "Feels like, high and low, rain, humidity and wind beside the reading.",
+    ),
 ];
 
 const SUN_VARIANTS: &[VariantInfo] = &[
-    v("arc", "Arc", "The sun on its road across the sky, both ends of the day under it."),
-    v("times", "Times", "Sunrise over sunset, a wave between them."),
+    v(
+        "arc",
+        "Arc",
+        "The sun on its road across the sky, both ends of the day under it.",
+    ),
+    v(
+        "times",
+        "Times",
+        "Sunrise over sunset, a wave between them.",
+    ),
     v("compact", "Compact", "Whichever comes next, and when."),
 ];
 
 const NOTES_VARIANTS: &[VariantInfo] = &[
     v("sticky", "Sticky", "A tinted square in soft, round type."),
     v("lined", "Lined", "A ruled sheet that counts your words."),
-    v("headline", "Headline", "One line in display type, sized to fill the card."),
+    v(
+        "headline",
+        "Headline",
+        "One line in display type, sized to fill the card.",
+    ),
 ];
 
 const TODO_VARIANTS: &[VariantInfo] = &[
     v("list", "List", "Everything, with a checkbox each."),
-    v("focus", "Focus", "The next thing, big, with done and later."),
+    v(
+        "focus",
+        "Focus",
+        "The next thing, big, with done and later.",
+    ),
 ];
 
 const PALETTE_VARIANTS: &[VariantInfo] = &[
-    v("swatches", "Roles", "Six roles, each in its own shape. Click to copy."),
+    v(
+        "swatches",
+        "Roles",
+        "Six roles, each in its own shape. Click to copy.",
+    ),
     v("ramp", "Ramp", "The accent walked down its tonal scale."),
-    v("scheme", "Scheme", "Four key colours, each a column of tones."),
+    v(
+        "scheme",
+        "Scheme",
+        "Four key colours, each a column of tones.",
+    ),
 ];
 
 const KDEC_VARIANTS: &[VariantInfo] = &[
-    v("card", "Card", "Battery, signal and a row of quick actions."),
-    v("compact", "Compact", "One row: the phone, its charge, a ring button."),
-    v("remote", "Remote", "What the phone is playing, and the quick actions."),
+    v(
+        "card",
+        "Card",
+        "Battery, signal and a row of quick actions.",
+    ),
+    v(
+        "compact",
+        "Compact",
+        "One row: the phone, its charge, a ring button.",
+    ),
+    v(
+        "remote",
+        "Remote",
+        "What the phone is playing, and the quick actions.",
+    ),
 ];
 
 const TIMER_VARIANTS: &[VariantInfo] = &[
-    v("ring", "Countdown", "The nearest timer in a ring, or one-tap lengths to start one."),
-    v("pomodoro", "Pomodoro", "Focus and break phases, a dot for every round."),
-    v("stopwatch", "Stopwatch", "Hundredths in the accent, lap and reset beside it."),
+    v(
+        "ring",
+        "Countdown",
+        "The nearest timer in a ring, or one-tap lengths to start one.",
+    ),
+    v(
+        "pomodoro",
+        "Pomodoro",
+        "Focus and break phases, a dot for every round.",
+    ),
+    v(
+        "stopwatch",
+        "Stopwatch",
+        "Hundredths in the accent, lap and reset beside it.",
+    ),
 ];
 
 const GLANCE_VARIANTS: &[VariantInfo] = &[
-    v("line", "On the wallpaper", "White type straight on the wallpaper, no card."),
+    v(
+        "line",
+        "On the wallpaper",
+        "White type straight on the wallpaper, no card.",
+    ),
     v("card", "Card", "The same two lines on a tonal card."),
 ];
 
 const PHOTO_VARIANTS: &[VariantInfo] = &[
-    v("frame", "Frame", "The photo filling the card, its date on a chip."),
-    v("shape", "Shape", "Cut to an expressive shape, straight on the wallpaper."),
-    v("polaroid", "Print", "A print with the day it was taken written under it."),
+    v(
+        "frame",
+        "Frame",
+        "The photo filling the card, its date on a chip.",
+    ),
+    v(
+        "shape",
+        "Shape",
+        "Cut to an expressive shape, straight on the wallpaper.",
+    ),
+    v(
+        "polaroid",
+        "Print",
+        "A print with the day it was taken written under it.",
+    ),
 ];
 
 const FETCH_VARIANTS: &[VariantInfo] = &[
-    v("card", "Card", "The Lucida mark, who you are, and a labelled list."),
-    v("terminal", "Terminal", "A prompt and the fetch printed under it in mono."),
+    v(
+        "card",
+        "Card",
+        "The Lucida mark, who you are, and a labelled list.",
+    ),
+    v(
+        "terminal",
+        "Terminal",
+        "A prompt and the fetch printed under it in mono.",
+    ),
 ];
 
 const fn b(key: &'static str, label: &'static str) -> OptionInfo {
-    OptionInfo { key, label, choices: None, variants: None }
+    OptionInfo {
+        key,
+        label,
+        choices: None,
+        variants: None,
+    }
 }
 
 const fn bv(
@@ -300,15 +529,21 @@ const fn bv(
     label: &'static str,
     variants: &'static [&'static str],
 ) -> OptionInfo {
-    OptionInfo { key, label, choices: None, variants: Some(variants) }
+    OptionInfo {
+        key,
+        label,
+        choices: None,
+        variants: Some(variants),
+    }
 }
 
-const fn c(
-    key: &'static str,
-    label: &'static str,
-    choices: &'static [ChoiceInfo],
-) -> OptionInfo {
-    OptionInfo { key, label, choices: Some(choices), variants: None }
+const fn c(key: &'static str, label: &'static str, choices: &'static [ChoiceInfo]) -> OptionInfo {
+    OptionInfo {
+        key,
+        label,
+        choices: Some(choices),
+        variants: None,
+    }
 }
 
 const fn cv(
@@ -317,7 +552,12 @@ const fn cv(
     choices: &'static [ChoiceInfo],
     variants: &'static [&'static str],
 ) -> OptionInfo {
-    OptionInfo { key, label, choices: Some(choices), variants: Some(variants) }
+    OptionInfo {
+        key,
+        label,
+        choices: Some(choices),
+        variants: Some(variants),
+    }
 }
 
 const fn ch(key: &'static str, label: &'static str) -> ChoiceInfo {
@@ -325,17 +565,25 @@ const fn ch(key: &'static str, label: &'static str) -> ChoiceInfo {
 }
 
 const CLOCK_OPTIONS: &[OptionInfo] = &[
-    c("hourMode", "Hours", &[
-        ch("auto", "Shell"),
-        ch("12", "12"),
-        ch("24", "24"),
-    ]),
-    bv("seconds", "Show seconds", &["digital", "stack", "analog", "shape", "minimal", "world", "oval"]),
+    c(
+        "hourMode",
+        "Hours",
+        &[ch("auto", "Shell"), ch("12", "12"), ch("24", "24")],
+    ),
+    bv(
+        "seconds",
+        "Show seconds",
+        &[
+            "digital", "stack", "analog", "shape", "minimal", "world", "oval",
+        ],
+    ),
     bv("dot", "Seconds dot", &["dial"]),
     bv(
         "showDate",
         "Show the date",
-        &["digital", "stack", "analog", "shape", "minimal", "world", "oval", "dial"],
+        &[
+            "digital", "stack", "analog", "shape", "minimal", "world", "oval", "dial",
+        ],
     ),
     cv(
         "shape",
@@ -383,20 +631,40 @@ const SYSTEM_OPTIONS: &[OptionInfo] = &[
     bv("showRam", "Memory", SYSTEM_METERS),
     bv("showDisk", "Disk", SYSTEM_METERS),
     bv("showTemp", "Temperature", SYSTEM_METERS),
-    bv("showGpu", "Graphics, where the card reports it", SYSTEM_METERS),
-    c("interval", "Refresh", &[ch("1", "1s"), ch("2", "2s"), ch("5", "5s")]),
+    bv(
+        "showGpu",
+        "Graphics, where the card reports it",
+        SYSTEM_METERS,
+    ),
+    c(
+        "interval",
+        "Refresh",
+        &[ch("1", "1s"), ch("2", "2s"), ch("5", "5s")],
+    ),
 ];
 
 const THERMAL_OPTIONS: &[OptionInfo] = &[
     b("showFans", "Fans"),
     bv("showControls", "Power profile and game mode", &["detail"]),
-    c("interval", "Refresh", &[ch("2", "2s"), ch("5", "5s"), ch("10", "10s")]),
+    c(
+        "interval",
+        "Refresh",
+        &[ch("2", "2s"), ch("5", "5s"), ch("10", "10s")],
+    ),
 ];
 
 const NETWORK_OPTIONS: &[OptionInfo] = &[
-    c("units", "Units", &[ch("bytes", "MB/s"), ch("bits", "Mbit/s")]),
+    c(
+        "units",
+        "Units",
+        &[ch("bytes", "MB/s"), ch("bits", "Mbit/s")],
+    ),
     bv("showAddress", "Show addresses", &["detail"]),
-    c("interval", "Refresh", &[ch("1", "1s"), ch("2", "2s"), ch("5", "5s")]),
+    c(
+        "interval",
+        "Refresh",
+        &[ch("1", "1s"), ch("2", "2s"), ch("5", "5s")],
+    ),
 ];
 
 const BATTERY_OPTIONS: &[OptionInfo] = &[
@@ -407,18 +675,42 @@ const BATTERY_OPTIONS: &[OptionInfo] = &[
 const TOGGLES_OPTIONS: &[OptionInfo] = &[c(
     "set",
     "Toggles",
-    &[ch("connect", "Radios"), ch("evening", "Evening"), ch("sound", "Sound")],
+    &[
+        ch("connect", "Radios"),
+        ch("evening", "Evening"),
+        ch("sound", "Sound"),
+    ],
 )];
 
 const MEDIA_OPTIONS: &[OptionInfo] = &[
     b("artTint", "Colours from the artwork"),
     b("showProgress", "Progress bar"),
-    bv("scroll", "Scroll long titles", &["card", "row", "pill", "capsule"]),
+    bv(
+        "scroll",
+        "Scroll long titles",
+        &["card", "row", "pill", "capsule"],
+    ),
 ];
 
 const VISUALISER_OPTIONS: &[OptionInfo] = &[
-    c("density", "Detail", &[ch("wide", "Coarse"), ch("normal", "Normal"), ch("fine", "Fine")]),
-    c("tint", "Bar colour", &[ch("accent", "Accent"), ch("gradient", "Gradient"), ch("mono", "White")]),
+    c(
+        "density",
+        "Detail",
+        &[
+            ch("wide", "Coarse"),
+            ch("normal", "Normal"),
+            ch("fine", "Fine"),
+        ],
+    ),
+    c(
+        "tint",
+        "Bar colour",
+        &[
+            ch("accent", "Accent"),
+            ch("gradient", "Gradient"),
+            ch("mono", "White"),
+        ],
+    ),
     b("frost", "Frosted bars"),
     bv("rounded", "Rounded tips", &["bars", "mirror"]),
     bv("flip", "Hang from the top", &["bars", "wave"]),
@@ -428,12 +720,22 @@ const VISUALISER_OPTIONS: &[OptionInfo] = &[
 const LYRICS_OPTIONS: &[OptionInfo] = &[
     b("card", "Card behind the words"),
     bv("outline", "Outline a word now and then", &["words"]),
-    cv("lines", "Lines", &[ch("one", "One"), ch("two", "Two")], &["words"]),
+    cv(
+        "lines",
+        "Lines",
+        &[ch("one", "One"), ch("two", "Two")],
+        &["words"],
+    ),
     b("idleFade", "Hide without lyrics"),
 ];
 
 const GAMES_OPTIONS: &[OptionInfo] = &[
-    cv("order", "Order", &[ch("recent", "Last played"), ch("name", "A–Z")], &["shelf", "list"]),
+    cv(
+        "order",
+        "Order",
+        &[ch("recent", "Last played"), ch("name", "A–Z")],
+        &["shelf", "list"],
+    ),
     b("gameModeOnLaunch", "Game mode on launch"),
 ];
 
@@ -468,17 +770,25 @@ const TIMER_OPTIONS: &[OptionInfo] = &[cv(
 )];
 
 const PHOTO_OPTIONS: &[OptionInfo] = &[
-    c("source", "Pictures from", &[
-        ch("pictures", "Pictures"),
-        ch("wallpapers", "Wallpapers"),
-        ch("screenshots", "Screenshots"),
-    ]),
-    c("every", "Change every", &[
-        ch("0", "Never"),
-        ch("5", "5 min"),
-        ch("15", "15 min"),
-        ch("60", "Hour"),
-    ]),
+    c(
+        "source",
+        "Pictures from",
+        &[
+            ch("pictures", "Pictures"),
+            ch("wallpapers", "Wallpapers"),
+            ch("screenshots", "Screenshots"),
+        ],
+    ),
+    c(
+        "every",
+        "Change every",
+        &[
+            ch("0", "Never"),
+            ch("5", "5 min"),
+            ch("15", "15 min"),
+            ch("60", "Hour"),
+        ],
+    ),
     cv(
         "shape",
         "Shape",
@@ -533,10 +843,14 @@ impl WidgetKind {
             Self::Thermal => "The graphics card, the fans, and how hot it is all running.",
             Self::Network => "Which connection you are on, and what is moving over it.",
             Self::Battery => "Charge, and how long it has left.",
-            Self::Toggles => "Wi-Fi, Bluetooth, Do not disturb and more, a tap away on the desktop.",
+            Self::Toggles => {
+                "Wi-Fi, Bluetooth, Do not disturb and more, a tap away on the desktop."
+            }
             Self::Media => "Whatever is playing, with its artwork.",
             Self::Visualiser => "Whatever is coming out of your speakers, drawn.",
-            Self::Lyrics => "The words of whatever is playing, in time with it. Looked up on lrclib.net.",
+            Self::Lyrics => {
+                "The words of whatever is playing, in time with it. Looked up on lrclib.net."
+            }
             Self::Games => "Your installed Steam games, one click from playing.",
             Self::Shortcuts => "Your dock's apps on shapes of their own, one tap from open.",
             Self::Search => "The launcher's search, kept on the desktop.",
@@ -848,7 +1162,15 @@ mod tests {
         assert!(WidgetKind::Notes.matches_query("sticky memo"));
         assert!(WidgetKind::Fetch.matches_query("neofetch"));
         let wave = WidgetKind::Visualiser.variant_info("wave");
-        assert!(variant_matches_query(WidgetKind::Visualiser, &wave, "curve"));
-        assert!(!variant_matches_query(WidgetKind::Visualiser, &wave, "banana"));
+        assert!(variant_matches_query(
+            WidgetKind::Visualiser,
+            &wave,
+            "curve"
+        ));
+        assert!(!variant_matches_query(
+            WidgetKind::Visualiser,
+            &wave,
+            "banana"
+        ));
     }
 }

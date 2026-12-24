@@ -220,7 +220,6 @@ pub fn marquee_offset(elapsed: f32, segment_w: f32, speed: f32, hold: f32) -> f3
     glint::marquee::marquee_offset(elapsed, segment_w, speed, hold)
 }
 
-
 pub fn state_layer_target(hovered: bool, pressed: bool) -> f32 {
     if pressed {
         STATE_PRESSED
@@ -882,7 +881,10 @@ impl BarMotion {
         let hovered = hovered_module(hover).map(|key| key as usize);
         for (index, grow) in self.module_growth.iter_mut().enumerate() {
             let over = hovered == Some(index);
-            grow.retarget(f32::from(over), look.bar_ms(if over { 150.0 } else { 220.0 }) / 1000.0);
+            grow.retarget(
+                f32::from(over),
+                look.bar_ms(if over { 150.0 } else { 220.0 }) / 1000.0,
+            );
         }
         self.launcher.retarget(
             hover == Some(BarHit::Launcher),
@@ -1069,8 +1071,10 @@ impl BarMotion {
     /// Retargets the full-bar media play button separately from the capsule.
     pub fn sync_media_play(&mut self, hovered: bool, pressed: bool, look: &LookConfig) {
         // Small button: snappier than the 350ms base (size-scaled).
-        let press_dur =
-            look.ms(glint::motion::press_morph_duration_ms(look.bar_dp(24.0), 350.0)) / 1000.0;
+        let press_dur = look.ms(glint::motion::press_morph_duration_ms(
+            look.bar_dp(24.0),
+            350.0,
+        )) / 1000.0;
         let layer_dur = look.ms(150.0) / 1000.0;
         self.media_play_press.retarget_with_curve(
             if pressed { 1.0 } else { 0.0 },

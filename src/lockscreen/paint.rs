@@ -56,7 +56,12 @@ pub fn draw_weather(
 ) -> Rect {
     let base = alpha * (1.0 - focus_k * 0.6);
     if base <= 0.005 {
-        return Rect { x, y, w: 0.0, h: 0.0 };
+        return Rect {
+            x,
+            y,
+            w: 0.0,
+            h: 0.0,
+        };
     }
     let icon = look.dp(52.0);
     let temp_size = look.fs(26.0).max(16.0);
@@ -94,8 +99,8 @@ pub fn draw_weather(
     let dx = sep_x + look.dp(14.0);
     let desc_w = weather.description.chars().count() as f32 * desc_size * 0.56;
     let detail_w = weather.detail.chars().count() as f32 * detail_size * 0.56;
-    let total_w = icon + look.dp(14.0) + temp_w + look.dp(14.0) + 1.0 + look.dp(14.0)
-        + desc_w.max(detail_w);
+    let total_w =
+        icon + look.dp(14.0) + temp_w + look.dp(14.0) + 1.0 + look.dp(14.0) + desc_w.max(detail_w);
     scene.text(
         dx,
         text_vcenter(oy + icon * 0.5 - look.dp(10.0), desc_size),
@@ -236,8 +241,8 @@ pub fn draw_chips(
     }
     let height = look.dp(40.0);
     let gap = look.dp(3.0);
-    let total_w: f32 = specs.iter().map(|s| s.width).sum::<f32>()
-        + gap * (specs.len().saturating_sub(1)) as f32;
+    let total_w: f32 =
+        specs.iter().map(|s| s.width).sum::<f32>() + gap * (specs.len().saturating_sub(1)) as f32;
     let start_x = right_x - total_w;
     let y = top_y + reveal_y;
     let mut x = start_x;
@@ -362,8 +367,8 @@ pub fn draw_auth_card(
     let user_size = look.fs(12.0).max(9.0);
     let status_size = look.fs(12.0).max(9.0);
     let label_sm = look.fs(11.0).max(8.0);
-    let show_user = !state.user.username.is_empty()
-        && state.user.username != state.user.display_name;
+    let show_user =
+        !state.user.username.is_empty() && state.user.username != state.user.display_name;
     let name_block_h = line_height(name_size)
         + if show_user {
             look.dp(2.0) + line_height(user_size)
@@ -377,8 +382,8 @@ pub fn draw_auth_card(
     if has_status {
         children.push(status_h);
     }
-    let content_h: f32 = children.iter().sum::<f32>()
-        + spacing * (children.len().saturating_sub(1)) as f32;
+    let content_h: f32 =
+        children.iter().sum::<f32>() + spacing * (children.len().saturating_sub(1)) as f32;
     let card_h = (pad * 2.0 + content_h).max(look.dp(120.0));
     let card = Rect {
         x,
@@ -387,8 +392,8 @@ pub fn draw_auth_card(
         h: card_h,
     };
     let good = state.granted();
-    let bad = state.locked_out(now_ms)
-        || matches!(state.phase, LockPhase::Failed | LockPhase::Error);
+    let bad =
+        state.locked_out(now_ms) || matches!(state.phase, LockPhase::Failed | LockPhase::Error);
     let surface = rgba(theme.surface_container, 1.0);
     let surface_highest = rgba(theme.surface_container_highest, 1.0);
     let text_color = rgba(theme.on_surface, 1.0);
@@ -676,7 +681,14 @@ pub fn draw_media_card(
         w: width,
         h: height,
     };
-    scene.round_rect(x, y, width, height, look.rad(28.0), rgba(theme.surface_container, 1.0));
+    scene.round_rect(
+        x,
+        y,
+        width,
+        height,
+        look.rad(28.0),
+        rgba(theme.surface_container, 1.0),
+    );
     let art_size = look.dp(80.0);
     let art = Rect {
         x: x + look.dp(18.0),
@@ -788,7 +800,14 @@ pub fn draw_media_card(
     if show_progress {
         let bar_h = look.dp(6.0);
         let track = color_alpha(rgba(theme.on_surface_variant, 1.0), 0.22);
-        scene.round_rect(col_x, ty + (bar_h - look.dp(4.0)) * 0.5, col_w, look.dp(4.0).max(2.0), look.dp(2.0), track);
+        scene.round_rect(
+            col_x,
+            ty + (bar_h - look.dp(4.0)) * 0.5,
+            col_w,
+            look.dp(4.0).max(2.0),
+            look.dp(2.0),
+            track,
+        );
         let fill_w = col_w * media.progress();
         if fill_w > 0.5 {
             scene.round_rect(
@@ -825,11 +844,7 @@ pub fn draw_media_card(
 }
 
 /// Computes the notification card height for the remaining column room.
-pub fn notif_card_height(
-    state: &LockscreenState,
-    look: &LookConfig,
-    max_available: f32,
-) -> f32 {
+pub fn notif_card_height(state: &LockscreenState, look: &LookConfig, max_available: f32) -> f32 {
     let head = look.dp(52.0);
     let empty = state.notifications.is_empty();
     let rows_visible = state.notifications.len().min(4);
@@ -854,8 +869,20 @@ pub fn draw_notifs_card(
     height: f32,
 ) -> (Scene, Rect) {
     let mut scene = Scene::new([0.0; 4]);
-    let card = Rect { x, y, w: width, h: height };
-    scene.round_rect(x, y, width, height, look.rad(28.0), rgba(theme.surface_container, 1.0));
+    let card = Rect {
+        x,
+        y,
+        w: width,
+        h: height,
+    };
+    scene.round_rect(
+        x,
+        y,
+        width,
+        height,
+        look.rad(28.0),
+        rgba(theme.surface_container, 1.0),
+    );
     let head_h = look.dp(52.0);
     let title_size = look.fs(15.0).max(11.0);
     let text = rgba(theme.on_surface, 1.0);
@@ -1332,7 +1359,11 @@ pub fn draw_clock_block(
     );
     if !clock.meridiem.is_empty() {
         let ampm_size = (unit * 0.16).max(9.0);
-        let ampm_x = if centered { unit * 0.66 } else { unit * 1.18 + look.dp(12.0) };
+        let ampm_x = if centered {
+            unit * 0.66
+        } else {
+            unit * 1.18 + look.dp(12.0)
+        };
         stack.text(
             ampm_x,
             unit * 1.64 - unit * 0.16 - line_height(ampm_size),
@@ -1409,8 +1440,16 @@ pub fn build_lockscreen_ui_with_tone(
     now: u64,
     wallpaper_tone: Option<glint::backdrop::ImageTone>,
 ) -> LockscreenUi {
-    let width = if width.is_finite() && width > 0.0 { width } else { 1920.0 };
-    let height = if height.is_finite() && height > 0.0 { height } else { 1080.0 };
+    let width = if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        1920.0
+    };
+    let height = if height.is_finite() && height > 0.0 {
+        height
+    } else {
+        1080.0
+    };
     let now_ms = now;
     let now_secs = (now / 1_000) as i64;
     let frame = state.frame_at(now_ms, look);
@@ -1426,7 +1465,12 @@ pub fn build_lockscreen_ui_with_tone(
     }
     let mut hits: Vec<LockscreenHit> = Vec::new();
     hits.push(LockscreenHit {
-        rect: Rect { x: 0.0, y: 0.0, w: width, h: height },
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: width,
+            h: height,
+        },
         target: LockscreenTarget::Backdrop,
     });
 
@@ -1440,14 +1484,7 @@ pub fn build_lockscreen_ui_with_tone(
         None => 0.20 + focus_k * 0.08,
     };
     let top_shade = shade * scrim_alpha;
-    scene.vignette(
-        0.0,
-        0.0,
-        width,
-        height,
-        color_alpha(scrim, top_shade),
-        0.80,
-    );
+    scene.vignette(0.0, 0.0, width, height, color_alpha(scrim, top_shade), 0.80);
     scene.rect(
         0.0,
         0.0,
@@ -1457,8 +1494,7 @@ pub fn build_lockscreen_ui_with_tone(
     );
     let mut layout = LockscreenLayout::empty();
     layout.primary = state.primary;
-    layout.pad = (look.dp(36.0).max(12.0))
-        .max((height * 0.062).min(look.dp(76.0).max(24.0)));
+    layout.pad = (look.dp(36.0).max(12.0)).max((height * 0.062).min(look.dp(76.0).max(24.0)));
     let stages = frame.stage_alpha;
     let clock = clock_parts(now_secs, state.utc_offset_secs, state.clock_24h);
 
@@ -1520,8 +1556,7 @@ pub fn build_lockscreen_ui_with_tone(
     let pad = layout.pad;
     let left_x = pad + look.dp(14.0);
     let right_width = (width * 0.25).clamp(look.dp(340.0).max(240.0), look.dp(440.0).max(280.0));
-    let two_column =
-        width >= look.dp(1000.0).max(820.0) && height >= look.dp(560.0).max(440.0);
+    let two_column = width >= look.dp(1000.0).max(820.0) && height >= look.dp(560.0).max(440.0);
     layout.compact = !two_column;
 
     if two_column {
@@ -1625,8 +1660,16 @@ pub fn build_lockscreen_ui_with_tone(
         let rv_auth = frame.reveal(0.16);
         let alpha_auth = stages * rv_auth.max(0.001);
         let auth_top = col_y;
-        let (auth_scene, auth) =
-            draw_auth_card(state, theme, look, col_x, auth_top, right_width, now_ms, shake_x);
+        let (auth_scene, auth) = draw_auth_card(
+            state,
+            theme,
+            look,
+            col_x,
+            auth_top,
+            right_width,
+            now_ms,
+            shake_x,
+        );
         let scale_auth = 0.96 + 0.04 * rv_auth;
         let origin_auth = (col_x + right_width, auth_top + auth.card.h * 0.5);
         let offset_auth = ((1.0 - rv_auth) * look.dp(44.0), 0.0);
@@ -1639,11 +1682,23 @@ pub fn build_lockscreen_ui_with_tone(
         );
         if alpha_auth > 0.05 {
             let hit_xform = |rect: Rect| transform_rect(rect, origin_auth, scale_auth, offset_auth);
-            hits.push(LockscreenHit { rect: hit_xform(auth.card), target: LockscreenTarget::Card });
-            hits.push(LockscreenHit { rect: hit_xform(auth.pill), target: LockscreenTarget::Field });
-            hits.push(LockscreenHit { rect: hit_xform(auth.submit), target: LockscreenTarget::Submit });
+            hits.push(LockscreenHit {
+                rect: hit_xform(auth.card),
+                target: LockscreenTarget::Card,
+            });
+            hits.push(LockscreenHit {
+                rect: hit_xform(auth.pill),
+                target: LockscreenTarget::Field,
+            });
+            hits.push(LockscreenHit {
+                rect: hit_xform(auth.submit),
+                target: LockscreenTarget::Submit,
+            });
             if let Some(eye) = auth.eye {
-                hits.push(LockscreenHit { rect: hit_xform(eye), target: LockscreenTarget::ToggleReveal });
+                hits.push(LockscreenHit {
+                    rect: hit_xform(eye),
+                    target: LockscreenTarget::ToggleReveal,
+                });
             }
         }
         layout.auth = Some(auth);
@@ -1661,9 +1716,18 @@ pub fn build_lockscreen_ui_with_tone(
             scene.append_scaled_transformed(&media_scene, origin, scale, offset, alpha_media);
             if alpha_media > 0.05 {
                 let hit_xform = |rect: Rect| transform_rect(rect, origin, scale, offset);
-                hits.push(LockscreenHit { rect: hit_xform(buttons[0]), target: LockscreenTarget::MediaPrevious });
-                hits.push(LockscreenHit { rect: hit_xform(buttons[1]), target: LockscreenTarget::MediaToggle });
-                hits.push(LockscreenHit { rect: hit_xform(buttons[2]), target: LockscreenTarget::MediaNext });
+                hits.push(LockscreenHit {
+                    rect: hit_xform(buttons[0]),
+                    target: LockscreenTarget::MediaPrevious,
+                });
+                hits.push(LockscreenHit {
+                    rect: hit_xform(buttons[1]),
+                    target: LockscreenTarget::MediaToggle,
+                });
+                hits.push(LockscreenHit {
+                    rect: hit_xform(buttons[2]),
+                    target: LockscreenTarget::MediaNext,
+                });
                 layout.media_buttons = [
                     Some(hit_xform(buttons[0])),
                     Some(hit_xform(buttons[1])),
@@ -1695,29 +1759,64 @@ pub fn build_lockscreen_ui_with_tone(
         if alpha_power > 0.05 {
             for (action, rect) in &parts.buttons {
                 hits.push(LockscreenHit {
-                    rect: Rect { x: rect.x + offset.0, y: rect.y + offset.1, w: rect.w, h: rect.h },
+                    rect: Rect {
+                        x: rect.x + offset.0,
+                        y: rect.y + offset.1,
+                        w: rect.w,
+                        h: rect.h,
+                    },
                     target: LockscreenTarget::Power(*action),
                 });
             }
             if let Some(cancel) = parts.cancel {
                 hits.push(LockscreenHit {
-                    rect: Rect { x: cancel.x, y: cancel.y + offset.1, w: cancel.w, h: cancel.h },
+                    rect: Rect {
+                        x: cancel.x,
+                        y: cancel.y + offset.1,
+                        w: cancel.w,
+                        h: cancel.h,
+                    },
                     target: LockscreenTarget::PowerCancel,
                 });
             }
             if let Some(confirm) = parts.confirm {
                 hits.push(LockscreenHit {
-                    rect: Rect { x: confirm.x, y: confirm.y + offset.1, w: confirm.w, h: confirm.h },
+                    rect: Rect {
+                        x: confirm.x,
+                        y: confirm.y + offset.1,
+                        w: confirm.w,
+                        h: confirm.h,
+                    },
                     target: LockscreenTarget::PowerConfirm,
                 });
             }
             layout.power_buttons = parts
                 .buttons
                 .iter()
-                .map(|(a, r)| (*a, Rect { x: r.x, y: r.y + offset.1, w: r.w, h: r.h }))
+                .map(|(a, r)| {
+                    (
+                        *a,
+                        Rect {
+                            x: r.x,
+                            y: r.y + offset.1,
+                            w: r.w,
+                            h: r.h,
+                        },
+                    )
+                })
                 .collect();
-            layout.power_cancel = parts.cancel.map(|r| Rect { x: r.x, y: r.y + offset.1, w: r.w, h: r.h });
-            layout.power_confirm = parts.confirm.map(|r| Rect { x: r.x, y: r.y + offset.1, w: r.w, h: r.h });
+            layout.power_cancel = parts.cancel.map(|r| Rect {
+                x: r.x,
+                y: r.y + offset.1,
+                w: r.w,
+                h: r.h,
+            });
+            layout.power_confirm = parts.confirm.map(|r| Rect {
+                x: r.x,
+                y: r.y + offset.1,
+                w: r.w,
+                h: r.h,
+            });
             layout.power_bar = Some(Rect {
                 x: parts.bar.x,
                 y: parts.bar.y + offset.1,
@@ -1728,7 +1827,10 @@ pub fn build_lockscreen_ui_with_tone(
     } else {
         // Compact single-column layout for narrow or short outputs.
         let side = look.dp(18.0).max(8.0).min(pad.max(look.dp(18.0)));
-        let card_w = (width - side * 2.0).clamp(look.dp(260.0).min(width - side * 2.0).max(120.0), look.dp(420.0).max(280.0).min(width - side * 2.0));
+        let card_w = (width - side * 2.0).clamp(
+            look.dp(260.0).min(width - side * 2.0).max(120.0),
+            look.dp(420.0).max(280.0).min(width - side * 2.0),
+        );
         let card_x = ((width - card_w) * 0.5).round();
 
         let clock_unit = (height * 0.12).clamp(look.dp(44.0), look.dp(118.0));
@@ -1769,14 +1871,20 @@ pub fn build_lockscreen_ui_with_tone(
         // Probe auth height for fitting.
         let probe = draw_auth_card(state, theme, look, card_x, 0.0, card_w, now_ms, 0.0);
         let auth_h = probe.1.card.h;
-        let desired_h = auth_h + if state.media.is_some() { card_gap + media_h } else { 0.0 };
+        let desired_h = auth_h
+            + if state.media.is_some() {
+                card_gap + media_h
+            } else {
+                0.0
+            };
         let col_h = (available_bottom - available_top).max(1.0);
         let auth_top = available_top + ((col_h - desired_h) * 0.5).max(0.0);
         let shake_x = state.shake_offset(now_ms, look);
         let rv_auth = frame.reveal(0.14);
         let alpha_auth = stages * rv_auth.max(0.001);
-        let (auth_scene, auth) =
-            draw_auth_card(state, theme, look, card_x, auth_top, card_w, now_ms, shake_x);
+        let (auth_scene, auth) = draw_auth_card(
+            state, theme, look, card_x, auth_top, card_w, now_ms, shake_x,
+        );
         let scale_auth = 0.96 + 0.04 * rv_auth;
         let origin_auth = (card_x + card_w, auth_top + auth.card.h * 0.5);
         let offset_auth = ((1.0 - rv_auth) * look.dp(24.0), 0.0);
@@ -1789,11 +1897,23 @@ pub fn build_lockscreen_ui_with_tone(
         );
         if alpha_auth > 0.05 {
             let hit_xform = |rect: Rect| transform_rect(rect, origin_auth, scale_auth, offset_auth);
-            hits.push(LockscreenHit { rect: hit_xform(auth.card), target: LockscreenTarget::Card });
-            hits.push(LockscreenHit { rect: hit_xform(auth.pill), target: LockscreenTarget::Field });
-            hits.push(LockscreenHit { rect: hit_xform(auth.submit), target: LockscreenTarget::Submit });
+            hits.push(LockscreenHit {
+                rect: hit_xform(auth.card),
+                target: LockscreenTarget::Card,
+            });
+            hits.push(LockscreenHit {
+                rect: hit_xform(auth.pill),
+                target: LockscreenTarget::Field,
+            });
+            hits.push(LockscreenHit {
+                rect: hit_xform(auth.submit),
+                target: LockscreenTarget::Submit,
+            });
             if let Some(eye) = auth.eye {
-                hits.push(LockscreenHit { rect: hit_xform(eye), target: LockscreenTarget::ToggleReveal });
+                hits.push(LockscreenHit {
+                    rect: hit_xform(eye),
+                    target: LockscreenTarget::ToggleReveal,
+                });
             }
         }
         layout.auth = Some(auth);
@@ -1811,9 +1931,18 @@ pub fn build_lockscreen_ui_with_tone(
                 scene.append_scaled_transformed(&media_scene, origin, scale, offset, alpha_media);
                 if alpha_media > 0.05 {
                     let hit_xform = |rect: Rect| transform_rect(rect, origin, scale, offset);
-                    hits.push(LockscreenHit { rect: hit_xform(buttons[0]), target: LockscreenTarget::MediaPrevious });
-                    hits.push(LockscreenHit { rect: hit_xform(buttons[1]), target: LockscreenTarget::MediaToggle });
-                    hits.push(LockscreenHit { rect: hit_xform(buttons[2]), target: LockscreenTarget::MediaNext });
+                    hits.push(LockscreenHit {
+                        rect: hit_xform(buttons[0]),
+                        target: LockscreenTarget::MediaPrevious,
+                    });
+                    hits.push(LockscreenHit {
+                        rect: hit_xform(buttons[1]),
+                        target: LockscreenTarget::MediaToggle,
+                    });
+                    hits.push(LockscreenHit {
+                        rect: hit_xform(buttons[2]),
+                        target: LockscreenTarget::MediaNext,
+                    });
                     layout.media_buttons = [
                         Some(hit_xform(buttons[0])),
                         Some(hit_xform(buttons[1])),
@@ -1855,29 +1984,64 @@ pub fn build_lockscreen_ui_with_tone(
         if alpha_power > 0.05 {
             for (action, rect) in &parts.buttons {
                 hits.push(LockscreenHit {
-                    rect: Rect { x: rect.x, y: rect.y + offset.1, w: rect.w, h: rect.h },
+                    rect: Rect {
+                        x: rect.x,
+                        y: rect.y + offset.1,
+                        w: rect.w,
+                        h: rect.h,
+                    },
                     target: LockscreenTarget::Power(*action),
                 });
             }
             if let Some(cancel) = parts.cancel {
                 hits.push(LockscreenHit {
-                    rect: Rect { x: cancel.x, y: cancel.y + offset.1, w: cancel.w, h: cancel.h },
+                    rect: Rect {
+                        x: cancel.x,
+                        y: cancel.y + offset.1,
+                        w: cancel.w,
+                        h: cancel.h,
+                    },
                     target: LockscreenTarget::PowerCancel,
                 });
             }
             if let Some(confirm) = parts.confirm {
                 hits.push(LockscreenHit {
-                    rect: Rect { x: confirm.x, y: confirm.y + offset.1, w: confirm.w, h: confirm.h },
+                    rect: Rect {
+                        x: confirm.x,
+                        y: confirm.y + offset.1,
+                        w: confirm.w,
+                        h: confirm.h,
+                    },
                     target: LockscreenTarget::PowerConfirm,
                 });
             }
             layout.power_buttons = parts
                 .buttons
                 .iter()
-                .map(|(a, r)| (*a, Rect { x: r.x, y: r.y + offset.1, w: r.w, h: r.h }))
+                .map(|(a, r)| {
+                    (
+                        *a,
+                        Rect {
+                            x: r.x,
+                            y: r.y + offset.1,
+                            w: r.w,
+                            h: r.h,
+                        },
+                    )
+                })
                 .collect();
-            layout.power_cancel = parts.cancel.map(|r| Rect { x: r.x, y: r.y + offset.1, w: r.w, h: r.h });
-            layout.power_confirm = parts.confirm.map(|r| Rect { x: r.x, y: r.y + offset.1, w: r.w, h: r.h });
+            layout.power_cancel = parts.cancel.map(|r| Rect {
+                x: r.x,
+                y: r.y + offset.1,
+                w: r.w,
+                h: r.h,
+            });
+            layout.power_confirm = parts.confirm.map(|r| Rect {
+                x: r.x,
+                y: r.y + offset.1,
+                w: r.w,
+                h: r.h,
+            });
             layout.power_bar = Some(Rect {
                 x: parts.bar.x,
                 y: parts.bar.y + offset.1,

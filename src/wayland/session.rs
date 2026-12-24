@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     // -----------------------------------------------------------------
     // Session / power menu
     // -----------------------------------------------------------------
@@ -123,7 +122,8 @@ impl App {
                 Err(err) => {
                     eprintln!("Bwliss: session action {} failed: {err}", action.id());
                     if self.session_menu.is_some() {
-                        self.session_error = Some(format!("Could not run {}: {err}", action.menu_label()));
+                        self.session_error =
+                            Some(format!("Could not run {}: {err}", action.menu_label()));
                         self.dirty_session = true;
                     }
                 }
@@ -211,9 +211,10 @@ impl App {
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
-                self.dirty_session = self.session_menu.as_ref().is_some_and(|menu| {
-                    menu.state.open || menu.state.close_started_ms.is_some()
-                });
+                self.dirty_session = self
+                    .session_menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.state.open || menu.state.close_started_ms.is_some());
                 self.session_error = None;
             }
             Ok(RenderOutcome::Deferred) => {}

@@ -124,11 +124,8 @@ fn dock_surface_height_covers_peak_magnified_tooltip() {
 
     let tip = glint::widgets::TooltipStyle::lucid(look.dp(1.0), look.fs(1.0));
     let tip_h = tip.pad_y * 2.0 + tip.label_size * 1.22 + tip.line_gap + tip.detail_size * 1.22;
-    let tooltip_top = slot.icon.y
-        - look.dock_hover_lift(true).max(0.0)
-        - look.dp(6.0)
-        - tip_h
-        - look.dp(4.0);
+    let tooltip_top =
+        slot.icon.y - look.dock_hover_lift(true).max(0.0) - look.dp(6.0) - tip_h - look.dp(4.0);
     assert!(
         tooltip_top >= -0.01,
         "two-line tooltip at peak magnify crops by {}px (slot {:?}, tip_h {tip_h})",

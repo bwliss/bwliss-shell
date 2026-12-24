@@ -5,23 +5,21 @@
 
 use super::desktop::{
     apply_layout, builtin_preset, desktop_layout, make_user_preset, menu_hit, menu_layout,
-    panel_layout, preset_cards, snapshot_cards,
-    toolbar_layout, DesktopMenuState, DesktopRow, Ghost, MarqueeState, MenuHit, MenuState,
-    PanelHit, PanelState, PanelTab, Reveal, RouteResult, ToolbarTool, UiAction,
-    CURVE_DEFAULT_SPATIAL, CURVE_EMPHASIZED_ACCEL, CURVE_EMPHASIZED_DECEL, CURVE_IN_CUBIC,
-    CURVE_OUT_CUBIC, DUR_DESKTOP_ENTER, DUR_DESKTOP_EXIT, DUR_GHOST_LIFT, DUR_GHOST_OUT,
-    DUR_MENU_ENTER, DUR_MENU_EXIT, DUR_PANEL_ENTER, DUR_PANEL_EXIT, DUR_SHADE,
+    panel_layout, preset_cards, snapshot_cards, toolbar_layout, DesktopMenuState, DesktopRow,
+    Ghost, MarqueeState, MenuHit, MenuState, PanelHit, PanelState, PanelTab, Reveal, RouteResult,
+    ToolbarTool, UiAction, CURVE_DEFAULT_SPATIAL, CURVE_EMPHASIZED_ACCEL, CURVE_EMPHASIZED_DECEL,
+    CURVE_IN_CUBIC, CURVE_OUT_CUBIC, DUR_DESKTOP_ENTER, DUR_DESKTOP_EXIT, DUR_GHOST_LIFT,
+    DUR_GHOST_OUT, DUR_MENU_ENTER, DUR_MENU_EXIT, DUR_PANEL_ENTER, DUR_PANEL_EXIT, DUR_SHADE,
 };
 use super::{cubic_bezier_ease, curve_standard, spatial_duration_secs, LookConfig, WidgetDrawList};
+use crate::render::paint::Rect;
 use bwliss_shell::widget_paint::{
     ButtonMotion, MediaControl, MediaTarget, WidgetAction, WidgetTarget,
 };
 use bwliss_shell::widgets::{
     free_spot, remove_badge_rect, screen_fit_scale, todo_items_to_opt, EditHit, OptionValue,
-    TodoItem, WidgetBoard, WidgetEditState, WidgetKind, MAX_TODO_ITEMS, MAX_TODO_TEXT,
-    MAX_WIDGETS,
+    TodoItem, WidgetBoard, WidgetEditState, WidgetKind, MAX_TODO_ITEMS, MAX_TODO_TEXT, MAX_WIDGETS,
 };
-use crate::render::paint::Rect;
 use std::path::PathBuf;
 
 type Target = (String, MediaTarget);
@@ -175,11 +173,11 @@ struct Transition {
 }
 
 // Responsibility modules for the WidgetInput impl (methods stay inherent).
-mod state;
-mod pointer;
 mod edit;
 mod menus;
+mod pointer;
 mod routing;
+mod state;
 mod text;
 
 fn bounds_region(b: bwliss_shell::widget_paint::WidgetBounds) -> [i32; 4] {
@@ -196,8 +194,8 @@ fn bounds_region(b: bwliss_shell::widget_paint::WidgetBounds) -> [i32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bwliss_shell::widgets::Tone;
     use bwliss_shell::widget_paint::WidgetBounds;
+    use bwliss_shell::widgets::Tone;
 
     fn input() -> WidgetInput {
         let mut list = super::super::tests::fixture_list(vec![], 0, true);
@@ -482,7 +480,12 @@ mod tests {
             .into_iter()
             .find(|layout| layout.uid == clock)
             .unwrap();
-        let bounds = Rect { x: layout.x, y: layout.y, w: layout.w, h: layout.h };
+        let bounds = Rect {
+            x: layout.x,
+            y: layout.y,
+            w: layout.w,
+            h: layout.h,
+        };
         let mut input = WidgetInput::default();
         feed_targets(&mut input, &clock, bounds);
         let (cx, cy) = (bounds.cx(), bounds.cy());
@@ -492,9 +495,25 @@ mod tests {
         let pressed = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
         assert!(pressed.consumed);
         assert!(input.press_drag.is_some());
-        let moved_route = input.route_motion(&mut board, cx + 120.0, cy + 80.0, 1920.0, 1080.0, &screens, "DP-1");
+        let moved_route = input.route_motion(
+            &mut board,
+            cx + 120.0,
+            cy + 80.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(moved_route.consumed);
-        let released = input.release_left(&mut board, cx + 120.0, cy + 80.0, 1920.0, 1080.0, &screens, "DP-1");
+        let released = input.release_left(
+            &mut board,
+            cx + 120.0,
+            cy + 80.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(released.consumed && released.suppress_click);
         let inst = board.instance(&clock).unwrap();
         assert_eq!((inst.wx, inst.wy), (220.0, 180.0));
@@ -511,9 +530,16 @@ mod tests {
         feed_targets(
             &mut input,
             &clock,
-            Rect { x: layout.x, y: layout.y, w: layout.w, h: layout.h },
+            Rect {
+                x: layout.x,
+                y: layout.y,
+                w: layout.w,
+                h: layout.h,
+            },
         );
-        let _ = input.press_left(&mut board, cx2, cy2, 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board, cx2, cy2, 1920.0, 1080.0, &screens, "DP-1", false,
+        );
         let clicked = input.release_left(&mut board, cx2, cy2, 1920.0, 1080.0, &screens, "DP-1");
         assert!(!clicked.consumed);
         let _ = input.release_pointer(cx2, cy2);
@@ -569,49 +595,125 @@ mod tests {
         }
 
         // Variant face: stack -> analog, sheet stays open.
-        let layout = input.menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1").unwrap();
+        let layout = input
+            .menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1")
+            .unwrap();
         let tile = layout
             .style_tiles
             .iter()
             .find(|(id, _, _)| id == "analog")
             .map(|(_, rect, _)| *rect)
             .unwrap();
-        let _ = input.press_left(&mut board, tile.cx(), tile.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
-        let done = input.release_left(&mut board, tile.cx(), tile.cy(), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.press_left(
+            &mut board,
+            tile.cx(),
+            tile.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
+        let done = input.release_left(
+            &mut board,
+            tile.cx(),
+            tile.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(done.board_changed);
         assert_eq!(board.instance(&clock).unwrap().variant, "analog");
         assert!(input.menu.is_some());
 
         // Tone swatch: primary.
-        let layout = input.menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1").unwrap();
+        let layout = input
+            .menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1")
+            .unwrap();
         let swatch = layout
             .tones
             .iter()
             .find(|(tone, _)| *tone == Tone::Primary)
             .map(|(_, rect)| *rect)
             .unwrap();
-        let _ = input.press_left(&mut board, swatch.cx(), swatch.y + 22.0, 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.release_left(&mut board, swatch.cx(), swatch.y + 22.0, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.press_left(
+            &mut board,
+            swatch.cx(),
+            swatch.y + 22.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
+        let _ = input.release_left(
+            &mut board,
+            swatch.cx(),
+            swatch.y + 22.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(board.instance(&clock).unwrap().opts.tone, Tone::Primary);
 
         // Bool option: seconds on for analog.
-        let layout = input.menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1").unwrap();
+        let layout = input
+            .menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1")
+            .unwrap();
         let row = layout
             .bools
             .iter()
             .find(|(key, _, _)| key == "seconds")
             .map(|(_, row, _)| *row)
             .expect("seconds bool row for analog");
-        let _ = input.press_left(&mut board, row.cx(), row.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.release_left(&mut board, row.cx(), row.cy(), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.press_left(
+            &mut board,
+            row.cx(),
+            row.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
+        let _ = input.release_left(
+            &mut board,
+            row.cx(),
+            row.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(board.instance(&clock).unwrap().opts.seconds);
 
         // Duplicate spawns a fresh card and closes the sheet.
-        let layout = input.menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1").unwrap();
+        let layout = input
+            .menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1")
+            .unwrap();
         let dup = layout.duplicate;
         let count_before = board.instances.len();
-        let _ = input.press_left(&mut board, dup.cx(), dup.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.release_left(&mut board, dup.cx(), dup.cy(), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.press_left(
+            &mut board,
+            dup.cx(),
+            dup.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
+        let _ = input.release_left(
+            &mut board,
+            dup.cx(),
+            dup.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(board.instances.len(), count_before + 1);
         assert!(!input.menu.as_ref().is_some_and(|menu| menu.open));
 
@@ -619,10 +721,29 @@ mod tests {
         let (cx, cy) = center_of(&board, &clock);
         let _ = input.press_right(&mut board, cx, cy, 1920.0, 1080.0, "DP-1");
         let _ = input.release_right(&mut board, cx, cy);
-        let layout = input.menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1").unwrap();
+        let layout = input
+            .menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1")
+            .unwrap();
         let remove = layout.remove;
-        let _ = input.press_left(&mut board, remove.cx(), remove.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.release_left(&mut board, remove.cx(), remove.cy(), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.press_left(
+            &mut board,
+            remove.cx(),
+            remove.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
+        let _ = input.release_left(
+            &mut board,
+            remove.cx(),
+            remove.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(board.instance(&clock).is_none());
     }
 
@@ -633,11 +754,25 @@ mod tests {
         let mut input = WidgetInput::default();
         let screens = desk_screens();
         let (cx, cy) = center_of(&board, &clock);
-        let home = (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy);
+        let home = (
+            board.instance(&clock).unwrap().wx,
+            board.instance(&clock).unwrap().wy,
+        );
         let _ = input.press_right(&mut board, cx, cy, 1920.0, 1080.0, "DP-1");
-        let _ = input.route_motion(&mut board, cx + 150.0, cy + 90.0, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_motion(
+            &mut board,
+            cx + 150.0,
+            cy + 90.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(
-            (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy),
+            (
+                board.instance(&clock).unwrap().wx,
+                board.instance(&clock).unwrap().wy
+            ),
             home
         );
         let _ = input.release_right(&mut board, cx + 150.0, cy + 90.0);
@@ -659,7 +794,8 @@ mod tests {
         assert!(pressed.consumed);
         assert!(input.press_drag.as_ref().is_some_and(|drag| drag.resize));
         let _ = input.route_motion(&mut board, x + 100.0, y, 1920.0, 1080.0, &screens, "DP-1");
-        let released = input.release_left(&mut board, x + 100.0, y, 1920.0, 1080.0, &screens, "DP-1");
+        let released =
+            input.release_left(&mut board, x + 100.0, y, 1920.0, 1080.0, &screens, "DP-1");
         assert!(released.consumed);
         assert!(board.instance(&vis).unwrap().bw > 400.0);
     }
@@ -677,7 +813,8 @@ mod tests {
         assert!(input.panel.search_focus);
 
         // Click-add a digital clock from the gallery.
-        let layout = super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
+        let layout =
+            super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         let tile = layout
             .tiles
             .iter()
@@ -685,15 +822,33 @@ mod tests {
             .map(|(_, _, rect)| *rect)
             .unwrap();
         let before = board.instances.len();
-        let _ = input.press_left(&mut board, tile.cx(), tile.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
-        let added = input.release_left(&mut board, tile.cx(), tile.cy(), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.press_left(
+            &mut board,
+            tile.cx(),
+            tile.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
+        let added = input.release_left(
+            &mut board,
+            tile.cx(),
+            tile.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(added.board_changed);
         assert_eq!(board.instances.len(), before + 1);
         assert!(input.spot_uid.is_some());
 
         // Drag-carry a media card out and drop it at the pointer.
         input.panel.category = Some(WidgetKind::Media);
-        let layout = super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
+        let layout =
+            super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         let tile = layout
             .tiles
             .iter()
@@ -701,10 +856,39 @@ mod tests {
             .map(|(_, _, rect)| *rect)
             .unwrap();
         let before = board.instances.len();
-        let _ = input.press_left(&mut board, tile.cx(), tile.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.route_motion(&mut board, tile.cx() + 500.0, tile.cy() + 240.0, 1920.0, 1080.0, &screens, "DP-1");
-        assert!(input.panel.ghost.as_ref().is_some_and(|ghost| ghost.carried));
-        let dropped = input.release_left(&mut board, tile.cx() + 500.0, tile.cy() + 240.0, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.press_left(
+            &mut board,
+            tile.cx(),
+            tile.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
+        let _ = input.route_motion(
+            &mut board,
+            tile.cx() + 500.0,
+            tile.cy() + 240.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        assert!(input
+            .panel
+            .ghost
+            .as_ref()
+            .is_some_and(|ghost| ghost.carried));
+        let dropped = input.release_left(
+            &mut board,
+            tile.cx() + 500.0,
+            tile.cy() + 240.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(dropped.board_changed);
         assert_eq!(board.instances.len(), before + 1);
         assert!(board
@@ -713,16 +897,43 @@ mod tests {
             .any(|inst| inst.kind == WidgetKind::Media));
 
         // Behaviour toggle flips locally and asks the glue to persist.
-        let _ = input.press_left(&mut board, layout.done_btn.x + 4.0, layout.done_btn.y + 4.0, 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board,
+            layout.done_btn.x + 4.0,
+            layout.done_btn.y + 4.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
         // (Done would close; reopen to test the switch instead.)
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
         input.panel.tab = PanelTab::Placed;
-        let layout = super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
+        let layout =
+            super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         let (key, _, _) = &layout.behaviors[0];
         assert_eq!(key, "widgetsSnap");
         let row = layout.behaviors[0].1;
-        let _ = input.press_left(&mut board, row.cx(), row.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
-        let toggled = input.release_left(&mut board, row.cx(), row.cy(), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.press_left(
+            &mut board,
+            row.cx(),
+            row.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
+        let toggled = input.release_left(
+            &mut board,
+            row.cx(),
+            row.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(!input.behaviors[0]);
         assert!(toggled
             .actions
@@ -742,16 +953,41 @@ mod tests {
             (1700.0, 900.0),
             vec![
                 super::super::desktop::DesktopRow::new("widgets", "Widgets", "widgets"),
-                super::super::desktop::DesktopRow::new("wallpaper", "Change Wallpaper", "wallpaper"),
+                super::super::desktop::DesktopRow::new(
+                    "wallpaper",
+                    "Change Wallpaper",
+                    "wallpaper",
+                ),
             ],
         );
-        let (consumed, _) = input.route_key(&mut board, DesktopKey::Down, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, _) = input.route_key(
+            &mut board,
+            DesktopKey::Down,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed);
         assert_eq!(input.desktop_menu.lit, Some(0));
-        let (consumed, _) = input.route_key(&mut board, DesktopKey::Down, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, _) = input.route_key(
+            &mut board,
+            DesktopKey::Down,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed);
         assert_eq!(input.desktop_menu.lit, Some(1));
-        let (consumed, _) = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, _) = input.route_key(
+            &mut board,
+            DesktopKey::Enter,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed);
         assert!(!input.desktop_menu.open);
         assert!(input.take_pending_desktop_action().is_none());
@@ -759,7 +995,10 @@ mod tests {
         for _ in 0..20 {
             input.advance(0.016, &look, false);
         }
-        assert_eq!(input.take_pending_desktop_action().as_deref(), Some("wallpaper"));
+        assert_eq!(
+            input.take_pending_desktop_action().as_deref(),
+            Some("wallpaper")
+        );
     }
 
     #[test]
@@ -767,24 +1006,57 @@ mod tests {
         let (mut board, clock, vis) = desk_board();
         let mut input = WidgetInput::default();
         let screens = desk_screens();
-        let _ = input.press_left(&mut board, 50.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board, 50.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", false,
+        );
         let _ = input.route_motion(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
         let selected = input.edit_state().selection.clone();
-        assert!(selected.contains(&clock) && selected.contains(&vis), "{selected:?}");
+        assert!(
+            selected.contains(&clock) && selected.contains(&vis),
+            "{selected:?}"
+        );
         let _ = input.release_left(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
 
         let (cx, cy) = center_of(&board, &clock);
-        let clock_home = (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy);
-        let vis_home = (board.instance(&vis).unwrap().wx, board.instance(&vis).unwrap().wy);
+        let clock_home = (
+            board.instance(&clock).unwrap().wx,
+            board.instance(&clock).unwrap().wy,
+        );
+        let vis_home = (
+            board.instance(&vis).unwrap().wx,
+            board.instance(&vis).unwrap().wy,
+        );
         let _ = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.route_motion(&mut board, cx + 60.0, cy + 40.0, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.release_left(&mut board, cx + 60.0, cy + 40.0, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_motion(
+            &mut board,
+            cx + 60.0,
+            cy + 40.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.release_left(
+            &mut board,
+            cx + 60.0,
+            cy + 40.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(
-            (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy),
+            (
+                board.instance(&clock).unwrap().wx,
+                board.instance(&clock).unwrap().wy
+            ),
             (clock_home.0 + 60.0, clock_home.1 + 40.0)
         );
         assert_eq!(
-            (board.instance(&vis).unwrap().wx, board.instance(&vis).unwrap().wy),
+            (
+                board.instance(&vis).unwrap().wx,
+                board.instance(&vis).unwrap().wy
+            ),
             (vis_home.0 + 60.0, vis_home.1 + 40.0)
         );
     }
@@ -798,7 +1070,14 @@ mod tests {
         let _ = input.press_right(&mut board, cx, cy, 1920.0, 1080.0, "DP-1");
         let _ = input.release_right(&mut board, cx, cy);
         assert_eq!(input.menu_uid(), Some(clock.as_str()));
-        let (consumed, _) = input.route_key(&mut board, DesktopKey::Escape, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, _) = input.route_key(
+            &mut board,
+            DesktopKey::Escape,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed);
         assert!(!input.menu.as_ref().is_some_and(|menu| menu.open));
         // Let the sheet finish fading so the next Escape reaches the panel.
@@ -809,12 +1088,26 @@ mod tests {
         assert!(input.menu.is_none());
 
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
-        let (consumed, _) = input.route_key(&mut board, DesktopKey::Escape, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, _) = input.route_key(
+            &mut board,
+            DesktopKey::Escape,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed);
         assert!(!input.panel.open);
         assert!(input.edit_active());
 
-        let (consumed, route) = input.route_key(&mut board, DesktopKey::Escape, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, route) = input.route_key(
+            &mut board,
+            DesktopKey::Escape,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed);
         assert!(route
             .actions
@@ -825,13 +1118,20 @@ mod tests {
     #[test]
     fn github_username_inline_edit_commits_on_enter() {
         let mut board = WidgetBoard::default();
-        let gh = board.add_widget(WidgetKind::Github, "year", 100.0, 100.0, "").unwrap();
+        let gh = board
+            .add_widget(WidgetKind::Github, "year", 100.0, 100.0, "")
+            .unwrap();
         let layout = board
             .layouts(1920.0, 1080.0, 1.0)
             .into_iter()
             .find(|layout| layout.uid == gh)
             .unwrap();
-        let bounds = Rect { x: layout.x, y: layout.y, w: layout.w, h: layout.h };
+        let bounds = Rect {
+            x: layout.x,
+            y: layout.y,
+            w: layout.w,
+            h: layout.h,
+        };
         let mut input = WidgetInput::default();
         let mut list = super::super::tests::fixture_list(vec![], 0, true);
         list.uid = gh.clone();
@@ -846,14 +1146,37 @@ mod tests {
         }];
         input.update_targets(&[&list]);
         let screens = desk_screens();
-        let route = input.press_left(&mut board, bounds.cx(), bounds.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
+        let route = input.press_left(
+            &mut board,
+            bounds.cx(),
+            bounds.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
         assert!(route.consumed);
         assert!(input.text_editing());
         for ch in "octocat".chars() {
-            let (consumed, _) = input.route_key(&mut board, DesktopKey::Char(ch), 1920.0, 1080.0, &screens, "DP-1");
+            let (consumed, _) = input.route_key(
+                &mut board,
+                DesktopKey::Char(ch),
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+            );
             assert!(consumed);
         }
-        let (consumed, route) = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, route) = input.route_key(
+            &mut board,
+            DesktopKey::Enter,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed);
         assert!(!input.text_editing());
         assert_eq!(board.instance(&gh).unwrap().opts.user, "octocat");
@@ -869,20 +1192,52 @@ mod tests {
         let mut input = WidgetInput::default();
         let screens = desk_screens();
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
-        let home = (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy);
+        let home = (
+            board.instance(&clock).unwrap().wx,
+            board.instance(&clock).unwrap().wy,
+        );
         let (cx, cy) = center_of(&board, &clock);
         let _ = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.route_motion(&mut board, cx + 90.0, cy + 30.0, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.release_left(&mut board, cx + 90.0, cy + 30.0, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_motion(
+            &mut board,
+            cx + 90.0,
+            cy + 30.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.release_left(
+            &mut board,
+            cx + 90.0,
+            cy + 30.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_ne!(
-            (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy),
+            (
+                board.instance(&clock).unwrap().wx,
+                board.instance(&clock).unwrap().wy
+            ),
             home
         );
-        let (consumed, route) = input.route_key(&mut board, DesktopKey::CtrlZ, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, route) = input.route_key(
+            &mut board,
+            DesktopKey::CtrlZ,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed);
         assert!(route.board_changed);
         assert_eq!(
-            (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy),
+            (
+                board.instance(&clock).unwrap().wx,
+                board.instance(&clock).unwrap().wy
+            ),
             home
         );
     }
@@ -894,12 +1249,16 @@ mod tests {
             super::super::desktop::DesktopRow::new("widgets", "Widgets", "widgets"),
             super::super::desktop::DesktopRow::new("wallpaper", "Change Wallpaper", "wallpaper"),
             super::super::desktop::DesktopRow::new("edit", "Edit Desktop", "edit").with_divider(),
-            super::super::desktop::DesktopRow::new("settings", "Settings", "settings").with_divider(),
+            super::super::desktop::DesktopRow::new("settings", "Settings", "settings")
+                .with_divider(),
         ];
         menu.sync_menu();
         for (row_idx, row) in menu.rows.iter().enumerate() {
             let entry_idx = menu.entry_for_row(row_idx);
-            assert_eq!(menu.menu.core().id_at(entry_idx).map(String::as_str), Some(row.id.as_str()));
+            assert_eq!(
+                menu.menu.core().id_at(entry_idx).map(String::as_str),
+                Some(row.id.as_str())
+            );
         }
     }
 
@@ -912,17 +1271,42 @@ mod tests {
             (1700.0, 900.0),
             vec![
                 super::super::desktop::DesktopRow::new("widgets", "Widgets", "widgets"),
-                super::super::desktop::DesktopRow::new("wallpaper", "Change Wallpaper", "wallpaper"),
+                super::super::desktop::DesktopRow::new(
+                    "wallpaper",
+                    "Change Wallpaper",
+                    "wallpaper",
+                ),
                 super::super::desktop::DesktopRow::new("settings", "Settings", "settings"),
             ],
         );
         let (_c, _) = input.route_key(&mut board, DesktopKey::Up, 1920.0, 1080.0, &screens, "DP-1");
         assert_eq!(input.desktop_menu.lit, Some(2));
-        let (_c, _) = input.route_key(&mut board, DesktopKey::Down, 1920.0, 1080.0, &screens, "DP-1");
+        let (_c, _) = input.route_key(
+            &mut board,
+            DesktopKey::Down,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.desktop_menu.lit, Some(0));
-        let (_c, _) = input.route_key(&mut board, DesktopKey::End, 1920.0, 1080.0, &screens, "DP-1");
+        let (_c, _) = input.route_key(
+            &mut board,
+            DesktopKey::End,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.desktop_menu.lit, Some(2));
-        let (_c, _) = input.route_key(&mut board, DesktopKey::Home, 1920.0, 1080.0, &screens, "DP-1");
+        let (_c, _) = input.route_key(
+            &mut board,
+            DesktopKey::Home,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.desktop_menu.lit, Some(0));
         let (_c, _) = input.route_key(&mut board, DesktopKey::Up, 1920.0, 1080.0, &screens, "DP-1");
         assert_eq!(input.desktop_menu.lit, Some(2));
@@ -936,23 +1320,68 @@ mod tests {
         let rows = || {
             vec![
                 super::super::desktop::DesktopRow::new("widgets", "Widgets", "widgets"),
-                super::super::desktop::DesktopRow::new("wallpaper", "Change Wallpaper", "wallpaper"),
+                super::super::desktop::DesktopRow::new(
+                    "wallpaper",
+                    "Change Wallpaper",
+                    "wallpaper",
+                ),
             ]
         };
         input.open_desktop_menu((1700.0, 900.0), rows());
-        let _ = input.route_key(&mut board, DesktopKey::Down, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Down,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Enter,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         // Reopen and choose again before the fade delay elapses.
         input.open_desktop_menu((1700.0, 900.0), rows());
-        let _ = input.route_key(&mut board, DesktopKey::Down, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::Down, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
-        assert_eq!(input.take_pending_desktop_action().as_deref(), Some("widgets"));
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Down,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Down,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Enter,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        assert_eq!(
+            input.take_pending_desktop_action().as_deref(),
+            Some("widgets")
+        );
         let look = LookConfig::from_parts(Default::default(), 0.0);
         for _ in 0..20 {
             input.advance(0.016, &look, false);
         }
-        assert_eq!(input.take_pending_desktop_action().as_deref(), Some("wallpaper"));
+        assert_eq!(
+            input.take_pending_desktop_action().as_deref(),
+            Some("wallpaper")
+        );
     }
 
     #[test]
@@ -961,7 +1390,9 @@ mod tests {
         let mut input = WidgetInput::default();
         let screens = desk_screens();
         // Marquee both cards.
-        let _ = input.press_left(&mut board, 50.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board, 50.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", false,
+        );
         let _ = input.route_motion(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
         let _ = input.release_left(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
         assert_eq!(input.edit_state().selection.len(), 2);
@@ -970,11 +1401,15 @@ mod tests {
         assert_eq!(route.desktop_menu_at, Some((1700.0, 900.0)));
         assert!(input.edit_state().selection.is_empty());
         // Additive marquee replaces too (press clears first).
-        let _ = input.press_left(&mut board, 50.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board, 50.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", false,
+        );
         let _ = input.route_motion(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
         let _ = input.release_left(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
         assert_eq!(input.edit_state().selection.len(), 2);
-        let _ = input.press_left(&mut board, 550.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", true);
+        let _ = input.press_left(
+            &mut board, 550.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", true,
+        );
         let _ = input.route_motion(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
         let _ = input.release_left(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
         assert_eq!(input.edit_state().selection, vec![vis.clone()]);
@@ -989,26 +1424,14 @@ mod tests {
         input.sync_look(&look);
         let screens = desk_screens();
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
-        let layout = super::super::desktop::panel_layout(
-            &input.panel,
-            &board,
-            1920.0,
-            1080.0,
-            1.0,
-            "DP-1",
-        );
+        let layout =
+            super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         let (px, py) = (layout.sheet.x + 100.0, layout.panes.y + 100.0);
         for _ in 0..200 {
             assert!(input.route_wheel(&board, px, py, 1920.0, 1080.0, &screens, "DP-1", -1.0, 0.0));
         }
-        let layout = super::super::desktop::panel_layout(
-            &input.panel,
-            &board,
-            1920.0,
-            1080.0,
-            1.0,
-            "DP-1",
-        );
+        let layout =
+            super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         let max_scroll = (layout.content_h - layout.panes.h).max(0.0);
         assert!(max_scroll > 0.0);
         // Wheels move the target; the offset eases toward it per tick
@@ -1022,9 +1445,23 @@ mod tests {
         assert_eq!(input.panel.scroll, max_scroll);
         // Tab away and back: each pane keeps its own scroll.
         let add_scroll = input.panel.scroll;
-        let _ = input.route_key(&mut board, DesktopKey::Tab { back: false }, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Tab { back: false },
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.tab, PanelTab::Placed);
-        let _ = input.route_key(&mut board, DesktopKey::Tab { back: true }, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Tab { back: true },
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.tab, PanelTab::Add);
         assert_eq!(input.panel.scroll, add_scroll);
     }
@@ -1037,21 +1474,48 @@ mod tests {
             .into_iter()
             .find(|layout| layout.uid == clock)
             .unwrap();
-        let bounds = Rect { x: layout.x, y: layout.y, w: layout.w, h: layout.h };
+        let bounds = Rect {
+            x: layout.x,
+            y: layout.y,
+            w: layout.w,
+            h: layout.h,
+        };
         let mut input = WidgetInput::default();
         feed_targets(&mut input, &clock, bounds);
         let screens = desk_screens();
         let (cx, cy) = (bounds.cx(), bounds.cy());
-        let home = (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy);
+        let home = (
+            board.instance(&clock).unwrap().wx,
+            board.instance(&clock).unwrap().wy,
+        );
 
         // Wiggle inside the slop: card stays, release is a click.
         let _ = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.route_motion(&mut board, cx + 2.0, cy + 2.0, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_motion(
+            &mut board,
+            cx + 2.0,
+            cy + 2.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(
-            (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy),
+            (
+                board.instance(&clock).unwrap().wx,
+                board.instance(&clock).unwrap().wy
+            ),
             home
         );
-        let released = input.release_left(&mut board, cx + 2.0, cy + 2.0, 1920.0, 1080.0, &screens, "DP-1");
+        let released = input.release_left(
+            &mut board,
+            cx + 2.0,
+            cy + 2.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(!released.consumed);
         let _ = input.release_pointer(cx + 2.0, cy + 2.0);
         assert_eq!(
@@ -1061,7 +1525,15 @@ mod tests {
 
         // Drag out and back to the press point: the tap stays suppressed.
         let _ = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.route_motion(&mut board, cx + 60.0, cy + 40.0, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_motion(
+            &mut board,
+            cx + 60.0,
+            cy + 40.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         let _ = input.route_motion(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1");
         let released = input.release_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1");
         assert!(released.consumed && released.suppress_click);
@@ -1073,22 +1545,51 @@ mod tests {
         let (mut board, clock, _) = desk_board();
         let mut input = WidgetInput::default();
         let screens = desk_screens();
-        let home = (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy);
+        let home = (
+            board.instance(&clock).unwrap().wx,
+            board.instance(&clock).unwrap().wy,
+        );
         input.enable_edit_mode(&board, 1920.0, 1080.0);
         let (cx, cy) = center_of(&board, &clock);
         // Move the card (records an undo step), then open its sheet.
         let _ = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.route_motion(&mut board, cx + 90.0, cy + 30.0, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.release_left(&mut board, cx + 90.0, cy + 30.0, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_motion(
+            &mut board,
+            cx + 90.0,
+            cy + 30.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.release_left(
+            &mut board,
+            cx + 90.0,
+            cy + 30.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         let (cx, cy) = center_of(&board, &clock);
         let _ = input.press_right(&mut board, cx, cy, 1920.0, 1080.0, "DP-1");
         let _ = input.release_right(&mut board, cx, cy);
         assert_eq!(input.menu_uid(), Some(clock.as_str()));
         // Ctrl+Z reaches the edit underneath the open sheet.
-        let (consumed, route) = input.route_key(&mut board, DesktopKey::CtrlZ, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, route) = input.route_key(
+            &mut board,
+            DesktopKey::CtrlZ,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed && route.board_changed);
         assert_eq!(
-            (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy),
+            (
+                board.instance(&clock).unwrap().wx,
+                board.instance(&clock).unwrap().wy
+            ),
             home
         );
         // A fading sheet takes no input: the press starts a card drag.
@@ -1111,16 +1612,45 @@ mod tests {
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
         let (cx, cy) = center_of(&board, &clock);
         let _ = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
-        let _ = input.route_motion(&mut board, cx + 90.0, cy + 30.0, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.release_left(&mut board, cx + 90.0, cy + 30.0, 1920.0, 1080.0, &screens, "DP-1");
-        let moved = (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy);
+        let _ = input.route_motion(
+            &mut board,
+            cx + 90.0,
+            cy + 30.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.release_left(
+            &mut board,
+            cx + 90.0,
+            cy + 30.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let moved = (
+            board.instance(&clock).unwrap().wx,
+            board.instance(&clock).unwrap().wy,
+        );
         // What the glue does on Done (minus closing the panel).
         assert!(input.disable_edit_mode(&mut board));
         assert!(input.panel_up());
-        let (consumed, route) = input.route_key(&mut board, DesktopKey::CtrlZ, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, route) = input.route_key(
+            &mut board,
+            DesktopKey::CtrlZ,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed && !route.board_changed);
         assert_eq!(
-            (board.instance(&clock).unwrap().wx, board.instance(&clock).unwrap().wy),
+            (
+                board.instance(&clock).unwrap().wx,
+                board.instance(&clock).unwrap().wy
+            ),
             moved
         );
     }
@@ -1133,24 +1663,87 @@ mod tests {
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
         assert!(input.panel.search_focus);
         for ch in "sticky".chars() {
-            let _ = input.route_key(&mut board, DesktopKey::Char(ch), 1920.0, 1080.0, &screens, "DP-1");
+            let _ = input.route_key(
+                &mut board,
+                DesktopKey::Char(ch),
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+            );
         }
-        let _ = input.route_key(&mut board, DesktopKey::Space, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Space,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         for ch in "memo".chars() {
-            let _ = input.route_key(&mut board, DesktopKey::Char(ch), 1920.0, 1080.0, &screens, "DP-1");
+            let _ = input.route_key(
+                &mut board,
+                DesktopKey::Char(ch),
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+            );
         }
         assert_eq!(input.panel.query, "sticky memo");
         // Ctrl+F selects all: the next letter replaces, Backspace clears.
-        let _ = input.route_key(&mut board, DesktopKey::CtrlF, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::Char('c'), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlF,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Char('c'),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.query, "c");
-        let _ = input.route_key(&mut board, DesktopKey::CtrlF, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::Backspace, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlF,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Backspace,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.query, "");
         // Enter puts out the first match.
-        let _ = input.route_key(&mut board, DesktopKey::Char('c'), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Char('c'),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         let before = board.instances.len();
-        let (_c, route) = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+        let (_c, route) = input.route_key(
+            &mut board,
+            DesktopKey::Enter,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(route.board_changed);
         assert_eq!(board.instances.len(), before + 1);
     }
@@ -1167,21 +1760,23 @@ mod tests {
         for _ in 0..40 {
             input.advance(0.016, &look, false);
         }
-        let layout = super::super::desktop::panel_layout(
-            &input.panel,
-            &board,
-            1920.0,
-            1080.0,
-            1.0,
-            "DP-1",
-        );
+        let layout =
+            super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         let row = layout
             .rows
             .iter()
             .find(|(uid, _, _, _)| uid == &clock)
             .map(|(_, row, _, _)| *row)
             .unwrap();
-        let _ = input.route_motion(&mut board, row.cx(), row.cy(), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_motion(
+            &mut board,
+            row.cx(),
+            row.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.spot_uid.as_deref(), Some(clock.as_str()));
         // Stationary hover keeps the spot lit across frames.
         for _ in 0..10 {
@@ -1200,28 +1795,38 @@ mod tests {
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
         input.panel.doomed = Some(("layout-1".to_string(), "Layout 1".to_string()));
         input.panel.switch_tab(PanelTab::Add);
-        let layout = super::super::desktop::panel_layout(
-            &input.panel,
-            &board,
+        let layout =
+            super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
+        let tile = layout.tiles.first().map(|(_, _, rect)| *rect).unwrap();
+        let route = input.press_left(
+            &mut board,
+            tile.cx(),
+            tile.cy(),
             1920.0,
             1080.0,
-            1.0,
+            &screens,
             "DP-1",
+            false,
         );
-        let tile = layout.tiles.first().map(|(_, _, rect)| *rect).unwrap();
-        let route = input.press_left(&mut board, tile.cx(), tile.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
         assert!(route.consumed);
         assert!(input.panel.tile_press.is_some());
     }
 
     fn github_field(board: &mut WidgetBoard) -> (WidgetInput, String, Rect) {
-        let gh = board.add_widget(WidgetKind::Github, "year", 100.0, 100.0, "").unwrap();
+        let gh = board
+            .add_widget(WidgetKind::Github, "year", 100.0, 100.0, "")
+            .unwrap();
         let layout = board
             .layouts(1920.0, 1080.0, 1.0)
             .into_iter()
             .find(|layout| layout.uid == gh)
             .unwrap();
-        let bounds = Rect { x: layout.x, y: layout.y, w: layout.w, h: layout.h };
+        let bounds = Rect {
+            x: layout.x,
+            y: layout.y,
+            w: layout.w,
+            h: layout.h,
+        };
         let mut input = WidgetInput::default();
         let mut list = super::super::tests::fixture_list(vec![], 0, true);
         list.uid = gh.clone();
@@ -1245,12 +1850,35 @@ mod tests {
         {
             let mut board = WidgetBoard::default();
             let (mut input, gh, bounds) = github_field(&mut board);
-            let _ = input.press_left(&mut board, bounds.cx(), bounds.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
+            let _ = input.press_left(
+                &mut board,
+                bounds.cx(),
+                bounds.cy(),
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+                false,
+            );
             assert!(input.text_editing());
             for ch in "a/b c_d!e-f".chars() {
-                let _ = input.route_key(&mut board, DesktopKey::Char(ch), 1920.0, 1080.0, &screens, "DP-1");
+                let _ = input.route_key(
+                    &mut board,
+                    DesktopKey::Char(ch),
+                    1920.0,
+                    1080.0,
+                    &screens,
+                    "DP-1",
+                );
             }
-            let _ = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+            let _ = input.route_key(
+                &mut board,
+                DesktopKey::Enter,
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+            );
             assert_eq!(board.instance(&gh).unwrap().opts.user, "abcde-f");
         }
         // Empty Enter keeps the old name.
@@ -1258,12 +1886,42 @@ mod tests {
             let mut board = WidgetBoard::default();
             let (mut input, gh, bounds) = github_field(&mut board);
             board.set_option(&gh, "user", "octocat");
-            let _ = input.press_left(&mut board, bounds.cx(), bounds.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
-            let _ = input.route_key(&mut board, DesktopKey::End, 1920.0, 1080.0, &screens, "DP-1");
+            let _ = input.press_left(
+                &mut board,
+                bounds.cx(),
+                bounds.cy(),
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+                false,
+            );
+            let _ = input.route_key(
+                &mut board,
+                DesktopKey::End,
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+            );
             for _ in 0..7 {
-                let _ = input.route_key(&mut board, DesktopKey::Backspace, 1920.0, 1080.0, &screens, "DP-1");
+                let _ = input.route_key(
+                    &mut board,
+                    DesktopKey::Backspace,
+                    1920.0,
+                    1080.0,
+                    &screens,
+                    "DP-1",
+                );
             }
-            let (_c, route) = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+            let (_c, route) = input.route_key(
+                &mut board,
+                DesktopKey::Enter,
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+            );
             assert!(!route.board_changed);
             assert_eq!(board.instance(&gh).unwrap().opts.user, "octocat");
         }
@@ -1272,11 +1930,29 @@ mod tests {
             let mut board = WidgetBoard::default();
             let (mut input, gh, bounds) = github_field(&mut board);
             board.set_option(&gh, "user", "octocat");
-            let _ = input.press_left(&mut board, bounds.cx(), bounds.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
+            let _ = input.press_left(
+                &mut board,
+                bounds.cx(),
+                bounds.cy(),
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+                false,
+            );
             for ch in "xyz".chars() {
-                let _ = input.route_key(&mut board, DesktopKey::Char(ch), 1920.0, 1080.0, &screens, "DP-1");
+                let _ = input.route_key(
+                    &mut board,
+                    DesktopKey::Char(ch),
+                    1920.0,
+                    1080.0,
+                    &screens,
+                    "DP-1",
+                );
             }
-            let route = input.press_left(&mut board, 1700.0, 900.0, 1920.0, 1080.0, &screens, "DP-1", false);
+            let route = input.press_left(
+                &mut board, 1700.0, 900.0, 1920.0, 1080.0, &screens, "DP-1", false,
+            );
             assert!(route.consumed);
             assert!(!input.text_editing());
             assert!(input.marquee.is_some());
@@ -1348,10 +2024,7 @@ mod tests {
         );
         // End/Home jump to the last/first targets without activating.
         let _ = key(&mut input, &mut board, DesktopKey::End);
-        assert_eq!(
-            input.menu.as_ref().unwrap().hover,
-            Some(MenuHit::Remove)
-        );
+        assert_eq!(input.menu.as_ref().unwrap().hover, Some(MenuHit::Remove));
         let _ = key(&mut input, &mut board, DesktopKey::Home);
         assert_eq!(input.menu.as_ref().unwrap().hover, Some(MenuHit::Lock));
         // Back to the variant face (Lock -> Close -> digital) and activate.
@@ -1378,28 +2051,77 @@ mod tests {
             .into_iter()
             .find(|layout| layout.uid == notes)
             .unwrap();
-        let bounds = Rect { x: layout.x, y: layout.y, w: layout.w, h: layout.h };
+        let bounds = Rect {
+            x: layout.x,
+            y: layout.y,
+            w: layout.w,
+            h: layout.h,
+        };
         let mut input = typed_target_input(&board, &notes, WidgetAction::NotesEdit, bounds);
-        let _ = input.press_left(&mut board, bounds.cx(), bounds.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board,
+            bounds.cx(),
+            bounds.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
         assert!(input.text_editing());
         assert_eq!(input.text_kind, TextFieldKind::Notes);
         type_text(&mut input, &mut board, "abc");
-        let _ = input.route_key(&mut board, DesktopKey::Space, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Space,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Enter,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         type_text(&mut input, &mut board, "d");
         assert_eq!(board.instance(&notes).unwrap().opts.note_text, "oldabc \nd");
         assert!(board.instance(&notes).unwrap().opts.note_edited_ms > 0);
-        let _ = input.route_key(&mut board, DesktopKey::Escape, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Escape,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(!input.text_editing());
         assert_eq!(board.instance(&notes).unwrap().opts.note_text, "oldabc \nd");
         // Click-away keeps the text and the press still lands (marquee).
-        let _ = input.press_left(&mut board, bounds.cx(), bounds.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board,
+            bounds.cx(),
+            bounds.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
         type_text(&mut input, &mut board, "!");
-        let route = input.press_left(&mut board, 1700.0, 900.0, 1920.0, 1080.0, &screens, "DP-1", false);
+        let route = input.press_left(
+            &mut board, 1700.0, 900.0, 1920.0, 1080.0, &screens, "DP-1", false,
+        );
         assert!(route.consumed);
         assert!(!input.text_editing());
         assert!(input.marquee.is_some());
-        assert_eq!(board.instance(&notes).unwrap().opts.note_text, "oldabc \nd!");
+        assert_eq!(
+            board.instance(&notes).unwrap().opts.note_text,
+            "oldabc \nd!"
+        );
     }
 
     #[test]
@@ -1428,7 +2150,12 @@ mod tests {
             .into_iter()
             .find(|layout| layout.uid == todo)
             .unwrap();
-        let card = Rect { x: layout.x, y: layout.y, w: layout.w, h: layout.h };
+        let card = Rect {
+            x: layout.x,
+            y: layout.y,
+            w: layout.w,
+            h: layout.h,
+        };
         let adder = Rect {
             x: card.x + 8.0,
             y: card.bottom() - 50.0,
@@ -1436,12 +2163,27 @@ mod tests {
             h: 44.0,
         };
         let mut input = typed_target_input(&board, &todo, WidgetAction::TodoAdd, adder);
-        let _ = input.press_left(&mut board, adder.cx(), adder.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board,
+            adder.cx(),
+            adder.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
         assert!(input.text_editing());
         assert_eq!(input.text_kind, TextFieldKind::TodoAdd);
         type_text(&mut input, &mut board, "second task");
-        let (consumed, route) =
-            input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+        let (consumed, route) = input.route_key(
+            &mut board,
+            DesktopKey::Enter,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(consumed && route.board_changed);
         let items = &board.instance(&todo).unwrap().opts.todo_items;
         assert_eq!(items.len(), 2);
@@ -1452,10 +2194,26 @@ mod tests {
         type_text(&mut input, &mut board, "third");
         // A press on the card itself keeps the draft session (Lucid blur
         // only happens off-card); the press still starts a drag candidate.
-        let _ = input.press_left(&mut board, card.cx(), card.y + 30.0, 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board,
+            card.cx(),
+            card.y + 30.0,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
         assert!(input.text_editing());
         // Escape clears the draft and ends editing.
-        let _ = input.route_key(&mut board, DesktopKey::Escape, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Escape,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(!input.text_editing());
         assert_eq!(board.instance(&todo).unwrap().opts.todo_items.len(), 2);
     }
@@ -1478,7 +2236,12 @@ mod tests {
             .into_iter()
             .find(|layout| layout.uid == todo)
             .unwrap();
-        let card = Rect { x: layout.x, y: layout.y, w: layout.w, h: layout.h };
+        let card = Rect {
+            x: layout.x,
+            y: layout.y,
+            w: layout.w,
+            h: layout.h,
+        };
         let del = Rect {
             x: card.right() - 30.0,
             y: card.y + 60.0,
@@ -1513,8 +2276,25 @@ mod tests {
             input.context_target(del.cx(), del.cy()),
             Some((todo.clone(), WidgetAction::TodoDelete(0)))
         );
-        let _ = input.press_left(&mut board, del.cx(), del.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
-        let released = input.release_left(&mut board, del.cx(), del.cy(), 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.press_left(
+            &mut board,
+            del.cx(),
+            del.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
+        let released = input.release_left(
+            &mut board,
+            del.cx(),
+            del.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(!released.consumed);
         let _ = input.release_pointer(del.cx(), del.cy());
         assert_eq!(
@@ -1547,9 +2327,26 @@ mod tests {
             .find(|(tool, _)| *tool == ToolbarTool::Bar)
             .map(|(_, rect)| *rect)
             .unwrap();
-        let _ = input.press_left(&mut board, bar.cx(), bar.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board,
+            bar.cx(),
+            bar.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
         assert_eq!(input.toolbar_pressed, Some(ToolbarTool::Bar));
-        let route = input.release_left(&mut board, bar.cx(), bar.cy(), 1920.0, 1080.0, &screens, "DP-1");
+        let route = input.release_left(
+            &mut board,
+            bar.cx(),
+            bar.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(route.consumed);
         assert!(route.actions.contains(&UiAction::SurfaceOptions("bar")));
         assert!(input.edit_active());
@@ -1563,38 +2360,135 @@ mod tests {
         let screens = desk_screens();
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
         for ch in "Alpha beta".chars() {
-            let _ = input.route_key(&mut board, DesktopKey::Char(ch), 1920.0, 1080.0, &screens, "DP-1");
+            let _ = input.route_key(
+                &mut board,
+                DesktopKey::Char(ch),
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+            );
         }
         assert_eq!(input.panel.query, "alpha beta");
         assert_eq!(input.panel_query_edit().cursor(), input.panel.query.len());
         // Ctrl+A selects all; Ctrl+C copies selection without changing text.
-        let _ = input.route_key(&mut board, DesktopKey::CtrlA, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlA,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(input.panel_query_edit().has_selection());
-        let (_, route) =
-            input.route_key(&mut board, DesktopKey::CtrlC, 1920.0, 1080.0, &screens, "DP-1");
+        let (_, route) = input.route_key(
+            &mut board,
+            DesktopKey::CtrlC,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(route.clipboard_copy.as_deref(), Some("alpha beta"));
         // Ctrl+V replaces the selection with clipboard text (lowercased).
         input.clipboard = "One Two".to_owned();
-        let _ = input.route_key(&mut board, DesktopKey::CtrlV, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlV,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.query, "one two");
-        let _ = input.route_key(&mut board, DesktopKey::CtrlZ, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlZ,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.query, "alpha beta");
-        let _ = input.route_key(&mut board, DesktopKey::CtrlY, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlY,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.query, "one two");
         // Word navigation, selection and deletion.
-        let _ = input.route_key(&mut board, DesktopKey::CtrlA, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlA,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         input.clipboard = "alpha beta gamma".to_owned();
-        let _ = input.route_key(&mut board, DesktopKey::CtrlV, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::WordLeft, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlV,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::WordLeft,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel_query_edit().cursor(), 11);
-        let _ = input.route_key(&mut board, DesktopKey::WordLeftShift, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::WordLeftShift,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel_query_edit().selected_text(), "beta ");
-        let _ = input.route_key(&mut board, DesktopKey::Backspace, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Backspace,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.query, "alpha gamma");
-        let _ = input.route_key(&mut board, DesktopKey::WordBackspace, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::WordBackspace,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.query, "gamma");
-        let _ = input.route_key(&mut board, DesktopKey::Home, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::WordDelete, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Home,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::WordDelete,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.panel.query, "");
     }
 
@@ -1603,31 +2497,116 @@ mod tests {
         let screens = desk_screens();
         let mut board = WidgetBoard::default();
         let (mut input, _gh, bounds) = github_field(&mut board);
-        let _ = input.press_left(&mut board, bounds.cx(), bounds.cy(), 1920.0, 1080.0, &screens, "DP-1", false);
+        let _ = input.press_left(
+            &mut board,
+            bounds.cx(),
+            bounds.cy(),
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+            false,
+        );
         assert!(input.text_editing());
         for ch in "abc-def".chars() {
-            let _ = input.route_key(&mut board, DesktopKey::Char(ch), 1920.0, 1080.0, &screens, "DP-1");
+            let _ = input.route_key(
+                &mut board,
+                DesktopKey::Char(ch),
+                1920.0,
+                1080.0,
+                &screens,
+                "DP-1",
+            );
         }
-        let _ = input.route_key(&mut board, DesktopKey::CtrlA, 1920.0, 1080.0, &screens, "DP-1");
-        let (_, route) =
-            input.route_key(&mut board, DesktopKey::CtrlC, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlA,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let (_, route) = input.route_key(
+            &mut board,
+            DesktopKey::CtrlC,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(route.clipboard_copy.as_deref(), Some("abc-def"));
         input.clipboard = "new-user!".to_owned();
-        let _ = input.route_key(&mut board, DesktopKey::CtrlV, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlV,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.inline_text_edit().unwrap().text(), "new-user");
-        let _ = input.route_key(&mut board, DesktopKey::CtrlZ, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlZ,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.inline_text_edit().unwrap().text(), "abc-def");
-        let _ = input.route_key(&mut board, DesktopKey::CtrlY, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlY,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.inline_text_edit().unwrap().text(), "new-user");
         // Inline navigation and selection.
-        let _ = input.route_key(&mut board, DesktopKey::Home, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::Right, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::LeftShift, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Home,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Right,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::LeftShift,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.inline_text_edit().unwrap().selected_text(), "n");
-        let _ = input.route_key(&mut board, DesktopKey::Delete, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Delete,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.inline_text_edit().unwrap().text(), "ew-user");
         // Uncommitted GitHub text stays in the live edit until Enter.
-        let _ = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Enter,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert!(!input.text_editing());
     }
 
@@ -1642,20 +2621,75 @@ mod tests {
         input.focus_field(TextFieldKind::Notes, notes.clone(), "old".to_owned());
         assert!(input.text_editing());
         input.clipboard = "a\nb".to_owned();
-        let _ = input.route_key(&mut board, DesktopKey::CtrlV, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlV,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.inline_text_edit().unwrap().text(), "olda\nb");
         assert_eq!(board.instance(&notes).unwrap().opts.note_text, "olda\nb");
-        let _ = input.route_key(&mut board, DesktopKey::Home, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::WordRightShift, 1920.0, 1080.0, &screens, "DP-1");
-        let (_, route) =
-            input.route_key(&mut board, DesktopKey::CtrlC, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Home,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::WordRightShift,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let (_, route) = input.route_key(
+            &mut board,
+            DesktopKey::CtrlC,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(route.clipboard_copy.as_deref(), Some("olda"));
-        let _ = input.route_key(&mut board, DesktopKey::End, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::Enter, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::End,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Enter,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.inline_text_edit().unwrap().text(), "olda\nb\n");
         assert_eq!(board.instance(&notes).unwrap().opts.note_text, "olda\nb\n");
-        let _ = input.route_key(&mut board, DesktopKey::CtrlA, 1920.0, 1080.0, &screens, "DP-1");
-        let _ = input.route_key(&mut board, DesktopKey::Backspace, 1920.0, 1080.0, &screens, "DP-1");
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::CtrlA,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
+        let _ = input.route_key(
+            &mut board,
+            DesktopKey::Backspace,
+            1920.0,
+            1080.0,
+            &screens,
+            "DP-1",
+        );
         assert_eq!(input.inline_text_edit().unwrap().text(), "");
     }
 
@@ -1689,14 +2723,15 @@ mod tests {
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
         type_text(&mut input, &mut board, "sticky memo");
         let layout = panel_layout(&input.panel, &board, 1920.0, 1080.0, input.scale(), "DP-1");
-        let (text_x, _, size) =
-            super::text::panel_search_text_metrics(&layout, input.scale())
-                .expect("panel search metrics");
+        let (text_x, _, size) = super::text::panel_search_text_metrics(&layout, input.scale())
+            .expect("panel search metrics");
         let width = |text: &str| bwliss_shell::widget_paint::text_width(text, size, 400);
         let press_x = text_x + width("sticky ");
         let drag_x = text_x + width("sticky memo");
         let y = layout.search.cy();
-        let press = input.press_left(&mut board, press_x, y, 1920.0, 1080.0, &screens, "DP-1", false);
+        let press = input.press_left(
+            &mut board, press_x, y, 1920.0, 1080.0, &screens, "DP-1", false,
+        );
         assert!(press.consumed);
         assert!(input.panel_search_drag);
         assert_eq!(input.panel_query_edit().cursor(), 7);
@@ -1748,10 +2783,21 @@ mod tests {
         let screens = desk_screens();
         let mut board = WidgetBoard::default();
         let todo = board
-            .add_widget(WidgetKind::Todo, WidgetKind::Todo.default_variant(), 100.0, 100.0, "")
+            .add_widget(
+                WidgetKind::Todo,
+                WidgetKind::Todo.default_variant(),
+                100.0,
+                100.0,
+                "",
+            )
             .unwrap();
         let layout0 = board.layout_of(board.instance(&todo).unwrap(), 1920.0, 1080.0, 1.0);
-        let bounds = Rect { x: layout0.x, y: layout0.y, w: layout0.w, h: layout0.h };
+        let bounds = Rect {
+            x: layout0.x,
+            y: layout0.y,
+            w: layout0.w,
+            h: layout0.h,
+        };
         let mut input = inline_target_input(&board, &todo, WidgetAction::TodoAdd, bounds);
         let zoom = layout0.effective_zoom();
         let laid = board.laid_scale;
@@ -1766,12 +2812,16 @@ mod tests {
         let _ = w_local;
         let screen = |lx: f32, ly: f32| (layout0.x + lx * zoom, layout0.y + ly * zoom);
         let (start_x, start_y) = screen(text_x, y_local);
-        let press = input.press_left(&mut board, start_x, start_y, 1920.0, 1080.0, &screens, "DP-1", false);
+        let press = input.press_left(
+            &mut board, start_x, start_y, 1920.0, 1080.0, &screens, "DP-1", false,
+        );
         assert!(press.consumed);
         assert!(input.text_editing());
         type_text(&mut input, &mut board, "abc");
         let (click_x, click_y) = screen(text_x + width("a"), y_local);
-        let press = input.press_left(&mut board, click_x, click_y, 1920.0, 1080.0, &screens, "DP-1", false);
+        let press = input.press_left(
+            &mut board, click_x, click_y, 1920.0, 1080.0, &screens, "DP-1", false,
+        );
         assert!(press.consumed);
         assert_eq!(input.inline_text_edit().unwrap().cursor(), 1);
         let (drag_x, drag_y) = screen(text_x + width("abc"), y_local);
@@ -1791,7 +2841,12 @@ mod tests {
         let text = "alpha beta\ngamma delta";
         board.set_option(&notes, "text", text);
         let layout0 = board.layout_of(board.instance(&notes).unwrap(), 1920.0, 1080.0, 1.0);
-        let bounds = Rect { x: layout0.x, y: layout0.y, w: layout0.w, h: layout0.h };
+        let bounds = Rect {
+            x: layout0.x,
+            y: layout0.y,
+            w: layout0.w,
+            h: layout0.h,
+        };
         let mut input = inline_target_input(&board, &notes, WidgetAction::NotesEdit, bounds);
         let zoom = layout0.effective_zoom();
         let laid = board.laid_scale;
@@ -1805,7 +2860,9 @@ mod tests {
         let screen = |lx: f32, ly: f32| (layout0.x + lx * zoom, layout0.y + ly * zoom);
         let second_y = top + lh * 1.0 + lh * 0.5;
         let (click_x, click_y) = screen(pad + width("gamma "), second_y);
-        let press = input.press_left(&mut board, click_x, click_y, 1920.0, 1080.0, &screens, "DP-1", false);
+        let press = input.press_left(
+            &mut board, click_x, click_y, 1920.0, 1080.0, &screens, "DP-1", false,
+        );
         assert!(press.consumed);
         assert!(input.text_editing());
         assert_eq!(input.text_kind, TextFieldKind::Notes);
@@ -1817,5 +2874,4 @@ mod tests {
         let _ = input.release_left(&mut board, drag_x, drag_y, 1920.0, 1080.0, &screens, "DP-1");
         assert_eq!(input.inline_text_edit().unwrap().selected_text(), "delta");
     }
-
 }

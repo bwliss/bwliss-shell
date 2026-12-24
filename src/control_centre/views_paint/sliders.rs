@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Shared Control Centre slider painting (Lucid `Slider.qml` geometry).
 
-use super::*;
 use super::super::SliderLayout;
+use super::*;
 
 /// Horizontal Lucid slider used in subviews and custom layouts
 /// (`CcLyingSlider` plain look).
@@ -21,8 +21,8 @@ pub fn paint_generic_horizontal_slider(
 ) {
     let _ = percent;
     let state = anim.slider(model, target_slider);
-    let icon_slider = (!matches!(target_slider, ControlCentreSlider::Brightness))
-        .then_some(target_slider);
+    let icon_slider =
+        (!matches!(target_slider, ControlCentreSlider::Brightness)).then_some(target_slider);
     paint_lucid_horizontal_slider(
         scene,
         model,

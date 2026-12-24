@@ -2,9 +2,9 @@
 //! Parsers re-exported from systematics for shell call sites.
 
 pub use systematics::parse::{
-    parse_backlight_dir, parse_battery_dir, parse_bluetooth_devices, parse_bluetooth_show,
-    parse_brightnessctl, parse_connected_devices, parse_nmcli_devices, parse_nmcli_radio,
-    parse_power_profile, parse_wifi_list, parse_wifi_signal, parse_wpctl, bluetooth_status_from,
+    bluetooth_status_from, parse_backlight_dir, parse_battery_dir, parse_bluetooth_devices,
+    parse_bluetooth_show, parse_brightnessctl, parse_connected_devices, parse_nmcli_devices,
+    parse_nmcli_radio, parse_power_profile, parse_wifi_list, parse_wifi_signal, parse_wpctl,
     rank_of, read_battery, read_brightness, read_sysfs_u64, split_nmcli_fields,
 };
 

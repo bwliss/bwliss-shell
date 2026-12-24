@@ -6,16 +6,15 @@
 //! except for [`CommandSpec::spawn_detached`]; Wayland/IPC integration calls
 //! into [`SessionState`] and executes the returned [`SessionEvent`]s.
 
-use std::io;
-use std::process::{Command, Stdio};
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::shapes::MaterialShape;
 use bwliss_shell::theme::ThemePalette;
+use std::io;
+use std::process::{Command, Stdio};
 
 use crate::render::paint::{EaseCurve, EaseTween, Rect};
 use crate::render::{
-    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene,
-    TextAnchor,
+    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
 };
 
 /// Delay between hiding the full-screen menu and running the action, so the
@@ -175,9 +174,15 @@ impl SessionAction {
 
     pub fn from_shortcut(ch: char) -> Option<Self> {
         let upper = ch.to_ascii_uppercase();
-        [Self::Lock, Self::Suspend, Self::Logout, Self::Reboot, Self::Shutdown]
-            .into_iter()
-            .find(|action| action.shortcut() == upper)
+        [
+            Self::Lock,
+            Self::Suspend,
+            Self::Logout,
+            Self::Reboot,
+            Self::Shutdown,
+        ]
+        .into_iter()
+        .find(|action| action.shortcut() == upper)
     }
 }
 
@@ -197,9 +202,11 @@ pub fn pill_actions_from_csv(csv: &str, can_hibernate: bool) -> Vec<SessionActio
         }
     }
     if out.is_empty() {
-        out.extend(SessionAction::CATALOGUE.into_iter().filter(|action| {
-            *action != SessionAction::Hibernate || can_hibernate
-        }));
+        out.extend(
+            SessionAction::CATALOGUE
+                .into_iter()
+                .filter(|action| *action != SessionAction::Hibernate || can_hibernate),
+        );
         out.retain(|action| *action != SessionAction::Hibernate);
     }
     out
@@ -243,14 +250,8 @@ pub struct SessionEnv {
 }
 
 /// Absolute-program allowlist for session actions. No shell is ever spawned.
-pub const ALLOWED_PROGRAMS: [&str; 6] = [
-    "systemctl",
-    "loginctl",
-    "uwsm",
-    "talkit",
-    "mmsg",
-    "busctl",
-];
+pub const ALLOWED_PROGRAMS: [&str; 6] =
+    ["systemctl", "loginctl", "uwsm", "talkit", "mmsg", "busctl"];
 
 pub fn is_allowed_program(program: &str) -> bool {
     ALLOWED_PROGRAMS.contains(&program)
@@ -355,7 +356,10 @@ pub fn format_uptime(seconds: u64) -> String {
     let minutes = (seconds % 3_600) / 60;
     let mut out = String::from("Up ");
     if days > 0 {
-        out.push_str(&format!("{days} {}", if days == 1 { "day" } else { "days" }));
+        out.push_str(&format!(
+            "{days} {}",
+            if days == 1 { "day" } else { "days" }
+        ));
         out.push(' ');
     }
     if days > 0 || hours > 0 {
@@ -880,8 +884,16 @@ pub fn session_layout(
     height: f32,
     now_ms: u64,
 ) -> SessionLayout {
-    let width = if width.is_finite() && width > 0.0 { width } else { 1920.0 };
-    let height = if height.is_finite() && height > 0.0 { height } else { 1080.0 };
+    let width = if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        1920.0
+    };
+    let height = if height.is_finite() && height > 0.0 {
+        height
+    } else {
+        1080.0
+    };
     let actions = state.visible_actions();
     let reveal = state.reveal_at(now_ms, look);
     let arm_progress = state.arm_progress(now_ms);
@@ -899,7 +911,8 @@ pub fn session_layout(
         let start_x = (width - row_w) * 0.5;
 
         let head_lines = line_height(heading_size) + look.dp(6.0) + line_height(subheading_size);
-        let block_h = head_lines + look.dp(44.0) + tile_h + look.dp(30.0) + line_height(footer_size);
+        let block_h =
+            head_lines + look.dp(44.0) + tile_h + look.dp(30.0) + line_height(footer_size);
         let top = ((height - block_h) * 0.5).max(look.dp(16.0));
         let heading_y = top;
         let subheading_y = top + line_height(heading_size) + look.dp(6.0);
@@ -994,7 +1007,12 @@ pub fn session_layout(
         let row = index / columns;
         let x = panel.x + pad + col as f32 * (cell_w + spacing);
         let y = grid_top + row as f32 * (cell_h + spacing);
-        let cell = Rect { x, y, w: cell_w, h: cell_h };
+        let cell = Rect {
+            x,
+            y,
+            w: cell_w,
+            h: cell_h,
+        };
         let icon_d = look.dp(34.0);
         let glyph_box = if grid {
             Rect {
@@ -1074,7 +1092,6 @@ impl SessionUi {
     }
 }
 
-
 /// Builds the session/power menu scene for the current state at `now_ms`.
 pub fn build_session_ui(
     state: &SessionState,
@@ -1085,8 +1102,16 @@ pub fn build_session_ui(
     now_ms: u64,
 ) -> SessionUi {
     let layout = session_layout(state, look, width, height, now_ms);
-    let width = if width.is_finite() && width > 0.0 { width } else { 1920.0 };
-    let height = if height.is_finite() && height > 0.0 { height } else { 1080.0 };
+    let width = if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        1920.0
+    };
+    let height = if height.is_finite() && height > 0.0 {
+        height
+    } else {
+        1080.0
+    };
     let mut scene = Scene::new([0.0; 4]);
     let reveal = layout.reveal.clamp(0.0, 1.0);
     let mut hits = Vec::new();
@@ -1249,11 +1274,7 @@ pub fn build_session_ui(
                 let hot_t = state.tile_hot(tile.action);
                 let hot_clamped = hot_t.clamp(0.0, 1.0);
                 let arm_t = state.tile_arm(tile.action);
-                let sibling_dim = if armed_any && !tile.armed {
-                    0.38
-                } else {
-                    1.0
-                };
+                let sibling_dim = if armed_any && !tile.armed { 0.38 } else { 1.0 };
                 let tile_alpha = enter * sibling_dim;
                 let offset_y = (1.0 - spring_enter) * look.dp(48.0)
                     - hot_t * look.dp(7.0)
@@ -1305,10 +1326,7 @@ pub fn build_session_ui(
                         h,
                         w * 0.5,
                         aura_sigma,
-                        color_alpha(
-                            aura_color,
-                            (0.14 * hot_clamped + 0.12 * arm_t) * tile_alpha,
-                        ),
+                        color_alpha(aura_color, (0.14 * hot_clamped + 0.12 * arm_t) * tile_alpha),
                     );
                 }
 
@@ -1328,15 +1346,7 @@ pub fn build_session_ui(
                 let rot = idle_rot + 24.0 * hot_clamped - 24.0 * arm_t;
                 let morph_to_circle = (0.28 + 0.72 * hot_clamped.max(arm_t)).clamp(0.0, 1.0);
                 if shape == MaterialShape::Circle || morph_to_circle >= 0.995 {
-                    scene.material_shape_rotated(
-                        x,
-                        y,
-                        w,
-                        h,
-                        MaterialShape::Circle,
-                        rot,
-                        fill,
-                    );
+                    scene.material_shape_rotated(x, y, w, h, MaterialShape::Circle, rot, fill);
                 } else {
                     scene.shape_morph_rotated(
                         x,
@@ -1656,7 +1666,11 @@ pub fn build_session_ui(
                 );
                 let label_size = look.fs(15.0).max(11.0);
                 let armed_suffix = if tile.armed {
-                    if layout.grid_panel { "?" } else { "? Click again" }
+                    if layout.grid_panel {
+                        "?"
+                    } else {
+                        "? Click again"
+                    }
                 } else {
                     ""
                 };
@@ -1720,16 +1734,25 @@ mod tests {
         assert!(!SessionAction::Lock.asks());
         assert!(SessionAction::Lock.danger() == false);
         assert!(SessionAction::Shutdown.danger());
-        assert_eq!(SessionAction::from_id("logout"), Some(SessionAction::Logout));
+        assert_eq!(
+            SessionAction::from_id("logout"),
+            Some(SessionAction::Logout)
+        );
         assert_eq!(SessionAction::from_id("nope"), None);
         assert_eq!(
             SessionAction::from_shortcut('e'),
             Some(SessionAction::Logout)
         );
-        assert_eq!(pill_actions_from_csv("lock,bad,reboot", false), vec![SessionAction::Lock, SessionAction::Reboot]);
+        assert_eq!(
+            pill_actions_from_csv("lock,bad,reboot", false),
+            vec![SessionAction::Lock, SessionAction::Reboot]
+        );
         assert_eq!(pill_actions_from_csv("", false).len(), 5);
         assert_eq!(pill_actions_from_csv("hibernate", false).len(), 5);
-        assert_eq!(pill_actions_from_csv("hibernate", true), vec![SessionAction::Hibernate]);
+        assert_eq!(
+            pill_actions_from_csv("hibernate", true),
+            vec![SessionAction::Hibernate]
+        );
     }
 
     #[test]
@@ -1742,7 +1765,10 @@ mod tests {
         for _ in 0..4 {
             assert_eq!(state.handle_key(SessionKey::Right, 1_010), None);
         }
-        assert_eq!(state.visible_actions()[state.focus], SessionAction::Shutdown);
+        assert_eq!(
+            state.visible_actions()[state.focus],
+            SessionAction::Shutdown
+        );
         // First press arms, does not close.
         assert_eq!(state.handle_key(SessionKey::Enter, 1_100), None);
         assert_eq!(state.armed, Some(SessionAction::Shutdown));
@@ -1757,7 +1783,10 @@ mod tests {
         assert!(!state.open);
         assert!(state.armed.is_none());
         assert!(state.tick(3_300).is_empty());
-        assert_eq!(state.tick(3_460), vec![SessionEvent::Run(SessionAction::Shutdown)]);
+        assert_eq!(
+            state.tick(3_460),
+            vec![SessionEvent::Run(SessionAction::Shutdown)]
+        );
         assert!(state.tick(4_000).is_empty());
     }
 
@@ -1802,7 +1831,10 @@ mod tests {
             state.handle_key(SessionKey::Shortcut('l'), 40),
             Some(SessionEvent::Closed)
         );
-        assert_eq!(state.tick(300), vec![SessionEvent::Run(SessionAction::Lock)]);
+        assert_eq!(
+            state.tick(300),
+            vec![SessionEvent::Run(SessionAction::Lock)]
+        );
         // Shortcut for an ask action arms once.
         state.open_at(SessionMode::Fullscreen, 500);
         assert_eq!(state.handle_key(SessionKey::Shortcut('r'), 510), None);
@@ -1825,7 +1857,10 @@ mod tests {
         state.open_at(SessionMode::Pill, 0);
         // Suspend in pill mode needs no confirm; runs immediately on next tick.
         assert_eq!(state.click_action(1, 10), Some(SessionEvent::Closed));
-        assert_eq!(state.tick(10), vec![SessionEvent::Run(SessionAction::Suspend)]);
+        assert_eq!(
+            state.tick(10),
+            vec![SessionEvent::Run(SessionAction::Suspend)]
+        );
         // Reboot requires confirm in pill mode.
         state.open_at(SessionMode::Pill, 100);
         assert_eq!(state.click_action(2, 110), None);
@@ -1834,7 +1869,10 @@ mod tests {
         state.click_action(2, 3_200);
         assert!(state.tick(3_300).is_empty());
         assert_eq!(state.click_action(2, 3_400), Some(SessionEvent::Closed));
-        assert_eq!(state.tick(3_400), vec![SessionEvent::Run(SessionAction::Reboot)]);
+        assert_eq!(
+            state.tick(3_400),
+            vec![SessionEvent::Run(SessionAction::Reboot)]
+        );
         // Clicking backdrop disarms first.
         state.open_at(SessionMode::Pill, 4_000);
         state.click_action(2, 4_010);
@@ -1860,7 +1898,10 @@ mod tests {
         assert_eq!(logout.args, ["dispatch", "quit"]);
         assert_eq!(
             logout.env,
-            [("KIT_INSTANCE_SIGNATURE".to_string(), "/run/user/1000/kit.sock".to_string())]
+            [(
+                "KIT_INSTANCE_SIGNATURE".to_string(),
+                "/run/user/1000/kit.sock".to_string()
+            )]
         );
         assert!(logout.is_allowlisted());
 
@@ -1907,7 +1948,10 @@ mod tests {
         assert_eq!(ui.layout.tiles.len(), 5);
         assert!(ui.hit_test(5.0, 5.0) == SessionHit::Backdrop);
         let tile = ui.layout.tiles[4];
-        assert_eq!(ui.hit_test(tile.hit.cx(), tile.hit.cy()), SessionHit::Action(4));
+        assert_eq!(
+            ui.hit_test(tile.hit.cx(), tile.hit.cy()),
+            SessionHit::Action(4)
+        );
         assert!(!ui.scene.shapes.is_empty());
         assert!(!ui.scene.texts.is_empty());
         // Armed state draws an error blob and countdown dots.
@@ -1929,8 +1973,14 @@ mod tests {
         let panel = ui.layout.panel.unwrap();
         assert_eq!(ui.hit_test(panel.x + 2.0, panel.y + 2.0), SessionHit::Panel);
         let tile = ui.layout.tiles[1];
-        assert_eq!(ui.hit_test(tile.hit.cx(), tile.hit.cy()), SessionHit::Action(1));
-        assert_eq!(ui.hit_test(panel.x - 4.0, panel.y - 4.0), SessionHit::Backdrop);
+        assert_eq!(
+            ui.hit_test(tile.hit.cx(), tile.hit.cy()),
+            SessionHit::Action(1)
+        );
+        assert_eq!(
+            ui.hit_test(panel.x - 4.0, panel.y - 4.0),
+            SessionHit::Backdrop
+        );
         // Empty action list does not panic.
         state.actions.clear();
         let ui = build_session_ui(&state, &theme, &look, 1280.0, 720.0, 500);
@@ -1991,8 +2041,7 @@ mod tests {
             .texts
             .iter()
             .find(|text| {
-                text.family == FontFamily::Icons
-                    && text.text == SessionAction::Suspend.icon()
+                text.family == FontFamily::Icons && text.text == SessionAction::Suspend.icon()
             })
             .unwrap();
         assert_eq!(suspend_icon.icon_fill, Some(1.0));

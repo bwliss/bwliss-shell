@@ -9,14 +9,34 @@ use super::*;
 
 fn paint_notes_lined_header(canvas: &mut Canvas, style: &Style, inst: &WidgetInstance) {
     let pad = canvas.u(20.0);
-    canvas.icon("sticky_note_2", pad, canvas.u(14.0), canvas.u(18.0), style.accent, 1.0);
-    canvas.text_at(pad + canvas.u(26.0), canvas.u(23.0), "Note", canvas.u(15.0), 600, style.ink, TextAnchor::Start, None);
+    canvas.icon(
+        "sticky_note_2",
+        pad,
+        canvas.u(14.0),
+        canvas.u(18.0),
+        style.accent,
+        1.0,
+    );
+    canvas.text_at(
+        pad + canvas.u(26.0),
+        canvas.u(23.0),
+        "Note",
+        canvas.u(15.0),
+        600,
+        style.ink,
+        TextAnchor::Start,
+        None,
+    );
     let words = note_word_count(&inst.opts.note_text);
     if words > 0 {
         canvas.text_at(
             canvas.w - pad,
             canvas.u(23.0),
-            if words == 1 { "1 word".to_string() } else { format!("{words} words") },
+            if words == 1 {
+                "1 word".to_string()
+            } else {
+                format!("{words} words")
+            },
             canvas.u(12.0),
             520,
             style.faint,
@@ -30,7 +50,11 @@ fn note_footer(canvas: &mut Canvas, style: &Style, inst: &WidgetInstance, ctx: &
     if inst.opts.note_edited_ms == 0 {
         return;
     }
-    let now_ms = if ctx.data.frame_ms > 0 { ctx.data.frame_ms } else { (ctx.data.now.naive_unix_seconds().max(0) as u64) * 1000 };
+    let now_ms = if ctx.data.frame_ms > 0 {
+        ctx.data.frame_ms
+    } else {
+        (ctx.data.now.naive_unix_seconds().max(0) as u64) * 1000
+    };
     let ago = note_edited_ago(inst.opts.note_edited_ms, now_ms);
     let footer = if ago.ends_with("d ago") && now_ms > inst.opts.note_edited_ms + 86400_000 {
         let dt = DateTime::from_unix((inst.opts.note_edited_ms / 1000) as i64, 0);
@@ -63,12 +87,7 @@ pub struct NoteTextLine {
 /// Lay out a Notes body into wrapped lines while preserving each line's
 /// byte range in the source text (used by both painting and pointer caret
 /// placement so selection highlights and clicks agree).
-pub fn note_text_lines(
-    text: &str,
-    size: f32,
-    weight: u16,
-    max_width: f32,
-) -> Vec<NoteTextLine> {
+pub fn note_text_lines(text: &str, size: f32, weight: u16, max_width: f32) -> Vec<NoteTextLine> {
     if max_width <= 0.0 || size <= 0.0 {
         return vec![NoteTextLine {
             text: String::new(),
@@ -173,7 +192,12 @@ fn note_line_caret_x(
         .clamp(origin_x, origin_x + max_w.max(0.0))
 }
 
-pub fn paint_notes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_notes(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let pad = canvas.u(20.0);
     let headline = inst.variant == "headline";
     let lined = inst.variant == "lined";
@@ -196,8 +220,8 @@ pub fn paint_notes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
         let b = clamp_text_index(buffer, ctx.editing_cursor).min(raw_text.len());
         (a != b).then_some((a.min(b), a.max(b)))
     });
-    let cursor = editing
-        .map(|(_, buffer)| clamp_text_index(buffer, ctx.editing_cursor).min(raw_text.len()));
+    let cursor =
+        editing.map(|(_, buffer)| clamp_text_index(buffer, ctx.editing_cursor).min(raw_text.len()));
     if lined {
         paint_notes_lined_header(canvas, style, inst);
     }
@@ -236,14 +260,7 @@ pub fn paint_notes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
         if editing.is_some() && !headline {
             let size = canvas.u(14.0);
             let lh = line_height(size);
-            canvas.rect(
-                pad,
-                edit_top,
-                canvas.u(1.5).max(1.0),
-                lh,
-                1.0,
-                style.accent,
-            );
+            canvas.rect(pad, edit_top, canvas.u(1.5).max(1.0), lh, 1.0, style.accent);
         }
         if lined {
             note_footer(canvas, style, inst, ctx);
@@ -326,7 +343,11 @@ pub fn paint_notes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
         }
         return;
     }
-    let size = if inst.variant == "sticky" { canvas.u(17.0) } else { canvas.u(14.0) };
+    let size = if inst.variant == "sticky" {
+        canvas.u(17.0)
+    } else {
+        canvas.u(14.0)
+    };
     let weight = if inst.variant == "sticky" { 480 } else { 420 };
     let top = if lined { canvas.u(48.0) } else { pad };
     let avail_w = (canvas.w - pad * 2.0).max(1.0);
@@ -341,15 +362,21 @@ pub fn paint_notes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ct
         for i in 0..rule_count {
             let ry = top + lh * (i as f32 + 1.0) + 1.0;
             if ry < canvas.h - canvas.u(30.0) {
-                canvas.rect(pad, ry, canvas.w - pad * 2.0, 1.0, 0.5, with_alpha(style.ink, 0.10));
+                canvas.rect(
+                    pad,
+                    ry,
+                    canvas.w - pad * 2.0,
+                    1.0,
+                    0.5,
+                    with_alpha(style.ink, 0.10),
+                );
             }
         }
     }
     let max_lines = (((canvas.h - top - canvas.u(34.0)) / lh).floor().max(1.0)) as usize;
     if let Some(sel) = selection {
         for (index, line) in lines.iter().take(max_lines).enumerate() {
-            if let Some((sx, sw)) =
-                note_line_selection_band(line, sel, pad, size, weight, avail_w)
+            if let Some((sx, sw)) = note_line_selection_band(line, sel, pad, size, weight, avail_w)
             {
                 canvas.rect(
                     sx,
@@ -414,12 +441,18 @@ mod tests {
         assert_eq!(lines[0].text, "Buy milk");
         assert_eq!(&text[lines[0].start_byte..lines[0].end_byte], "Buy milk");
         assert_eq!(lines[1].text, "Call Ana today");
-        assert_eq!(&text[lines[1].start_byte..lines[1].end_byte], "Call Ana today");
+        assert_eq!(
+            &text[lines[1].start_byte..lines[1].end_byte],
+            "Call Ana today"
+        );
         // Narrow width wraps words while keeping exact source spans.
         let wrapped = note_text_lines("alpha beta gamma", 14.0, 420, 80.0);
         assert!(wrapped.len() >= 2);
         for line in &wrapped {
-            assert_eq!(&"alpha beta gamma"[line.start_byte..line.end_byte], line.text);
+            assert_eq!(
+                &"alpha beta gamma"[line.start_byte..line.end_byte],
+                line.text
+            );
         }
         // Selection span computation stays within a single wrapped line.
         let sel = (6, 10);

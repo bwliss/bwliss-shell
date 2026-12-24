@@ -1,12 +1,12 @@
 //! Configure System — KitWM compositor page.
 // SPDX-License-Identifier: LicenseRef-Unknown
 
-use crate::render::icon_vcenter;
 use super::{
-    overlay_for, paint_hit_ripple, paint_section, text_vcenter, with_alpha, FontFamily, Palette, Rect,
-    RippleSurface, Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel, TextAnchor,
-    TypeRole, SHAPE_L_INC, TEXT_CHAR_WIDTH,
+    overlay_for, paint_hit_ripple, paint_section, text_vcenter, with_alpha, FontFamily, Palette,
+    Rect, RippleSurface, Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel,
+    TextAnchor, TypeRole, SHAPE_L_INC, TEXT_CHAR_WIDTH,
 };
+use crate::render::icon_vcenter;
 
 pub fn paint(
     scene: &mut Scene,
@@ -86,7 +86,15 @@ pub fn paint(
         if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
             scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
         }
-        paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [rect.h * 0.5; 4]);
+        paint_hit_ripple(
+            scene,
+            anim,
+            palette,
+            &hit,
+            RippleSurface::Content,
+            rect,
+            [rect.h * 0.5; 4],
+        );
         if selected {
             scene.round_rect(
                 rect.x + 2.0,

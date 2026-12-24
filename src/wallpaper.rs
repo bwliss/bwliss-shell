@@ -21,8 +21,8 @@ const WALLPAPER_EXTENSIONS: &[&str] = &[
 /// TGA/ICO-capable). Everything else (AVIF, oversized originals, videos)
 /// falls back to external `magick`/`ffmpeg` thumbnailing on the worker.
 const INPROCESS_THUMB_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "qoi", "ppm", "pgm",
-    "pbm", "pam", "tga", "ico",
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "qoi", "ppm", "pgm", "pbm", "pam",
+    "tga", "ico",
 ];
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "webm", "mkv", "mov", "m4v"];
@@ -132,23 +132,13 @@ impl WallpaperJob for ProcessJob {
 }
 
 pub trait ScriptRunner: Send + Sync {
-    fn run(
-        &self,
-        script: &Path,
-        image: &Path,
-        mode: &str,
-    ) -> io::Result<Box<dyn WallpaperJob>>;
+    fn run(&self, script: &Path, image: &Path, mode: &str) -> io::Result<Box<dyn WallpaperJob>>;
 }
 
 struct SpawnScriptRunner;
 
 impl ScriptRunner for SpawnScriptRunner {
-    fn run(
-        &self,
-        script: &Path,
-        image: &Path,
-        mode: &str,
-    ) -> io::Result<Box<dyn WallpaperJob>> {
+    fn run(&self, script: &Path, image: &Path, mode: &str) -> io::Result<Box<dyn WallpaperJob>> {
         let child = Command::new(script)
             .arg(image)
             .arg(mode)
@@ -173,11 +163,7 @@ impl WallpaperService {
         Self::with_runner(cache, script, Arc::new(SpawnScriptRunner))
     }
 
-    pub fn with_runner(
-        cache: PathBuf,
-        script: PathBuf,
-        runner: Arc<dyn ScriptRunner>,
-    ) -> Self {
+    pub fn with_runner(cache: PathBuf, script: PathBuf, runner: Arc<dyn ScriptRunner>) -> Self {
         let snapshot = read_snapshot_from(&cache);
         Self {
             snapshot,
@@ -218,11 +204,7 @@ impl WallpaperService {
         validate_script(&self.script).is_ok()
     }
 
-    pub fn set_wallpaper(
-        &self,
-        image: &Path,
-        mode: SetMode,
-    ) -> io::Result<Box<dyn WallpaperJob>> {
+    pub fn set_wallpaper(&self, image: &Path, mode: SetMode) -> io::Result<Box<dyn WallpaperJob>> {
         validate_image(image)?;
         validate_script(&self.script)?;
         self.runner.run(&self.script, image, mode.as_str())
@@ -267,8 +249,8 @@ fn script_path() -> PathBuf {
 }
 
 pub fn read_snapshot_from(cache: &Path) -> WallpaperSnapshot {
-    let current = read_single_line(&cache.join("current_wallpaper"))
-        .and_then(|line| parse_abs_path(&line));
+    let current =
+        read_single_line(&cache.join("current_wallpaper")).and_then(|line| parse_abs_path(&line));
     let (live_video, live_frame) = read_live(&cache.join("current_live_wallpaper"));
     let theme = read_single_line(&cache.join("current_theme")).unwrap_or_default();
     let mode = read_single_line(&cache.join("current_mode"))
@@ -322,18 +304,14 @@ fn read_live(path: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     // Parse each line independently so a malformed frame path does not discard
     // an otherwise valid playing video.
     let video_line = first.trim_end_matches('\r');
-    let video = if video_line.is_empty()
-        || video_line.chars().any(|c| c == '\r' || c == '\n')
-    {
+    let video = if video_line.is_empty() || video_line.chars().any(|c| c == '\r' || c == '\n') {
         None
     } else {
         parse_abs_path(video_line)
     };
 
     let frame_line = second.trim_end_matches(|c| c == '\r' || c == '\n');
-    let frame = if frame_line.is_empty()
-        || frame_line.chars().any(|c| c == '\r' || c == '\n')
-    {
+    let frame = if frame_line.is_empty() || frame_line.chars().any(|c| c == '\r' || c == '\n') {
         None
     } else {
         parse_abs_path(frame_line)
@@ -513,9 +491,9 @@ fn current_candidate_position(current: &Path, candidates: &[PathBuf]) -> Option<
         if item.as_path() == current {
             return true;
         }
-        current_canonical.as_ref().is_some_and(|current| {
-            fs::canonicalize(item).ok().as_ref() == Some(current)
-        })
+        current_canonical
+            .as_ref()
+            .is_some_and(|current| fs::canonicalize(item).ok().as_ref() == Some(current))
     })
 }
 
@@ -599,8 +577,9 @@ pub fn thumb_key(path: &Path) -> Option<ThumbKey> {
 /// Shared in-memory thumbnail cache: path → (key it was decoded from,
 /// cover-cropped thumbnail asset). Lookups must validate the key against
 /// the file's current [`thumb_key`] so replaced files re-decode.
-pub type WallpaperThumbCache =
-    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, (ThumbKey, Arc<crate::icons::IconAsset>)>>>;
+pub type WallpaperThumbCache = std::sync::Arc<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, (ThumbKey, Arc<crate::icons::IconAsset>)>>,
+>;
 
 pub fn new_wallpaper_thumb_cache() -> WallpaperThumbCache {
     std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()))
@@ -640,9 +619,7 @@ pub fn thumb_cache_path(key: &ThumbKey) -> PathBuf {
 
 /// Center-crops a premultiplied asset to the thumbnail box aspect and
 /// builds the picker-sized asset (never upscales beyond the box).
-fn cover_crop_asset(
-    asset: &crate::icons::IconAsset,
-) -> Result<crate::icons::IconAsset, String> {
+fn cover_crop_asset(asset: &crate::icons::IconAsset) -> Result<crate::icons::IconAsset, String> {
     let (w, h) = (asset.width.max(1), asset.height.max(1));
     let target_ratio = WALLPAPER_THUMB_W as f64 / WALLPAPER_THUMB_H as f64;
     let ratio = w as f64 / h as f64;
@@ -690,7 +667,10 @@ fn write_thumb_png(path: &Path, asset: &crate::icons::IconAsset) -> io::Result<(
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "thumbnail buffer"))?;
     let mut bytes = Vec::new();
     image
-        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
         .map_err(io::Error::other)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -702,15 +682,16 @@ fn write_thumb_png(path: &Path, asset: &crate::icons::IconAsset) -> io::Result<(
 
 fn read_thumb_png(path: &Path) -> Option<Arc<crate::icons::IconAsset>> {
     let bytes = fs::read(path).ok()?;
-    let asset = crate::icons::decode_backdrop_asset(&bytes, WALLPAPER_THUMB_W.max(WALLPAPER_THUMB_H)).ok()?;
+    let asset =
+        crate::icons::decode_backdrop_asset(&bytes, WALLPAPER_THUMB_W.max(WALLPAPER_THUMB_H))
+            .ok()?;
     let cropped = cover_crop_asset(&asset).ok()?;
     Some(Arc::new(cropped))
 }
 
 fn command_exists(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| dir.join(program).is_file())
-    })
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
 /// Runs a thumbnailing tool at low priority (Lucid's `wallpaper-thumbs.sh`
@@ -863,10 +844,7 @@ fn metadata_len(path: &Path) -> Option<u64> {
 /// Worker body (run on a background thread): makes thumbnails for every
 /// candidate that lacks one, sequentially, populating both the disk cache
 /// and the shared memory cache. Returns how many were newly made.
-pub fn ensure_wallpaper_thumbnails(
-    paths: &[PathBuf],
-    cache: &WallpaperThumbCache,
-) -> usize {
+pub fn ensure_wallpaper_thumbnails(paths: &[PathBuf], cache: &WallpaperThumbCache) -> usize {
     let dir = wallpaper_thumb_dir();
     prune_thumb_cache(&dir);
     let mut made = 0;
@@ -883,7 +861,10 @@ pub fn ensure_wallpaper_thumbnails(
             }
             made += 1;
         } else {
-            eprintln!("Bwliss: wallpaper thumbnail unavailable for {}", path.display());
+            eprintln!(
+                "Bwliss: wallpaper thumbnail unavailable for {}",
+                path.display()
+            );
         }
     }
     made
@@ -926,8 +907,11 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let seq = TEST_DIR.fetch_add(1, Ordering::Relaxed);
-            let path =
-                env::temp_dir().join(format!("bwliss-wallpaper-test-{}-{}", std::process::id(), seq));
+            let path = env::temp_dir().join(format!(
+                "bwliss-wallpaper-test-{}-{}",
+                std::process::id(),
+                seq
+            ));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
             Self { path }
@@ -993,11 +977,8 @@ mod tests {
 
     fn service(dir: &TempDir, script: &Path) -> (WallpaperService, Arc<RecordingRunner>) {
         let runner = Arc::new(RecordingRunner::default());
-        let service = WallpaperService::with_runner(
-            dir.path.clone(),
-            script.to_path_buf(),
-            runner.clone(),
-        );
+        let service =
+            WallpaperService::with_runner(dir.path.clone(), script.to_path_buf(), runner.clone());
         (service, runner)
     }
 
@@ -1052,15 +1033,15 @@ mod tests {
         assert_eq!(snapshot.live_video, Some(PathBuf::from("/vid/a.mp4")));
         assert_eq!(snapshot.live_frame, None);
 
-        dir.write(
-            "current_live_wallpaper",
-            b"relative.mp4\n/frame/f0.png\n",
-        );
+        dir.write("current_live_wallpaper", b"relative.mp4\n/frame/f0.png\n");
         let snapshot = read_snapshot_from(&dir.path);
         assert_eq!(snapshot.live_video, None);
         assert_eq!(snapshot.live_frame, Some(PathBuf::from("/frame/f0.png")));
 
-        dir.write("current_live_wallpaper", b"/vid/a.mp4\n/frame/f0.png\nextra\n");
+        dir.write(
+            "current_live_wallpaper",
+            b"/vid/a.mp4\n/frame/f0.png\nextra\n",
+        );
         let snapshot = read_snapshot_from(&dir.path);
         assert_eq!(snapshot.live_video, Some(PathBuf::from("/vid/a.mp4")));
         assert_eq!(snapshot.live_frame, None);
@@ -1142,7 +1123,10 @@ mod tests {
         let plain = dir.write("plain.sh", b"#!/bin/sh\n");
         let (not_exec, not_exec_runner) = service(&dir, &plain);
         assert_eq!(
-            not_exec.set_wallpaper(&image, SetMode::Auto).unwrap_err().kind(),
+            not_exec
+                .set_wallpaper(&image, SetMode::Auto)
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
         assert!(not_exec_runner.calls.lock().unwrap().is_empty());
@@ -1295,7 +1279,10 @@ mod tests {
         fs::create_dir_all(&real).unwrap();
         fs::write(real.join("one.png"), b"x").unwrap();
         symlink(&real, alias_home.path.join("Pictures/wallpapers")).unwrap();
-        assert_eq!(candidates_for_home(&alias_home.path), vec![real.join("one.png")]);
+        assert_eq!(
+            candidates_for_home(&alias_home.path),
+            vec![real.join("one.png")]
+        );
     }
 
     #[test]
@@ -1305,7 +1292,10 @@ mod tests {
             .map(PathBuf::from)
             .collect();
 
-        assert_eq!(next_wallpaper(None, &candidates), Some(candidates[0].clone()));
+        assert_eq!(
+            next_wallpaper(None, &candidates),
+            Some(candidates[0].clone())
+        );
         assert_eq!(
             next_wallpaper(Some(&candidates[0]), &candidates),
             Some(candidates[1].clone())
@@ -1357,7 +1347,10 @@ mod tests {
         symlink(&b, &link).unwrap();
         let candidates = vec![a.clone(), b.clone(), c.clone()];
         assert_eq!(next_wallpaper(Some(&link), &candidates), Some(c.clone()));
-        assert_eq!(previous_wallpaper(Some(&link), &candidates), Some(a.clone()));
+        assert_eq!(
+            previous_wallpaper(Some(&link), &candidates),
+            Some(a.clone())
+        );
 
         let raw = vec![PathBuf::from("one.png"), PathBuf::from("two.png")];
         assert_eq!(
@@ -1381,7 +1374,10 @@ mod tests {
         let key2 = thumb_key(&path).unwrap();
         assert_ne!(key1, key2, "replaced file (size/mtime) gets a new key");
         assert!(thumb_key(&dir.path.join("missing.png")).is_none());
-        assert!(thumb_key(&dir.path).is_none(), "directories have no thumb key");
+        assert!(
+            thumb_key(&dir.path).is_none(),
+            "directories have no thumb key"
+        );
     }
 
     #[test]
@@ -1402,7 +1398,10 @@ mod tests {
         }
         let path = dir.write("wide.png", &png);
         let asset = decode_wallpaper_thumbnail(&path).expect("png thumbnail");
-        assert_eq!(asset.width, 13, "2:1 source cover-crops to 5:3 (8 * 5/3 ≈ 13)");
+        assert_eq!(
+            asset.width, 13,
+            "2:1 source cover-crops to 5:3 (8 * 5/3 ≈ 13)"
+        );
         assert_eq!(asset.height, 8);
         // Second decode hits the disk cache and returns the same pixels.
         let again = decode_wallpaper_thumbnail(&path).expect("cached thumbnail");
@@ -1416,7 +1415,11 @@ mod tests {
             .unwrap();
         let webp_path = dir.write("small.webp", &webp);
         let asset = decode_wallpaper_thumbnail(&webp_path).expect("webp thumbnail");
-        assert_eq!((asset.width, asset.height), (8, 5), "square source cover-crops to 5:3");
+        assert_eq!(
+            (asset.width, asset.height),
+            (8, 5),
+            "square source cover-crops to 5:3"
+        );
     }
 
     #[test]

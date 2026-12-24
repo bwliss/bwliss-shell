@@ -192,10 +192,7 @@ pub fn network_from_status(
         } else {
             network.label.clone()
         },
-        wifi: matches!(
-            network.kind,
-            bwliss_shell::status::NetworkKind::Wifi
-        ),
+        wifi: matches!(network.kind, bwliss_shell::status::NetworkKind::Wifi),
         signal: Some(network.signal),
         ..NetworkInfo::default()
     })
@@ -325,10 +322,16 @@ pub fn toggles_from_status(
 /// walks the accent tonal ramp, 200+fi*8+si walks a scheme family.
 pub fn palette_hex_for(theme: &ThemePalette, id: usize) -> Option<String> {
     let rgb = if id < 6 {
-        let secondary_fill =
-            lucid_container_fill(theme.secondary, lucid_tone_of(theme.secondary_container), 0.22);
-        let tertiary_fill =
-            lucid_container_fill(theme.tertiary, lucid_tone_of(theme.tertiary_container), 0.22);
+        let secondary_fill = lucid_container_fill(
+            theme.secondary,
+            lucid_tone_of(theme.secondary_container),
+            0.22,
+        );
+        let tertiary_fill = lucid_container_fill(
+            theme.tertiary,
+            lucid_tone_of(theme.tertiary_container),
+            0.22,
+        );
         [
             theme.primary,
             secondary_fill,

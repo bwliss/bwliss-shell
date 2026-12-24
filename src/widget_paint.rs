@@ -7,39 +7,38 @@ use crate::shapes::{morph_radial_outline, MaterialShape};
 use crate::theme::ThemePalette;
 use crate::widgets::{
     battery_level_glyph, clock_hour_text, clock_minute_text, clock_use_24h, days_from_civil,
-    eased_second_angle_deg,
-    fold_visualiser_levels, format_clock_minute, format_countdown_ms, format_network_rate,
-    format_stopwatch_ms, games_ordered, local_utc_offset_minutes, month_cells, month_of_year_day,
-    note_edited_ago, progress_of_text, progress_pct_floor, progress_remaining, progress_title,
-    note_word_count, parse_iso_date, parse_timer_presets, photo_date_label, photo_pick, plural,
-    progress_fraction, rgb_to_hex, sun_position, sun_span, toggle_label, toggle_set_keys,
-    visualiser_bar_count, week_cells, weather_kind, wrap_minutes, year_day_index, AgendaEvent,
-    BatteryInfo, BatteryState, DateTime, FetchInfo, GameInfo, GithubReport, GithubStatus,
-    MediaInfo, PaletteRole, PhoneInfo, PhotoItem, ProgressSpan, ShortcutApp, SystemInfo, TodoItem,
-    ToggleInfo, Tone, VisualiserTint, WeatherDay, WeatherInfo, WeatherKind,
+    eased_second_angle_deg, fold_visualiser_levels, format_clock_minute, format_countdown_ms,
+    format_network_rate, format_stopwatch_ms, games_ordered, local_utc_offset_minutes, month_cells,
+    month_of_year_day, note_edited_ago, note_word_count, parse_iso_date, parse_timer_presets,
+    photo_date_label, photo_pick, plural, progress_fraction, progress_of_text, progress_pct_floor,
+    progress_remaining, progress_title, rgb_to_hex, sun_position, sun_span, toggle_label,
+    toggle_set_keys, visualiser_bar_count, weather_kind, week_cells, wrap_minutes, year_day_index,
+    AgendaEvent, BatteryInfo, BatteryState, DateTime, FetchInfo, GameInfo, GithubReport,
+    GithubStatus, MediaInfo, PaletteRole, PhoneInfo, PhotoItem, ProgressSpan, ShortcutApp,
+    SystemInfo, TodoItem, ToggleInfo, Tone, VisualiserTint, WeatherDay, WeatherInfo, WeatherKind,
     WidgetBoard, WidgetData, WidgetInstance, WidgetKind, WidgetLayout, WidgetOptions,
     PALETTE_SCHEME_STEPS, PALETTE_TONES,
 };
 
-mod canvas;
-mod glance;
 mod calendar;
+mod canvas;
 mod clock;
-mod system;
-mod media;
-mod visualizer;
-mod github;
 mod extra;
+mod github;
+mod glance;
+mod media;
+mod system;
+mod visualizer;
 
-pub use canvas::*;
-pub use glance::*;
 pub use calendar::*;
+pub use canvas::*;
 pub use clock::*;
-pub use system::*;
-pub use media::*;
-pub use visualizer::*;
-pub use github::*;
 pub use extra::*;
+pub use github::*;
+pub use glance::*;
+pub use media::*;
+pub use system::*;
+pub use visualizer::*;
 
 pub type Rgba = [f32; 4];
 
@@ -183,7 +182,11 @@ pub enum WidgetAction {
     /// GitHub username header: begin editing the username.
     GithubEditUser,
     /// One GitHub contribution cell, matching Lucid's hover day footer.
-    GithubDay { year: i32, month: u8, day: u8 },
+    GithubDay {
+        year: i32,
+        month: u8,
+        day: u8,
+    },
     /// Quick-toggle switch (`wifi`, `dnd`, ...).
     Toggle(&'static str),
     /// Todo row checkbox (index into the full item list).
@@ -714,8 +717,8 @@ fn paint_with_layout(
     );
     // Lyrics without its card draws straight on the wallpaper (Lucid
     // `bare: !cardOn`), on top of the catalogue bare variants.
-    let effective_bare = layout.bare
-        || (instance.kind == WidgetKind::Lyrics && !instance.opts.lyrics_card);
+    let effective_bare =
+        layout.bare || (instance.kind == WidgetKind::Lyrics && !instance.opts.lyrics_card);
     let mut draw = WidgetDrawList {
         uid: instance.uid.clone(),
         kind: instance.kind,
@@ -781,7 +784,11 @@ fn paint_with_layout(
     let mut canvas = Canvas {
         w: layout.body_w,
         h: layout.body_h,
-        radius: if zoom_now > 0.0 { layout.radius / zoom_now } else { 0.0 },
+        radius: if zoom_now > 0.0 {
+            layout.radius / zoom_now
+        } else {
+            0.0
+        },
         scale: if laid_scale > 0.0 { laid_scale } else { 1.0 },
         shadow_flex: ctx.shadow_text_flex,
         frame_seconds: ctx.frame_seconds,
@@ -983,7 +990,14 @@ fn transform_item(item: &DrawItem, ox: f32, oy: f32, zoom: f32) -> DrawItem {
     let sx = |v: f32| ox + v * zoom;
     let sy = |v: f32| oy + v * zoom;
     match item {
-        DrawItem::LoadingIndicator { cx, cy, size, t, color, container } => DrawItem::LoadingIndicator {
+        DrawItem::LoadingIndicator {
+            cx,
+            cy,
+            size,
+            t,
+            color,
+            container,
+        } => DrawItem::LoadingIndicator {
             cx: sx(*cx),
             cy: sy(*cy),
             size: size * zoom,
@@ -991,7 +1005,15 @@ fn transform_item(item: &DrawItem, ox: f32, oy: f32, zoom: f32) -> DrawItem {
             color: *color,
             container: *container,
         },
-        DrawItem::Checkbox { cx, cy, size, state, accent, on_accent, outline } => DrawItem::Checkbox {
+        DrawItem::Checkbox {
+            cx,
+            cy,
+            size,
+            state,
+            accent,
+            on_accent,
+            outline,
+        } => DrawItem::Checkbox {
             cx: sx(*cx),
             cy: sy(*cy),
             size: size * zoom,
@@ -1000,7 +1022,12 @@ fn transform_item(item: &DrawItem, ox: f32, oy: f32, zoom: f32) -> DrawItem {
             on_accent: *on_accent,
             outline: *outline,
         },
-        DrawItem::TileFill { bounds, radius, fraction, fill } => DrawItem::TileFill {
+        DrawItem::TileFill {
+            bounds,
+            radius,
+            fraction,
+            fill,
+        } => DrawItem::TileFill {
             bounds: WidgetBounds {
                 x: sx(bounds.x),
                 y: sy(bounds.y),

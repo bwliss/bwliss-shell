@@ -13,7 +13,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::media_art::MediaArtResolver;
 use bwliss_shell::shapes::{Cubic, MaterialShape, ShapeGeometry};
-use bwliss_shell::status::{BatteryStatus, MediaStatus, NetworkStatus, PlaybackState, SystemStatus};
+use bwliss_shell::status::{
+    BatteryStatus, MediaStatus, NetworkStatus, PlaybackState, SystemStatus,
+};
 use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widget_paint::{
     lucid_at_tone, lucid_container_fill, lucid_secondary, lucid_tertiary, lucid_tone_of,
@@ -23,8 +25,8 @@ use bwliss_shell::widget_paint::{
 use bwliss_shell::widgets::{
     photo_pick, rgb_to_hex, sanitize_github_user, BatteryInfo, GithubDay, GithubError,
     GithubReport, GithubStatus, MediaInfo, NetworkInfo, ShortcutApp, TodoItem, ToggleInfo,
-    VisualiserData, WidgetBoard, WidgetData, WidgetKind, PALETTE_SCHEME_STEPS, PALETTE_TONES,
-    MAX_GITHUB_BYTES, MAX_GITHUB_DAYS, VISUALISER_MAX_BANDS,
+    VisualiserData, WidgetBoard, WidgetData, WidgetKind, MAX_GITHUB_BYTES, MAX_GITHUB_DAYS,
+    PALETTE_SCHEME_STEPS, PALETTE_TONES, VISUALISER_MAX_BANDS,
 };
 
 use crate::render::{
@@ -42,15 +44,15 @@ pub use weather_fetch::*;
 mod calendar;
 mod cover;
 pub(crate) mod desktop;
-mod input;
 mod github_fetch;
-mod weather_fetch;
+mod input;
 mod live_data;
-mod visualiser;
 mod sheet;
-pub mod todo_anim;
 #[cfg(test)]
 mod tests;
+pub mod todo_anim;
+mod visualiser;
+mod weather_fetch;
 
 pub const WIDGET_LAYER_NAMESPACE: &str = "bwliss-widgets";
 /// Sheets surface (panel/toolbar) on its own Overlay layer so the
@@ -69,7 +71,12 @@ const MAX_FALLBACK_DEPTH: u8 = 4;
 const MAX_GITHUB_HTML_BYTES: u64 = 4 * 1024 * 1024;
 
 fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
-    [rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0, alpha]
+    [
+        rgb[0] as f32 / 255.0,
+        rgb[1] as f32 / 255.0,
+        rgb[2] as f32 / 255.0,
+        alpha,
+    ]
 }
 const CAVA_MIN_BANDS: usize = 8;
 
@@ -199,12 +206,13 @@ impl WidgetAdapter {
                 None
             };
             anim.set_hovered_row(hovered_row);
-            let open_count = inst
-                .opts
-                .todo_items
-                .len()
-                .saturating_sub(bwliss_shell::widgets::TodoItem::done_count(&inst.opts.todo_items));
-            todo_states.push((inst.uid.clone(), anim.paint_state(open_count, (inst.bw * inst.zoom).max(120.0))));
+            let open_count = inst.opts.todo_items.len().saturating_sub(
+                bwliss_shell::widgets::TodoItem::done_count(&inst.opts.todo_items),
+            );
+            todo_states.push((
+                inst.uid.clone(),
+                anim.paint_state(open_count, (inst.bw * inst.zoom).max(120.0)),
+            ));
         }
         let mut ctx = PaintContext::new(theme, data, screen_w, screen_h);
         ctx.toggle_morphs = toggle_morphs;
@@ -378,7 +386,13 @@ impl WidgetAdapter {
             0.86
         };
         let mut under = Scene::new([0.0, 0.0, 0.0, 0.0]);
-        sheet::paint_shade(&mut under, theme, self.input.shade.value, screen_w, screen_h);
+        sheet::paint_shade(
+            &mut under,
+            theme,
+            self.input.shade.value,
+            screen_w,
+            screen_h,
+        );
         sheet::paint_panel_dim(
             &mut under,
             theme,
@@ -395,7 +409,15 @@ impl WidgetAdapter {
                 sheet::paint_marquee(&mut toolbar, theme, marquee.rect());
             }
         }
-        sheet::paint_toolbar(self, &mut toolbar, board, theme, screen_w, screen_h, surface_alpha);
+        sheet::paint_toolbar(
+            self,
+            &mut toolbar,
+            board,
+            theme,
+            screen_w,
+            screen_h,
+            surface_alpha,
+        );
 
         // Panel layers: chrome below, clipped paged content, then the
         // footer/menus layer. `render_layers` scissors each one; merging
@@ -423,7 +445,19 @@ impl WidgetAdapter {
         sheet::paint_ghost(self, &mut base, board, data, theme, look, surface_alpha);
         let screens = self.screens.clone();
         let mut popup = Scene::new([0.0, 0.0, 0.0, 0.0]);
-        sheet::paint_menu(self, &mut popup, board, data, theme, look, screen_w, screen_h, &screens, screen_name, surface_alpha);
+        sheet::paint_menu(
+            self,
+            &mut popup,
+            board,
+            data,
+            theme,
+            look,
+            screen_w,
+            screen_h,
+            &screens,
+            screen_name,
+            surface_alpha,
+        );
         sheet::paint_desktop_menu(self, &mut popup, theme, screen_w, screen_h, surface_alpha);
         (base, toolbar, overlay, pages, top, popup)
     }
@@ -517,7 +551,13 @@ impl WidgetAdapter {
                             image_rects.push((*x, *y, *w, *h));
                         }
                         self.push_item(
-                            &mut scene, item, screen_w, screen_h, 0, mono_text, media_fallback,
+                            &mut scene,
+                            item,
+                            screen_w,
+                            screen_h,
+                            0,
+                            mono_text,
+                            media_fallback,
                         );
                     }
                     DrawItem::MorphImage { x, y, w, h, .. } => {
@@ -525,7 +565,13 @@ impl WidgetAdapter {
                             image_rects.push((*x, *y, *w, *h));
                         }
                         self.push_item(
-                            &mut scene, item, screen_w, screen_h, 0, mono_text, media_fallback,
+                            &mut scene,
+                            item,
+                            screen_w,
+                            screen_h,
+                            0,
+                            mono_text,
+                            media_fallback,
                         );
                     }
                     DrawItem::Polygon { points, fill, .. }
@@ -535,12 +581,24 @@ impl WidgetAdapter {
                             &mut scene, points, *fill, screen_w, screen_h, scale,
                         ) {
                             self.push_item(
-                                &mut scene, item, screen_w, screen_h, 0, mono_text, media_fallback,
+                                &mut scene,
+                                item,
+                                screen_w,
+                                screen_h,
+                                0,
+                                mono_text,
+                                media_fallback,
                             );
                         }
                     }
                     _ => self.push_item(
-                        &mut scene, item, screen_w, screen_h, 0, mono_text, media_fallback,
+                        &mut scene,
+                        item,
+                        screen_w,
+                        screen_h,
+                        0,
+                        mono_text,
+                        media_fallback,
                     ),
                 }
             }
@@ -806,27 +864,51 @@ impl WidgetAdapter {
             return;
         }
         match item {
-            DrawItem::LoadingIndicator { cx, cy, size, t, color, container } => {
-                if *size > 0.0 && rect_onscreen(cx - size * 0.5, cy - size * 0.5, *size, *size, screen_w, screen_h) {
+            DrawItem::LoadingIndicator {
+                cx,
+                cy,
+                size,
+                t,
+                color,
+                container,
+            } => {
+                if *size > 0.0
+                    && rect_onscreen(
+                        cx - size * 0.5,
+                        cy - size * 0.5,
+                        *size,
+                        *size,
+                        screen_w,
+                        screen_h,
+                    )
+                {
                     scene.loading_indicator(*cx, *cy, *size, *t, *color, *container);
                 }
             }
-            DrawItem::Checkbox { cx, cy, size, state, accent, on_accent, outline } => {
+            DrawItem::Checkbox {
+                cx,
+                cy,
+                size,
+                state,
+                accent,
+                on_accent,
+                outline,
+            } => {
                 let pad = size * 1.4;
-                if *size > 0.0 && rect_onscreen(cx - pad, cy - pad, pad * 2.0, pad * 2.0, screen_w, screen_h) {
+                if *size > 0.0
+                    && rect_onscreen(cx - pad, cy - pad, pad * 2.0, pad * 2.0, screen_w, screen_h)
+                {
                     glint::checkbox::paint_expressive_checkbox_state(
-                        scene,
-                        *cx,
-                        *cy,
-                        *size,
-                        *state,
-                        *accent,
-                        *on_accent,
-                        *outline,
+                        scene, *cx, *cy, *size, *state, *accent, *on_accent, *outline,
                     );
                 }
             }
-            DrawItem::TileFill { bounds, radius, fraction, fill } => {
+            DrawItem::TileFill {
+                bounds,
+                radius,
+                fraction,
+                fill,
+            } => {
                 let (x, y, w, h) = (bounds.x, bounds.y, bounds.w, bounds.h);
                 if rect_onscreen(x, y, w, h, screen_w, screen_h) {
                     let len = scene.rects.len();
@@ -1116,7 +1198,12 @@ impl WidgetAdapter {
                 if !emitted {
                     if let Some(fallback) = fallback {
                         self.push_item(
-                            scene, fallback, screen_w, screen_h, depth + 1, mono_text,
+                            scene,
+                            fallback,
+                            screen_w,
+                            screen_h,
+                            depth + 1,
+                            mono_text,
                             media_fallback,
                         );
                     }
@@ -1158,7 +1245,12 @@ impl WidgetAdapter {
                 if !emitted {
                     if let Some(fallback) = fallback {
                         self.push_item(
-                            scene, fallback, screen_w, screen_h, depth + 1, mono_text,
+                            scene,
+                            fallback,
+                            screen_w,
+                            screen_h,
+                            depth + 1,
+                            mono_text,
                             media_fallback,
                         );
                     }
@@ -1856,4 +1948,3 @@ impl Default for MediaAnimator {
         Self::new()
     }
 }
-

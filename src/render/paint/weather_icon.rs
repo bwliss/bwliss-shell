@@ -183,14 +183,21 @@ pub(super) fn paint_weather_icon(
 // antialias fringes from individually tessellated parts otherwise create
 // visible seams and a halo at bar sizes. The renderer caches the uploaded
 // asset and its filtered display-size variants.
-fn raster_weather_icon(symbol: &'static str, tint: Rgba, cloud: Rgba) -> Option<Arc<bwliss_shell::icons::IconAsset>> {
+fn raster_weather_icon(
+    symbol: &'static str,
+    tint: Rgba,
+    cloud: Rgba,
+) -> Option<Arc<bwliss_shell::icons::IconAsset>> {
     use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
     type Key = (&'static str, [u8; 4], [u8; 4]);
-    static CACHE: OnceLock<Mutex<HashMap<Key, Arc<bwliss_shell::icons::IconAsset>>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<Key, Arc<bwliss_shell::icons::IconAsset>>>> =
+        OnceLock::new();
     let quantize = |c: Rgba| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
     let key = (symbol, quantize(tint), quantize(cloud));
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(asset) = cache.lock().ok()?.get(&key).cloned() { return Some(asset); }
+    if let Some(asset) = cache.lock().ok()?.get(&key).cloned() {
+        return Some(asset);
+    }
     const SIZE: u32 = 96;
     let mut pixmap = Pixmap::new(SIZE, SIZE)?;
     for (muted, outline) in cached_parts(symbol)? {
@@ -199,18 +206,35 @@ fn raster_weather_icon(symbol: &'static str, tint: Rgba, cloud: Rgba) -> Option<
         path.move_to(first[0] * SIZE as f32, first[1] * SIZE as f32);
         for curve in &outline.cubics {
             let p = curve.points;
-            path.cubic_to(p[2] * SIZE as f32, p[3] * SIZE as f32, p[4] * SIZE as f32, p[5] * SIZE as f32, p[6] * SIZE as f32, p[7] * SIZE as f32);
+            path.cubic_to(
+                p[2] * SIZE as f32,
+                p[3] * SIZE as f32,
+                p[4] * SIZE as f32,
+                p[5] * SIZE as f32,
+                p[6] * SIZE as f32,
+                p[7] * SIZE as f32,
+            );
         }
         path.close();
         let mut paint = Paint::default();
         let color = if *muted { key.2 } else { key.1 };
         paint.set_color_rgba8(color[0], color[1], color[2], color[3]);
         paint.anti_alias = true;
-        pixmap.fill_path(&path.finish()?, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(
+            &path.finish()?,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
-    let asset = Arc::new(bwliss_shell::icons::IconAsset::from_premultiplied_rgba(SIZE, SIZE, pixmap.take()).ok()?);
+    let asset = Arc::new(
+        bwliss_shell::icons::IconAsset::from_premultiplied_rgba(SIZE, SIZE, pixmap.take()).ok()?,
+    );
     let mut cache = cache.lock().ok()?;
-    if cache.len() >= 128 { cache.clear(); }
+    if cache.len() >= 128 {
+        cache.clear();
+    }
     Some(cache.entry(key).or_insert(asset).clone())
 }
 
@@ -440,9 +464,23 @@ mod tests {
         for entry in WEATHER_PARTS {
             let icon = raster_weather_icon(entry.symbol, tint, cloud).unwrap();
             let again = raster_weather_icon(entry.symbol, tint, cloud).unwrap();
-            assert!(Arc::ptr_eq(&icon, &again), "{} was not cached", entry.symbol);
-            assert!(icon.pixels.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255), "{} lacks antialiasing", entry.symbol);
-            assert!(icon.pixels.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]), "{} has unassociated color", entry.symbol);
+            assert!(
+                Arc::ptr_eq(&icon, &again),
+                "{} was not cached",
+                entry.symbol
+            );
+            assert!(
+                icon.pixels.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255),
+                "{} lacks antialiasing",
+                entry.symbol
+            );
+            assert!(
+                icon.pixels
+                    .chunks_exact(4)
+                    .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]),
+                "{} has unassociated color",
+                entry.symbol
+            );
         }
     }
 
@@ -514,7 +552,15 @@ mod tests {
         let image = &scene.images[0];
         assert_eq!((image.w, image.h), (22.0, 22.0));
         assert_eq!((image.x, image.y), (89.0, 39.0));
-        assert!(image.asset.pixels.chunks_exact(4).any(|p| p[0] > 0 && p[2] == 0));
-        assert!(image.asset.pixels.chunks_exact(4).any(|p| p[2] > 0 && p[0] == 0));
+        assert!(image
+            .asset
+            .pixels
+            .chunks_exact(4)
+            .any(|p| p[0] > 0 && p[2] == 0));
+        assert!(image
+            .asset
+            .pixels
+            .chunks_exact(4)
+            .any(|p| p[2] > 0 && p[0] == 0));
     }
 }

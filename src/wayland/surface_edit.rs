@@ -98,7 +98,8 @@ impl App {
             .as_ref()
             .is_some_and(|snapshot| snapshot.prefs != current);
         if let Some(widgets) = self.widgets.as_mut() {
-            widgets.adapter.input.surface_undo_at = self.surface_edit.steps.last().map(|(at, _)| *at);
+            widgets.adapter.input.surface_undo_at =
+                self.surface_edit.steps.last().map(|(at, _)| *at);
             widgets.adapter.input.surface_changed = changed;
         }
     }
@@ -169,11 +170,8 @@ impl App {
             return None;
         }
         let mut rest_look = self.look.clone();
-        let layout = full_bar_layout_animated(
-            &self.bar_model(),
-            &rest_look,
-            &self.motion.bar.snapshot(),
-        );
+        let layout =
+            full_bar_layout_animated(&self.bar_model(), &rest_look, &self.motion.bar.snapshot());
         rest_look.bar.enabled = true;
         let _ = height;
         let others: Vec<_> = layout
@@ -204,7 +202,12 @@ impl App {
     fn preview_bar_look(&self, base: &LookConfig, width: f32, height: f32) -> (LookConfig, bool) {
         let mut look = base.clone();
         let mut hiding = false;
-        if let Some(Drag::Bar { key, start, current }) = self.surface_edit.drag {
+        if let Some(Drag::Bar {
+            key,
+            start,
+            current,
+        }) = self.surface_edit.drag
+        {
             if (current.0 - start.0).hypot(current.1 - start.1) > self.look.dp(8.0) {
                 let outside = if self.look.bar.position == "bottom" {
                     start.1 - current.1
@@ -274,18 +277,15 @@ impl App {
                 self.motion.dock_row_energies(),
                 base_look,
             );
-            let dock_slide = self
-                .dock_surface
-                .as_ref()
-                .map_or(0.0, |d| {
-                    (1.0 - d.enabled_spring.value.clamp(0.0, 1.0))
-                        .max(if self.look.dock.auto_hide {
-                            d.hide_progress.clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        })
-                });
-            let shift_y = dock_slide * (model.height + self.look.dp(24.0) + self.look.dock_bottom_margin_px());
+            let dock_slide = self.dock_surface.as_ref().map_or(0.0, |d| {
+                (1.0 - d.enabled_spring.value.clamp(0.0, 1.0)).max(if self.look.dock.auto_hide {
+                    d.hide_progress.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                })
+            });
+            let shift_y = dock_slide
+                * (model.height + self.look.dp(24.0) + self.look.dock_bottom_margin_px());
             scene.append_scaled_transformed(
                 &dock,
                 (0.0, 0.0),
@@ -308,11 +308,8 @@ impl App {
         if self.look.bar.enabled || bar_enabled_val > 0.005 {
             let mut bar_look = preview_look;
             bar_look.bar.enabled = true;
-            let layout = full_bar_layout_animated(
-                &self.bar_model(),
-                &bar_look,
-                &self.motion.bar.snapshot(),
-            );
+            let layout =
+                full_bar_layout_animated(&self.bar_model(), &bar_look, &self.motion.bar.snapshot());
             let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
             let slide = (1.0 - bar_enabled_val).max(if self.look.bar.auto_hide {
                 self.bar.hide_progress.clamp(0.0, 1.0)
@@ -347,11 +344,20 @@ impl App {
                         }
                     }
                 }
-                marks
-                    .modules
-                    .push((p.key, Rect { y, ..p.rect }, p.zone, radii, (lf_w, lf_d, rf_w, rf_d)));
+                marks.modules.push((
+                    p.key,
+                    Rect { y, ..p.rect },
+                    p.zone,
+                    radii,
+                    (lf_w, lf_d, rf_w, rf_d),
+                ));
             }
-            if let Some(Drag::Bar { key, start, current }) = self.surface_edit.drag {
+            if let Some(Drag::Bar {
+                key,
+                start,
+                current,
+            }) = self.surface_edit.drag
+            {
                 marks.held = Some(key);
                 let moved = (current.0 - start.0).hypot(current.1 - start.1) > self.look.dp(8.0);
                 if let Some((_, r, _, _, _)) = marks.modules.iter().find(|(k, ..)| *k == key) {
@@ -413,21 +419,19 @@ impl App {
                 model.pointer_x,
                 self.motion.dock_row_energies(),
             );
-            let dock_slide = self
-                .dock_surface
-                .as_ref()
-                .map_or(0.0, |d| {
-                    (1.0 - d.enabled_spring.value.clamp(0.0, 1.0))
-                        .max(if self.look.dock.auto_hide {
-                            d.hide_progress.clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        })
-                });
-            let shift_y = dock_slide * (model.height + self.look.dp(24.0) + self.look.dock_bottom_margin_px());
+            let dock_slide = self.dock_surface.as_ref().map_or(0.0, |d| {
+                (1.0 - d.enabled_spring.value.clamp(0.0, 1.0)).max(if self.look.dock.auto_hide {
+                    d.hide_progress.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                })
+            });
+            let shift_y = dock_slide
+                * (model.height + self.look.dp(24.0) + self.look.dock_bottom_margin_px());
             let w = self.look.dp(58.0).max(40.0);
             let h = self.look.dp(22.0).max(18.0);
-            let y = (height - model.height + shift_y + layout.panel.y - h - self.look.dp(4.0)).max(0.0);
+            let y =
+                (height - model.height + shift_y + layout.panel.y - h - self.look.dp(4.0)).max(0.0);
             marks.dock_handle = Some(Rect {
                 x: layout.panel.cx() - w * 0.5,
                 y,
@@ -457,7 +461,10 @@ impl App {
         if !joined {
             joins.push(forward);
         }
-        self.save_look_preference("barJoins", serde_json::to_string(&joins).unwrap_or_default().into());
+        self.save_look_preference(
+            "barJoins",
+            serde_json::to_string(&joins).unwrap_or_default().into(),
+        );
     }
 
     fn surface_edit_dock_hit(&self, x: f32, y: f32, height: f32) -> bool {
@@ -741,9 +748,8 @@ pub(super) fn paint_marks(scene: &mut Scene, marks: &Marks, theme: &ThemePalette
     for (key, r, _, radii, (lf_w, lf_d, rf_w, rf_d)) in &marks.modules {
         let lw = if marks.held == Some(*key) { 2.0 } else { 1.0 };
         if *lf_w > 0.5 || *rf_w > 0.5 {
-            let geom = bar_module_notch_outline_geometry(
-                r.w, r.h, *radii, *lf_w, *lf_d, *rf_w, *rf_d, lw,
-            );
+            let geom =
+                bar_module_notch_outline_geometry(r.w, r.h, *radii, *lf_w, *lf_d, *rf_w, *rf_d, lw);
             scene.shape_outline_bordered(
                 r.x - *lf_w,
                 r.y,
@@ -755,16 +761,7 @@ pub(super) fn paint_marks(scene: &mut Scene, marks: &Marks, theme: &ThemePalette
                 color(0.8),
             );
         } else {
-            scene.outlined_round_rect_radii(
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                *radii,
-                lw,
-                [0.0; 4],
-                color(0.8),
-            );
+            scene.outlined_round_rect_radii(r.x, r.y, r.w, r.h, *radii, lw, [0.0; 4], color(0.8));
         }
     }
     if let Some(r) = marks.drop_indicator {
@@ -780,23 +777,21 @@ pub(super) fn paint_marks(scene: &mut Scene, marks: &Marks, theme: &ThemePalette
         );
     }
     if let Some(r) = marks.ghost {
-        let stroke = if marks.hide_preview { error(0.95) } else { color(1.0) };
-        let fill = if marks.hide_preview { error(0.18) } else { color(0.12) };
-        scene.outlined_round_rect(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            (r.h * 0.3).min(12.0),
-            2.0,
-            fill,
-            stroke,
-        );
+        let stroke = if marks.hide_preview {
+            error(0.95)
+        } else {
+            color(1.0)
+        };
+        let fill = if marks.hide_preview {
+            error(0.18)
+        } else {
+            color(0.12)
+        };
+        scene.outlined_round_rect(r.x, r.y, r.w, r.h, (r.h * 0.3).min(12.0), 2.0, fill, stroke);
     }
     if let Some((panel, top_r, (left_w, right_w, depth))) = marks.dock_outline {
-        let geom = dock_notch_outline_geometry(
-            panel.w, panel.h, top_r, left_w, right_w, depth, 1.5,
-        );
+        let geom =
+            dock_notch_outline_geometry(panel.w, panel.h, top_r, left_w, right_w, depth, 1.5);
         scene.shape_outline_bordered(
             panel.x - left_w,
             panel.y,
@@ -853,8 +848,12 @@ pub(super) fn paint_marks(scene: &mut Scene, marks: &Marks, theme: &ThemePalette
 
 fn is_surface_preference(key: &str) -> bool {
     use bwliss_shell::prefs_schema::{BAR_PAGE, DOCK_PAGE};
-    key.starts_with("bar") || key.starts_with("dock") || key.starts_with("show")
-        || [BAR_PAGE, DOCK_PAGE].iter().flat_map(|page| page.sections)
+    key.starts_with("bar")
+        || key.starts_with("dock")
+        || key.starts_with("show")
+        || [BAR_PAGE, DOCK_PAGE]
+            .iter()
+            .flat_map(|page| page.sections)
             .flat_map(|section| section.rows)
             .any(|row| row.control.key() == key)
 }

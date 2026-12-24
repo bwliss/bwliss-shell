@@ -9,7 +9,7 @@ use crate::render::paint::Rect;
 use crate::render::{line_height, text_vcenter, Scene};
 
 use super::{
-    build_big_tile, build_small_tile, build_slider, color_alpha, rgba, ControlCentreAnim,
+    build_big_tile, build_slider, build_small_tile, color_alpha, rgba, ControlCentreAnim,
     ControlCentreBlockKind, ControlCentreHit, ControlCentreLayout, ControlCentreModel,
     ControlCentreSlider, ControlCentreTarget, ControlCentreView, ControlTile, NightLightSchedule,
     PanelPreset, PowerActionKind, SliderKind, SliderRole, StudioAction,
@@ -196,7 +196,12 @@ pub fn build_subview(
     let gap = look.dp(8.0).max(4.0);
     let header = rect(content_x, start_y, content_w, header_h);
     let back_size = look.dp(34.0).min(header_h);
-    let back = rect(content_x, header.cy() - back_size * 0.5, back_size, back_size);
+    let back = rect(
+        content_x,
+        header.cy() - back_size * 0.5,
+        back_size,
+        back_size,
+    );
     let title_size = look.fs(15.0).max(12.0);
     let title_x = back.right() + look.dp(6.0).max(4.0);
     let title_y = text_vcenter(header.cy(), title_size);
@@ -243,13 +248,8 @@ pub fn build_subview(
                 let btn_h = look.dp(32.0).max(26.0);
                 let label_size = look.fs(11.0).max(9.0);
                 let error_h = line_height(look.fs(9.5).max(8.0));
-                let card_h = pad * 2.0
-                    + line_height(label_size)
-                    + gap
-                    + input_h
-                    + gap
-                    + btn_h
-                    + error_h;
+                let card_h =
+                    pad * 2.0 + line_height(label_size) + gap + input_h + gap + btn_h + error_h;
                 let card = rect(content_x, y, content_w, card_h);
                 let label_y = card.y + pad;
                 let input = rect(
@@ -499,9 +499,8 @@ pub fn build_subview(
         ControlCentreView::Agenda => {
             let row_h = look.dp(44.0).max(36.0);
             let count = model.agenda.len().min(5).max(1);
-            let body_h = look.dp(22.0)
-                + count as f32 * row_h
-                + count.saturating_sub(1) as f32 * row_gap;
+            let body_h =
+                look.dp(22.0) + count as f32 * row_h + count.saturating_sub(1) as f32 * row_gap;
             layout.body = rect(content_x, y, content_w, body_h);
             y += body_h;
         }
@@ -723,7 +722,8 @@ fn dynamic_vertical_icon_rect(
         (bar.bottom() - handle_y) + handle_thick * 0.5 + gap
     };
     let icon_size = (20.0 * (track_h / 38.0)).max(12.0);
-    let center_from_bottom = start_from_bottom + ((track_h - icon_size) * 0.5).max(0.0) + icon_size * 0.5;
+    let center_from_bottom =
+        start_from_bottom + ((track_h - icon_size) * 0.5).max(0.0) + icon_size * 0.5;
     let cy = bar.bottom() - center_from_bottom;
     Rect {
         x: bar.cx() - icon_size * 0.5 - 6.0,
@@ -791,11 +791,7 @@ pub fn hit_target(
             return ControlCentreTarget::OpenView(view);
         }
     }
-    if layout
-        .volume
-        .foot
-        .is_some_and(|foot| foot.contains(x, y))
-    {
+    if layout.volume.foot.is_some_and(|foot| foot.contains(x, y)) {
         return ControlCentreTarget::OpenView(ControlCentreView::Audio);
     }
     for (kind, slider) in [
@@ -890,9 +886,18 @@ pub fn ripple_rect_candidates(
             ControlCentreSlider::Volume => {
                 Some(dynamic_slider_icon_rect(model, &layout.volume, *slider))
             }
-            ControlCentreSlider::Stream(index) => layout.subview.sliders.get(*index).map(|s| s.icon),
+            ControlCentreSlider::Stream(index) => {
+                layout.subview.sliders.get(*index).map(|s| s.icon)
+            }
             ControlCentreSlider::Sink(index) => layout.subview.sliders.get(*index).map(|s| s.icon),
-            _ => layout.custom.as_ref().and_then(|custom| custom.blocks.iter().flat_map(|block| &block.sliders).find(|entry| entry.slider == *slider).map(|entry| entry.layout.icon)),
+            _ => layout.custom.as_ref().and_then(|custom| {
+                custom
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.sliders)
+                    .find(|entry| entry.slider == *slider)
+                    .map(|entry| entry.layout.icon)
+            }),
         };
         if let Some(rect) = found {
             if rect.w > 0.0 && rect.h > 0.0 {
@@ -901,7 +906,9 @@ pub fn ripple_rect_candidates(
         }
     };
     let custom_tile = |index: usize, out: &mut Vec<(Rect, f32)>| {
-        let Some(custom) = layout.custom.as_ref() else { return };
+        let Some(custom) = layout.custom.as_ref() else {
+            return;
+        };
         for block in &custom.blocks {
             for (tile, big) in &block.big_tiles {
                 if tile.tile_index == index {
@@ -926,10 +933,14 @@ pub fn ripple_rect_candidates(
         }
     };
     let custom_open_view = |view: ControlCentreView, out: &mut Vec<(Rect, f32)>| {
-        let Some(custom) = layout.custom.as_ref() else { return };
+        let Some(custom) = layout.custom.as_ref() else {
+            return;
+        };
         for block in &custom.blocks {
             for (tile, big) in &block.big_tiles {
-                let Some(config) = model.panel.tiles.get(tile.tile_index) else { continue };
+                let Some(config) = model.panel.tiles.get(tile.tile_index) else {
+                    continue;
+                };
                 let key_view = match config.key.as_str() {
                     "wifi" => ControlCentreView::Wifi,
                     "bluetooth" => ControlCentreView::Bluetooth,
@@ -946,7 +957,9 @@ pub fn ripple_rect_candidates(
                 }
             }
             for (tile, small) in &block.small_tiles {
-                let Some(config) = model.panel.tiles.get(tile.tile_index) else { continue };
+                let Some(config) = model.panel.tiles.get(tile.tile_index) else {
+                    continue;
+                };
                 let key_view = match config.key.as_str() {
                     "wifi" => ControlCentreView::Wifi,
                     "bluetooth" => ControlCentreView::Bluetooth,
@@ -993,7 +1006,9 @@ pub fn ripple_rect_candidates(
                 push_ripple_rect(&mut out, rect, rect.h * 0.5);
             }
             ControlCentreHit::MediaSeek => {}
-            ControlCentreHit::MediaOpen => push_ripple_rect(&mut out, layout.media.bg, look.rad(20.0).max(12.0)),
+            ControlCentreHit::MediaOpen => {
+                push_ripple_rect(&mut out, layout.media.bg, look.rad(20.0).max(12.0))
+            }
             ControlCentreHit::Quick(action) => {
                 if let Some(quick) = layout.quick.iter().find(|quick| quick.action == *action) {
                     let rect = quick.rect;
@@ -1060,7 +1075,12 @@ pub fn ripple_rect_candidates(
             }
         }
         ControlCentreTarget::WifiForget(index) => {
-            if let Some(rect) = layout.subview.rows.get(*index).and_then(|row| row.secondary) {
+            if let Some(rect) = layout
+                .subview
+                .rows
+                .get(*index)
+                .and_then(|row| row.secondary)
+            {
                 push_ripple_rect(&mut out, rect, rect.h * 0.5);
             }
         }
@@ -1090,7 +1110,12 @@ pub fn ripple_rect_candidates(
         ControlCentreTarget::BluetoothPair(index)
         | ControlCentreTarget::BluetoothConnect(index)
         | ControlCentreTarget::BluetoothDisconnect(index) => {
-            if let Some(rect) = layout.subview.rows.get(*index).and_then(|row| row.secondary) {
+            if let Some(rect) = layout
+                .subview
+                .rows
+                .get(*index)
+                .and_then(|row| row.secondary)
+            {
                 push_ripple_rect(&mut out, rect, rect.h * 0.5);
             }
         }
@@ -1110,15 +1135,11 @@ pub fn ripple_rect_candidates(
             }
         }
         ControlCentreTarget::PowerProfile(profile) => {
-            for (candidate, rect) in layout
-                .power_profile_buttons
-                .iter()
-                .chain(
-                    layout
-                        .custom
-                        .as_ref()
-                        .into_iter()
-                        .flat_map(|custom| custom.blocks.iter().flat_map(|block| &block.power_buttons)),
+            for (candidate, rect) in
+                layout.power_profile_buttons.iter().chain(
+                    layout.custom.as_ref().into_iter().flat_map(|custom| {
+                        custom.blocks.iter().flat_map(|block| &block.power_buttons)
+                    }),
                 )
             {
                 if candidate == profile {
@@ -1173,11 +1194,7 @@ fn hit_custom_main(
         match block.kind {
             ControlCentreBlockKind::Sliders => {
                 for slider in &block.sliders {
-                    if slider
-                        .layout
-                        .foot
-                        .is_some_and(|foot| foot.contains(x, y))
-                    {
+                    if slider.layout.foot.is_some_and(|foot| foot.contains(x, y)) {
                         return ControlCentreTarget::OpenView(ControlCentreView::Audio);
                     }
                     let icon_rect = if slider.vertical {
@@ -1288,10 +1305,11 @@ pub(super) fn tile_target(
         "profile" => ControlCentreTarget::OpenView(ControlCentreView::PowerProfile),
         "nightlight" => ControlCentreTarget::OpenView(ControlCentreView::NightLight),
         "awake" | "dark" | "airplane" | "location" | "capture" | "record" | "picker"
-        | "keyboard" | "timer" | "session" | "stopwatch" | "screenshot" | "ocr"
-        | "overview" | "settings" | "keybinds" | "widgets" | "gamemode" | "vpn"
-        | "dock" | "clipboard" | "emoji" | "wallpaper" | "theme" | "clear" | "lock"
-        | "phone" | "scratchpad" => ControlCentreTarget::CustomTile(tile.tile_index),
+        | "keyboard" | "timer" | "session" | "stopwatch" | "screenshot" | "ocr" | "overview"
+        | "settings" | "keybinds" | "widgets" | "gamemode" | "vpn" | "dock" | "clipboard"
+        | "emoji" | "wallpaper" | "theme" | "clear" | "lock" | "phone" | "scratchpad" => {
+            ControlCentreTarget::CustomTile(tile.tile_index)
+        }
         _ => ControlCentreTarget::Panel,
     }
 }
@@ -1400,9 +1418,7 @@ fn hit_subview(
         ControlCentreView::PowerProfile => {
             let profiles = model.active_power_profiles();
             for row in &sub.rows {
-                if row.primary.contains(x, y)
-                    || row.trailing.is_some_and(|r| r.contains(x, y))
-                {
+                if row.primary.contains(x, y) || row.trailing.is_some_and(|r| r.contains(x, y)) {
                     if let Some(profile) = profiles.get(row.index) {
                         return ControlCentreTarget::PowerProfile(*profile);
                     }
@@ -1453,28 +1469,60 @@ fn hit_subview(
                 for row in &studio.block_rows {
                     let index = row.index;
                     if row.left.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock { index, dx: -1, dy: 0 });
+                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock {
+                            index,
+                            dx: -1,
+                            dy: 0,
+                        });
                     }
                     if row.right.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock { index, dx: 1, dy: 0 });
+                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock {
+                            index,
+                            dx: 1,
+                            dy: 0,
+                        });
                     }
                     if row.grid_up.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock { index, dx: 0, dy: -1 });
+                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock {
+                            index,
+                            dx: 0,
+                            dy: -1,
+                        });
                     }
                     if row.grid_down.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock { index, dx: 0, dy: 1 });
+                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock {
+                            index,
+                            dx: 0,
+                            dy: 1,
+                        });
                     }
                     if row.grow.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock { index, dw: 1, dh: 0 });
+                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock {
+                            index,
+                            dw: 1,
+                            dh: 0,
+                        });
                     }
                     if row.shrink.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock { index, dw: -1, dh: 0 });
+                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock {
+                            index,
+                            dw: -1,
+                            dh: 0,
+                        });
                     }
                     if row.taller.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock { index, dw: 0, dh: 1 });
+                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock {
+                            index,
+                            dw: 0,
+                            dh: 1,
+                        });
                     }
                     if row.shorter.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock { index, dw: 0, dh: -1 });
+                        return ControlCentreTarget::Studio(StudioAction::ResizeBlock {
+                            index,
+                            dw: 0,
+                            dh: -1,
+                        });
                     }
                     if row.lie.w > 0.0 && row.lie.contains(x, y) {
                         return ControlCentreTarget::Studio(StudioAction::ToggleLie(index));
@@ -1558,21 +1606,29 @@ pub fn slider_value_at_point(
         }
     }
     match slider {
-        ControlCentreSlider::Volume => {
-            Some(super::slider_value_at(layout, SliderKind::Volume, x))
-        }
+        ControlCentreSlider::Volume => Some(super::slider_value_at(layout, SliderKind::Volume, x)),
         ControlCentreSlider::Mic => layout
             .custom
             .as_ref()
-            .and_then(|custom| custom.blocks.iter().flat_map(|block| &block.sliders).find(|entry| entry.slider == ControlCentreSlider::Mic))
+            .and_then(|custom| {
+                custom
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.sliders)
+                    .find(|entry| entry.slider == ControlCentreSlider::Mic)
+            })
             .map(|entry| percent_from_x(&entry.layout, x)),
         ControlCentreSlider::NightLightTemperature => {
             layout.subview.sliders.first().map(|s| percent_from_x(s, x))
         }
-        ControlCentreSlider::Stream(index) => {
-            layout.subview.sliders.get(index).map(|s| percent_from_x(s, x))
+        ControlCentreSlider::Stream(index) => layout
+            .subview
+            .sliders
+            .get(index)
+            .map(|s| percent_from_x(s, x)),
+        ControlCentreSlider::Brightness => {
+            Some(super::slider_value_at(layout, SliderKind::Brightness, x))
         }
-        ControlCentreSlider::Brightness => Some(super::slider_value_at(layout, SliderKind::Brightness, x)),
         ControlCentreSlider::Sink(_) => None,
     }
 }
@@ -1631,18 +1687,26 @@ pub fn focus_targets(
                 }
             }
             for quick in &layout.quick {
-                out.push(ControlCentreTarget::Main(ControlCentreHit::Quick(quick.action)));
+                out.push(ControlCentreTarget::Main(ControlCentreHit::Quick(
+                    quick.action,
+                )));
             }
             return out;
         }
         out.push(ControlCentreTarget::Slider(ControlCentreSlider::Volume));
         out.push(ControlCentreTarget::Slider(ControlCentreSlider::Mic));
-        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Wifi)));
+        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(
+            ControlTile::Wifi,
+        )));
         out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(
             ControlTile::Bluetooth,
         )));
-        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Dnd)));
-        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Mic)));
+        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(
+            ControlTile::Dnd,
+        )));
+        out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(
+            ControlTile::Mic,
+        )));
         out.push(ControlCentreTarget::Main(ControlCentreHit::Tile(
             ControlTile::Sound,
         )));
@@ -1655,7 +1719,9 @@ pub fn focus_targets(
             out.push(ControlCentreTarget::PowerProfile(*profile));
         }
         for quick in &layout.quick {
-            out.push(ControlCentreTarget::Main(ControlCentreHit::Quick(quick.action)));
+            out.push(ControlCentreTarget::Main(ControlCentreHit::Quick(
+                quick.action,
+            )));
         }
         return out;
     }
@@ -1693,7 +1759,9 @@ pub fn focus_targets(
                 out.push(ControlCentreTarget::AudioSink(index));
             }
             for index in 0..layout.subview.sliders.len() {
-                out.push(ControlCentreTarget::Slider(ControlCentreSlider::Stream(index)));
+                out.push(ControlCentreTarget::Slider(ControlCentreSlider::Stream(
+                    index,
+                )));
             }
         }
         ControlCentreView::Power => {
@@ -1721,10 +1789,14 @@ pub fn focus_targets(
         ControlCentreView::Studio => {
             if let Some(studio) = layout.subview.studio.as_ref() {
                 for row in &studio.block_rows {
-                    out.push(ControlCentreTarget::Studio(StudioAction::SelectBlock(row.index)));
+                    out.push(ControlCentreTarget::Studio(StudioAction::SelectBlock(
+                        row.index,
+                    )));
                 }
                 for row in &studio.tile_rows {
-                    out.push(ControlCentreTarget::Studio(StudioAction::ToggleTileBig(row.index)));
+                    out.push(ControlCentreTarget::Studio(StudioAction::ToggleTileBig(
+                        row.index,
+                    )));
                 }
                 out.push(ControlCentreTarget::Studio(StudioAction::AddCustomTile));
             }
@@ -1769,10 +1841,7 @@ fn cc_block_pad(
         return (0.0, 0.0);
     }
     let style = cc_block_look(model, kind);
-    if !grid
-        && kind == ControlCentreBlockKind::Gauges
-        && (style.is_empty() || style == "rings")
-    {
+    if !grid && kind == ControlCentreBlockKind::Gauges && (style.is_empty() || style == "rings") {
         return (look.dp(8.0).max(4.0), look.dp(14.0).max(8.0));
     }
     (look.dp(12.0).max(6.0), look.dp(12.0).max(6.0))
@@ -1880,7 +1949,8 @@ fn build_block_content(
                         0.0
                     };
                     let top_pad = look.dp(4.0).max(2.0);
-                    let bar_w = look.dp(38.0)
+                    let bar_w = look
+                        .dp(38.0)
                         .max(24.0)
                         .min((col_w - look.dp(8.0).max(4.0)).max(24.0));
                     let bar = rect(
@@ -1934,11 +2004,7 @@ fn build_block_content(
             }
             // CcBlock: two to a row in the column, three grid columns each
             // on the laid-out grid. Compact look is 48dp, the rest 64dp.
-            let per_row = if grid {
-                (cols / 3).max(1)
-            } else {
-                2
-            };
+            let per_row = if grid { (cols / 3).max(1) } else { 2 };
             let tile_w = ((content_w - gap * (per_row - 1) as f32) / per_row as f32).max(40.0);
             let big_h = if style == "compact" {
                 look.dp(48.0).max(40.0)
@@ -1979,10 +2045,16 @@ fn build_block_content(
             // CcSmallTile: the tile fills its column's width, its name in
             // the 20dp under it (icons-only look drops the name).
             let per_row = cols.max(1);
-            let cell_w =
-                ((content_w - gap * (per_row - 1) as f32) / per_row as f32).floor().max(24.0);
+            let cell_w = ((content_w - gap * (per_row - 1) as f32) / per_row as f32)
+                .floor()
+                .max(24.0);
             let labelled = style != "icons";
-            let tile_h = cell_w + if labelled { look.dp(20.0).max(14.0) } else { 0.0 };
+            let tile_h = cell_w
+                + if labelled {
+                    look.dp(20.0).max(14.0)
+                } else {
+                    0.0
+                };
             for (i, (tile_index, _)) in small_tiles.iter().enumerate() {
                 let col = i % per_row;
                 let row = i / per_row;
@@ -2007,11 +2079,7 @@ fn build_block_content(
             // CcMedia's card look (84dp). Other looks keep the card geometry.
             let media_h = look.dp(84.0).max(72.0);
             let card = rect(content_x, content_y, content_w, media_h);
-            block.media = Some(super::build_media_card(
-                card,
-                look,
-                model.media.is_some(),
-            ));
+            block.media = Some(super::build_media_card(card, look, model.media.is_some()));
             media_h
         }
         ControlCentreBlockKind::Gauges => {
@@ -2020,7 +2088,11 @@ fn build_block_content(
                 return None;
             }
             let n = roles.len().max(1);
-            let look_name = if style.is_empty() { "rings" } else { style.as_str() };
+            let look_name = if style.is_empty() {
+                "rings"
+            } else {
+                style.as_str()
+            };
             let stretch = matches!(look_name, "tiles" | "graph");
             let col_gap = if stretch {
                 look.dp(8.0).max(4.0)
@@ -2056,7 +2128,8 @@ fn build_block_content(
             let ring = look.dp(42.0).max(30.0).min((cell_w - 4.0).max(24.0));
             let label_size = look.fs(10.5).max(8.5);
             let detail_size = look.fs(8.5).max(7.5);
-            let gauge_h = ring + look.dp(3.0).max(2.0) + line_height(label_size) + line_height(detail_size);
+            let gauge_h =
+                ring + look.dp(3.0).max(2.0) + line_height(label_size) + line_height(detail_size);
             let rows = (n + per_row - 1) / per_row;
             for i in 0..n {
                 let col = i % per_row;
@@ -2183,12 +2256,7 @@ fn build_block_outer(
         }
     }
     if block.sub_rect.h <= 0.0 {
-        block.sub_rect = rect(
-            content_x,
-            outer_y + pad_y + drop,
-            content_w,
-            natural,
-        );
+        block.sub_rect = rect(content_x, outer_y + pad_y + drop, content_w, natural);
     }
     Some(block)
 }
@@ -2228,10 +2296,13 @@ pub fn build_custom_main(
     let grid_used = model.panel.grid_used_cols();
     let grid_unit = look.dp(52.0).max(36.0);
     let grid_gap = look.dp(12.0).max(6.0);
-    let grid_span = |n: u16| -> f32 {
-        n as f32 * grid_unit + (n.saturating_sub(1)) as f32 * grid_gap
+    let grid_span =
+        |n: u16| -> f32 { n as f32 * grid_unit + (n.saturating_sub(1)) as f32 * grid_gap };
+    let screen_w = if model.screen_w > 0.0 {
+        model.screen_w
+    } else {
+        1280.0
     };
-    let screen_w = if model.screen_w > 0.0 { model.screen_w } else { 1280.0 };
     let grid_panel_w = grid_span(grid_used.len() as u16) + look.dp(16.0).max(8.0) * 2.0;
     let grid_mode = model.panel.grid_laid_out()
         && !shown.is_empty()
@@ -2266,15 +2337,12 @@ pub fn build_custom_main(
 
     // --- the laid-out grid (Prefs.systemGridPlace / Fill, System.qml) ---
     let unit = if grid_span(grid_used.len() as u16) > content_w && !grid_used.is_empty() {
-        ((content_w - grid_gap * (grid_used.len() - 1) as f32) / grid_used.len() as f32)
-            .max(24.0)
+        ((content_w - grid_gap * (grid_used.len() - 1) as f32) / grid_used.len() as f32).max(24.0)
     } else {
         grid_unit
     };
     let span = |n: u16| -> f32 { n as f32 * unit + (n.saturating_sub(1)) as f32 * grid_gap };
-    let col_index = |x: u16| -> usize {
-        grid_used.iter().position(|c| *c == x).unwrap_or(0)
-    };
+    let col_index = |x: u16| -> usize { grid_used.iter().position(|c| *c == x).unwrap_or(0) };
 
     // Fit each saved spot, then place: rising as far as the blocks above in
     // its columns allow, with no empty rows left between.
@@ -2307,11 +2375,9 @@ pub fn build_custom_main(
         fx = fx.min(16u16.saturating_sub(fw));
         let outer_w = span(fw);
         let cols = fw as usize;
-        let natural = measure_block_outer(model, look, *kind, outer_w, true, cols)
-            .unwrap_or(0.0);
-        let need = (((natural + grid_gap) / (look.dp(20.0).max(12.0) + grid_gap))
-            .ceil() as u16)
-            .max(1);
+        let natural = measure_block_outer(model, look, *kind, outer_w, true, cols).unwrap_or(0.0);
+        let need =
+            (((natural + grid_gap) / (look.dp(20.0).max(12.0) + grid_gap)).ceil() as u16).max(1);
         let h = fh.max(1).max(need);
         fitted.push(Placed {
             kind: *kind,
@@ -2361,9 +2427,10 @@ pub fn build_custom_main(
     let bottom = placed.iter().map(|p| p.y + p.h).max().unwrap_or(0);
     for i in 0..placed.len() {
         let p = placed[i];
-        let under = placed.iter().enumerate().any(|(j, q)| {
-            j != i && q.y >= p.y + p.h && q.x < p.x + p.w && p.x < q.x + q.w
-        });
+        let under = placed
+            .iter()
+            .enumerate()
+            .any(|(j, q)| j != i && q.y >= p.y + p.h && q.x < p.x + p.w && p.x < q.x + q.w);
         let room = bottom.saturating_sub(p.y + p.h);
         if !(under || room == 0 || (room > 2 && !stretches(&p))) {
             placed[i].h = bottom - p.y;
@@ -2385,8 +2452,8 @@ pub fn build_custom_main(
         let mut val = last;
         for p in &placed {
             if p.y + p.h == *row {
-                let extra = (p.own_h.saturating_sub(p.need)) as f32
-                    * (look.dp(20.0).max(12.0) + grid_gap);
+                let extra =
+                    (p.own_h.saturating_sub(p.need)) as f32 * (look.dp(20.0).max(12.0) + grid_gap);
                 let top = at.get(&p.y).copied().unwrap_or(0.0);
                 val = val.max(top + p.natural + extra + grid_gap);
             }
@@ -2402,12 +2469,12 @@ pub fn build_custom_main(
         let box_x = content_x + ci as f32 * (unit + grid_gap);
         let box_w = span(p.w);
         let box_y = start_y + at.get(&p.y).copied().unwrap_or(0.0);
-        let box_h = (at.get(&(p.y + p.h)).copied().unwrap_or(0.0) - grid_gap
+        let box_h = (at.get(&(p.y + p.h)).copied().unwrap_or(0.0)
+            - grid_gap
             - at.get(&p.y).copied().unwrap_or(0.0))
-            .max(0.0);
+        .max(0.0);
         let cols = p.w as usize;
-        let natural = measure_block_outer(model, look, p.kind, box_w, true, cols)
-            .unwrap_or(box_h);
+        let natural = measure_block_outer(model, look, p.kind, box_w, true, cols).unwrap_or(box_h);
         let centered = matches!(
             p.kind,
             ControlCentreBlockKind::BigTiles
@@ -2490,7 +2557,11 @@ pub fn control_centre_morph(
     let duration = (duration_ms / 1000.0).max(0.01);
     let frac = |e_ms: f32, d_ms: f32| -> f32 {
         if d_ms <= 0.0 {
-            if e_ms >= 0.0 { 1.0 } else { 0.0 }
+            if e_ms >= 0.0 {
+                1.0
+            } else {
+                0.0
+            }
         } else {
             (e_ms / d_ms).clamp(0.0, 1.0)
         }
@@ -2498,7 +2569,11 @@ pub fn control_centre_morph(
     let linear = (elapsed / duration).clamp(0.0, 1.0);
     // Entry overshoots slightly (y2 > 1) and settles back; exit clamps.
     let p = if reduced {
-        if closing { 0.0 } else { 1.0 }
+        if closing {
+            0.0
+        } else {
+            1.0
+        }
     } else if closing {
         (1.0 - crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15)).clamp(0.0, 1.0)
     } else {
@@ -2521,7 +2596,11 @@ pub fn control_centre_morph(
     };
     let radius = mix((start.h * 0.5).min(layout.radius), layout.radius);
     let content_alpha = if reduced {
-        if closing { 0.0 } else { 1.0 }
+        if closing {
+            0.0
+        } else {
+            1.0
+        }
     } else if closing {
         p.powf(1.4)
     } else {

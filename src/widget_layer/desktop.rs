@@ -7,10 +7,10 @@
 
 #![allow(dead_code)]
 
+use crate::render::paint::Rect;
 use bwliss_shell::widgets::{
     bounded_text, variant_matches_query, Tone, WidgetBoard, WidgetInstance, WidgetKind,
 };
-use crate::render::paint::Rect;
 
 /// Cubic-bezier control points `[x1, y1, x2, y2]` (Lucid Theme curves).
 pub const CURVE_DEFAULT_SPATIAL: [f32; 4] = [0.38, 1.21, 0.22, 1.0];
@@ -43,13 +43,25 @@ pub struct Reveal {
 
 impl Default for Reveal {
     fn default() -> Self {
-        Self { value: 0.0, from: 0.0, to: 0.0, elapsed: 0.0, duration: 0.0 }
+        Self {
+            value: 0.0,
+            from: 0.0,
+            to: 0.0,
+            elapsed: 0.0,
+            duration: 0.0,
+        }
     }
 }
 
 impl Reveal {
     pub fn new(value: f32) -> Self {
-        Self { value, from: value, to: value, elapsed: 0.0, duration: 0.0 }
+        Self {
+            value,
+            from: value,
+            to: value,
+            elapsed: 0.0,
+            duration: 0.0,
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -97,7 +109,11 @@ impl Reveal {
             return false;
         }
         let t = (self.elapsed / self.duration).clamp(0.0, 1.0);
-        let curve = if self.to > self.from { enter_curve } else { exit_curve };
+        let curve = if self.to > self.from {
+            enter_curve
+        } else {
+            exit_curve
+        };
         let eased = super::cubic_bezier_ease(t, curve[0], curve[1], curve[2], curve[3]);
         self.value = self.from + (self.to - self.from) * eased;
         true
@@ -659,8 +675,7 @@ pub fn toolbar_layout(
         dp(11.0).max(8.0),
         400,
     );
-    let title_w =
-        bwliss_shell::widget_paint::text_width("Edit mode", dp(14.0).max(10.0), 600);
+    let title_w = bwliss_shell::widget_paint::text_width("Edit mode", dp(14.0).max(10.0), 600);
     let lead_w = dp(4.0) + dp(38.0) + dp(12.0) + sub_w.max(title_w) + dp(18.0);
     let size = dp(14.0).max(10.0);
     let tool_gap = dp(4.0);
@@ -668,7 +683,11 @@ pub fn toolbar_layout(
         .iter()
         .map(|tool| {
             let text_w = tool.label().chars().count() as f32 * size * 0.58;
-            let pad_h = if *tool == ToolbarTool::Done { dp(18.0) } else { dp(14.0) };
+            let pad_h = if *tool == ToolbarTool::Done {
+                dp(18.0)
+            } else {
+                dp(14.0)
+            };
             (dp(20.0) + dp(8.0) + text_w + pad_h * 2.0).round()
         })
         .collect();
@@ -676,8 +695,8 @@ pub fn toolbar_layout(
     let pad_x = dp(10.0);
     let h = dp(60.0);
     // Bar, Dock, Widgets, Wallpaper | Undo, Revert, Done (Lucid order).
-    let tools_sum: f32 = tool_widths.iter().sum::<f32>()
-        + tool_gap * (tool_widths.len().saturating_sub(1) as f32);
+    let tools_sum: f32 =
+        tool_widths.iter().sum::<f32>() + tool_gap * (tool_widths.len().saturating_sub(1) as f32);
     let total = pad_x * 2.0 + lead_w + sep_w + tools_sum + sep_w;
     let w = total.min((screen_w - dp(16.0)).max(dp(240.0)));
     let x = ((screen_w - w) * 0.5).max(dp(8.0));
@@ -688,7 +707,12 @@ pub fn toolbar_layout(
     };
     let pill = Rect { x, y, w, h };
     let mut cursor = x + pad_x;
-    let lead = Rect { x: cursor, y: y + dp(8.0), w: lead_w, h: h - dp(16.0) };
+    let lead = Rect {
+        x: cursor,
+        y: y + dp(8.0),
+        w: lead_w,
+        h: h - dp(16.0),
+    };
     cursor += lead_w + sep_w;
     let mut tools = Vec::new();
     let mut disabled = Vec::new();
@@ -697,7 +721,12 @@ pub fn toolbar_layout(
             cursor += sep_w;
         }
         let tw = tool_widths[index];
-        let rect = Rect { x: cursor, y: y + dp(8.0), w: tw, h: h - dp(16.0) };
+        let rect = Rect {
+            x: cursor,
+            y: y + dp(8.0),
+            w: tw,
+            h: h - dp(16.0),
+        };
         tools.push((*tool, rect));
         disabled.push(match tool {
             ToolbarTool::Undo => !can_undo,
@@ -706,7 +735,12 @@ pub fn toolbar_layout(
         });
         cursor += tw + tool_gap;
     }
-    ToolbarLayout { pill, lead, tools, disabled }
+    ToolbarLayout {
+        pill,
+        lead,
+        tools,
+        disabled,
+    }
 }
 
 /// Reserved strips for menu clamping, in the order `[left, top, right,
@@ -792,7 +826,10 @@ pub fn menu_layout(
     let tile_h = tile_w * 0.78 + dp(24.0);
     let style_rows = (variants.len() + 2) / 3;
     let style_h = if show_style {
-        label_h + section_gap + style_rows as f32 * tile_h + (style_rows.saturating_sub(1)) as f32 * dp(6.0)
+        label_h
+            + section_gap
+            + style_rows as f32 * tile_h
+            + (style_rows.saturating_sub(1)) as f32 * dp(6.0)
     } else {
         0.0
     };
@@ -812,7 +849,10 @@ pub fn menu_layout(
         0.0
     };
     let options_h = if show_options {
-        label_h + section_gap + bools_h + choice_count as f32 * (dp(4.0) + dp(20.0) + dp(6.0) + dp(32.0))
+        label_h
+            + section_gap
+            + bools_h
+            + choice_count as f32 * (dp(4.0) + dp(20.0) + dp(6.0) + dp(32.0))
     } else {
         0.0
     };
@@ -835,19 +875,28 @@ pub fn menu_layout(
             sections.push(h);
         }
     }
-    let content_h: f32 = sections.iter().sum::<f32>()
-        + spacing * (sections.len().saturating_sub(1)) as f32;
+    let content_h: f32 =
+        sections.iter().sum::<f32>() + spacing * (sections.len().saturating_sub(1)) as f32;
     let full_h = (content_h + pad * 2.0).min((field_h - edge * 2.0).max(dp(120.0)));
     let height = full_h * (0.86 + 0.14 * reveal.clamp(0.0, 1.0));
     let to_right = anchor.0 + panel_w + edge <= field_w;
     let to_down = anchor.1 + full_h + edge <= field_h;
-    let want_x = if to_right { anchor.0 } else { anchor.0 - panel_w };
+    let want_x = if to_right {
+        anchor.0
+    } else {
+        anchor.0 - panel_w
+    };
     let hi_x = (field_w - panel_w - edge).max(edge);
     let x = want_x.clamp(edge, hi_x);
     let want_y = if to_down { anchor.1 } else { anchor.1 - height };
     let hi_y = (field_h - height - edge).max(edge);
     let y = want_y.clamp(edge, hi_y);
-    let card = Rect { x, y, w: panel_w, h: height };
+    let card = Rect {
+        x,
+        y,
+        w: panel_w,
+        h: height,
+    };
     let visible_h = (height - pad * 2.0).max(1.0);
     let max_scroll = (content_h - visible_h).max(0.0);
     let scroll = scroll.clamp(0.0, max_scroll);
@@ -892,7 +941,13 @@ pub fn menu_layout(
     let mut tones = Vec::new();
     if show_colour {
         let top = next_y(&mut cursor, colour_h) + label_h + section_gap;
-        let keys = [Tone::Auto, Tone::Surface, Tone::Primary, Tone::Secondary, Tone::Tertiary];
+        let keys = [
+            Tone::Auto,
+            Tone::Surface,
+            Tone::Primary,
+            Tone::Secondary,
+            Tone::Tertiary,
+        ];
         let gap = (body_w - 5.0 * dp(44.0)) / 4.0;
         for (index, tone) in keys.iter().enumerate() {
             let rect = Rect {
@@ -910,10 +965,20 @@ pub fn menu_layout(
     let mut reset_size = None;
     let mut size_note = None;
     if resizable {
-        size_note = Some(Rect { x: x + pad, y: size_top, w: body_w, h: dp(18.0) });
+        size_note = Some(Rect {
+            x: x + pad,
+            y: size_top,
+            w: body_w,
+            h: dp(18.0),
+        });
         let btn_y = size_top + dp(18.0) + dp(8.0);
         let fw_w = dp(128.0);
-        full_width = Some(Rect { x: x + pad, y: btn_y, w: fw_w, h: dp(32.0) });
+        full_width = Some(Rect {
+            x: x + pad,
+            y: btn_y,
+            w: fw_w,
+            h: dp(32.0),
+        });
         reset_size = Some(Rect {
             x: x + pad + fw_w + dp(8.0),
             y: btn_y,
@@ -925,7 +990,12 @@ pub fn menu_layout(
         for (index, zoom) in ZOOM_STEPS.iter().enumerate() {
             zoom_buttons.push((
                 *zoom,
-                Rect { x: x + pad + index as f32 * bw, y: size_top, w: bw, h: dp(32.0) },
+                Rect {
+                    x: x + pad + index as f32 * bw,
+                    y: size_top,
+                    w: bw,
+                    h: dp(32.0),
+                },
             ));
         }
     }
@@ -934,7 +1004,12 @@ pub fn menu_layout(
     if show_options {
         let mut opt_cursor = next_y(&mut cursor, options_h) + label_h + section_gap;
         for option in options.iter().filter(|option| option.is_bool()) {
-            let row = Rect { x: x + pad, y: opt_cursor, w: body_w, h: dp(50.0) };
+            let row = Rect {
+                x: x + pad,
+                y: opt_cursor,
+                w: body_w,
+                h: dp(50.0),
+            };
             let switch = Rect {
                 x: row.right() - dp(12.0) - dp(52.0),
                 y: row.y + (row.h - dp(32.0)) * 0.5,
@@ -950,7 +1025,12 @@ pub fn menu_layout(
         }
         for option in options.iter().filter(|option| !option.is_bool()) {
             opt_cursor += dp(4.0);
-            let label = Rect { x: x + pad, y: opt_cursor, w: body_w, h: dp(20.0) };
+            let label = Rect {
+                x: x + pad,
+                y: opt_cursor,
+                w: body_w,
+                h: dp(20.0),
+            };
             opt_cursor += dp(20.0) + dp(6.0);
             let picks = option.choices.unwrap_or(&[]);
             let bw = body_w / (picks.len().max(1)) as f32;
@@ -978,18 +1058,37 @@ pub fn menu_layout(
         let top = next_y(&mut cursor, screens_h) + label_h + section_gap;
         let bw = body_w / screens.len().max(1) as f32;
         for (index, name) in screens.iter().enumerate() {
-            let label = if name.is_empty() { primary_screen.to_string() } else { name.clone() };
+            let label = if name.is_empty() {
+                primary_screen.to_string()
+            } else {
+                name.clone()
+            };
             screen_rects.push((
                 name.clone(),
-                Rect { x: x + pad + index as f32 * bw, y: top, w: bw, h: dp(32.0) },
+                Rect {
+                    x: x + pad + index as f32 * bw,
+                    y: top,
+                    w: bw,
+                    h: dp(32.0),
+                },
             ));
             let _ = label;
         }
     }
     let foot_top = next_y(&mut cursor, footer_h);
     let btn_w = (body_w - dp(8.0)) * 0.5;
-    let duplicate = Rect { x: x + pad, y: foot_top, w: btn_w, h: footer_h };
-    let remove = Rect { x: x + pad + btn_w + dp(8.0), y: foot_top, w: btn_w, h: footer_h };
+    let duplicate = Rect {
+        x: x + pad,
+        y: foot_top,
+        w: btn_w,
+        h: footer_h,
+    };
+    let remove = Rect {
+        x: x + pad + btn_w + dp(8.0),
+        y: foot_top,
+        w: btn_w,
+        h: footer_h,
+    };
 
     MenuLayout {
         card,
@@ -1149,10 +1248,26 @@ pub struct PanelLayout {
 }
 
 pub const PANEL_BEHAVIORS: [(&'static str, &'static str, &'static str); 4] = [
-    ("widgetsSnap", "Snap while dragging", "Catch on edges, centres and each other"),
-    ("widgetsPinAll", "Pin everything", "Nothing moves until you turn this off"),
-    ("widgetsAbove", "Keep above windows", "Float over everything, not just the desktop"),
-    ("widgetsHideFullscreen", "Hide for fullscreen windows", "Step aside while something runs fullscreen"),
+    (
+        "widgetsSnap",
+        "Snap while dragging",
+        "Catch on edges, centres and each other",
+    ),
+    (
+        "widgetsPinAll",
+        "Pin everything",
+        "Nothing moves until you turn this off",
+    ),
+    (
+        "widgetsAbove",
+        "Keep above windows",
+        "Float over everything, not just the desktop",
+    ),
+    (
+        "widgetsHideFullscreen",
+        "Hide for fullscreen windows",
+        "Step aside while something runs fullscreen",
+    ),
 ];
 
 /// Panel sheet geometry (position follows reveal; content follows tab,
@@ -1175,7 +1290,12 @@ pub fn panel_layout(
     let sheet_h = (screen_h - top_y - bot_gap).max(1.0);
     let reveal = panel.reveal.value.clamp(0.0, 1.0);
     let x = edge - (1.0 - reveal) * (sheet_w + edge + dp(24.0));
-    let sheet = Rect { x, y: top_y, w: sheet_w, h: sheet_h };
+    let sheet = Rect {
+        x,
+        y: top_y,
+        w: sheet_w,
+        h: sheet_h,
+    };
     let inner_w = (sheet_w - pad * 2.0).max(1.0);
     let tiles_x = sheet.x + pad;
     // Header (48): cookie mark, titles, close.
@@ -1186,13 +1306,42 @@ pub fn panel_layout(
         h: dp(40.0),
     };
     let search_y = sheet.y + pad + dp(48.0) + dp(14.0);
-    let search = Rect { x: tiles_x, y: search_y, w: inner_w, h: dp(48.0) };
+    let search = Rect {
+        x: tiles_x,
+        y: search_y,
+        w: inner_w,
+        h: dp(48.0),
+    };
     let tabs_y = search.bottom() + dp(6.0);
     let tab_w = inner_w / 3.0;
     let tabs = vec![
-        (PanelTab::Add, Rect { x: tiles_x, y: tabs_y, w: tab_w, h: dp(36.0) }),
-        (PanelTab::Placed, Rect { x: tiles_x + tab_w, y: tabs_y, w: tab_w, h: dp(36.0) }),
-        (PanelTab::Layouts, Rect { x: tiles_x + tab_w * 2.0, y: tabs_y, w: tab_w, h: dp(36.0) }),
+        (
+            PanelTab::Add,
+            Rect {
+                x: tiles_x,
+                y: tabs_y,
+                w: tab_w,
+                h: dp(36.0),
+            },
+        ),
+        (
+            PanelTab::Placed,
+            Rect {
+                x: tiles_x + tab_w,
+                y: tabs_y,
+                w: tab_w,
+                h: dp(36.0),
+            },
+        ),
+        (
+            PanelTab::Layouts,
+            Rect {
+                x: tiles_x + tab_w * 2.0,
+                y: tabs_y,
+                w: tab_w,
+                h: dp(36.0),
+            },
+        ),
     ];
     let foot_h = dp(68.0);
     let panes = Rect {
@@ -1259,7 +1408,12 @@ pub fn panel_layout(
                 ));
             }
             for (id, w) in chip_entries {
-                let rect = Rect { x: chip_x, y: chip_y, w, h: dp(32.0) };
+                let rect = Rect {
+                    x: chip_x,
+                    y: chip_y,
+                    w,
+                    h: dp(32.0),
+                };
                 // Keep chips strictly inside the panel's inner horizontal bounds.
                 if rect.x >= tiles_x - 0.5 && rect.right() <= tiles_x + inner_w + 0.5 {
                     chips.push((id, rect));
@@ -1296,7 +1450,9 @@ pub fn panel_layout(
                     tiles.push((kind, variant.id.to_string(), rect));
                 }
                 let rows_n = (shown.len() + 1) / 2;
-                cursor += rows_n as f32 * tile_h + (rows_n.saturating_sub(1)) as f32 * tile_gap + dp(22.0);
+                cursor += rows_n as f32 * tile_h
+                    + (rows_n.saturating_sub(1)) as f32 * tile_gap
+                    + dp(22.0);
             }
             content_h = (cursor - panes.y).max(panes.h);
             let _ = primary_screen;
@@ -1347,7 +1503,12 @@ pub fn panel_layout(
             }
             cursor += dp(22.0) + dp(8.0);
             for (key, _, _) in PANEL_BEHAVIORS {
-                let row = Rect { x: tiles_x, y: cursor - panel.scroll, w: inner_w, h: dp(60.0) };
+                let row = Rect {
+                    x: tiles_x,
+                    y: cursor - panel.scroll,
+                    w: inner_w,
+                    h: dp(60.0),
+                };
                 let switch = Rect {
                     x: row.right() - dp(12.0) - dp(52.0),
                     y: row.y + (row.h - dp(32.0)) * 0.5,
@@ -1401,7 +1562,8 @@ pub fn panel_layout(
                 layouts.push((preset.id.to_string(), rect));
             }
             let rows_n = (slot + 1) / 2;
-            cursor += rows_n as f32 * tile_h2 + (rows_n.saturating_sub(1)) as f32 * tile_gap + dp(34.0);
+            cursor +=
+                rows_n as f32 * tile_h2 + (rows_n.saturating_sub(1)) as f32 * tile_gap + dp(34.0);
             content_h = (cursor - panes.y).max(panes.h);
         }
     }
@@ -1538,7 +1700,10 @@ pub fn preset_cards(entries: &[serde_json::Value]) -> Vec<PresetCard> {
                 .get("pinned")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
-            opts: entry.get("opts").cloned().unwrap_or(serde_json::Value::Object(Default::default())),
+            opts: entry
+                .get("opts")
+                .cloned()
+                .unwrap_or(serde_json::Value::Object(Default::default())),
             stretch: entry
                 .get("stretch")
                 .and_then(serde_json::Value::as_bool)
@@ -1553,9 +1718,7 @@ pub fn snapshot_cards(board: &WidgetBoard, primary_screen: &str) -> Vec<serde_js
     board
         .instances
         .iter()
-        .filter(|inst| {
-            inst.screen_name.is_empty() || inst.screen_name == primary_screen
-        })
+        .filter(|inst| inst.screen_name.is_empty() || inst.screen_name == primary_screen)
         .map(|inst| {
             serde_json::json!({
                 "type": inst.kind.as_str(),
@@ -1670,7 +1833,12 @@ pub fn builtin_preset(id: &str) -> Option<BuiltinPreset> {
 }
 
 /// Saved-layout entry for the board's `saved` list.
-pub fn make_user_preset(id: &str, name: &str, saved_ms: i64, cards: Vec<serde_json::Value>) -> serde_json::Value {
+pub fn make_user_preset(
+    id: &str,
+    name: &str,
+    saved_ms: i64,
+    cards: Vec<serde_json::Value>,
+) -> serde_json::Value {
     serde_json::json!({
         "id": id,
         "name": name,
@@ -1754,14 +1922,54 @@ pub fn apply_layout(
         board.set_pinned(&uid, card.pinned);
         // Merge preset options over defaults, key by key.
         let keys = [
-            "tone", "showMonthName", "showCpu", "showRam", "showDisk", "showTemp",
-            "showGpu", "interval", "artTint", "showProgress", "scroll", "density",
-            "tint", "frost", "rounded", "flip", "idleFade", "hourMode", "seconds",
-            "dot", "showDate", "shape", "zones", "months", "user", "span", "showTime",
-            "warnLow", "set", "showFans", "showControls", "units", "showAddress",
-            "card", "outline", "lines", "order", "gameModeOnLaunch", "start",
-            "hideDone", "showHex", "showShare", "showRing", "showClipboard",
-            "showBrowse", "presets", "source", "every",
+            "tone",
+            "showMonthName",
+            "showCpu",
+            "showRam",
+            "showDisk",
+            "showTemp",
+            "showGpu",
+            "interval",
+            "artTint",
+            "showProgress",
+            "scroll",
+            "density",
+            "tint",
+            "frost",
+            "rounded",
+            "flip",
+            "idleFade",
+            "hourMode",
+            "seconds",
+            "dot",
+            "showDate",
+            "shape",
+            "zones",
+            "months",
+            "user",
+            "span",
+            "showTime",
+            "warnLow",
+            "set",
+            "showFans",
+            "showControls",
+            "units",
+            "showAddress",
+            "card",
+            "outline",
+            "lines",
+            "order",
+            "gameModeOnLaunch",
+            "start",
+            "hideDone",
+            "showHex",
+            "showShare",
+            "showRing",
+            "showClipboard",
+            "showBrowse",
+            "presets",
+            "source",
+            "every",
         ];
         for key in keys {
             let Some(value) = card.opts.get(key) else {
@@ -1823,7 +2031,9 @@ pub fn desktop_layout(
                 + pad * 2.0
         })
         .fold(min_w, f32::max);
-    let cw = want.clamp(min_w, max_w).min((field_w - edge * 2.0).max(dp(160.0)));
+    let cw = want
+        .clamp(min_w, max_w)
+        .min((field_w - edge * 2.0).max(dp(160.0)));
     let ch: f32 = state
         .rows
         .iter()
@@ -1836,9 +2046,18 @@ pub fn desktop_layout(
     let max_y = field_h - edge - reserved[3];
     let flip_x = state.anchor.0 + cw > max_x;
     let flip_y = state.anchor.1 + ch > max_y;
-    let x = (if flip_x { state.anchor.0 - cw } else { state.anchor.0 }).clamp(min_x, (max_x - cw).max(min_x));
-    let y = (if flip_y { state.anchor.1 - ch } else { min_y.max(state.anchor.1.min(max_y - ch)) })
-        .clamp(min_y, (max_y - ch).max(min_y));
+    let x = (if flip_x {
+        state.anchor.0 - cw
+    } else {
+        state.anchor.0
+    })
+    .clamp(min_x, (max_x - cw).max(min_x));
+    let y = (if flip_y {
+        state.anchor.1 - ch
+    } else {
+        min_y.max(state.anchor.1.min(max_y - ch))
+    })
+    .clamp(min_y, (max_y - ch).max(min_y));
     let card = Rect { x, y, w: cw, h: ch };
     let mut rows = Vec::with_capacity(state.rows.len());
     let mut cursor = y + pad;
@@ -1846,7 +2065,12 @@ pub fn desktop_layout(
         if row.divider {
             cursor += divider_h;
         }
-        rows.push(Rect { x: x + pad, y: cursor, w: cw - pad * 2.0, h: row_h });
+        rows.push(Rect {
+            x: x + pad,
+            y: cursor,
+            w: cw - pad * 2.0,
+            h: row_h,
+        });
         cursor += row_h;
     }
     DesktopLayout {
@@ -1883,12 +2107,32 @@ mod tests {
     fn menu_flips_and_clamps_on_screen() {
         let card = inst(WidgetKind::Clock, "stack");
         // Bottom-right anchor: sheet flips left/up, stays on screen.
-        let layout = menu_layout(&card, (1800.0, 1000.0), 1920.0, 1080.0, 1.0, &["DP-1".into()], "DP-1", 1.0, 0.0);
+        let layout = menu_layout(
+            &card,
+            (1800.0, 1000.0),
+            1920.0,
+            1080.0,
+            1.0,
+            &["DP-1".into()],
+            "DP-1",
+            1.0,
+            0.0,
+        );
         assert!(layout.card.right() <= 1920.0 - 8.0 + 0.01);
         assert!(layout.card.bottom() <= 1080.0 - 8.0 + 0.01);
         assert!(layout.card.x < 1800.0);
         // Top-left anchor: sheet hangs down-right of the click.
-        let layout = menu_layout(&card, (10.0, 10.0), 1920.0, 1080.0, 1.0, &["DP-1".into()], "DP-1", 1.0, 0.0);
+        let layout = menu_layout(
+            &card,
+            (10.0, 10.0),
+            1920.0,
+            1080.0,
+            1.0,
+            &["DP-1".into()],
+            "DP-1",
+            1.0,
+            0.0,
+        );
         assert_eq!(layout.card.x, 10.0);
         assert_eq!(layout.card.y, 10.0);
         assert!(!layout.style_tiles.is_empty());
@@ -1899,22 +2143,51 @@ mod tests {
     fn menu_sections_follow_kind() {
         // Bare glance line: no Colour, no options.
         let glance = inst(WidgetKind::Glance, "line");
-        let layout = menu_layout(&glance, (100.0, 100.0), 1920.0, 1080.0, 1.0, &["DP-1".into()], "DP-1", 1.0, 0.0);
+        let layout = menu_layout(
+            &glance,
+            (100.0, 100.0),
+            1920.0,
+            1080.0,
+            1.0,
+            &["DP-1".into()],
+            "DP-1",
+            1.0,
+            0.0,
+        );
         assert!(glance.kind.bare_variant("line"));
         assert!(layout.tones.is_empty());
         assert!(layout.bools.is_empty() && layout.choices.is_empty());
         assert_eq!(layout.zoom_buttons.len(), 4);
         // Visualiser: resizable size section instead of zoom steps.
         let vis = inst(WidgetKind::Visualiser, "bars");
-        let layout = menu_layout(&vis, (100.0, 100.0), 1920.0, 1080.0, 1.0, &["DP-1".into()], "DP-1", 1.0, 0.0);
+        let layout = menu_layout(
+            &vis,
+            (100.0, 100.0),
+            1920.0,
+            1080.0,
+            1.0,
+            &["DP-1".into()],
+            "DP-1",
+            1.0,
+            0.0,
+        );
         assert!(layout.zoom_buttons.is_empty());
         assert!(layout.full_width.is_some() && layout.reset_size.is_some());
         assert!(!layout.bools.is_empty());
         // Hit-testing agrees with painted rects.
         let (key, row, _) = &layout.bools[0];
-        assert_eq!(menu_hit(&layout, row.cx(), row.cy()), Some(MenuHit::Bool(key.clone())));
-        assert_eq!(menu_hit(&layout, layout.remove.cx(), layout.remove.cy()), Some(MenuHit::Remove));
-        assert_eq!(menu_hit(&layout, layout.close_btn.cx(), layout.close_btn.cy()), Some(MenuHit::Close));
+        assert_eq!(
+            menu_hit(&layout, row.cx(), row.cy()),
+            Some(MenuHit::Bool(key.clone()))
+        );
+        assert_eq!(
+            menu_hit(&layout, layout.remove.cx(), layout.remove.cy()),
+            Some(MenuHit::Remove)
+        );
+        assert_eq!(
+            menu_hit(&layout, layout.close_btn.cx(), layout.close_btn.cy()),
+            Some(MenuHit::Close)
+        );
     }
 
     #[test]
@@ -1947,7 +2220,10 @@ mod tests {
         panel.category = Some(WidgetKind::Clock);
         let layout = panel_layout(&panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         assert!(!layout.tiles.is_empty());
-        assert!(layout.tiles.iter().all(|(kind, _, _)| *kind == WidgetKind::Clock));
+        assert!(layout
+            .tiles
+            .iter()
+            .all(|(kind, _, _)| *kind == WidgetKind::Clock));
     }
 
     #[test]
@@ -1982,7 +2258,11 @@ mod tests {
             11.0,
             400,
         );
-        assert!(layout.lead.w >= 4.0 + 38.0 + 12.0 + sub_w, "lead {} sub {sub_w}", layout.lead.w);
+        assert!(
+            layout.lead.w >= 4.0 + 38.0 + 12.0 + sub_w,
+            "lead {} sub {sub_w}",
+            layout.lead.w
+        );
         // Bottom bar: pill drops from the top edge.
         let top = toolbar_layout(1920.0, 1080.0, 1.0, true, 100.0, 0.0, true, true);
         assert_eq!(top.pill.y, 120.0);
@@ -1991,9 +2271,13 @@ mod tests {
     #[test]
     fn apply_layout_stashes_content_and_places_cards() {
         let mut board = WidgetBoard::default();
-        let gh = board.add_widget(WidgetKind::Github, "year", 10.0, 10.0, "").unwrap();
+        let gh = board
+            .add_widget(WidgetKind::Github, "year", 10.0, 10.0, "")
+            .unwrap();
         board.set_option(&gh, "user", "octocat");
-        board.add_widget(WidgetKind::Clock, "stack", 400.0, 10.0, "").unwrap();
+        board
+            .add_widget(WidgetKind::Clock, "stack", 400.0, 10.0, "")
+            .unwrap();
         let cards = preset_cards(&[serde_json::json!({
             "type": "glance", "variant": "card", "x": 20, "y": 30,
             "opts": {"tone": "primary"}
@@ -2009,7 +2293,9 @@ mod tests {
     #[test]
     fn placed_rows_match_their_own_variant_only() {
         let mut board = WidgetBoard::default();
-        board.add_widget(WidgetKind::Clock, "stack", 100.0, 100.0, "").unwrap();
+        board
+            .add_widget(WidgetKind::Clock, "stack", 100.0, 100.0, "")
+            .unwrap();
         let analog = board
             .add_widget(WidgetKind::Clock, "analog", 600.0, 100.0, "")
             .unwrap();

@@ -146,9 +146,7 @@ impl FontDropdownState {
         } else if self.highlighted >= self.first_visible + ROWS {
             self.first_visible = self.highlighted + 1 - ROWS;
         }
-        self.first_visible = self
-            .first_visible
-            .min(total.saturating_sub(ROWS));
+        self.first_visible = self.first_visible.min(total.saturating_sub(ROWS));
     }
 
     /// After the filter changed, highlight the saved value when it still
@@ -215,12 +213,10 @@ impl FontDropdownState {
         let rows = visible_rows.max(1);
         let max_first = total.saturating_sub(rows);
         self.first_visible = first.min(max_first);
-        self.highlighted = self
-            .highlighted
-            .clamp(
-                self.first_visible,
-                (self.first_visible + rows - 1).min(total - 1),
-            );
+        self.highlighted = self.highlighted.clamp(
+            self.first_visible,
+            (self.first_visible + rows - 1).min(total - 1),
+        );
     }
 }
 
@@ -284,7 +280,10 @@ pub struct DockPointerOutcome {
     pub activate: Option<usize>,
 }
 
-pub fn apply_dock_pointer(state: &mut DockPointerState, event: DockPointerEvent) -> DockPointerOutcome {
+pub fn apply_dock_pointer(
+    state: &mut DockPointerState,
+    event: DockPointerEvent,
+) -> DockPointerOutcome {
     let previous = *state;
     let mut activate = None;
     match event {
@@ -359,7 +358,9 @@ pub struct DockMenuChoice {
 #[derive(Clone, Debug)]
 pub enum DockMenuAction {
     OpenLauncher,
-    Pin { item_index: usize },
+    Pin {
+        item_index: usize,
+    },
     Unpin(String),
     NewWindow(Vec<String>),
     CloseWindow(u64),
@@ -367,7 +368,11 @@ pub enum DockMenuAction {
     /// A `.desktop` action of the dock item's application, run through the
     /// launcher's existing command runner (`sh -c` on the shell-quoted
     /// command, terminal-wrapped when the action needs one).
-    DesktopAction { name: String, command: String, terminal: bool },
+    DesktopAction {
+        name: String,
+        command: String,
+        terminal: bool,
+    },
     OpenSettings,
     /// Inline preference toggle (dock/bar menus): flips the named
     /// boolean pref and reloads the look, without opening Settings.
@@ -468,12 +473,7 @@ pub struct DockVisualiserSurface {
 }
 
 impl DockVisualiserSurface {
-    pub fn new(
-        layer: LayerSurface,
-        target: SurfaceTarget,
-        logical_w: u32,
-        logical_h: u32,
-    ) -> Self {
+    pub fn new(layer: LayerSurface, target: SurfaceTarget, logical_w: u32, logical_h: u32) -> Self {
         Self {
             layer,
             target: Some(target),
@@ -666,7 +666,10 @@ pub struct MediaDialogSurface {
 /// One entry in the centered `OpenWith` popup triggered by right-clicking the cover.
 #[derive(Clone)]
 pub enum CoverOpenWithTarget {
-    LaunchDesktop { argv: Vec<String>, desktop_id: String },
+    LaunchDesktop {
+        argv: Vec<String>,
+        desktop_id: String,
+    },
 }
 
 #[derive(Clone)]
@@ -947,8 +950,16 @@ impl LockscreenSurface {
         match self {
             Self::Layer(surface) => {
                 let (new_w, new_h) = new_size;
-                surface.logical_w = if new_w > 0 { new_w } else { surface.logical_w.max(1) };
-                surface.logical_h = if new_h > 0 { new_h } else { surface.logical_h.max(1) };
+                surface.logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    surface.logical_w.max(1)
+                };
+                surface.logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    surface.logical_h.max(1)
+                };
                 surface.configured = true;
                 let scale = surface.scale;
                 let device = renderer.device();
@@ -958,8 +969,16 @@ impl LockscreenSurface {
             }
             Self::Protocol(surface) => {
                 let (new_w, new_h) = new_size;
-                surface.logical_w = if new_w > 0 { new_w } else { surface.logical_w.max(1) };
-                surface.logical_h = if new_h > 0 { new_h } else { surface.logical_h.max(1) };
+                surface.logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    surface.logical_w.max(1)
+                };
+                surface.logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    surface.logical_h.max(1)
+                };
                 surface.configured = true;
                 let scale = surface.scale;
                 let device = renderer.device();

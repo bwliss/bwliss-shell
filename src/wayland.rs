@@ -20,14 +20,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use bwliss_shell::apps::AppIndex;
 use bwliss_shell::design::{effects, lerp_theme, reduced_motion_requested};
 use bwliss_shell::dock::{DockAction, DockItem, DockService, DockUpdate, PinnedApp};
-use bwliss_shell::kit::{GenieDone, GenieTarget};
+use bwliss_shell::env_fonts;
 use bwliss_shell::icons::{IconAsset, IconCache};
 use bwliss_shell::ipc::{Command, Server};
+use bwliss_shell::kit::{GenieDone, GenieTarget};
 use bwliss_shell::launcher::{
     load_clipboard_default, load_emoji_default, ClipboardEntry, EmojiEntry, Launcher,
     LauncherAction, LauncherMode, LauncherRowMetrics, LauncherUsage, PowerAction,
 };
-use bwliss_shell::env_fonts;
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::media_art::MediaArtResolver;
 use bwliss_shell::motion::{MotionRole, Spring};
@@ -50,9 +50,9 @@ use bwliss_shell::workspaces::{
     query_keyboard_layout, select_workspaces, switch_keyboard_layout, DispatchOutcome,
     WorkspaceBar, WorkspaceService, WorkspaceUpdate,
 };
-use glint::widgets::FoldTween;
 use calloop::EventLoop;
 use calloop_wayland_source::WaylandSource;
+use glint::widgets::FoldTween;
 use raw_window_handle::{
     RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
 };
@@ -63,16 +63,15 @@ use smithay_client_toolkit::{
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
-    session_lock::{
-        SessionLock, SessionLockHandler, SessionLockState, SessionLockSurface,
-        SessionLockSurfaceConfigure,
-    },
     seat::{
         keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
         pointer::{PointerEvent, PointerEventKind, PointerHandler},
         Capability, SeatHandler, SeatState,
     },
-    shm::{Shm, ShmHandler},
+    session_lock::{
+        SessionLock, SessionLockHandler, SessionLockState, SessionLockSurface,
+        SessionLockSurfaceConfigure,
+    },
     shell::{
         wlr_layer::{
             Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
@@ -85,6 +84,7 @@ use smithay_client_toolkit::{
         },
         WaylandSurface,
     },
+    shm::{Shm, ShmHandler},
 };
 use wayland_client::{
     globals::registry_queue_init,
@@ -97,50 +97,41 @@ use crate::clock_dialog::{
     build_clock_dialog, clock_entrance_frame, ClockDialogState, ClockHit, ClockTab, ClockUi,
 };
 use crate::control_centre::{
-    control_centre_layout, control_centre_scene_morph, describe_command,
-    hit_control_centre_target, ripple_rect_candidates,
-    spawn_control_centre_command, AudioSink,
-    AudioStream, AudioVolumeTarget, BluetoothDevice, ControlCentreAnim, ControlCentreCommand,
-    ControlCentreHit, ControlCentreKey, ControlCentreLayout, ControlCentreModel,
-    ControlCentreQuery, ControlCentreSlider, ControlCentreTarget, ControlCentreView, ControlTile,
-    NetworkStats, PowerProfile, QuickAction, WeatherDay, WeatherHour, WeatherReport, WifiNetwork,
+    control_centre_layout, control_centre_scene_morph, describe_command, hit_control_centre_target,
+    ripple_rect_candidates, spawn_control_centre_command, AudioSink, AudioStream,
+    AudioVolumeTarget, BluetoothDevice, ControlCentreAnim, ControlCentreCommand, ControlCentreHit,
+    ControlCentreKey, ControlCentreLayout, ControlCentreModel, ControlCentreQuery,
+    ControlCentreSlider, ControlCentreTarget, ControlCentreView, ControlTile, NetworkStats,
+    PowerProfile, QuickAction, WeatherDay, WeatherHour, WeatherReport, WifiNetwork,
 };
 use crate::idle::{IdleAction, IdleCapabilities, IdleConfig, IdleState};
 use crate::lockscreen::{
     build_lockscreen_ui, LockAction, LockField, LockKey, LockMedia, LockMediaAction,
-    LockNotification, LockStatusChips, LockUser, LockWeather, LockscreenState,
-    LockscreenTarget, PamAuth,
-};
-use crate::overview::{
-    build_overview_ui_with_snapshots, model_from_windows, DragOutcome,
-    OverviewHit, OverviewMonitor, OverviewOutcome, OverviewSnapshots, OverviewState,
-    OverviewWindow,
-};
-use crate::session::{
-    build_session_ui, command_for, pill_actions_from_csv, SessionAction, SessionEnv, SessionEvent,
-    SessionHit, SessionKey, SessionMode, SessionState,
-};
-use crate::switcher::{
-    build_switcher_ui, SwitcherEvent, SwitcherHit, SwitcherKey, SwitcherState, SwitcherWindow,
+    LockNotification, LockStatusChips, LockUser, LockWeather, LockscreenState, LockscreenTarget,
+    PamAuth,
 };
 use crate::media_dialog::{
-    full_bar_media_play_rect, hit_media_dialog_extras,
-    hit_media_dialog_with_controls, lyrics_scroll_target_for, media_dialog_layout,
-    media_dialog_scene_with_slide, MediaDialogAction,
-    MediaDialogAnim, MediaDialogExtraAction, MediaRippleHit,
-    MediaDialogExtras, MediaDialogModel, MediaDialogPage, TrackSnapshot,
+    full_bar_media_play_rect, hit_media_dialog_extras, hit_media_dialog_with_controls,
+    lyrics_scroll_target_for, media_dialog_layout, media_dialog_scene_with_slide,
+    MediaDialogAction, MediaDialogAnim, MediaDialogExtraAction, MediaDialogExtras,
+    MediaDialogModel, MediaDialogPage, MediaRippleHit, TrackSnapshot,
 };
 use crate::notify_ui::{
-    build_notifications_ui_animated, HitBox, LeavingPopup, NotificationsUi, NotifyHit, NotifyUiState,
+    build_notifications_ui_animated, HitBox, LeavingPopup, NotificationsUi, NotifyHit,
+    NotifyUiState,
 };
 use crate::osd::{
     osd_card_rect_for, osd_scene_with_state, osd_track_value_at, read_lock_leds,
     send_brightness_percent, OsdKind, OsdModel, OsdStatusTracker, OsdTiming, OsdVisualState,
 };
+use crate::overview::{
+    build_overview_ui_with_snapshots, model_from_windows, DragOutcome, OverviewHit,
+    OverviewMonitor, OverviewOutcome, OverviewSnapshots, OverviewState, OverviewWindow,
+};
 use crate::polkit::{PolkitEvent, PolkitHandle, PolkitSnapshot};
 use crate::polkit_ui::{
-    build_polkit_ui_with_field, polkit_modal_scene, polkit_shake_duration_ms,
-    polkit_shake_offset, PolkitUi, PolkitUiHit,
+    build_polkit_ui_with_field, polkit_modal_scene, polkit_shake_duration_ms, polkit_shake_offset,
+    PolkitUi, PolkitUiHit,
 };
 #[cfg(test)]
 use crate::render::paint::dock_layout_animated;
@@ -148,72 +139,74 @@ use crate::render::paint::{
     bar_hit_with_look, bar_input_rects_with_anim, bar_scene_animated_with_look,
     bar_surface_metrics, dock_hit, dock_input_rects, dock_layout_animated_rows,
     dock_scene_animated_rows_with_look, dock_surface_height, docked_launcher_offset,
-    docked_launcher_scene,
-    full_bar_layout, full_workspace_slot_count, launcher_animated_mode_tabs,
+    docked_launcher_scene, full_bar_layout, full_workspace_slot_count, launcher_animated_mode_tabs,
     launcher_hit_animated_look, launcher_layout_for_model, launcher_layout_look,
     launcher_list_viewport_height, launcher_scene_animated_with_look, settings_hit_scrolled,
-    settings_rail_target_t, settings_scene_layers, BarAnim, BarAudio, BarBattery, BarBluetooth, BarClock, BarHit,
-    BarMedia, BarModel, BarMotion, BarStatus, BarTip, BarTrayItem, DockAnim, DockEntry, DockHit,
-    DockLayout, DockTip,
-    DockModel, DockMotion, LauncherHit, LauncherModel, LauncherMotion, LauncherRow,
-    Rect, SettingsHit, SettingsModel, SettingsMotion, SettingsPage,
+    settings_rail_target_t, settings_scene_layers, BarAnim, BarAudio, BarBattery, BarBluetooth,
+    BarClock, BarHit, BarMedia, BarModel, BarMotion, BarStatus, BarTip, BarTrayItem, DockAnim,
+    DockEntry, DockHit, DockLayout, DockModel, DockMotion, DockTip, LauncherHit, LauncherModel,
+    LauncherMotion, LauncherRow, Rect, SettingsHit, SettingsModel, SettingsMotion, SettingsPage,
     DOCK_EXCLUSIVE_ZONE, DOCK_SURFACE_HEIGHT, SETTINGS_DEFAULT_H, SETTINGS_DEFAULT_W,
     SETTINGS_MIN_H, SETTINGS_MIN_W,
 };
-use crate::render::{
-    text_vcenter, FontFamily, RenderOutcome, Renderer, Scene,
-    SurfaceTarget,
-};
+use crate::render::{text_vcenter, FontFamily, RenderOutcome, Renderer, Scene, SurfaceTarget};
 use crate::screenshot_view::{overlay_scene as screenshot_overlay_scene, shot_items_scene};
+use crate::session::{
+    build_session_ui, command_for, pill_actions_from_csv, SessionAction, SessionEnv, SessionEvent,
+    SessionHit, SessionKey, SessionMode, SessionState,
+};
+use crate::switcher::{
+    build_switcher_ui, SwitcherEvent, SwitcherHit, SwitcherKey, SwitcherState, SwitcherWindow,
+};
 use crate::tray_ui::{
     build_tray_menu_card, build_tray_panel, TrayBox, TrayHit, TrayUi, TrayUiState,
 };
 use crate::widget_layer::{
     battery_from_status, has_visible_draws, load_cached_github_for_board, media_from_status,
     network_from_status, replace_if_changed, shortcuts_from_pinned, toggles_from_status,
-    unix_now_secs, MediaAnimator, WeatherFetcher, WeatherLocation, WidgetAdapter,
-    WidgetPollState, WidgetWeatherStamp, WIDGET_LAYER_NAMESPACE,
-    WIDGET_POPUP_LAYER_NAMESPACE, WIDGET_SHEETS_LAYER_NAMESPACE,
+    unix_now_secs, MediaAnimator, WeatherFetcher, WeatherLocation, WidgetAdapter, WidgetPollState,
+    WidgetWeatherStamp, WIDGET_LAYER_NAMESPACE, WIDGET_POPUP_LAYER_NAMESPACE,
+    WIDGET_SHEETS_LAYER_NAMESPACE,
 };
 
 mod app_helpers;
-mod export_protocol;
 mod dock_preview;
+mod export_protocol;
 mod protocols;
 mod state;
 mod util;
 // responsibility modules for the App impl
-mod core;
-mod capture;
-mod launcher;
-mod emoji;
-mod dock;
-mod widget_ui;
-mod surface_edit;
-mod settings;
-mod settings_popup;
-mod text_input;
 mod bar;
-mod tray;
-mod notifications;
-mod polkit;
-mod media_dialog;
+mod capture;
 mod clock_dialog;
 mod control_centre;
-mod osd;
+mod core;
+mod dock;
+mod emoji;
+mod launcher;
 mod loading;
-mod overlays;
-mod session;
-mod overview;
-mod switcher;
 mod lockscreen;
+mod media_dialog;
+mod notifications;
+mod osd;
+mod overlays;
+mod overview;
+mod polkit;
+mod session;
+mod settings;
+mod settings_popup;
+mod surface_edit;
+mod switcher;
+mod text_input;
+mod tray;
 mod wallpaper_ui;
+mod widget_ui;
 
 pub use app_helpers::*;
+pub use dock_preview::*;
 #[allow(unused_imports)]
 pub use protocols::*;
 pub use state::*;
-pub use dock_preview::*;
 pub use util::*;
 
 /// Preference keys that feed the environment font payload.
@@ -277,13 +270,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         .ok();
     let kit_export_manager: Option<
         export_protocol::kit_export_gen::kit_window_export_manager_v1::KitWindowExportManagerV1,
-    > = globals
-        .bind(&qh, 1..=1, KitExportManagerData)
-        .ok();
+    > = globals.bind(&qh, 1..=1, KitExportManagerData).ok();
     let wlr_manager: Option<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1> =
-        globals
-            .bind(&qh, 1..=3, ForeignToplevelManagerData)
-            .ok();
+        globals.bind(&qh, 1..=3, ForeignToplevelManagerData).ok();
 
     let mut prefs_load_failed = false;
     let mut prefs = match Preferences::load() {
@@ -385,7 +374,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 
     let now = Instant::now();
     let punched_theme = theme.with_accent_punch(look.accent_punch);
-    let motion = MotionState::new(prefs.compact_bar, &punched_theme, reduced_motion_requested());
+    let motion = MotionState::new(
+        prefs.compact_bar,
+        &punched_theme,
+        reduced_motion_requested(),
+    );
     let prefs_extra_for_capture = prefs.extra.clone();
     let idle_config = IdleConfig::load(&prefs.extra);
     let idle_caps = probe_idle_capabilities();
@@ -818,12 +811,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 || app.dirty_notifications
                 || app.dirty_tray
                 || app.dirty_media_dialog
-                || app
-                    .media_dialog
-                    .as_ref()
-                    .is_some_and(|dialog| {
-                dialog.anim.is_animating() || dialog.page_slides.is_animating()
-            })
+                || app.media_dialog.as_ref().is_some_and(|dialog| {
+                    dialog.anim.is_animating() || dialog.page_slides.is_animating()
+                })
                 || app.dirty_control_centre
                 || app.dirty_session
                 || app.dirty_overview
@@ -1138,7 +1128,6 @@ pub struct App {
     /// before the connection disconnects and frees the proxy objects.
     conn: Connection,
 }
-
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceKind {

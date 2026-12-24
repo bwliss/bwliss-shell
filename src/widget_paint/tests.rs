@@ -5,8 +5,8 @@
 use super::*;
 use crate::theme::ThemePalette;
 use crate::widgets::{
-    BatteryInfo, DateMark, DateTime, GithubDay, GithubReport, GithubStatus,
-    HourMode, MediaInfo, SystemInfo, Tone, WeatherInfo, WidgetBoard, WidgetData,
+    BatteryInfo, DateMark, DateTime, GithubDay, GithubReport, GithubStatus, HourMode, MediaInfo,
+    SystemInfo, Tone, WeatherInfo, WidgetBoard, WidgetData,
 };
 
 const LIVE_CONFIG: &str = r#"{
@@ -364,7 +364,10 @@ fn live_board_paints_all_seven_in_z_order_and_backgrounds() {
         DrawItem::Rect { fill, .. } => {
             assert_eq!(
                 *fill,
-                rgba(lucid_container_fill(theme.primary_container, 30.0, 0.22), 0.86)
+                rgba(
+                    lucid_container_fill(theme.primary_container, 30.0, 0.22),
+                    0.86
+                )
             );
         }
         _ => unreachable!(),
@@ -448,7 +451,10 @@ fn glance_line_matches_live_screenshot_content_and_shadow() {
     // Lucid's raw (0.5, 1.5) offset from the main text.
     assert!(matches!(
         main_text(&list, "10°"),
-        DrawItem::Text { shadow_text: true, .. }
+        DrawItem::Text {
+            shadow_text: true,
+            ..
+        }
     ));
     let date_xy: Vec<(f32, f32)> = list
         .items
@@ -460,8 +466,14 @@ fn glance_line_matches_live_screenshot_content_and_shadow() {
         .collect();
     assert_eq!(date_xy.len(), 2);
     let (shadow, main) = (date_xy[0], date_xy[1]);
-    assert!((main.0 - shadow.0 + 0.5).abs() < 0.01, "shadow x offset {shadow:?} -> {main:?}");
-    assert!((main.1 - shadow.1 + 1.5).abs() < 0.01, "shadow y offset {shadow:?} -> {main:?}");
+    assert!(
+        (main.0 - shadow.0 + 0.5).abs() < 0.01,
+        "shadow x offset {shadow:?} -> {main:?}"
+    );
+    assert!(
+        (main.1 - shadow.1 + 1.5).abs() < 0.01,
+        "shadow y offset {shadow:?} -> {main:?}"
+    );
 
     let (_, size_t, color_t, ..) = text_main(&list, "10°");
     assert_eq!(size_t, size);
@@ -677,7 +689,10 @@ fn calendar_month_draws_header_weekdays_grid_and_today_pentagon() {
     // raw on_primary role.
     assert_eq!(
         today_color,
-        rgba(lucid_container_fill(theme.primary_container, 20.0, 0.22), 1.0)
+        rgba(
+            lucid_container_fill(theme.primary_container, 20.0, 0.22),
+            1.0
+        )
     );
     assert_eq!(anchor, TextAnchor::Center);
     let polys = polygons(&list);
@@ -799,7 +814,10 @@ fn clock_stack_formats_hours_minutes_dates_and_seconds() {
     // primary itself: Lucid's stack pairing, not the raw roles.
     assert_eq!(
         hour_color,
-        rgba(lucid_container_fill(theme.primary_container, 90.0, 0.22), 1.0)
+        rgba(
+            lucid_container_fill(theme.primary_container, 90.0, 0.22),
+            1.0
+        )
     );
     assert_eq!(min_color, rgba(theme.primary, 1.0));
     assert_eq!(hour_anchor, TextAnchor::Center);
@@ -815,7 +833,10 @@ fn clock_stack_formats_hours_minutes_dates_and_seconds() {
     match &list.items[0] {
         DrawItem::Rect { fill, .. } => assert_eq!(
             *fill,
-            rgba(lucid_container_fill(theme.primary_container, 30.0, 0.22), 0.86)
+            rgba(
+                lucid_container_fill(theme.primary_container, 30.0, 0.22),
+                0.86
+            )
         ),
         _ => unreachable!(),
     }
@@ -871,7 +892,8 @@ fn clock_other_variants_match_lucid_faces() {
         assert!(list.visible, "{variant}");
         assert!(!list.items.is_empty(), "variant {variant} painted nothing");
         assert!(
-            has_text_containing(&list, "3:09") || has_text_containing(&list, "3")
+            has_text_containing(&list, "3:09")
+                || has_text_containing(&list, "3")
                 || has_text_containing(&list, "09"),
             "variant {variant} missing time"
         );
@@ -886,16 +908,35 @@ fn clock_other_variants_match_lucid_faces() {
     let analog = paint("analog");
     // Date window stands in for the 3 tick: day number, tabular.
     assert!(has_text_containing(&analog, "18"), "analog date window");
-    assert!(!has_text_containing(&analog, "3:09"), "analog must not draw digital time");
+    assert!(
+        !has_text_containing(&analog, "3:09"),
+        "analog must not draw digital time"
+    );
     // Cookie face + two hands + centre dot + 11 ticks (3 suppressed).
-    assert!(polygons(&analog).len() >= 3, "analog face/hands: {:?}", polygons(&analog).len());
-    assert!(rects(&analog).iter().any(|(_, _, w, _, _, _, _)| (*w - 14.0).abs() < 0.6 || *w > 15.0), "analog centre/date window");
+    assert!(
+        polygons(&analog).len() >= 3,
+        "analog face/hands: {:?}",
+        polygons(&analog).len()
+    );
+    assert!(
+        rects(&analog)
+            .iter()
+            .any(|(_, _, w, _, _, _, _)| (*w - 14.0).abs() < 0.6 || *w > 15.0),
+        "analog centre/date window"
+    );
     assert_within_bounds(&analog, 1.0);
 
     let dial = paint("dial");
-    assert!(!has_text_containing(&dial, "3:09"), "dial must not draw digital time");
+    assert!(
+        !has_text_containing(&dial, "3:09"),
+        "dial must not draw digital time"
+    );
     // Cookie face + two hand polygons.
-    assert!(polygons(&dial).len() >= 3, "dial face/hands: {:?}", polygons(&dial).len());
+    assert!(
+        polygons(&dial).len() >= 3,
+        "dial face/hands: {:?}",
+        polygons(&dial).len()
+    );
     assert_within_bounds(&dial, 1.0);
 
     // World (eu): London/Paris/Moscow rows, first row accented.
@@ -926,9 +967,13 @@ fn clock_other_variants_match_lucid_faces() {
             .items
             .iter()
             .find_map(|item| match item {
-                DrawItem::Text { text, tabular, tracking_em, weight, .. } if text == figure => {
-                    Some((*tabular, *tracking_em, *weight))
-                }
+                DrawItem::Text {
+                    text,
+                    tabular,
+                    tracking_em,
+                    weight,
+                    ..
+                } if text == figure => Some((*tabular, *tracking_em, *weight)),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("stack figure {figure} missing"));
@@ -989,7 +1034,10 @@ fn system_tiles_layout_metrics_and_spanning_disk() {
     // CPU tint = primary; RAM/Disk = the hue-walked secondary/tertiary
     // families (surface tone), not the raw matugen roles.
     assert_eq!(fills[0].5, with_alpha(rgba(theme.primary, 1.0), 0.22));
-    assert_eq!(fills[1].5, with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22));
+    assert_eq!(
+        fills[1].5,
+        with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22)
+    );
     assert_eq!(
         fills[2].5,
         with_alpha(rgba(lucid_tertiary(&theme, false), 1.0), 0.22)
@@ -1034,7 +1082,10 @@ fn system_tints_go_critical_and_tonal_tone_uses_accent() {
     assert_eq!(fills[0].5, with_alpha(rgba(theme.error, 1.0), 0.22));
     assert_eq!(fills[2].5, with_alpha(rgba(theme.error, 1.0), 0.22));
     // RAM remains secondary below critical.
-    assert_eq!(fills[1].5, with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22));
+    assert_eq!(
+        fills[1].5,
+        with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22)
+    );
 
     // On a tonal card RAM uses inkAccent instead of raw secondary.
     let mut b = board();
@@ -1044,7 +1095,10 @@ fn system_tints_go_critical_and_tonal_tone_uses_accent() {
         .into_iter()
         .filter(|(_, _, _, _, _, fill, _)| (fill[3] - 0.22).abs() < 1e-3)
         .collect();
-    assert_eq!(fills[1].5, with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22));
+    assert_eq!(
+        fills[1].5,
+        with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22)
+    );
     // Critical readings still go red even on a tonal card.
     assert_eq!(fills[0].5, with_alpha(rgba(theme.error, 1.0), 0.22));
     // A non-critical CPU uses the tone accent (secondary here).
@@ -1055,7 +1109,10 @@ fn system_tints_go_critical_and_tonal_tone_uses_accent() {
         .into_iter()
         .filter(|(_, _, _, _, _, fill, _)| (fill[3] - 0.22).abs() < 1e-3)
         .collect();
-    assert_eq!(fills[0].5, with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22));
+    assert_eq!(
+        fills[0].5,
+        with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22)
+    );
 
     // Temperature thresholds: >70 warning, >85 error; negative hidden.
     let mut b = board();
@@ -1179,7 +1236,10 @@ fn media_shape_renders_blob_text_progress_and_transport() {
         .copied()
         .find(|&(_, _, w, h, _, fill, _)| (w - h).abs() < 0.01 && h <= 3.0 && fill == WHITE)
         .expect("progress stop indicator");
-    assert!(stop.0 > track.0 + track.2, "the end stop must not overpaint the track");
+    assert!(
+        stop.0 > track.0 + track.2,
+        "the end stop must not overpaint the track"
+    );
     let fill = &polys[2].0;
     let first = fill[0];
     let end = fill[fill.len() / 2 - 1];
@@ -1522,8 +1582,14 @@ fn visualiser_active_bars_gradient_flip_and_rounding() {
     assert!(r[0].2 > 8.0 && r[0].2 < 11.0);
     assert!(r[0].4[0] > 2.0); // rounded tips
                               // Gradient endpoints are pinned to the accent's tone (Lucid
-    // atTone pin): first ≈ primary, last = tertiary at the accent tone.
-    let to_u8 = |c: [f32; 4]| [ (c[0]*255.0).round() as u8, (c[1]*255.0).round() as u8, (c[2]*255.0).round() as u8 ];
+                              // atTone pin): first ≈ primary, last = tertiary at the accent tone.
+    let to_u8 = |c: [f32; 4]| {
+        [
+            (c[0] * 255.0).round() as u8,
+            (c[1] * 255.0).round() as u8,
+            (c[2] * 255.0).round() as u8,
+        ]
+    };
     let b = board();
     let wstyle = Style::resolve(&b.instances[3], &theme, 0.86, -1.0, -1.0, 1.0);
     let accent_rgb = to_u8(wstyle.accent);
@@ -1531,7 +1597,10 @@ fn visualiser_active_bars_gradient_flip_and_rounding() {
     for (got, want) in r[0].5.iter().zip(expect_first) {
         assert!((*got - want).abs() < 0.03, "first {got} vs {want}");
     }
-    let expect_last = rgba(lucid_at_tone(to_u8(wstyle.tertiary), lucid_tone_of(accent_rgb)), 1.0);
+    let expect_last = rgba(
+        lucid_at_tone(to_u8(wstyle.tertiary), lucid_tone_of(accent_rgb)),
+        1.0,
+    );
     for (got, want) in r[106].5.iter().zip(expect_last) {
         assert!((*got - want).abs() < 0.03, "last {got} vs {want}");
     }
@@ -1980,21 +2049,39 @@ fn system_variants_bars_rings_graph_compact_network() {
 
     let bars = paint("bars");
     for expected in ["Processor", "Memory", "Disk", "34%", "62%", "48%"] {
-        assert!(has_text_containing(&bars, expected), "bars missing {expected}");
+        assert!(
+            has_text_containing(&bars, expected),
+            "bars missing {expected}"
+        );
     }
-    assert!(has_text_containing(&bars, "9.8 of 16 GB"), "bars ram detail");
-    assert!(has_text_containing(&bars, "240 GB free"), "bars disk detail");
+    assert!(
+        has_text_containing(&bars, "9.8 of 16 GB"),
+        "bars ram detail"
+    );
+    assert!(
+        has_text_containing(&bars, "240 GB free"),
+        "bars disk detail"
+    );
     assert_eq!(text_tabular(&bars, "62%"), Some(true), "bars value tabular");
     assert_within_bounds(&bars, 1.0);
 
     let rings = paint("rings");
     for expected in ["CPU", "RAM", "Disk", "34%", "62%", "48%"] {
-        assert!(has_text_containing(&rings, expected), "rings missing {expected}");
+        assert!(
+            has_text_containing(&rings, expected),
+            "rings missing {expected}"
+        );
     }
-    assert_eq!(text_tabular(&rings, "34%"), Some(true), "rings value tabular");
-    let arcs = rings.items.iter().filter(|item| {
-        matches!(item, DrawItem::Polygon { points, .. } if points.len() > 24)
-    }).count();
+    assert_eq!(
+        text_tabular(&rings, "34%"),
+        Some(true),
+        "rings value tabular"
+    );
+    let arcs = rings
+        .items
+        .iter()
+        .filter(|item| matches!(item, DrawItem::Polygon { points, .. } if points.len() > 24))
+        .count();
     assert!(arcs >= 3, "expected the rings to use continuous paths");
     assert_within_bounds(&rings, 1.0);
 
@@ -2002,26 +2089,47 @@ fn system_variants_bars_rings_graph_compact_network() {
     assert!(has_text_containing(&graph, "Processor"), "graph head");
     assert!(has_text_containing(&graph, "load 1.2"), "graph load");
     assert!(has_text_containing(&graph, "62%"), "graph ram chip");
-    assert_eq!(text_tabular(&graph, "34%"), Some(true), "graph value tabular");
+    assert_eq!(
+        text_tabular(&graph, "34%"),
+        Some(true),
+        "graph value tabular"
+    );
     assert!(
-        graph.items.iter().any(|item| matches!(item, DrawItem::Polyline { .. })),
+        graph
+            .items
+            .iter()
+            .any(|item| matches!(item, DrawItem::Polyline { .. })),
         "graph spark"
     );
     assert_within_bounds(&graph, 1.0);
 
     let compact = paint("compact");
     for expected in ["CPU", "RAM", "Disk"] {
-        assert!(has_text_containing(&compact, expected), "compact missing {expected}");
+        assert!(
+            has_text_containing(&compact, expected),
+            "compact missing {expected}"
+        );
     }
-    assert_eq!(text_tabular(&compact, "48%"), Some(true), "compact value tabular");
+    assert_eq!(
+        text_tabular(&compact, "48%"),
+        Some(true),
+        "compact value tabular"
+    );
     assert_within_bounds(&compact, 1.0);
 
     let network = paint("network");
     assert!(has_text_containing(&network, "Down"), "network down label");
     assert!(has_text_containing(&network, "Up"), "network up label");
-    assert!(has_text_containing(&network, "2.3 MB/s"), "network down rate");
+    assert!(
+        has_text_containing(&network, "2.3 MB/s"),
+        "network down rate"
+    );
     assert!(has_text_containing(&network, "303 KB/s"), "network up rate");
-    assert_eq!(text_tabular(&network, "2.3 MB/s"), Some(true), "network rate tabular");
+    assert_eq!(
+        text_tabular(&network, "2.3 MB/s"),
+        Some(true),
+        "network rate tabular"
+    );
     let net_lines = network
         .items
         .iter()
@@ -2068,7 +2176,11 @@ fn media_variants_paint_and_title_elision_follows_scroll() {
     }
 
     let card = paint("card", true);
-    for action in [MediaControl::Toggle, MediaControl::Previous, MediaControl::Next] {
+    for action in [
+        MediaControl::Toggle,
+        MediaControl::Previous,
+        MediaControl::Next,
+    ] {
         assert!(has_action(&card, action), "card missing {action:?}");
     }
     assert!(has_text_containing(&card, "0:30"), "card seek position");
@@ -2080,23 +2192,44 @@ fn media_variants_paint_and_title_elision_follows_scroll() {
         .map(|(t, ..)| t)
         .find(|t| t.starts_with("A Very Long"))
         .expect("row scrolling title");
-    assert!(!row_title.contains('\u{2026}'), "scrolling title must clip, got {row_title}");
+    assert!(
+        !row_title.contains('\u{2026}'),
+        "scrolling title must clip, got {row_title}"
+    );
     assert!(row_title.len() < "A Very Long Track Title That Keeps Going And Going".len());
     let row_elide = paint("row", false);
-    assert!(has_text_containing(&row_elide, "\u{2026}"), "non-scrolling title must elide");
+    assert!(
+        has_text_containing(&row_elide, "\u{2026}"),
+        "non-scrolling title must elide"
+    );
 
     let disc = paint("disc", true);
-    assert!(!has_text_containing(&disc, "A Very Long"), "disc must not draw a title");
-    assert!(!has_action(&disc, MediaControl::Toggle), "disc play hidden while playing");
+    assert!(
+        !has_text_containing(&disc, "A Very Long"),
+        "disc must not draw a title"
+    );
+    assert!(
+        !has_action(&disc, MediaControl::Toggle),
+        "disc play hidden while playing"
+    );
 
     for variant in ["art", "pill", "orbit", "capsule"] {
         let list = paint(variant, true);
         assert!(has_action(&list, MediaControl::Toggle), "{variant} toggle");
         assert!(has_text_containing(&list, "A Very Long"), "{variant} title");
     }
-    assert!(has_action(&paint("pill", true), MediaControl::Next), "pill next");
-    assert!(has_action(&paint("orbit", true), MediaControl::Next), "orbit next");
-    assert!(has_action(&paint("capsule", true), MediaControl::Next), "capsule next");
+    assert!(
+        has_action(&paint("pill", true), MediaControl::Next),
+        "pill next"
+    );
+    assert!(
+        has_action(&paint("orbit", true), MediaControl::Next),
+        "orbit next"
+    );
+    assert!(
+        has_action(&paint("capsule", true), MediaControl::Next),
+        "capsule next"
+    );
 }
 
 fn oval_theme(light: bool) -> ThemePalette {
@@ -2139,7 +2272,11 @@ fn rel_luminance(color: Rgba) -> f32 {
 fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
     let (hi, lo) = {
         let (x, y) = (rel_luminance(a), rel_luminance(b));
-        if x >= y { (x, y) } else { (y, x) }
+        if x >= y {
+            (x, y)
+        } else {
+            (y, x)
+        }
     };
     (hi + 0.05) / (lo + 0.05)
 }
@@ -2157,7 +2294,13 @@ fn tone_of(color: Rgba) -> f32 {
 /// and the time text after it (Lucid ClockWidget.qml oval stack). The
 /// face is a pill rect, not a polygon: the scene composites shapes
 /// after rects, so a polygon face would paint over the band.
-fn oval_parts(theme: &ThemePalette, bw: f32, bh: f32, seconds: bool, tone: Tone) -> (Rgba, Rgba, (f32, f32, f32), Rgba) {
+fn oval_parts(
+    theme: &ThemePalette,
+    bw: f32,
+    bh: f32,
+    seconds: bool,
+    tone: Tone,
+) -> (Rgba, Rgba, (f32, f32, f32), Rgba) {
     let data = WidgetData::at(now());
     let mut inst = board().instance("w18").unwrap().clone();
     inst.variant = "oval".to_string();
@@ -2173,8 +2316,13 @@ fn oval_parts(theme: &ThemePalette, bw: f32, bh: f32, seconds: bool, tone: Tone)
         .position(|i| matches!(i, DrawItem::Rect { .. }))
         .expect("oval face rect");
     let face = match &list.items[face_idx] {
-        DrawItem::Rect { fill, radii, w, h, .. } => {
-            assert!((radii[0] - *w * 0.5).abs() < 1.5 && (*w - *h).abs() < 1.5, "face must be a round pill rect");
+        DrawItem::Rect {
+            fill, radii, w, h, ..
+        } => {
+            assert!(
+                (radii[0] - *w * 0.5).abs() < 1.5 && (*w - *h).abs() < 1.5,
+                "face must be a round pill rect"
+            );
             *fill
         }
         _ => unreachable!(),
@@ -2186,7 +2334,9 @@ fn oval_parts(theme: &ThemePalette, bw: f32, bh: f32, seconds: bool, tone: Tone)
             .position(|i| matches!(i, DrawItem::Rect { .. }))
             .expect("oval accent band rect");
     let (band, band_w, band_h, band_r) = match &list.items[band_idx] {
-        DrawItem::Rect { w, h, radii, fill, .. } => (*fill, *w, *h, radii[0]),
+        DrawItem::Rect {
+            w, h, radii, fill, ..
+        } => (*fill, *w, *h, radii[0]),
         _ => unreachable!(),
     };
     let time_idx = list
@@ -2212,7 +2362,11 @@ fn oval_dark_theme_band_visible_and_text_contrasts() {
         tone_of(band),
         tone_of(face)
     );
-    assert!(tone_of(ink) < 35.0, "dark theme on-fill ink must be deep, got tone {}", tone_of(ink));
+    assert!(
+        tone_of(ink) < 35.0,
+        "dark theme on-fill ink must be deep, got tone {}",
+        tone_of(ink)
+    );
     assert!(
         contrast_ratio(ink, band) >= 4.5,
         "dark time ink on band contrast {} < 4.5",
@@ -2232,7 +2386,11 @@ fn oval_light_theme_band_visible_and_text_contrasts() {
     );
     // Lucid fgOnFill is tone 98 in light schemes (Theme.qml): pale ink on
     // the tone-40 primary band, never the dark tone-20 ink.
-    assert!(tone_of(ink) > 80.0, "light theme on-fill ink must be pale, got tone {}", tone_of(ink));
+    assert!(
+        tone_of(ink) > 80.0,
+        "light theme on-fill ink must be pale, got tone {}",
+        tone_of(ink)
+    );
     assert!(
         contrast_ratio(ink, band) >= 4.0,
         "light time ink on band contrast {} < 4.0",
@@ -2278,7 +2436,10 @@ fn oval_band_geometry_holds_across_scales_and_states() {
                     "band must keep the 84x38 pill aspect at {bw}x{bh}, got {band_w}x{band_h}"
                 );
                 assert!(band_w <= d * 1.05, "band wider than the face at {bw}x{bh}");
-                assert!(band_w > 0.0 && band_h > 0.0, "band must have area at {bw}x{bh}");
+                assert!(
+                    band_w > 0.0 && band_h > 0.0,
+                    "band must have area at {bw}x{bh}"
+                );
                 assert!(
                     (band_r - band_h * 0.5).abs() < 1.5,
                     "band must stay a pill (radius half height) at {bw}x{bh}, got r={band_r} h={band_h}"

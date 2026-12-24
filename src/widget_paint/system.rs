@@ -128,7 +128,10 @@ pub fn metric_tint(key: &str, value: f32, style: &Style, theme: &ThemePalette) -
     }
     if key == "temp" && value > 0.7 {
         // Lucid `Theme.warning` (statusHue 45), not the tertiary family.
-        return rgba(lucid_warning(theme, lucid_tone_of(theme.surface) > 50.0), 1.0);
+        return rgba(
+            lucid_warning(theme, lucid_tone_of(theme.surface) > 50.0),
+            1.0,
+        );
     }
     match key {
         "ram" | "gpu" => {
@@ -214,7 +217,11 @@ pub fn paint_spark(
 ) -> f32 {
     let peak = if auto_scale {
         let m = samples.iter().copied().fold(0.0f32, f32::max);
-        if m > 0.0 { m * 1.15 } else { 1.0 }
+        if m > 0.0 {
+            m * 1.15
+        } else {
+            1.0
+        }
     } else {
         1.0
     };
@@ -265,7 +272,12 @@ pub fn paint_spark(
     peak
 }
 
-pub fn paint_system(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_system(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match inst.variant.as_str() {
         "bars" => return paint_system_bars(canvas, inst, style, ctx),
         "rings" => return paint_system_rings(canvas, inst, style, ctx),
@@ -326,11 +338,32 @@ pub fn paint_system(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, c
             pts.push((x + width - rt, top));
             arc(&mut pts, x + width - rt, top + rt, rt, -FRAC_PI_2, 0.0);
             pts.push((x + width, y + tile_h - rb));
-            arc(&mut pts, x + width - rb, y + tile_h - rb, rb, 0.0, FRAC_PI_2);
+            arc(
+                &mut pts,
+                x + width - rb,
+                y + tile_h - rb,
+                rb,
+                0.0,
+                FRAC_PI_2,
+            );
             pts.push((x + rb, y + tile_h));
-            arc(&mut pts, x + rb, y + tile_h - rb, rb, FRAC_PI_2, std::f32::consts::PI);
+            arc(
+                &mut pts,
+                x + rb,
+                y + tile_h - rb,
+                rb,
+                FRAC_PI_2,
+                std::f32::consts::PI,
+            );
             pts.push((x, top + rt));
-            arc(&mut pts, x + rt, top + rt, rt, std::f32::consts::PI, 3.0 * FRAC_PI_2);
+            arc(
+                &mut pts,
+                x + rt,
+                top + rt,
+                rt,
+                std::f32::consts::PI,
+                3.0 * FRAC_PI_2,
+            );
             canvas.polygon(
                 pts,
                 with_alpha(tint, 0.22),
@@ -401,7 +434,12 @@ fn solid_track(style: &Style) -> Rgba {
 }
 
 /// Lucid meters ("bars"): a labelled row per reading over a thick bar.
-pub fn paint_system_bars(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_system_bars(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let metrics = system_metrics(inst, &ctx.data.system);
     if metrics.is_empty() {
         return;
@@ -488,7 +526,12 @@ pub fn paint_system_bars(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
 }
 
 /// Lucid rings: one thick ring per reading, icon inside, number under.
-pub fn paint_system_rings(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_system_rings(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let metrics = system_metrics(inst, &ctx.data.system);
     if metrics.is_empty() {
         return;
@@ -549,7 +592,12 @@ pub fn paint_system_rings(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
 }
 
 /// Lucid graph: processor head + load, cpu spark, chips for the rest.
-pub fn paint_system_graph(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_system_graph(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let metrics = system_metrics(inst, &ctx.data.system);
     if metrics.is_empty() {
         return;
@@ -622,7 +670,14 @@ pub fn paint_system_graph(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
         let text_w = text_width(&metric.text, text_size, 640);
         let chip_w = canvas.u(15.0) + canvas.u(6.0) + text_w + canvas.u(20.0);
         metric_target(canvas, metric.key, chip_x, chip_y, chip_w, chip_h);
-        canvas.rect(chip_x, chip_y, chip_w, chip_h, chip_h * 0.5, with_alpha(style.ink, 0.08));
+        canvas.rect(
+            chip_x,
+            chip_y,
+            chip_w,
+            chip_h,
+            chip_h * 0.5,
+            with_alpha(style.ink, 0.08),
+        );
         let row_w = canvas.u(15.0) + canvas.u(6.0) + text_w;
         let row_x = chip_x + (chip_w - row_w) * 0.5;
         canvas.icon(
@@ -669,7 +724,8 @@ pub fn paint_system_compact(
         .iter()
         .take(3)
         .map(|m| {
-            let text_w = text_width(&m.text, value_size, 680).max(text_width(m.short, short_size, 560));
+            let text_w =
+                text_width(&m.text, value_size, 680).max(text_width(m.short, short_size, 560));
             (m, ring + canvas.u(8.0) + text_w)
         })
         .collect();
@@ -721,11 +777,20 @@ pub fn paint_system_compact(
 }
 
 /// Lucid network: down/up rate cells over two shared-scale sparks.
-pub fn paint_system_network(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_system_network(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let info = &ctx.data.system;
     let margin = canvas.u(18.0);
     let content_w = (canvas.w - margin * 2.0).max(1.0);
-    let up_color = if style.tonal { style.dim } else { style.tertiary };
+    let up_color = if style.tonal {
+        style.dim
+    } else {
+        style.tertiary
+    };
     let cells = [
         ("arrow_downward", "Down", info.net_down_bps, style.accent),
         ("arrow_upward", "Up", info.net_up_bps, up_color),
@@ -742,8 +807,20 @@ pub fn paint_system_network(canvas: &mut Canvas, inst: &WidgetInstance, style: &
         let rate_w = text_width(&rate, rate_size, 660);
         let cell_w = circle + canvas.u(8.0) + rate_w.max(text_width(label, label_size, 560));
         metric_target(canvas, "cpu", x, margin, cell_w, head_h);
-        canvas.circle(x + circle * 0.5, margin + head_h * 0.5, circle * 0.5, with_alpha(color, 0.16));
-        canvas.icon_centered(icon, x + circle * 0.5, margin + head_h * 0.5, canvas.u(18.0), color, 1.0);
+        canvas.circle(
+            x + circle * 0.5,
+            margin + head_h * 0.5,
+            circle * 0.5,
+            with_alpha(color, 0.16),
+        );
+        canvas.icon_centered(
+            icon,
+            x + circle * 0.5,
+            margin + head_h * 0.5,
+            canvas.u(18.0),
+            color,
+            1.0,
+        );
         let col_x = x + circle + canvas.u(8.0);
         let col_top = margin + (head_h - (rate_lh - canvas.u(3.0) + label_lh)) * 0.5;
         canvas.tabular_text_at(
@@ -782,11 +859,7 @@ pub fn paint_system_network(canvas: &mut Canvas, inst: &WidgetInstance, style: &
         2.5,
         true,
     );
-    let up_samples: Vec<f32> = info
-        .up_history
-        .iter()
-        .map(|v| v / peak.max(1.0))
-        .collect();
+    let up_samples: Vec<f32> = info.up_history.iter().map(|v| v / peak.max(1.0)).collect();
     paint_spark(
         canvas,
         margin,

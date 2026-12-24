@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Power and profile subview painting.
 
-use super::*;
 use super::super::capped_text;
 use super::sliders::paint_generic_horizontal_slider;
+use super::*;
 
 pub fn paint_audio(
     scene: &mut Scene,
@@ -88,7 +88,11 @@ pub fn paint_audio(
         );
         let name_size = look.fs(12.0).max(9.5);
         let name_x = row.rect.x + look.dp(44.0);
-        let meter = if sink.is_default { model.output_meter } else { None };
+        let meter = if sink.is_default {
+            model.output_meter
+        } else {
+            None
+        };
         let name_w = (row.rect.w - look.dp(if meter.is_some() { 132.0 } else { 64.0 })).max(40.0);
         scene.text(
             name_x,
@@ -125,7 +129,10 @@ pub fn paint_audio(
                 let h = look.dp(6.0 + i as f32 * 1.4);
                 scene.round_rect(
                     row.rect.right() - look.dp(42.0) - w + i as f32 * (bar_w + gap),
-                    row.rect.cy() - h * 0.5, bar_w, h, bar_w * 0.5,
+                    row.rect.cy() - h * 0.5,
+                    bar_w,
+                    h,
+                    bar_w * 0.5,
                     rgba(theme.primary, 0.18 + 0.82 * active),
                 );
             }
@@ -151,8 +158,8 @@ pub fn paint_audio(
             .first()
             .map(|s| s.row.y)
             .unwrap_or(sub.body.y + 30.0);
-        let section_y = (first_slider_y - line_height(look.fs(11.0).max(9.0)) - look.dp(10.0))
-            .max(sub.label_y);
+        let section_y =
+            (first_slider_y - line_height(look.fs(11.0).max(9.0)) - look.dp(10.0)).max(sub.label_y);
         scene.text(
             sub.header.x + look.dp(4.0),
             section_y,
@@ -350,8 +357,7 @@ pub fn paint_power_profile(
             rgba(theme.primary, 1.0),
         );
         let name_x = row.rect.x + look.dp(9.0) + bubble + look.dp(10.0);
-        let name_w =
-            (row.rect.w - look.dp(9.0) - bubble - look.dp(10.0) - look.dp(42.0)).max(40.0);
+        let name_w = (row.rect.w - look.dp(9.0) - bubble - look.dp(10.0) - look.dp(42.0)).max(40.0);
         let name_size = look.fs(12.0).max(10.0);
         scene.text(
             name_x,

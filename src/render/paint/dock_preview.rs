@@ -98,10 +98,7 @@ pub struct DockPreviewPointerOutcome {
     pub action: Option<DockPreviewAction>,
 }
 
-fn set_hover(
-    state: &mut DockPreviewPointerState,
-    hit: Option<DockPreviewHit>,
-) {
+fn set_hover(state: &mut DockPreviewPointerState, hit: Option<DockPreviewHit>) {
     match hit {
         Some(DockPreviewHit::Card(index)) => {
             state.hover = Some(index);
@@ -239,8 +236,8 @@ pub fn dock_preview_layout(model: &DockPreviewModel, look: &LookConfig) -> DockP
     };
     let bridge_h = (model.dock_top - panel.bottom()).max(0.0);
     let bridge_w = look.dp(96.0).min(panel_w);
-    let bridge_x = (model.anchor_x - bridge_w * 0.5)
-        .clamp(panel.x, (panel.right() - bridge_w).max(panel.x));
+    let bridge_x =
+        (model.anchor_x - bridge_w * 0.5).clamp(panel.x, (panel.right() - bridge_w).max(panel.x));
     let bridge = Rect {
         x: bridge_x,
         y: panel.bottom(),
@@ -361,13 +358,7 @@ fn white_pixel_asset() -> Arc<IconAsset> {
     }))
 }
 
-fn paint_tinted_round(
-    scene: &mut Scene,
-    rect: Rect,
-    radius: f32,
-    color: Rgba,
-    alpha: f32,
-) {
+fn paint_tinted_round(scene: &mut Scene, rect: Rect, radius: f32, color: Rgba, alpha: f32) {
     let alpha = alpha.clamp(0.0, 1.0);
     if alpha <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
         return;
@@ -436,9 +427,8 @@ fn ring_mask(width: f32, height: f32, radius: f32, border: f32) -> Arc<IconAsset
             pixels[off..off + 4].copy_from_slice(&[a, a, a, a]);
         }
     }
-    let asset = Arc::new(
-        IconAsset::from_premultiplied_rgba(w, h, pixels).expect("ring mask asset"),
-    );
+    let asset =
+        Arc::new(IconAsset::from_premultiplied_rgba(w, h, pixels).expect("ring mask asset"));
     if let Ok(mut guard) = cache.lock() {
         guard.insert(key, Arc::clone(&asset));
     }
@@ -581,15 +571,15 @@ pub fn dock_preview_scene(
                 TextAnchor::Center,
             );
         }
-        let highlight = if pressed_card { 0.11 } else if hovered { 0.06 } else { 0.0 };
+        let highlight = if pressed_card {
+            0.11
+        } else if hovered {
+            0.06
+        } else {
+            0.0
+        };
         if highlight > 0.0 {
-            paint_tinted_round(
-                &mut scene,
-                shown,
-                radius,
-                palette.on_surface,
-                highlight,
-            );
+            paint_tinted_round(&mut scene, shown, radius, palette.on_surface, highlight);
         }
         if card.focused && !hovered {
             paint_tinted_ring(
@@ -617,10 +607,7 @@ pub fn dock_preview_scene(
                 button
             };
             let (fill, fill_alpha) = if close_hovered {
-                (
-                    palette.error,
-                    if pressed_close { 0.82 } else { 1.0 },
-                )
+                (palette.error, if pressed_close { 0.82 } else { 1.0 })
             } else {
                 (palette.container_highest, 0.92)
             };
@@ -787,7 +774,10 @@ mod tests {
             dock_preview_hit(&layout, card.x + look.dp(12.0), card.cy()),
             Some(DockPreviewHit::Card(1))
         );
-        assert_eq!(dock_preview_hit(&layout, layout.panel.x - 10.0, layout.panel.y), None);
+        assert_eq!(
+            dock_preview_hit(&layout, layout.panel.x - 10.0, layout.panel.y),
+            None
+        );
         let rects = dock_preview_input_rects(&layout);
         assert_eq!(rects.first().copied(), Some(layout.panel));
         assert_eq!(rects.len(), 2);
@@ -885,8 +875,7 @@ mod tests {
     #[test]
     fn animation_segment_and_presence_are_bounded() {
         let look = LookConfig::default();
-        let (a0, s0) =
-            dock_preview_segment_transform(0.0, DOCK_PREVIEW_CLOSED_SCALE, true, 0.0);
+        let (a0, s0) = dock_preview_segment_transform(0.0, DOCK_PREVIEW_CLOSED_SCALE, true, 0.0);
         assert_eq!((a0, s0), (0.0, DOCK_PREVIEW_CLOSED_SCALE));
         let (a1, s1) = dock_preview_segment_transform(0.0, DOCK_PREVIEW_CLOSED_SCALE, true, 1.0);
         assert_eq!((a1, s1), (1.0, 1.0));

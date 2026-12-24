@@ -2,8 +2,8 @@
 
 //! The Today page painter for the clock dialog.
 
-use crate::render::icon_vcenter;
 use super::*;
+use crate::render::icon_vcenter;
 
 #[allow(clippy::too_many_arguments)]
 pub fn paint_today(
@@ -20,7 +20,12 @@ pub fn paint_today(
     let next_h = look.dp(62.0);
     let top_h = (vp.h - next_h - gap).max(160.0);
     let hero_w = look.dp(250.0).min(vp.w * 0.42);
-    let hero = Rect { x: vp.x, y: vp.y, w: hero_w, h: top_h };
+    let hero = Rect {
+        x: vp.x,
+        y: vp.y,
+        w: hero_w,
+        h: top_h,
+    };
     let wcard = Rect {
         x: hero.right() + gap,
         y: vp.y,
@@ -30,7 +35,14 @@ pub fn paint_today(
     let card_r = look.rad(28.0);
     let card_glass = look.glass_alpha.clamp(0.0, 1.0);
 
-    scene.round_rect(hero.x, hero.y, hero.w, hero.h, card_r, rgba(theme.primary_container, card_glass));
+    scene.round_rect(
+        hero.x,
+        hero.y,
+        hero.w,
+        hero.h,
+        card_r,
+        rgba(theme.primary_container, card_glass),
+    );
     let cookie_sz = look.dp(206.0).min(hero.w - look.dp(20.0));
     scene.material_shape_rotated(
         hero.cx() - cookie_sz * 0.5,
@@ -63,7 +75,10 @@ pub fn paint_today(
     let hour_display = if look.bar.clock_24h {
         format!("{:02}", now.hour)
     } else {
-        let h12 = match now.hour % 12 { 0 => 12, h => h };
+        let h12 = match now.hour % 12 {
+            0 => 12,
+            h => h,
+        };
         format!("{h12}")
     };
     let big_s = look.fs(74.0);
@@ -108,11 +123,20 @@ pub fn paint_today(
             _ => "Good night",
         };
         let user = std::env::var("USER").unwrap_or_default();
-        let greeting = if user.is_empty() { greeting.to_owned() } else { format!("{greeting}, {user}") };
+        let greeting = if user.is_empty() {
+            greeting.to_owned()
+        } else {
+            format!("{greeting}, {user}")
+        };
         let greeting_w = greeting.chars().count() as f32 * look.fs(11.5) * 0.54;
         let pill_w = look.dp(44.0);
         let pill_h = look.dp(24.0);
-        let row_w = greeting_w + if look.bar.clock_24h { 0.0 } else { pill_w + look.dp(6.0) };
+        let row_w = greeting_w
+            + if look.bar.clock_24h {
+                0.0
+            } else {
+                pill_w + look.dp(6.0)
+            };
         let row_x = hero.cx() - row_w * 0.5;
         if !look.bar.clock_24h {
             scene.round_rect(
@@ -135,7 +159,12 @@ pub fn paint_today(
             );
         }
         scene.text(
-            row_x + if look.bar.clock_24h { 0.0 } else { pill_w + look.dp(6.0) },
+            row_x
+                + if look.bar.clock_24h {
+                    0.0
+                } else {
+                    pill_w + look.dp(6.0)
+                },
             text_vcenter(hero.bottom() - look.dp(40.0) + pill_h * 0.5, look.fs(11.5)),
             greeting,
             look.fs(11.5),
@@ -146,7 +175,14 @@ pub fn paint_today(
     }
 
     // Weather card.
-    scene.round_rect(wcard.x, wcard.y, wcard.w, wcard.h, card_r, rgba(theme.surface_container_high, card_glass));
+    scene.round_rect(
+        wcard.x,
+        wcard.y,
+        wcard.w,
+        wcard.h,
+        card_r,
+        rgba(theme.surface_container_high, card_glass),
+    );
     if let Some(w) = weather {
         let (icon, label) = weather_icon_and_label(w.code, w.is_day);
         let badge = look.dp(64.0);
@@ -218,8 +254,18 @@ pub fn paint_today(
         let mut cx = wcard.x + look.dp(22.0);
         let chip_data = [
             ("umbrella", format!("{}% rain", w.pop)),
-            ("wb_twilight", w.sunrise_minute.map_or("--:--".to_owned(), |m| format!("{:02}:{:02}", m / 60, m % 60))),
-            ("nights_stay", w.sunset_minute.map_or("--:--".to_owned(), |m| format!("{:02}:{:02}", m / 60, m % 60))),
+            (
+                "wb_twilight",
+                w.sunrise_minute.map_or("--:--".to_owned(), |m| {
+                    format!("{:02}:{:02}", m / 60, m % 60)
+                }),
+            ),
+            (
+                "nights_stay",
+                w.sunset_minute.map_or("--:--".to_owned(), |m| {
+                    format!("{:02}:{:02}", m / 60, m % 60)
+                }),
+            ),
         ];
         for (ico, text) in chip_data {
             let cw = look.dp(38.0) + text.chars().count() as f32 * look.fs(12.0) * 0.56;
@@ -276,7 +322,9 @@ pub fn paint_today(
                         .nth(1)
                         .and_then(|t| t.split(':').next())
                         .and_then(|hh| hh.parse::<u16>().ok())
-                        .map(|hour| format_clock_hm(hour as u8, 0, look.bar.clock_24h).replace(":00", ""))
+                        .map(|hour| {
+                            format_clock_hm(hour as u8, 0, look.bar.clock_24h).replace(":00", "")
+                        })
                         .unwrap_or_else(|| format!("+{}h", i * 3))
                 };
                 scene.text_anchored(
@@ -285,7 +333,11 @@ pub fn paint_today(
                     label,
                     look.fs(11.0),
                     500,
-                    if i == 0 { rgba(theme.primary, 1.0) } else { rgba(theme.on_surface_variant, 1.0) },
+                    if i == 0 {
+                        rgba(theme.primary, 1.0)
+                    } else {
+                        rgba(theme.on_surface_variant, 1.0)
+                    },
                     FontFamily::Sans,
                     TextAnchor::Center,
                 );
@@ -323,8 +375,8 @@ pub fn paint_today(
         } else {
             look.dp(14.0)
         };
-        let show_daily = !days.is_empty()
-            && cursor_y + daily_lead + daily_h <= wcard.bottom() - look.dp(16.0);
+        let show_daily =
+            !days.is_empty() && cursor_y + daily_lead + daily_h <= wcard.bottom() - look.dp(16.0);
         if show_daily {
             if show_hourly {
                 scene.round_rect(
@@ -353,7 +405,11 @@ pub fn paint_today(
                     _ => (weekday_mon0(now.year, now.month, now.day) + (i as u8 + 1)) % 7,
                 };
                 let name = SHORT_WEEKDAYS[mon0 as usize % 7];
-                let (mx, mn) = if imperial { (day.max_f, day.min_f) } else { (day.max_c, day.min_c) };
+                let (mx, mn) = if imperial {
+                    (day.max_f, day.min_f)
+                } else {
+                    (day.max_c, day.min_c)
+                };
                 let range = format!("{mx}° {mn}°");
                 let text_w = [
                     name.chars().count() as f32 * look.fs(12.0) * 0.56,
@@ -380,7 +436,8 @@ pub fn paint_today(
                     FontFamily::Sans,
                 );
                 let (ico, _) = weather_icon_and_label(day.code, true);
-                let icon_cx = (x + text_w + look.dp(4.0) + look.dp(12.0)).min(x + col_w - look.dp(12.0));
+                let icon_cx =
+                    (x + text_w + look.dp(4.0) + look.dp(12.0)).min(x + col_w - look.dp(12.0));
                 scene.text_anchored(
                     icon_cx,
                     icon_vcenter(cursor_y + daily_h * 0.5, look.dp(24.0)),
@@ -420,9 +477,24 @@ pub fn paint_today(
     }
 
     // Bottom upcoming reminder strip.
-    let strip = Rect { x: vp.x, y: hero.bottom() + gap, w: vp.w, h: next_h };
-    scene.round_rect(strip.x, strip.y, strip.w, strip.h, card_r, rgba(theme.surface_container_high, card_glass));
-    let upcoming = state.reminders.iter().min_by_key(|r| (r.year, r.month, r.day, r.hour, r.minute));
+    let strip = Rect {
+        x: vp.x,
+        y: hero.bottom() + gap,
+        w: vp.w,
+        h: next_h,
+    };
+    scene.round_rect(
+        strip.x,
+        strip.y,
+        strip.w,
+        strip.h,
+        card_r,
+        rgba(theme.surface_container_high, card_glass),
+    );
+    let upcoming = state
+        .reminders
+        .iter()
+        .min_by_key(|r| (r.year, r.month, r.day, r.hour, r.minute));
     let badge_s = look.dp(38.0);
     let badge_x = strip.x + look.dp(14.0);
     let badge_y = strip.cy() - badge_s * 0.5;
@@ -441,7 +513,11 @@ pub fn paint_today(
     scene.text_anchored(
         badge_x + badge_s * 0.5,
         icon_vcenter(strip.cy(), look.dp(19.0)),
-        if upcoming.is_some() { "notifications_active" } else { "event_available" },
+        if upcoming.is_some() {
+            "notifications_active"
+        } else {
+            "event_available"
+        },
         look.dp(19.0),
         400,
         if upcoming.is_some() {
@@ -455,10 +531,18 @@ pub fn paint_today(
     let (title, sub) = if let Some(r) = upcoming {
         (
             r.title.clone(),
-            format!("{} {} · {}", r.day, month_name(r.month), format_clock_hm(r.hour, r.minute, look.bar.clock_24h)),
+            format!(
+                "{} {} · {}",
+                r.day,
+                month_name(r.month),
+                format_clock_hm(r.hour, r.minute, look.bar.clock_24h)
+            ),
         )
     } else {
-        ("Nothing coming up".to_owned(), "Add reminders from the Calendar tab".to_owned())
+        (
+            "Nothing coming up".to_owned(),
+            "Add reminders from the Calendar tab".to_owned(),
+        )
     };
     scene.text(
         badge_x + badge_s + look.dp(12.0),
@@ -485,7 +569,14 @@ pub fn paint_today(
         h: look.dp(36.0),
     };
     let btn_hit = ClockHit::NewReminderShortcut;
-    scene.round_rect(btn.x, btn.y, btn.w, btn.h, look.dp(18.0), rgba(theme.secondary_container, 1.0));
+    scene.round_rect(
+        btn.x,
+        btn.y,
+        btn.w,
+        btn.h,
+        look.dp(18.0),
+        rgba(theme.secondary_container, 1.0),
+    );
     state_overlay(scene, btn, look.dp(18.0), theme, &btn_hit, state);
     scene.text_anchored(
         btn.cx(),

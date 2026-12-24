@@ -36,8 +36,8 @@ use bwliss_shell::theme::ThemePalette;
 pub use bwliss_shell::status::lyrics::{
     extract_embedded_lyrics, interlude_dot_fill, interlude_dot_swell, load_lyrics,
     lyric_interludes, lyric_line_bg_words, lyric_line_words, lyrics_scroll_start, parse_lrc,
-    word_glow_pulse, word_long_weight, word_sung_fraction, LyricLine, LyricWord,
-    Lyrics, LyricsState,
+    word_glow_pulse, word_long_weight, word_sung_fraction, LyricLine, LyricWord, Lyrics,
+    LyricsState,
 };
 #[allow(unused_imports)]
 pub use bwliss_shell::status::{
@@ -212,7 +212,15 @@ mod tests {
             let mut look = LookConfig::default();
             look.ui_scale = scale;
             for size in [48.0, 96.0, 192.0, 384.0] {
-                let dots = vinyl_ring_dots(Rect { x: 0.0, y: 0.0, w: size * scale, h: size * scale }, &look);
+                let dots = vinyl_ring_dots(
+                    Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        w: size * scale,
+                        h: size * scale,
+                    },
+                    &look,
+                );
                 assert!(dots.len() > 2);
                 for i in 0..dots.len() {
                     let (x, y, r) = dots[i];
@@ -249,11 +257,41 @@ mod tests {
         assert!(vinyl.progress.y > vinyl.cover.bottom());
         let mut controls = MediaControls::default();
         controls.can_raise = true;
-        assert_eq!(hit_media_dialog_with_controls(&vinyl, &controls, &look, vinyl.cover.cx(), vinyl.cover.cy()), MediaDialogAction::Noop);
+        assert_eq!(
+            hit_media_dialog_with_controls(
+                &vinyl,
+                &controls,
+                &look,
+                vinyl.cover.cx(),
+                vinyl.cover.cy()
+            ),
+            MediaDialogAction::Noop
+        );
         controls.can_control = true;
         controls.can_play = true;
-        assert_eq!(hit_media_dialog_with_controls(&vinyl, &controls, &look, vinyl.cover.cx(), vinyl.cover.cy()), MediaDialogAction::Cover);
-        assert_eq!(hit_media_dialog_with_controls(&cover, &MediaControls { can_raise: true, ..MediaControls::default() }, &look, cover.cover.cx(), cover.cover.cy()), MediaDialogAction::Cover);
+        assert_eq!(
+            hit_media_dialog_with_controls(
+                &vinyl,
+                &controls,
+                &look,
+                vinyl.cover.cx(),
+                vinyl.cover.cy()
+            ),
+            MediaDialogAction::Cover
+        );
+        assert_eq!(
+            hit_media_dialog_with_controls(
+                &cover,
+                &MediaControls {
+                    can_raise: true,
+                    ..MediaControls::default()
+                },
+                &look,
+                cover.cover.cx(),
+                cover.cover.cy()
+            ),
+            MediaDialogAction::Cover
+        );
         assert_eq!(
             MediaPanelStyle::from_preference("unknown"),
             MediaPanelStyle::Side
@@ -374,17 +412,11 @@ mod tests {
         let theme = ThemePalette::default();
         let model = sample_model();
         let extras = MediaDialogExtras::default().with_page(MediaDialogPage::Lyrics);
-        let mut slides = glint::SlideView::horizontal(MediaDialogPage::ALL.len())
-            .with_duration(0.32);
+        let mut slides =
+            glint::SlideView::horizontal(MediaDialogPage::ALL.len()).with_duration(0.32);
         assert!(slides.set_page(MediaDialogPage::Lyrics.index()));
         assert!(slides.advance(0.16));
-        let (_, sliding) = media_dialog_scene_with_slide(
-            &model,
-            &theme,
-            &look,
-            &extras,
-            &slides,
-        );
+        let (_, sliding) = media_dialog_scene_with_slide(&model, &theme, &look, &extras, &slides);
         let content = sliding.expect("mid-slide content layer");
         let layout = media_dialog_layout(&model, &look);
         assert_eq!(
@@ -398,14 +430,11 @@ mod tests {
         );
         assert!(!content.rects.is_empty());
         slides.snap();
-        let (_, settled) = media_dialog_scene_with_slide(
-            &model,
-            &theme,
-            &look,
-            &extras,
-            &slides,
+        let (_, settled) = media_dialog_scene_with_slide(&model, &theme, &look, &extras, &slides);
+        assert!(
+            settled.is_none(),
+            "settled view paints only the target page"
         );
-        assert!(settled.is_none(), "settled view paints only the target page");
     }
 
     #[test]
@@ -439,10 +468,7 @@ mod tests {
         assert!(paused.texts.iter().any(|text| text.text == "play_arrow"));
     }
 
-    fn sample_snapshot(
-        art: Option<Arc<IconAsset>>,
-        playing: bool,
-    ) -> TrackSnapshot {
+    fn sample_snapshot(art: Option<Arc<IconAsset>>, playing: bool) -> TrackSnapshot {
         TrackSnapshot {
             title: "Old Song".to_owned(),
             artist: "Old Artist".to_owned(),
@@ -462,8 +488,7 @@ mod tests {
         let look = LookConfig::default();
         let theme = ThemePalette::default();
         let new_art = Arc::new(IconAsset::from_premultiplied_rgba(2, 2, vec![255; 16]).unwrap());
-        let old_art =
-            Arc::new(IconAsset::from_premultiplied_rgba(2, 2, vec![128; 16]).unwrap());
+        let old_art = Arc::new(IconAsset::from_premultiplied_rgba(2, 2, vec![128; 16]).unwrap());
         let mut model = sample_model();
         model.art = Some(Arc::clone(&new_art));
         model.track_transition = Some(TrackTransitionView {
@@ -1397,7 +1422,12 @@ mod tests {
     #[test]
     fn lyrics_geometry_wraps_lines_and_anchors_current_line() {
         let look = LookConfig::default();
-        let area = Rect { x: 10.0, y: 20.0, w: 220.0, h: 180.0 };
+        let area = Rect {
+            x: 10.0,
+            y: 20.0,
+            w: 220.0,
+            h: 180.0,
+        };
         let mut state = LyricsState::new(parse_lrc(
             "[00:01.00]Intro\n[00:02.00]This is a very long lyric line that has to wrap across several rows inside the media dialog body\n[00:06.00]After\n",
         ));
@@ -1410,7 +1440,11 @@ mod tests {
             .find(|line| line.current)
             .expect("current lyric visible");
         assert_eq!(current.index, 1);
-        assert!(current.rows.len() >= 2, "long line must wrap: {}", current.rows.len());
+        assert!(
+            current.rows.len() >= 2,
+            "long line must wrap: {}",
+            current.rows.len()
+        );
         assert!(current.rect.h > geometry.line_height);
         assert!(geometry
             .lines
@@ -1452,7 +1486,12 @@ mod tests {
     #[test]
     fn lyrics_layout_handles_background_duet_and_interludes() {
         let look = LookConfig::default();
-        let area = Rect { x: 0.0, y: 0.0, w: 360.0, h: 420.0 };
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 360.0,
+            h: 420.0,
+        };
         let lyrics = Lyrics {
             lines: vec![
                 LyricLine {
@@ -1461,8 +1500,18 @@ mod tests {
                     text: "Lead line".to_owned(),
                     bg_text: Some("ooh ooh".to_owned()),
                     bg_words: vec![
-                        LyricWord { start_ms: 500, end_ms: 1_200, text: "ooh".to_owned(), space_after: true },
-                        LyricWord { start_ms: 1_200, end_ms: 1_900, text: "ooh".to_owned(), space_after: false },
+                        LyricWord {
+                            start_ms: 500,
+                            end_ms: 1_200,
+                            text: "ooh".to_owned(),
+                            space_after: true,
+                        },
+                        LyricWord {
+                            start_ms: 1_200,
+                            end_ms: 1_900,
+                            text: "ooh".to_owned(),
+                            space_after: false,
+                        },
                     ],
                     ..LyricLine::default()
                 },
@@ -1510,8 +1559,22 @@ mod tests {
 
         state.update(2_500);
         let geometry = lyrics_view_geometry(area, &state, None, &look);
-        assert!(geometry.lines.iter().find(|line| line.index == 1).unwrap().current);
-        assert!(geometry.lines.iter().find(|line| line.index == 2).unwrap().current);
+        assert!(
+            geometry
+                .lines
+                .iter()
+                .find(|line| line.index == 1)
+                .unwrap()
+                .current
+        );
+        assert!(
+            geometry
+                .lines
+                .iter()
+                .find(|line| line.index == 2)
+                .unwrap()
+                .current
+        );
     }
 
     #[test]
@@ -1526,8 +1589,18 @@ mod tests {
                     end_ms: 5_000,
                     text: "Hello world".to_owned(),
                     words: vec![
-                        LyricWord { start_ms: 1_000, end_ms: 3_000, text: "Hello".to_owned(), space_after: true },
-                        LyricWord { start_ms: 3_000, end_ms: 5_000, text: "world".to_owned(), space_after: true },
+                        LyricWord {
+                            start_ms: 1_000,
+                            end_ms: 3_000,
+                            text: "Hello".to_owned(),
+                            space_after: true,
+                        },
+                        LyricWord {
+                            start_ms: 3_000,
+                            end_ms: 5_000,
+                            text: "world".to_owned(),
+                            space_after: true,
+                        },
                     ],
                     ..LyricLine::default()
                 },
@@ -1548,24 +1621,41 @@ mod tests {
             .with_page(MediaDialogPage::Lyrics)
             .with_lyrics(state);
         let scene = media_dialog_scene_with_extras(&model, &theme, &look, &extras);
-        let hello: Vec<_> = scene.texts.iter().filter(|text| text.text == "Hello").collect();
+        let hello: Vec<_> = scene
+            .texts
+            .iter()
+            .filter(|text| text.text == "Hello")
+            .collect();
         assert_eq!(hello.len(), 2, "base plus bright karaoke layer");
         let bright = hello
             .iter()
             .find(|text| text.color[3] > 0.9)
             .expect("bright karaoke layer");
-        assert!(bright.fade_right.is_some(), "mid-word karaoke masks the right edge");
-        let glow = bright.glow.expect("held word glows through the libglint glow shader");
+        assert!(
+            bright.fade_right.is_some(),
+            "mid-word karaoke masks the right edge"
+        );
+        let glow = bright
+            .glow
+            .expect("held word glows through the libglint glow shader");
         assert!(glow.radius > 0.0 && glow.intensity > 0.0);
         let dim = hello
             .iter()
             .find(|text| text.color[3] < 0.7)
             .expect("unsung base layer");
         assert!(dim.fade_right.is_none());
-        let world: Vec<_> = scene.texts.iter().filter(|text| text.text == "world").collect();
+        let world: Vec<_> = scene
+            .texts
+            .iter()
+            .filter(|text| text.text == "world")
+            .collect();
         assert_eq!(world.len(), 1, "unsung word only paints its base");
         assert!(world[0].color[3] < 0.7);
-        let later: Vec<_> = scene.texts.iter().filter(|text| text.text == "Later").collect();
+        let later: Vec<_> = scene
+            .texts
+            .iter()
+            .filter(|text| text.text == "Later")
+            .collect();
         assert_eq!(later.len(), 1);
         assert!(later[0].color[3] < 0.5);
 
@@ -1573,7 +1663,10 @@ mod tests {
         let mut hovered = extras.clone();
         hovered.hover_extra = Some(MediaDialogExtraAction::SeekLyricMs(5_000));
         let hover_scene = media_dialog_scene_with_extras(&model, &theme, &look, &hovered);
-        assert!(hover_scene.rects.len() > base_rects, "hovered line gets a highlight pill");
+        assert!(
+            hover_scene.rects.len() > base_rects,
+            "hovered line gets a highlight pill"
+        );
         assert!(hover_scene
             .rects
             .iter()
@@ -1627,7 +1720,10 @@ mod tests {
             .with_lyrics(state);
         let base = media_dialog_scene_with_extras(&model, &theme, &look, &extras);
         let mut tinted = model.clone();
-        tinted.art_palette = Some(bwliss_shell::media_art::media_palette(&theme, [30, 60, 220]));
+        tinted.art_palette = Some(bwliss_shell::media_art::media_palette(
+            &theme,
+            [30, 60, 220],
+        ));
         let scene = media_dialog_scene_with_extras(&tinted, &theme, &look, &extras);
         assert_ne!(base.rects[0].fill, scene.rects[0].fill);
     }
@@ -1688,7 +1784,10 @@ mod tests {
         }
         assert!(!anim.is_animating(), "spring must settle");
         assert!((anim.lyrics_scroll - 260.0).abs() < 0.5);
-        assert!(max_scroll <= 260.5, "lyrics scroll must not bounce past its target: {max_scroll}");
+        assert!(
+            max_scroll <= 260.5,
+            "lyrics scroll must not bounce past its target: {max_scroll}"
+        );
         anim.sync_lyrics_scroll(50.0, true, &look);
         assert_eq!(anim.lyrics_scroll, 50.0);
         assert!(!anim.is_animating());
@@ -1697,7 +1796,12 @@ mod tests {
     #[test]
     fn plain_lyrics_scroll_target_clamps_to_content() {
         let look = LookConfig::default();
-        let area = Rect { x: 0.0, y: 0.0, w: 240.0, h: 200.0 };
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 240.0,
+            h: 200.0,
+        };
         let mut short = LyricsState::new(parse_lrc("one\ntwo\nthree\n"));
         short.update(0);
         assert_eq!(lyrics_scroll_target(area, &short, Some(2), &look), 0.0);

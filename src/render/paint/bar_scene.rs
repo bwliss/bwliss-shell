@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
 //! Bar scene painting.
 
-use crate::render::{icon_vcenter, line_height};
 use super::weather_icon::paint_weather_icon;
 use super::*;
+use crate::render::{icon_vcenter, line_height};
 
 #[allow(dead_code)]
 pub fn bar_scene(model: &BarModel) -> Scene {
@@ -106,8 +106,16 @@ pub fn bar_module_notch_outline_geometry(
     let max_r = (w.min(h) * 0.5 - half).max(0.0);
     let has_l = lf_w > 0.5 && lf_d > 0.5;
     let has_r = rf_w > 0.5 && rf_d > 0.5;
-    let tl = if has_l { 0.0 } else { radii[0].clamp(0.0, max_r) };
-    let tr = if has_r { 0.0 } else { radii[1].clamp(0.0, max_r) };
+    let tl = if has_l {
+        0.0
+    } else {
+        radii[0].clamp(0.0, max_r)
+    };
+    let tr = if has_r {
+        0.0
+    } else {
+        radii[1].clamp(0.0, max_r)
+    };
     let br = radii[2].clamp(0.0, max_r);
     let bl = radii[3].clamp(0.0, max_r);
     let norm = |p: [f32; 2]| [p[0] / bw, p[1] / bh];
@@ -122,8 +130,16 @@ pub fn bar_module_notch_outline_geometry(
     let top_y = half;
     let bot_y = bh - half;
 
-    let top_l = if has_l { [half, top_y] } else { [lf_w + tl, top_y] };
-    let top_r = if has_r { [bw - half, top_y] } else { [lf_w + w - tr, top_y] };
+    let top_l = if has_l {
+        [half, top_y]
+    } else {
+        [lf_w + tl, top_y]
+    };
+    let top_r = if has_r {
+        [bw - half, top_y]
+    } else {
+        [lf_w + w - tr, top_y]
+    };
     cubics.push(line(top_l, top_r));
 
     if has_r {
@@ -225,12 +241,7 @@ pub fn bar_module_notch_outline_geometry(
 /// inset bottom and screen edges tangentially / at their intersections.
 /// Callers guarantee `corner > 0`, `height > corner`, `width > 2*corner`
 /// and `lw < 2*corner`.
-pub fn full_bar_outline_geometry(
-    width: f32,
-    height: f32,
-    corner: f32,
-    lw: f32,
-) -> ShapeGeometry {
+pub fn full_bar_outline_geometry(width: f32, height: f32, corner: f32, lw: f32) -> ShapeGeometry {
     let total = height + corner;
     let half = lw * 0.5;
     let radius = corner + half;
@@ -660,7 +671,14 @@ pub fn paint_full_battery(
     }
 }
 
-fn paint_media_play(scene: &mut Scene, palette: &Palette, look: &LookConfig, anim: &BarAnim, button: Rect, status: PlaybackState) {
+fn paint_media_play(
+    scene: &mut Scene,
+    palette: &Palette,
+    look: &LookConfig,
+    anim: &BarAnim,
+    button: Rect,
+    status: PlaybackState,
+) {
     let base_r = look.bar_dp(12.0).min(button.h * 0.5);
     let press_r = look.bar_dp(8.0).min(button.h * 0.5);
     // Allow curveDefaultSpatial overshoot while clamping inside valid pill bounds.
@@ -1039,7 +1057,12 @@ pub fn paint_full_bar(
 
     // Launcher / start button.
     if let Some(rect) = layout.start {
-        hover_island(scene, FullModuleKey::Start, rect, hover_opacity(anim.launcher.layer));
+        hover_island(
+            scene,
+            FullModuleKey::Start,
+            rect,
+            hover_opacity(anim.launcher.layer),
+        );
         let glyph = (height - look.dp(8.0))
             .min(
                 look.bar_dp(16.0)
@@ -1249,7 +1272,12 @@ pub fn paint_full_bar(
 
     // Media.
     if let (Some(rect), Some(media)) = (layout.media, model.media.as_ref()) {
-        hover_island(scene, FullModuleKey::Media, rect, hover_opacity(anim.media.layer));
+        hover_island(
+            scene,
+            FullModuleKey::Media,
+            rect,
+            hover_opacity(anim.media.layer),
+        );
         let mut spec = full_media_spec(look, media);
         if anim.media_width_delta != 0.0 {
             let title_w = (spec.title_w + anim.media_width_delta).max(0.0);
@@ -1260,9 +1288,17 @@ pub fn paint_full_bar(
             let inset = look.bar_dp(4.0);
             let height = (rect.h - inset * 2.0).max(0.0);
             let available = (rect.w - inset * 2.0).max(0.0);
-            let width = (available * model.media_progress.clamp(0.0, 1.0)).max(height).min(available);
-            scene.round_rect(rect.x + inset, rect.y + inset, width, height, height * 0.5,
-                with_alpha(palette.primary, 0.28));
+            let width = (available * model.media_progress.clamp(0.0, 1.0))
+                .max(height)
+                .min(available);
+            scene.round_rect(
+                rect.x + inset,
+                rect.y + inset,
+                width,
+                height,
+                height * 0.5,
+                with_alpha(palette.primary, 0.28),
+            );
         }
         let row_x = rect.cx() - spec.row_w * 0.5;
         let cy = rect.cy();
@@ -1274,17 +1310,36 @@ pub fn paint_full_bar(
             h: spec.icon_size,
         };
         if spec.controls {
-            let play = Rect { x: x + spec.skip_w + spec.skip_gap, y: cy - spec.button_h * 0.5,
-                w: spec.button_w, h: spec.button_h };
+            let play = Rect {
+                x: x + spec.skip_w + spec.skip_gap,
+                y: cy - spec.button_h * 0.5,
+                w: spec.button_w,
+                h: spec.button_h,
+            };
             paint_media_play(scene, palette, look, anim, play, media.status);
             for (centre, glyph, enabled) in [
-                (x + spec.skip_w * 0.5, "skip_previous", model.media_can_previous),
-                (play.right() + spec.skip_gap + spec.skip_w * 0.5, "skip_next", model.media_can_next),
+                (
+                    x + spec.skip_w * 0.5,
+                    "skip_previous",
+                    model.media_can_previous,
+                ),
+                (
+                    play.right() + spec.skip_gap + spec.skip_w * 0.5,
+                    "skip_next",
+                    model.media_can_next,
+                ),
             ] {
                 let size = look.bar_dp(16.0);
-                scene.text_anchored(centre, icon_vcenter(cy, size), glyph, size, 400,
+                scene.text_anchored(
+                    centre,
+                    icon_vcenter(cy, size),
+                    glyph,
+                    size,
+                    400,
                     with_alpha(palette.on_surface, if enabled { 1.0 } else { 0.38 }),
-                    FontFamily::Icons, TextAnchor::Center);
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
                 scene.icon_fill(1.0);
             }
             x += spec.button_w + 2.0 * (spec.skip_w + spec.skip_gap);
@@ -1332,22 +1387,56 @@ pub fn paint_full_bar(
             let sweep = progress * std::f32::consts::TAU;
             if !spec.progress_pill {
                 let gap = if progress > 0.0 { 0.36 } else { 0.0 };
-                scene.ring_arc(icon_rect.x, icon_rect.y, icon_rect.w, icon_rect.h, thickness,
-                    start + sweep + gap, (std::f32::consts::TAU - sweep - gap * 2.0).max(0.0),
-                    with_alpha(palette.on_surface_variant, 0.22));
-                scene.ring_arc(icon_rect.x, icon_rect.y, icon_rect.w, icon_rect.h, thickness,
-                    start, sweep, palette.primary);
+                scene.ring_arc(
+                    icon_rect.x,
+                    icon_rect.y,
+                    icon_rect.w,
+                    icon_rect.h,
+                    thickness,
+                    start + sweep + gap,
+                    (std::f32::consts::TAU - sweep - gap * 2.0).max(0.0),
+                    with_alpha(palette.on_surface_variant, 0.22),
+                );
+                scene.ring_arc(
+                    icon_rect.x,
+                    icon_rect.y,
+                    icon_rect.w,
+                    icon_rect.h,
+                    thickness,
+                    start,
+                    sweep,
+                    palette.primary,
+                );
             }
-            if let Some(art) = model.media_art.as_ref().filter(|_| spec.disc || spec.progress_pill) {
+            if let Some(art) = model
+                .media_art
+                .as_ref()
+                .filter(|_| spec.disc || spec.progress_pill)
+            {
                 let size = look.bar_dp(18.0).min(icon_rect.w);
-                scene.image_rounded(icon_rect.cx() - size * 0.5, cy - size * 0.5, size, size, size * 0.5,
-                    Arc::clone(art), 1.0);
+                scene.image_rounded(
+                    icon_rect.cx() - size * 0.5,
+                    cy - size * 0.5,
+                    size,
+                    size,
+                    size * 0.5,
+                    Arc::clone(art),
+                    1.0,
+                );
                 scene.cover_crop_last_image();
                 scene.rotate_last_image(model.media_rotation);
             } else {
                 let size = look.bar_dp(16.0);
-                scene.text_anchored(icon_rect.cx(), icon_vcenter(cy, size), "music_note", size, 400,
-                    palette.primary, FontFamily::Icons, TextAnchor::Center);
+                scene.text_anchored(
+                    icon_rect.cx(),
+                    icon_vcenter(cy, size),
+                    "music_note",
+                    size,
+                    400,
+                    palette.primary,
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
             }
         }
         x += spec.icon_size;
@@ -1508,7 +1597,12 @@ pub fn paint_full_bar(
                     _ => None,
                 };
                 if hot_index.is_none() {
-                    hover_island(scene, FullModuleKey::Tray, rect, hover_opacity(anim.tray.layer));
+                    hover_island(
+                        scene,
+                        FullModuleKey::Tray,
+                        rect,
+                        hover_opacity(anim.tray.layer),
+                    );
                 } else if let Some(index) = hot_index {
                     let down = model.pressed == Some(BarHit::Tray(index));
                     let hl_alpha = glint::widgets::slot_state_layer_opacity(true, down, false);
@@ -1606,7 +1700,12 @@ pub fn paint_full_bar(
 
     // Clock.
     if let Some(rect) = layout.clock {
-        hover_island(scene, FullModuleKey::Clock, rect, hover_opacity(anim.configure.layer));
+        hover_island(
+            scene,
+            FullModuleKey::Clock,
+            rect,
+            hover_opacity(anim.configure.layer),
+        );
         if let Some(clock) = model.clock.as_ref() {
             paint_full_clock(scene, palette, look, rect, clock, model.weather.as_ref());
         } else {
@@ -1626,7 +1725,12 @@ pub fn paint_full_bar(
 
     // Notifications bell (+ unread badge / silenced face).
     if let Some(rect) = layout.notifications {
-        hover_island(scene, FullModuleKey::Notifications, rect, hover_opacity(anim.notifications.layer));
+        hover_island(
+            scene,
+            FullModuleKey::Notifications,
+            rect,
+            hover_opacity(anim.notifications.layer),
+        );
         let icon = look.bar_dp(17.0);
         let (glyph, ink) = if model.notif_dnd {
             ("notifications_off", palette.primary)
@@ -1651,7 +1755,12 @@ pub fn paint_full_bar(
             };
             if look.bar.notifications_style == "dot" {
                 let dot = look.bar_dp(8.0).max(6.0);
-                let badge_rect = Rect::new(rect.cx() + look.bar_dp(5.0) - dot * 0.5, rect.cy() - look.bar_dp(5.0) - dot * 0.5, dot, dot);
+                let badge_rect = Rect::new(
+                    rect.cx() + look.bar_dp(5.0) - dot * 0.5,
+                    rect.cy() - look.bar_dp(5.0) - dot * 0.5,
+                    dot,
+                    dot,
+                );
                 glint::feedback::paint_badge(
                     scene,
                     badge_rect,
@@ -1706,7 +1815,12 @@ pub fn paint_full_bar(
 
     // System items.
     if let Some(rect) = layout.system {
-        hover_island(scene, FullModuleKey::System, rect, hover_opacity(anim.system.layer));
+        hover_island(
+            scene,
+            FullModuleKey::System,
+            rect,
+            hover_opacity(anim.system.layer),
+        );
         let kb_hovered = model.hover == Some(BarHit::KeyboardLayout)
             || model.pressed == Some(BarHit::KeyboardLayout);
         for part in &layout.system_parts {
@@ -1816,8 +1930,7 @@ pub fn paint_full_bar(
                 }
                 SystemPartKind::Mic => {
                     // Muted (incl. 0% volume) shows the red mic_off.
-                    let muted = model.status.mic_muted
-                        || model.status.mic_percent == Some(0);
+                    let muted = model.status.mic_muted || model.status.mic_percent == Some(0);
                     let (name, color) = if muted {
                         ("mic_off", palette.error)
                     } else {
@@ -2058,16 +2171,7 @@ pub fn paint_full_bar(
                 color,
             );
         } else {
-            scene.outlined_round_rect(
-                0.0,
-                0.0,
-                width,
-                height,
-                0.0,
-                lw,
-                [0.0; 4],
-                color,
-            );
+            scene.outlined_round_rect(0.0, 0.0, width, height, 0.0, lw, [0.0; 4], color);
         }
     }
 }

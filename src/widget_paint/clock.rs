@@ -11,7 +11,12 @@
 
 use super::*;
 
-pub fn paint_clock(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_clock(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let now = ctx.data.now;
     let use_24h = clock_use_24h(inst.opts.hour_mode, ctx.data.use_24h);
     canvas.widget_target(WidgetAction::Clock, 0.0, 0.0, canvas.w, canvas.h);
@@ -64,7 +69,14 @@ fn hand_polygon(cx: f32, cy: f32, len: f32, width: f32, angle_deg: f32) -> Vec<(
     pts
 }
 
-fn centred_shape(canvas: &mut Canvas, shape: MaterialShape, cx: f32, cy: f32, size: f32, fill: Rgba) {
+fn centred_shape(
+    canvas: &mut Canvas,
+    shape: MaterialShape,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    fill: Rgba,
+) {
     centred_shape_rotated(canvas, shape, cx, cy, size, 0.0, fill);
 }
 
@@ -77,7 +89,8 @@ fn centred_shape_rotated(
     rotation_deg: f32,
     fill: Rgba,
 ) {
-    let mut points = shape_outline_points(shape, shape, 0.0, cx - size * 0.5, cy - size * 0.5, size);
+    let mut points =
+        shape_outline_points(shape, shape, 0.0, cx - size * 0.5, cy - size * 0.5, size);
     if rotation_deg.abs() > 0.01 {
         let a = rotation_deg.to_radians();
         let (sin, cos) = a.sin_cos();
@@ -217,11 +230,7 @@ pub fn paint_clock_digital(
         line_height(sec_size)
     } else {
         0.0
-    }) + (if use_24h {
-        0.0
-    } else {
-        line_height(ampm_size)
-    });
+    }) + (if use_24h { 0.0 } else { line_height(ampm_size) });
     if col_h > 0.0 {
         // 7dp off the digits: the tabular estimate now matches the
         // rendered advance within ~3px at 74dp, so this reads as a
@@ -273,7 +282,13 @@ pub fn paint_clock_digital(
     let _ = world_24h;
 }
 
-pub fn paint_clock_analog(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>, now: DateTime) {
+pub fn paint_clock_analog(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+    now: DateTime,
+) {
     // Lucid analog: cookie12 face inset 12dp, ticks at r-16dp (7dp every
     // third, 4dp else), chunky hands, accent seconds dot, and a date
     // window standing in for the 3 given the date is shown.
@@ -293,7 +308,11 @@ pub fn paint_clock_analog(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
             continue;
         }
         let (dx, dy) = hand_dir(index as f32 / 12.0 * 360.0);
-        let tick = if index % 3 == 0 { canvas.u(7.0) } else { canvas.u(4.0) };
+        let tick = if index % 3 == 0 {
+            canvas.u(7.0)
+        } else {
+            canvas.u(4.0)
+        };
         let d = (r - canvas.u(16.0)).max(0.0);
         let tx = cx + dx * d;
         let ty = cy + dy * d;
@@ -339,12 +358,24 @@ pub fn paint_clock_analog(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
     // Lucid rect heights 0.52r/0.8r anchored width/2 above centre, so
     // the tips land at height - width/2 with a width/2 tail.
     canvas.polygon(
-        hand_polygon(cx, cy, (r * 0.52 - canvas.u(11.0) * 0.5).max(1.0), canvas.u(11.0), hour_angle),
+        hand_polygon(
+            cx,
+            cy,
+            (r * 0.52 - canvas.u(11.0) * 0.5).max(1.0),
+            canvas.u(11.0),
+            hour_angle,
+        ),
         style.accent,
         None,
     );
     canvas.polygon(
-        hand_polygon(cx, cy, (r * 0.8 - canvas.u(6.0) * 0.5).max(1.0), canvas.u(6.0), minute_angle),
+        hand_polygon(
+            cx,
+            cy,
+            (r * 0.8 - canvas.u(6.0) * 0.5).max(1.0),
+            canvas.u(6.0),
+            minute_angle,
+        ),
         style.ink,
         None,
     );
@@ -352,12 +383,7 @@ pub fn paint_clock_analog(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
     if inst.opts.seconds {
         let (dx, dy) = hand_dir(second_angle);
         let d = (r - canvas.u(3.0)).max(0.0);
-        canvas.circle(
-            cx + dx * d,
-            cy + dy * d,
-            canvas.u(10.0) * 0.5,
-            style.accent,
-        );
+        canvas.circle(cx + dx * d, cy + dy * d, canvas.u(10.0) * 0.5, style.accent);
     }
 }
 
@@ -396,7 +422,11 @@ pub fn paint_clock_shape(
     );
     let time_lh = line_height(time_size);
     let date_size = canvas.u(13.0);
-    let date_lh = if inst.opts.show_date { line_height(date_size) } else { 0.0 };
+    let date_lh = if inst.opts.show_date {
+        line_height(date_size)
+    } else {
+        0.0
+    };
     let group_h = time_lh - canvas.u(4.0) + date_lh;
     let top = cy - group_h * 0.5;
     canvas.tabular_text_at(
@@ -449,7 +479,11 @@ pub fn paint_clock_minimal(
     let time_w = text_width(&time_text, time_size, 600);
     let time_lh = line_height(time_size);
     let date_size = canvas.u(15.0);
-    let date_lh = if inst.opts.show_date { line_height(date_size) } else { 0.0 };
+    let date_lh = if inst.opts.show_date {
+        line_height(date_size)
+    } else {
+        0.0
+    };
     let group_h = time_lh - canvas.u(6.0) + date_lh;
     let top = (canvas.h - group_h) * 0.5;
     let x = canvas.u(6.0);
@@ -544,7 +578,10 @@ pub fn paint_clock_oval(
     // On-fill ink follows the band actually painted: pale over a deep
     // band, deep over a pale one (Lucid fgInkAccent = fgOnFill).
     let band_ink = rgba(
-        lucid_at_tone(rgb8(style.fg_accent), if band_tone > 55.0 { 20.0 } else { 98.0 }),
+        lucid_at_tone(
+            rgb8(style.fg_accent),
+            if band_tone > 55.0 { 20.0 } else { 98.0 },
+        ),
         1.0,
     );
     let time_size = (d * 0.2).round().max(1.0);
@@ -593,7 +630,11 @@ pub fn paint_clock_oval(
     }
     if inst.opts.seconds {
         let ms_into_second = (ctx.data.frame_ms % 1000) as u32;
-        let (dx, dy) = hand_dir(eased_second_angle_deg(now.second, ms_into_second, ctx.reduced_motion));
+        let (dx, dy) = hand_dir(eased_second_angle_deg(
+            now.second,
+            ms_into_second,
+            ctx.reduced_motion,
+        ));
         let rr = (d * 0.5 - canvas.u(10.0)).max(0.0);
         canvas.circle(cx + dx * rr, cy + dy * rr, canvas.u(8.0) * 0.5, band_fill);
     }
@@ -603,7 +644,13 @@ fn rgb8(color: Rgba) -> [u8; 3] {
     [color[0], color[1], color[2]].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
-pub fn paint_clock_dial(canvas: &mut Canvas, _inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>, now: DateTime) {
+pub fn paint_clock_dial(
+    canvas: &mut Canvas,
+    _inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+    now: DateTime,
+) {
     // Lucid dial: cookie12 face of the tone fill, two bold hands
     // (minute a tone-step off the accent, hour in ink), and — unless the
     // `dot` option is off — a seconds dot riding at 0.72r.
@@ -620,7 +667,10 @@ pub fn paint_clock_dial(canvas: &mut Canvas, _inst: &WidgetInstance, style: &Sty
         with_alpha(style.card_fill, 1.0),
     );
     let light = lucid_tone_of(ctx.theme.surface) > 50.0;
-    let minute_ink = rgba(lucid_at_tone(rgb8(style.accent), if light { 48.0 } else { 72.0 }), 1.0);
+    let minute_ink = rgba(
+        lucid_at_tone(rgb8(style.accent), if light { 48.0 } else { 72.0 }),
+        1.0,
+    );
     let hand_w = (r * 0.16).round().max(1.0);
     // Lucid glides each minute step over 350ms (fast spatial) and the
     // seconds dot over 180ms; derive the glide from the sub-second
@@ -645,8 +695,16 @@ pub fn paint_clock_dial(canvas: &mut Canvas, _inst: &WidgetInstance, style: &Sty
     );
     // Rect heights 0.68r/0.42r + width/2 anchored width/2 above centre,
     // so the tips land at 0.68r/0.42r with a width/2 tail.
-    canvas.polygon(hand_polygon(cx, cy, (r * 0.68).round().max(1.0), hand_w, minute_angle), minute_ink, None);
-    canvas.polygon(hand_polygon(cx, cy, (r * 0.42).round().max(1.0), hand_w, hour_angle), style.ink, None);
+    canvas.polygon(
+        hand_polygon(cx, cy, (r * 0.68).round().max(1.0), hand_w, minute_angle),
+        minute_ink,
+        None,
+    );
+    canvas.polygon(
+        hand_polygon(cx, cy, (r * 0.42).round().max(1.0), hand_w, hour_angle),
+        style.ink,
+        None,
+    );
     if _inst.opts.dot {
         let tertiary_src = if _inst.opts.tone == Tone::Tertiary {
             style.accent
@@ -658,7 +716,8 @@ pub fn paint_clock_dial(canvas: &mut Canvas, _inst: &WidgetInstance, style: &Sty
             1.0,
         );
         let dot_target = f32::from(now.second) * 6.0;
-        let dot_angle = glint::motion::ease_step(dot_target - 6.0, dot_target, frac, 0.18, ctx.reduced_motion);
+        let dot_angle =
+            glint::motion::ease_step(dot_target - 6.0, dot_target, frac, 0.18, ctx.reduced_motion);
         let (dx, dy) = hand_dir(dot_angle);
         let rr = r * 0.72;
         let dot = (r * 0.17).round().max(1.0);
@@ -679,8 +738,8 @@ pub fn paint_clock_poster(
     // on the missing LucidPoster face).
     let px = (((canvas.h - canvas.u(16.0)) / (0.7 * 2.0 + 0.056))
         .min((canvas.w - canvas.u(16.0)) / 1.18))
-        .round()
-        .max(1.0);
+    .round()
+    .max(1.0);
     let cap_h = px * 0.7;
     let gap = px * 0.056;
     let headroom = ((canvas.h - cap_h * 2.0 - gap) / 2.0).max(0.0);
@@ -779,8 +838,16 @@ pub fn paint_clock_world(
     for (index, tzid) in zones.iter().enumerate() {
         let offset = crate::widgets::zone_offset_minutes(tzid, unix_now);
         let y = margin + index as f32 * (row_h + spacing);
-        let top_r = if index == 0 { canvas.u(18.0) } else { canvas.u(6.0) };
-        let bot_r = if index + 1 == zones.len() { canvas.u(18.0) } else { canvas.u(6.0) };
+        let top_r = if index == 0 {
+            canvas.u(18.0)
+        } else {
+            canvas.u(6.0)
+        };
+        let bot_r = if index + 1 == zones.len() {
+            canvas.u(18.0)
+        } else {
+            canvas.u(6.0)
+        };
         canvas.rect_radii(
             margin,
             y,

@@ -51,9 +51,9 @@ impl LauncherUsage {
     }
 
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
-        let parent = path
-            .parent()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "usage path has no parent"))?;
+        let parent = path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "usage path has no parent")
+        })?;
         fs::create_dir_all(parent)?;
         let bytes = serde_json::to_vec(self)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
@@ -89,7 +89,8 @@ impl LauncherUsage {
             }
         }
         *self.counts.entry(key.clone()).or_default() += 1;
-        self.recent.retain(|candidate| candidate != &key && candidate != &name_key);
+        self.recent
+            .retain(|candidate| candidate != &key && candidate != &name_key);
         self.recent.insert(0, key);
         self.recent.truncate(MAX_RECENT_STORED);
     }
@@ -214,10 +215,7 @@ pub fn parse_cliphist_list(text: &str) -> Vec<ClipboardEntry> {
         let Some((id, preview)) = line.split_once('\t') else {
             continue;
         };
-        if id.is_empty()
-            || preview.is_empty()
-            || !id.chars().all(|ch| ch.is_ascii_digit())
-        {
+        if id.is_empty() || preview.is_empty() || !id.chars().all(|ch| ch.is_ascii_digit()) {
             continue;
         }
         out.push(clipboard_entry(id, preview));

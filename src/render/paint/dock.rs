@@ -1269,10 +1269,7 @@ fn dock_flare_outline(right: bool) -> Arc<ShapeGeometry> {
 }
 
 /// Computes the two concave bottom-edge flare rects for a notch dock, if active.
-pub fn dock_notch_flares(
-    layout: &DockLayout,
-    look: &LookConfig,
-) -> Option<(Rect, Rect)> {
+pub fn dock_notch_flares(layout: &DockLayout, look: &LookConfig) -> Option<(Rect, Rect)> {
     if look.dock.style != "notch" || look.dock_bottom_margin_px() > 1.0 || layout.panel.w <= 0.0 {
         return None;
     }
@@ -1593,7 +1590,8 @@ pub fn dock_scene_in(
                     dock_outline_color(palette, look),
                 );
             } else {
-                let outline_h = if look.dock.style == "notch" && look.dock_bottom_margin_px() <= 0.0 {
+                let outline_h = if look.dock.style == "notch" && look.dock_bottom_margin_px() <= 0.0
+                {
                     panel.h + look.bar.outline_width
                 } else {
                     panel.h
@@ -1751,7 +1749,8 @@ pub fn dock_scene_in(
                 );
             } else {
                 let dot_h = (to_rest(3.2).max(1.0) * presence).max(0.5);
-                let dot_w = (to_rest(4.0) + to_rest(1.0) * focus_t.min(1.0)) * (0.4 + 0.6 * presence);
+                let dot_w =
+                    (to_rest(4.0) + to_rest(1.0) * focus_t.min(1.0)) * (0.4 + 0.6 * presence);
                 let gap = to_rest(3.0) * presence;
                 let total_w = dot_count as f32 * dot_w + (dot_count - 1) as f32 * gap;
                 let start_x = box_rect.cx() - total_w * 0.5;

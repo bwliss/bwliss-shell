@@ -120,7 +120,11 @@ pub struct AuthRequest {
 }
 
 impl AuthRequest {
-    pub fn new(service: impl Into<String>, username: impl Into<String>, password: impl Into<String>) -> Self {
+    pub fn new(
+        service: impl Into<String>,
+        username: impl Into<String>,
+        password: impl Into<String>,
+    ) -> Self {
         Self {
             service: service.into(),
             username: username.into(),
@@ -345,11 +349,7 @@ pub fn parse_helper_result(stdout: &[u8], stderr: &[u8], exit_code: Option<i32>)
             .map(str::trim)
             .filter(|line| !line.is_empty())
             .last()?;
-        let line: String = line
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(200)
-            .collect();
+        let line: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
         (!line.is_empty()).then_some(line)
     };
     let message = clean(stderr).or_else(|| clean(stdout));
@@ -358,9 +358,7 @@ pub fn parse_helper_result(stdout: &[u8], stderr: &[u8], exit_code: Option<i32>)
         Some(code) => AuthResult::Error(
             message.unwrap_or_else(|| format!("PAM helper exited with status {code}")),
         ),
-        None => AuthResult::Error(
-            message.unwrap_or_else(|| "PAM helper was terminated".into()),
-        ),
+        None => AuthResult::Error(message.unwrap_or_else(|| "PAM helper was terminated".into())),
     }
 }
 
@@ -379,8 +377,7 @@ pub struct MissingBackend;
 impl AuthBackend for MissingBackend {
     fn authenticate(&mut self, _request: &AuthRequest) -> AuthResult {
         AuthResult::Error(
-            "No PAM backend available — libpam failed to load and no helper was found"
-                .into(),
+            "No PAM backend available — libpam failed to load and no helper was found".into(),
         )
     }
 }

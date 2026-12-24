@@ -743,11 +743,8 @@ impl MediaDialogAnim {
                 self.volume_tween = DialogTween::new(target);
                 self.volume_display_ready = true;
             } else {
-                self.volume_tween.retarget(
-                    target,
-                    look.ms(200.0) / 1000.0,
-                    DialogCurve::OutCubic,
-                );
+                self.volume_tween
+                    .retarget(target, look.ms(200.0) / 1000.0, DialogCurve::OutCubic);
             }
         } else {
             self.volume_display_ready = false;
@@ -772,7 +769,11 @@ impl MediaDialogAnim {
         );
         self.wave_drag_tween.retarget(
             if scrubbing { 1.0 } else { 0.0 },
-            if reduced { 0.0 } else { look.ms(110.0) / 1000.0 },
+            if reduced {
+                0.0
+            } else {
+                look.ms(110.0) / 1000.0
+            },
             DialogCurve::OutCubic,
         );
         if let Some((fraction, glide)) = target_progress {
@@ -815,7 +816,8 @@ impl MediaDialogAnim {
 
     pub fn advance(&mut self, dt: f32) -> bool {
         let ts = self.motion_time_scale;
-        let scroll_active = self.lyrics_scroll_initialized && !self.lyrics_scroll_spring.is_settled();
+        let scroll_active =
+            self.lyrics_scroll_initialized && !self.lyrics_scroll_spring.is_settled();
         let mut scroll_changed = false;
         if scroll_active {
             let scaled = dt * ts.max(0.0);

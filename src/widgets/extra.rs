@@ -130,8 +130,8 @@ impl ProgressSpan {
 /// Time-of-day counts for day/week/month/year, matching Lucid's
 /// continuous ProgressWidget (its `doy` day index plus the day fraction).
 pub fn progress_fraction(now: DateTime, span: ProgressSpan, monday_first: bool) -> f32 {
-    let day_frac = (now.hour as f32 * 3600.0 + now.minute as f32 * 60.0 + now.second as f32)
-        / 86400.0;
+    let day_frac =
+        (now.hour as f32 * 3600.0 + now.minute as f32 * 60.0 + now.second as f32) / 86400.0;
     match span {
         ProgressSpan::Day => day_frac.clamp(0.0, 1.0),
         ProgressSpan::Week => {
@@ -154,8 +154,8 @@ pub fn progress_fraction(now: DateTime, span: ProgressSpan, monday_first: bool) 
 
 /// Whole days elapsed in the year (0-based, Lucid's `doy`) and total days.
 pub fn year_day_index(now: DateTime) -> (usize, usize) {
-    let doy = (days_from_civil(now.year, now.month, now.day)
-        - days_from_civil(now.year, 1, 1)) as usize;
+    let doy =
+        (days_from_civil(now.year, now.month, now.day) - days_from_civil(now.year, 1, 1)) as usize;
     let total = if is_leap_year(now.year) { 366 } else { 365 };
     (doy, total)
 }
@@ -707,12 +707,7 @@ pub fn format_countdown_ms(ms: u64) -> String {
 pub fn format_stopwatch_ms(ms: u64) -> String {
     let secs = ms / 1000;
     let hundredths = (ms % 1000) / 10;
-    format!(
-        "{}:{:02}.{:02}",
-        secs / 60,
-        secs % 60,
-        hundredths
-    )
+    format!("{}:{:02}.{:02}", secs / 60, secs % 60, hundredths)
 }
 
 // ---------------------------------------------------------------------------
@@ -782,12 +777,7 @@ pub fn photo_date_label(modified_secs: i64) -> String {
         return String::new();
     }
     let dt = DateTime::from_unix(modified_secs, 0);
-    format!(
-        "{} {} {}",
-        dt.day,
-        dt.month_name(),
-        dt.year
-    )
+    format!("{} {} {}", dt.day, dt.month_name(), dt.year)
 }
 
 pub fn photo_folder(source: &str) -> Option<PathBuf> {
@@ -997,9 +987,9 @@ pub fn scan_steam_library() -> (bool, Vec<GameInfo>) {
                 if tokens[i].eq_ignore_ascii_case("lastplayed") {
                     if let (Ok(last), Some(appid)) = (
                         tokens[i + 1].parse::<u64>(),
-                        tokens.get(i.wrapping_sub(2)).filter(|t| {
-                            t.chars().all(|c| c.is_ascii_digit()) && !t.is_empty()
-                        }),
+                        tokens
+                            .get(i.wrapping_sub(2))
+                            .filter(|t| t.chars().all(|c| c.is_ascii_digit()) && !t.is_empty()),
                     ) {
                         let mut minutes = 0u64;
                         for j in i + 2..(i + 8).min(tokens.len().saturating_sub(1)) {
@@ -1145,10 +1135,7 @@ impl FetchInfo {
         add("memory", "CPU", cpu);
         add("developer_board", "GPU", self.gpu_model.clone());
         let mem = if self.ram_total_gb > 0.0 {
-            format!(
-                "{:.1} / {:.1} GB",
-                self.ram_used_gb, self.ram_total_gb
-            )
+            format!("{:.1} / {:.1} GB", self.ram_used_gb, self.ram_total_gb)
         } else {
             String::new()
         };
@@ -1265,13 +1252,7 @@ pub fn sample_fetch_info(system: &SystemInfo) -> FetchInfo {
     }
     info.user = std::env::var("USER").unwrap_or_default();
     info.shell = std::env::var("SHELL")
-        .map(|s| {
-            s.rsplit('/')
-                .next()
-                .unwrap_or(&s)
-                .trim()
-                .to_string()
-        })
+        .map(|s| s.rsplit('/').next().unwrap_or(&s).trim().to_string())
         .unwrap_or_default();
     info
 }

@@ -10,8 +10,6 @@ mod loading;
 use bwliss_shell::render;
 #[allow(dead_code)]
 mod lockscreen;
-mod screenshot_view;
-mod wayland;
 #[allow(dead_code)]
 mod media_dialog;
 #[allow(dead_code)]
@@ -23,12 +21,14 @@ mod overview;
 mod polkit;
 #[allow(dead_code)]
 mod polkit_ui;
+mod screenshot_view;
 #[allow(dead_code)]
 mod session;
 #[allow(dead_code)]
 mod switcher;
 #[allow(dead_code)]
 mod tray_ui;
+mod wayland;
 mod widget_layer;
 
 use std::process::ExitCode;

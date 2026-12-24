@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     pub(super) fn clock_dialog_anchor(&self) -> Option<Rect> {
         let model = self.bar_hover_model();
         let layout = full_bar_layout(&model, &self.look, 0.0, None);
@@ -206,8 +205,7 @@ impl App {
             return;
         }
         let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
-        let bar_offset =
-            metrics.top_margin + metrics.strip_height + self.look.bar_popup_gap_px();
+        let bar_offset = metrics.top_margin + metrics.strip_height + self.look.bar_popup_gap_px();
         let anchor = self.clock_dialog_anchor();
         let ui = build_clock_dialog(
             &self.clock_state,
@@ -281,7 +279,9 @@ impl App {
                     // Base panel, saved under-layer, chooser layer — painter
                     // order across layers, each clipped to the viewport.
                     match under_content.as_ref() {
-                        Some(under) => self.renderer.render_layers(target, &[&scene, under, content]),
+                        Some(under) => self
+                            .renderer
+                            .render_layers(target, &[&scene, under, content]),
                         None => self.renderer.render_layers(target, &[&scene, content]),
                     }
                 } else {
@@ -365,9 +365,7 @@ impl App {
                 }
                 _ => {
                     let mut edit = self.clock_state.world_edit();
-                    if let Some(outcome) =
-                        self.apply_text_input_event(&mut edit, event, Some(48))
-                    {
+                    if let Some(outcome) = self.apply_text_input_event(&mut edit, event, Some(48)) {
                         let changed = self.clock_state.store_world_edit(edit);
                         if outcome.handled {
                             self.clock_state.reset_caret_blink();
@@ -385,8 +383,11 @@ impl App {
             && !self.ctrl_pressed
             && !self.alt_pressed
         {
-            self.clock_state
-                .activate(ClockHit::WorldToggleSearch, self.clock_now(), self.motion.reduced);
+            self.clock_state.activate(
+                ClockHit::WorldToggleSearch,
+                self.clock_now(),
+                self.motion.reduced,
+            );
             self.dirty_clock_dialog = true;
             return;
         }
@@ -399,9 +400,7 @@ impl App {
                 }
                 _ => {
                     let mut edit = self.clock_state.draft_edit();
-                    if let Some(outcome) =
-                        self.apply_text_input_event(&mut edit, event, Some(80))
-                    {
+                    if let Some(outcome) = self.apply_text_input_event(&mut edit, event, Some(80)) {
                         let changed = self.clock_state.store_draft_edit(edit);
                         if outcome.handled {
                             self.clock_state.draft_focused = true;
@@ -491,10 +490,11 @@ impl App {
                         .as_ref()
                         .and_then(|s| s.ui.as_ref())
                         .map_or(0.0, |ui| ui.vp.w);
-                    if self
-                        .clock_state
-                        .end_world_drag(self.look.dp(48.0), page_w, self.motion.reduced)
-                    {
+                    if self.clock_state.end_world_drag(
+                        self.look.dp(48.0),
+                        page_w,
+                        self.motion.reduced,
+                    ) {
                         self.dirty_clock_dialog = true;
                     }
                     self.clock_state.cancel_world_drag(self.motion.reduced);

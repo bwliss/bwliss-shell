@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     // -----------------------------------------------------------------
     // Workspace overview
     // -----------------------------------------------------------------
@@ -58,7 +57,8 @@ impl App {
                     .copied()
                     .filter(|tag| *tag > 0)
                     .unwrap_or(active_workspace);
-                let (x, y, w, h) = if let Some(cap) = self.overview_window_captures.get(&client.id) {
+                let (x, y, w, h) = if let Some(cap) = self.overview_window_captures.get(&client.id)
+                {
                     (
                         cap.meta.x,
                         cap.meta.y,
@@ -120,7 +120,8 @@ impl App {
         }
         let asset = Arc::new(asset);
         let now = Instant::now();
-        self.overview_window_assets.insert(client_id, Arc::clone(&asset));
+        self.overview_window_assets
+            .insert(client_id, Arc::clone(&asset));
         self.overview_window_captures.insert(
             client_id,
             OverviewCapturedWindow {
@@ -130,12 +131,7 @@ impl App {
             },
         );
         if let Some(client) = self.kit_windows.iter().find(|c| c.id == client_id) {
-            let ws = client
-                .tags
-                .first()
-                .copied()
-                .filter(|t| *t > 0)
-                .unwrap_or(1);
+            let ws = client.tags.first().copied().filter(|t| *t > 0).unwrap_or(1);
             self.overview_ws_dirty.insert(ws);
         }
         if self.overview_overlay.is_some() {
@@ -204,11 +200,10 @@ impl App {
             let due = self
                 .overview_last_prefetch_at
                 .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(2500));
-            let has_missing = self
-                .kit_windows
-                .iter()
-                .any(|c| !self.overview_window_captures.contains_key(&c.id)
-                    && !self.overview_prefetch_inflight.contains(&c.id));
+            let has_missing = self.kit_windows.iter().any(|c| {
+                !self.overview_window_captures.contains_key(&c.id)
+                    && !self.overview_prefetch_inflight.contains(&c.id)
+            });
             if due || has_missing {
                 self.overview_last_prefetch_at = Some(now);
                 let mut candidates: Vec<(bwliss_shell::kit::KitClient, Option<Instant>)> = self
@@ -226,12 +221,15 @@ impl App {
                 // Uncaptured windows first, then stalest (skip re-capturing
                 // inactive windows that already have a snapshot so they don't
                 // drift to (0,0) when KitWM drops their frame off-workspace).
-                candidates.retain(|(c, updated)| {
-                    updated.is_none() || (c.width > 0 && c.height > 0)
-                });
+                candidates
+                    .retain(|(c, updated)| updated.is_none() || (c.width > 0 && c.height > 0));
                 candidates.sort_by_key(|(_, updated)| *updated);
                 let budget = 4usize.saturating_sub(self.overview_prefetch_inflight.len());
-                let batch: Vec<_> = candidates.into_iter().take(budget).map(|(c, _)| c).collect();
+                let batch: Vec<_> = candidates
+                    .into_iter()
+                    .take(budget)
+                    .map(|(c, _)| c)
+                    .collect();
                 if !batch.is_empty() {
                     // Always match against the FULL sorted client list so
                     // duplicate app_id+title windows (e.g. multiple Ghosttys)
@@ -377,7 +375,9 @@ impl App {
             .spawn(move || match bwliss_shell::kit::Kit::from_env() {
                 Ok(kit) => {
                     if let Err(err) = kit.move_client_to_tag(window, workspace) {
-                        eprintln!("Bwliss: move window {window} to workspace {workspace} failed: {err}");
+                        eprintln!(
+                            "Bwliss: move window {window} to workspace {workspace} failed: {err}"
+                        );
                     }
                 }
                 Err(_) => eprintln!("Bwliss: move window failed: Kit IPC is unavailable"),
@@ -441,7 +441,9 @@ impl App {
                 overlay.state.model.tiles = model.tiles;
             }
         }
-        overlay.state.advance_tile_hover(now_ms, &self.look, self.motion.reduced);
+        overlay
+            .state
+            .advance_tile_hover(now_ms, &self.look, self.motion.reduced);
         if overlay.state.open || overlay.state.is_visible(now_ms, &self.look) {
             self.dirty_overview = true;
         }
@@ -530,13 +532,15 @@ impl App {
         let now_ms = unix_millis_now();
         let width = overlay.surface.logical_w as f32;
         let height = overlay.surface.logical_h as f32;
-        let layout = crate::overview::overview_layout(&overlay.state, &self.look, width, height, now_ms);
+        let layout =
+            crate::overview::overview_layout(&overlay.state, &self.look, width, height, now_ms);
         let (x, y) = (position.0 as f32, position.1 as f32);
         match kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 if let Some(overlay) = self.overview_overlay.as_mut() {
                     let outcome = overlay.state.pointer_move(x, y, &layout, now_ms);
-                    if !matches!(outcome, DragOutcome::None) || overlay.state.hovered_tile.is_some() {
+                    if !matches!(outcome, DragOutcome::None) || overlay.state.hovered_tile.is_some()
+                    {
                         self.dirty_overview = true;
                     }
                 }
@@ -580,7 +584,9 @@ impl App {
                         }
                     }
                     DragOutcome::Swapped { a, b } => {
-                        eprintln!("Bwliss: swap window {a} with {b} is not supported by this Kit version");
+                        eprintln!(
+                            "Bwliss: swap window {a} with {b} is not supported by this Kit version"
+                        );
                     }
                     DragOutcome::None => match layout.hit_test(x, y) {
                         OverviewHit::Tile(tile) | OverviewHit::Plus(tile) => {
@@ -709,7 +715,11 @@ impl App {
             }
             Keysym::Tab => {
                 if let Some(overlay) = self.overview_overlay.as_mut() {
-                    overlay.state.move_selection(if self.shift_pressed { -1 } else { 1 }, 0, &layout);
+                    overlay.state.move_selection(
+                        if self.shift_pressed { -1 } else { 1 },
+                        0,
+                        &layout,
+                    );
                 }
                 self.dirty_overview = true;
             }
@@ -723,10 +733,8 @@ impl App {
                 self.dirty_overview = true;
             }
             Keysym::Delete | Keysym::BackSpace => {
-                let target = self
-                    .overview_overlay
-                    .as_ref()
-                    .and_then(|overlay| overlay.state.hovered_window.or_else(|| {
+                let target = self.overview_overlay.as_ref().and_then(|overlay| {
+                    overlay.state.hovered_window.or_else(|| {
                         overlay.state.selected.and_then(|tile| {
                             overlay
                                 .state
@@ -736,7 +744,8 @@ impl App {
                                 .and_then(|tile| tile.windows.last())
                                 .map(|window| window.id)
                         })
-                    }));
+                    })
+                });
                 if let Some(window) = target {
                     self.dispatch_kit_close_window(window);
                     if let Some(overlay) = self.overview_overlay.as_mut() {
@@ -758,8 +767,16 @@ impl App {
                 };
                 self.handle_overview_outcome(outcome);
             }
-            Keysym::_1 | Keysym::_2 | Keysym::_3 | Keysym::_4 | Keysym::_5
-            | Keysym::_6 | Keysym::_7 | Keysym::_8 | Keysym::_9 | Keysym::_0 => {
+            Keysym::_1
+            | Keysym::_2
+            | Keysym::_3
+            | Keysym::_4
+            | Keysym::_5
+            | Keysym::_6
+            | Keysym::_7
+            | Keysym::_8
+            | Keysym::_9
+            | Keysym::_0 => {
                 let ws = match event.keysym {
                     Keysym::_1 => 1,
                     Keysym::_2 => 2,
@@ -861,10 +878,14 @@ fn composite_workspace_thumbnail(
                     }
                     let idx = ((py as usize) * (out_w as usize) + (px as usize)) * 4;
                     let inv = 1.0 - sa;
-                    canvas[idx] = ((sr * sa) * 255.0 + canvas[idx] as f32 * inv).clamp(0.0, 255.0) as u8;
-                    canvas[idx + 1] = ((sg * sa) * 255.0 + canvas[idx + 1] as f32 * inv).clamp(0.0, 255.0) as u8;
-                    canvas[idx + 2] = ((sb * sa) * 255.0 + canvas[idx + 2] as f32 * inv).clamp(0.0, 255.0) as u8;
-                    canvas[idx + 3] = (sa * 255.0 + canvas[idx + 3] as f32 * inv).clamp(0.0, 255.0) as u8;
+                    canvas[idx] =
+                        ((sr * sa) * 255.0 + canvas[idx] as f32 * inv).clamp(0.0, 255.0) as u8;
+                    canvas[idx + 1] =
+                        ((sg * sa) * 255.0 + canvas[idx + 1] as f32 * inv).clamp(0.0, 255.0) as u8;
+                    canvas[idx + 2] =
+                        ((sb * sa) * 255.0 + canvas[idx + 2] as f32 * inv).clamp(0.0, 255.0) as u8;
+                    canvas[idx + 3] =
+                        (sa * 255.0 + canvas[idx + 3] as f32 * inv).clamp(0.0, 255.0) as u8;
                 }
             }
         }
@@ -923,7 +944,8 @@ fn composite_workspace_thumbnail(
                 canvas[idx] = (sr + canvas[idx] as f32 * inv).clamp(0.0, 255.0) as u8;
                 canvas[idx + 1] = (sg + canvas[idx + 1] as f32 * inv).clamp(0.0, 255.0) as u8;
                 canvas[idx + 2] = (sb + canvas[idx + 2] as f32 * inv).clamp(0.0, 255.0) as u8;
-                canvas[idx + 3] = (sa * 255.0 + canvas[idx + 3] as f32 * inv).clamp(0.0, 255.0) as u8;
+                canvas[idx + 3] =
+                    (sa * 255.0 + canvas[idx + 3] as f32 * inv).clamp(0.0, 255.0) as u8;
             }
         }
     }

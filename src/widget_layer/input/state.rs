@@ -11,7 +11,10 @@ impl WidgetInput {
             .any(|((_, _, value), anim)| *value != anim.end)
             || (self.hover_progress - self.hover_target).abs() > 1e-4
             || !self.shade.settled()
-            || self.menu.as_ref().is_some_and(|menu| !menu.reveal.settled())
+            || self
+                .menu
+                .as_ref()
+                .is_some_and(|menu| !menu.reveal.settled())
             || !self.panel.reveal.settled()
             || self.panel.slides.is_animating()
             || !self.panel.chip_pos.is_settled()
@@ -35,7 +38,6 @@ impl WidgetInput {
         spring.value
     }
 
-
     /// Interface scale for sheet geometry (1.0 until the glue syncs).
     pub fn scale(&self) -> f32 {
         if self.ui_scale.is_finite() && self.ui_scale > 0.0 {
@@ -45,11 +47,9 @@ impl WidgetInput {
         }
     }
 
-
     pub(super) fn dp(&self, px: f32) -> f32 {
         (px * self.scale()).round()
     }
-
 
     /// Syncs sheet geometry inputs from the live look config. Called every
     /// frame by the poll loop and again at paint time.
@@ -70,7 +70,11 @@ impl WidgetInput {
             self.scale(),
             self.bar_bottom,
             if self.bar_bottom { 0.0 } else { bar_clear },
-            if self.bar_bottom { bar_clear.max(dock_reserve) } else { dock_reserve },
+            if self.bar_bottom {
+                bar_clear.max(dock_reserve)
+            } else {
+                dock_reserve
+            },
         );
         self.top_clear = if self.bar_bottom { 0.0 } else { bar_clear };
         self.panel.top_inset = if self.bar_bottom { 0.0 } else { bar_clear };
@@ -84,39 +88,29 @@ impl WidgetInput {
         };
     }
 
-
     /// Immersive edit is up (explicit edit toggle or the widget panel).
     pub fn immersive(&self) -> bool {
         self.edit.is_active() || self.panel.open
     }
 
-
     pub fn menu_uid(&self) -> Option<&str> {
         self.menu.as_ref().map(|menu| menu.uid.as_str())
     }
-
 
     pub fn panel_up(&self) -> bool {
         self.panel.open
     }
 
-
     pub fn text_editing(&self) -> bool {
         self.text_edit.is_some()
     }
 
-
     pub fn is_dragging(&self) -> bool {
         self.edit.is_dragging()
             || self.press_drag.as_ref().is_some_and(|drag| drag.started)
-            || self
-                .panel
-                .ghost
-                .as_ref()
-                .is_some_and(|ghost| ghost.carried)
+            || self.panel.ghost.as_ref().is_some_and(|ghost| ghost.carried)
             || self.marquee.as_ref().is_some_and(|m| m.dragging)
     }
-
 
     pub fn advance(&mut self, dt: f32, look: &LookConfig, reduced: bool) -> bool {
         let mut changed = false;
@@ -192,7 +186,6 @@ impl WidgetInput {
         changed || desktop_fired || self.animating()
     }
 
-
     pub(super) fn advance_desktop(&mut self, dt: f32, look: &LookConfig, reduced: bool) -> bool {
         let mut fired = false;
         self.sync_look(look);
@@ -215,8 +208,7 @@ impl WidgetInput {
                 DUR_MENU_EXIT,
                 secs_per_ms,
             );
-            menu.reveal
-                .step(dt, CURVE_DEFAULT_SPATIAL, CURVE_IN_CUBIC);
+            menu.reveal.step(dt, CURVE_DEFAULT_SPATIAL, CURVE_IN_CUBIC);
         }
         if self
             .menu
@@ -234,7 +226,11 @@ impl WidgetInput {
                 self.menu.as_ref().is_some_and(|menu| menu.open),
                 self.text_edit.is_some(),
             );
-            let target = if self.panel.open && !outward { 1.0 } else { 0.0 };
+            let target = if self.panel.open && !outward {
+                1.0
+            } else {
+                0.0
+            };
             self.panel
                 .reveal
                 .retarget(target, DUR_PANEL_ENTER, DUR_PANEL_EXIT, secs_per_ms);
@@ -386,14 +382,17 @@ impl WidgetInput {
         fired
     }
 
-
     pub fn take_pending_desktop_action(&mut self) -> Option<String> {
         self.pending_desktop_ready.pop_front()
     }
 
-
     pub fn changed_now(&self, board: &WidgetBoard) -> bool {
-        self.surface_changed || self.edit.snapshot.as_ref().is_some_and(|snapshot| *board != *snapshot)
+        self.surface_changed
+            || self
+                .edit
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| *board != *snapshot)
     }
 
     pub fn toolbar_can_undo(&self) -> bool {

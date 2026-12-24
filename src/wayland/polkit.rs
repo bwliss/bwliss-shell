@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     pub(super) fn clear_polkit_input(&mut self) {
         self.polkit_typed.clear();
         self.polkit_cursor = 0;
@@ -115,11 +114,13 @@ impl App {
                 self.polkit_shake_at = None;
             }
             if let Some(surface) = self.polkit_surface.as_mut() {
-                surface.layer.set_keyboard_interactivity(if !next.open || next.granted {
-                    KeyboardInteractivity::None
-                } else {
-                    KeyboardInteractivity::Exclusive
-                });
+                surface
+                    .layer
+                    .set_keyboard_interactivity(if !next.open || next.granted {
+                        KeyboardInteractivity::None
+                    } else {
+                        KeyboardInteractivity::Exclusive
+                    });
                 surface.layer.commit();
                 surface.ui = None;
             }
@@ -224,10 +225,7 @@ impl App {
             }
             surface.scale = scale;
             let buffer_scale = scale.round().max(1.0) as i32;
-            surface
-                .layer
-                .wl_surface()
-                .set_buffer_scale(buffer_scale);
+            surface.layer.wl_surface().set_buffer_scale(buffer_scale);
             let (w, h) = (surface.logical_w, surface.logical_h);
             let device = self.renderer.device();
             if let Some(target) = surface.target.as_mut() {
@@ -407,13 +405,11 @@ impl App {
             return;
         }
         let now = Instant::now();
-        let dt = self
-            .polkit_last_frame
-            .map_or(0.0, |at| {
-                now.saturating_duration_since(at)
-                    .as_secs_f32()
-                    .clamp(0.0, 0.1)
-            });
+        let dt = self.polkit_last_frame.map_or(0.0, |at| {
+            now.saturating_duration_since(at)
+                .as_secs_f32()
+                .clamp(0.0, 0.1)
+        });
         self.polkit_last_frame = Some(now);
         let modal_dt = glint::modal::modal_dt(dt, self.look.motion_scale, self.motion.reduced);
         self.polkit_progress = glint::modal::advance_modal(self.polkit_progress, open, modal_dt);
@@ -440,7 +436,10 @@ impl App {
         let field_active = self
             .polkit_field
             .animating(now_ms, &crate::lockscreen::auth_field_metrics(&self.look));
-        let snapshot = self.polkit_closing.as_ref().unwrap_or(&self.polkit_snapshot);
+        let snapshot = self
+            .polkit_closing
+            .as_ref()
+            .unwrap_or(&self.polkit_snapshot);
         let mut ui = build_polkit_ui_with_field(
             snapshot,
             &self.polkit_field,

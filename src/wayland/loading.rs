@@ -221,7 +221,11 @@ impl App {
     fn capture_desktop_reveal(
         &mut self,
         captured_windows: Vec<RevealCapturedWindow>,
-    ) -> Option<(glint::render::DesktopReveal, Vec<RevealWindowRect>, RevealBlurConfig)> {
+    ) -> Option<(
+        glint::render::DesktopReveal,
+        Vec<RevealWindowRect>,
+        RevealBlurConfig,
+    )> {
         let (w, h, phys_w, phys_h) = {
             let overlay = self.loading.as_ref()?;
             let target = overlay.surface.target.as_ref()?;
@@ -392,29 +396,35 @@ impl App {
         });
 
         let target = self.loading.as_ref()?.surface.target.as_ref()?;
-        let widgets_spec = widgets_scene.as_ref().zip(widgets_mask.as_ref()).map(
-            |(scene, mask)| RevealLayerSpec {
-                scene,
-                mask,
-                y_offset: 0.0,
-                height: hf,
-            },
-        );
+        let widgets_spec =
+            widgets_scene
+                .as_ref()
+                .zip(widgets_mask.as_ref())
+                .map(|(scene, mask)| RevealLayerSpec {
+                    scene,
+                    mask,
+                    y_offset: 0.0,
+                    height: hf,
+                });
         let vis_spec = vis_data
             .as_ref()
             .map(|(scene, y, height)| (scene, *y, *height));
-        let bar_spec = bar_data.as_ref().map(|(scene, mask, y, height)| RevealLayerSpec {
-            scene,
-            mask,
-            y_offset: *y,
-            height: *height,
-        });
-        let dock_spec = dock_data.as_ref().map(|(scene, mask, y, height)| RevealLayerSpec {
-            scene,
-            mask,
-            y_offset: *y,
-            height: *height,
-        });
+        let bar_spec = bar_data
+            .as_ref()
+            .map(|(scene, mask, y, height)| RevealLayerSpec {
+                scene,
+                mask,
+                y_offset: *y,
+                height: *height,
+            });
+        let dock_spec = dock_data
+            .as_ref()
+            .map(|(scene, mask, y, height)| RevealLayerSpec {
+                scene,
+                mask,
+                y_offset: *y,
+                height: *height,
+            });
 
         match self.renderer.create_desktop_reveal(
             target,
@@ -486,7 +496,10 @@ impl App {
                     .and_then(|overlay| overlay.reveal_capture.take())
                     .map(|capture| capture.windows)
                     .unwrap_or_default();
-                let window_count = captured_windows.iter().filter(|w| w.asset.is_some()).count();
+                let window_count = captured_windows
+                    .iter()
+                    .filter(|w| w.asset.is_some())
+                    .count();
                 if let Some((reveal, window_rects, blur_cfg)) =
                     self.capture_desktop_reveal(captured_windows)
                 {
@@ -539,8 +552,8 @@ impl App {
                     } else {
                         metrics.top_margin
                     };
-                    let layer_frame = |l: crate::loading::RevealMotionLayer, anchor: [f32; 2]| {
-                        RevealLayerFrame {
+                    let layer_frame =
+                        |l: crate::loading::RevealMotionLayer, anchor: [f32; 2]| RevealLayerFrame {
                             focal_px,
                             z_offset_px: self.look.dp(l.z_dp),
                             rot_x: l.rot_x,
@@ -550,8 +563,7 @@ impl App {
                             alpha: l.alpha,
                             focus_blur_px: self.look.dp(l.focus_blur_dp),
                             sheen: l.sheen,
-                        }
-                    };
+                        };
                     let windows = overlay
                         .reveal_window_rects
                         .iter()
@@ -592,7 +604,8 @@ impl App {
                         dock: layer_frame(pose.dock, [width * 0.5, height]),
                         blur: overlay.reveal_blur,
                     };
-                    self.renderer.render_desktop_reveal(target, reveal, &gpu_frame)
+                    self.renderer
+                        .render_desktop_reveal(target, reveal, &gpu_frame)
                 }
             } else {
                 let scene = if frame.done {

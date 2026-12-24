@@ -9,7 +9,8 @@
 use super::*;
 
 fn fmt_temp(v: Option<f32>) -> String {
-    v.map(|t| format!("{}°", t.round() as i64)).unwrap_or_else(|| "—".to_string())
+    v.map(|t| format!("{}°", t.round() as i64))
+        .unwrap_or_else(|| "—".to_string())
 }
 
 /// Lucid `tempTint`: error at 85+, warning at 72+, else the accent.
@@ -42,7 +43,8 @@ fn gpu_short(name: &str) -> String {
             break;
         }
     }
-    out.replace(" Laptop GPU", " Laptop").replace(" Laptop GPU", " Laptop")
+    out.replace(" Laptop GPU", " Laptop")
+        .replace(" Laptop GPU", " Laptop")
 }
 
 struct Stat {
@@ -82,7 +84,11 @@ fn paint_stat_row(canvas: &mut Canvas, style: &Style, x: f32, y: f32, w: f32, st
             Some((col_w - canvas.u(8.0)).max(1.0)),
         );
         // Meter: 4dp track with a fill of the same height (Lucid Meter).
-        let my = y + line_height(canvas.u(9.0)) + canvas.u(3.0) + line_height(canvas.u(13.0)) + canvas.u(3.0);
+        let my = y
+            + line_height(canvas.u(9.0))
+            + canvas.u(3.0)
+            + line_height(canvas.u(13.0))
+            + canvas.u(3.0);
         let mw = (col_w - canvas.u(12.0)).max(1.0);
         let mh = canvas.u(4.0);
         canvas.rect(cx, my, mw, mh, mh * 0.5, track_color(style));
@@ -101,7 +107,14 @@ fn stat_row_height(canvas: &Canvas) -> f32 {
         + canvas.u(4.0)
 }
 
-fn paint_chip(canvas: &mut Canvas, style: &Style, x: f32, y: f32, icon: &'static str, label: &str) -> f32 {
+fn paint_chip(
+    canvas: &mut Canvas,
+    style: &Style,
+    x: f32,
+    y: f32,
+    icon: &'static str,
+    label: &str,
+) -> f32 {
     let icon_d = canvas.u(15.0);
     let text_w = text_width(label, canvas.u(12.0), 700);
     let w = icon_d + canvas.u(6.0) + text_w + canvas.u(24.0);
@@ -122,12 +135,21 @@ fn paint_chip(canvas: &mut Canvas, style: &Style, x: f32, y: f32, icon: &'static
     w
 }
 
-fn paint_thermal_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_thermal_detail(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let th = &ctx.data.thermal;
     let pad = canvas.u(18.0);
     let content_w = canvas.w - pad * 2.0;
 
-    let fan_tint = if style.tonal { style.secondary } else { style.dim };
+    let fan_tint = if style.tonal {
+        style.secondary
+    } else {
+        style.dim
+    };
     let mut gpu_stats: Vec<Stat> = Vec::new();
     if th.has_gpu() {
         if let Some(load) = th.gpu_load {
@@ -142,7 +164,11 @@ fn paint_thermal_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
             gpu_stats.push(Stat {
                 label: "MEMORY".to_string(),
                 value: format!("{:.1} / {:.1} GB", th.vram_used_gb, th.vram_total_gb),
-                level: if th.vram_total_gb > 0.0 { th.vram_used_gb / th.vram_total_gb } else { 0.0 },
+                level: if th.vram_total_gb > 0.0 {
+                    th.vram_used_gb / th.vram_total_gb
+                } else {
+                    0.0
+                },
                 tint: style.secondary,
             });
         }
@@ -190,24 +216,55 @@ fn paint_thermal_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     // Header: big tinted temperature, GRAPHICS/PROCESSOR over the short
     // name, and the power draw at the right.
     let (head_temp, head_tint) = if th.has_gpu() {
-        (fmt_temp(th.gpu_temp_c), temp_tint(ctx, style, th.gpu_temp_c))
+        (
+            fmt_temp(th.gpu_temp_c),
+            temp_tint(ctx, style, th.gpu_temp_c),
+        )
     } else {
-        (fmt_temp(th.cpu_temp_c), temp_tint(ctx, style, th.cpu_temp_c))
+        (
+            fmt_temp(th.cpu_temp_c),
+            temp_tint(ctx, style, th.cpu_temp_c),
+        )
     };
     let temp_size = canvas.u(38.0);
-    canvas.tabular_text_at(pad, y + head_h * 0.5, head_temp, temp_size, 700, head_tint, TextAnchor::Start, None);
-    let temp_w = text_width(&fmt_temp(if th.has_gpu() { th.gpu_temp_c } else { th.cpu_temp_c }), temp_size, 700);
+    canvas.tabular_text_at(
+        pad,
+        y + head_h * 0.5,
+        head_temp,
+        temp_size,
+        700,
+        head_tint,
+        TextAnchor::Start,
+        None,
+    );
+    let temp_w = text_width(
+        &fmt_temp(if th.has_gpu() {
+            th.gpu_temp_c
+        } else {
+            th.cpu_temp_c
+        }),
+        temp_size,
+        700,
+    );
     let mid_x = pad + temp_w + canvas.u(12.0);
     let draw_w = if th.gpu_power_w.is_some() {
         text_width("DRAW", canvas.u(9.0), 700) + canvas.u(20.0)
     } else {
         0.0
     };
-    let mid_right = if draw_w > 0.0 { canvas.w - pad - draw_w } else { canvas.w - pad };
+    let mid_right = if draw_w > 0.0 {
+        canvas.w - pad - draw_w
+    } else {
+        canvas.w - pad
+    };
     canvas.tracked_tabular_text_at(
         mid_x,
         y + head_h * 0.5 - canvas.u(8.0),
-        if th.has_gpu() { "GRAPHICS" } else { "PROCESSOR" },
+        if th.has_gpu() {
+            "GRAPHICS"
+        } else {
+            "PROCESSOR"
+        },
         canvas.u(10.0),
         700,
         style.accent,
@@ -220,7 +277,11 @@ fn paint_thermal_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         y + head_h * 0.5 + canvas.u(9.0),
         if th.has_gpu() {
             let short = gpu_short(&th.gpu_name);
-            if short.is_empty() { "GPU".to_string() } else { short }
+            if short.is_empty() {
+                "GPU".to_string()
+            } else {
+                short
+            }
         } else {
             "Temperature".to_string()
         },
@@ -231,7 +292,11 @@ fn paint_thermal_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         Some((mid_right - mid_x).max(1.0)),
     );
     if let Some(power) = th.gpu_power_w {
-        let value = if power < 10.0 { format!("{power:.1} W") } else { format!("{power:.0} W") };
+        let value = if power < 10.0 {
+            format!("{power:.1} W")
+        } else {
+            format!("{power:.0} W")
+        };
         canvas.tracked_tabular_text_at(
             canvas.w - pad,
             y + head_h * 0.5 - canvas.u(8.0),
@@ -275,7 +340,12 @@ fn paint_thermal_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     }
 }
 
-fn paint_thermal_rings(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_thermal_rings(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let th = &ctx.data.thermal;
     struct Gauge {
         short: &'static str,
@@ -287,14 +357,20 @@ fn paint_thermal_rings(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
     if th.has_gpu() {
         gauges.push(Gauge {
             short: "GPU",
-            frac: th.gpu_temp_c.map(|t| (t / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0),
+            frac: th
+                .gpu_temp_c
+                .map(|t| (t / 100.0).clamp(0.0, 1.0))
+                .unwrap_or(0.0),
             text: fmt_temp(th.gpu_temp_c),
             tint: temp_tint(ctx, style, th.gpu_temp_c),
         });
         gauges.push(Gauge {
             short: "LOAD",
             frac: th.gpu_load.unwrap_or(0.0).clamp(0.0, 1.0),
-            text: th.gpu_load.map(|v| format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round() as i64)).unwrap_or_else(|| "—".to_string()),
+            text: th
+                .gpu_load
+                .map(|v| format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round() as i64))
+                .unwrap_or_else(|| "—".to_string()),
             tint: style.secondary,
         });
     }
@@ -311,7 +387,11 @@ fn paint_thermal_rings(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
             short: "FANS",
             frac: th.fan_level(),
             text: rpm_short(th.fan_rpm()),
-            tint: if style.tonal { style.secondary } else { style.dim },
+            tint: if style.tonal {
+                style.secondary
+            } else {
+                style.dim
+            },
         });
     }
     let n = gauges.len().max(1) as f32;
@@ -338,7 +418,16 @@ fn paint_thermal_rings(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
             235.0,
             250.0,
         );
-        canvas.tabular_text_at(cx, cy - canvas.u(3.0), g.text.clone(), canvas.u(17.0), 700, style.ink, TextAnchor::Center, Some(d));
+        canvas.tabular_text_at(
+            cx,
+            cy - canvas.u(3.0),
+            g.text.clone(),
+            canvas.u(17.0),
+            700,
+            style.ink,
+            TextAnchor::Center,
+            Some(d),
+        );
         canvas.tracked_tabular_text_at(
             cx,
             top + d + canvas.u(8.0) + label_h * 0.5,
@@ -353,7 +442,12 @@ fn paint_thermal_rings(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
     }
 }
 
-fn paint_thermal_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_thermal_compact(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let th = &ctx.data.thermal;
     struct Cell {
         short: &'static str,
@@ -379,11 +473,19 @@ fn paint_thermal_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
         cells.push(Cell {
             short: "FANS",
             text: rpm_short(th.fan_rpm()),
-            tint: if style.tonal { style.secondary } else { style.dim },
+            tint: if style.tonal {
+                style.secondary
+            } else {
+                style.dim
+            },
         });
     }
     if cells.is_empty() {
-        cells.push(Cell { short: "GPU", text: "—".to_string(), tint: style.dim });
+        cells.push(Cell {
+            short: "GPU",
+            text: "—".to_string(),
+            tint: style.dim,
+        });
     }
     let n = cells.len() as f32;
     let row_w = canvas.w - canvas.u(32.0);
@@ -418,7 +520,12 @@ fn paint_thermal_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
     }
 }
 
-pub fn paint_thermal(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_thermal(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match inst.variant.as_str() {
         "rings" => paint_thermal_rings(canvas, inst, style, ctx),
         "compact" => paint_thermal_compact(canvas, inst, style, ctx),

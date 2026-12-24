@@ -17,7 +17,6 @@ use glint::desktop_widgets::{
 };
 use glint::theme::{Rgb, ThemePalette};
 
-
 /// Maximum accepted `art_url` length (the status parser caps at 2048 chars).
 pub const MAX_MEDIA_ART_URL_LEN: usize = 4096;
 /// Maximum source file size read from disk.
@@ -317,11 +316,7 @@ impl RemoteFetcher {
             if state.queued.contains(art_url) {
                 return;
             }
-            let stale: Vec<String> = state
-                .queue
-                .drain(..)
-                .map(|request| request.url)
-                .collect();
+            let stale: Vec<String> = state.queue.drain(..).map(|request| request.url).collect();
             for url in stale {
                 state.queued.remove(&url);
             }
@@ -879,7 +874,6 @@ fn read_regular_bounded(path: &Path, expected: &fs::Metadata) -> Option<Vec<u8>>
     Some(bytes)
 }
 
-
 /// Picks a seed colour from album artwork.
 ///
 /// Colour must earn its place: a pixel only counts as chromatic when its
@@ -1028,9 +1022,8 @@ fn mix_rgb(base: Rgb, tint: Rgb, amount: f32) -> Rgb {
 /// [`detect_matugen_scheme_for_asset`] when the cover pixels are available.
 pub fn detect_matugen_scheme(seed: [u8; 3]) -> &'static str {
     let (_hue, sat, _) = hsl_of(seed);
-    let chroma = (f32::from(*seed.iter().max().unwrap())
-        - f32::from(*seed.iter().min().unwrap()))
-        / 255.0;
+    let chroma =
+        (f32::from(*seed.iter().max().unwrap()) - f32::from(*seed.iter().min().unwrap())) / 255.0;
     if sat < 0.14 || chroma < 0.14 {
         "scheme-monochrome"
     } else if sat < 0.28 || chroma < 0.24 {
@@ -1121,7 +1114,11 @@ fn parse_hex_rgb(hex: &str) -> Option<Rgb> {
     Some([r, g, b])
 }
 
-fn matugen_palette_cached(base: &ThemePalette, seed: [u8; 3], scheme: &'static str) -> Option<ThemePalette> {
+fn matugen_palette_cached(
+    base: &ThemePalette,
+    seed: [u8; 3],
+    scheme: &'static str,
+) -> Option<ThemePalette> {
     static CACHE: OnceLock<Mutex<HashMap<(Rgb, &'static str, bool), Option<ThemePalette>>>> =
         OnceLock::new();
     let is_light = base.is_light();
@@ -1135,7 +1132,18 @@ fn matugen_palette_cached(base: &ThemePalette, seed: [u8; 3], scheme: &'static s
     let hex = format!("#{:02x}{:02x}{:02x}", seed[0], seed[1], seed[2]);
     let mode = if is_light { "light" } else { "dark" };
     let output = Command::new("matugen")
-        .args(["color", "hex", &hex, "-t", scheme, "-m", mode, "-j", "hex", "--dry-run"])
+        .args([
+            "color",
+            "hex",
+            &hex,
+            "-t",
+            scheme,
+            "-m",
+            mode,
+            "-j",
+            "hex",
+            "--dry-run",
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1179,7 +1187,8 @@ fn matugen_palette_cached(base: &ThemePalette, seed: [u8; 3], scheme: &'static s
         p.surface_container_low = role("surface_container_low", p.surface_container_low);
         p.surface_container = role("surface_container", p.surface_container);
         p.surface_container_high = role("surface_container_high", p.surface_container_high);
-        p.surface_container_highest = role("surface_container_highest", p.surface_container_highest);
+        p.surface_container_highest =
+            role("surface_container_highest", p.surface_container_highest);
         p.on_surface = role("on_surface", p.on_surface);
         p.on_surface_variant = role("on_surface_variant", p.on_surface_variant);
         p.outline = role("outline", p.outline);
@@ -1219,18 +1228,18 @@ pub fn media_palette_for_asset(
     // (scanner warmth, JPEG residue) into a full-strength hue. HSL
     // saturation alone is not enough here (it inflates near white), so
     // require a real channel spread as well.
-    let seed_chroma = (f32::from(*seed.iter().max().unwrap())
-        - f32::from(*seed.iter().min().unwrap()))
-        / 255.0;
+    let seed_chroma =
+        (f32::from(*seed.iter().max().unwrap()) - f32::from(*seed.iter().min().unwrap())) / 255.0;
     let vivid = match hue {
         Some(hue) if sat >= 0.14 && seed_chroma >= 0.14 => {
             rgb_of_hsl(hue, (sat * 1.35).clamp(0.28, 1.0), 0.5)
         }
         _ => {
-            let grey = (0.2126 * f32::from(seed[0]) + 0.7152 * f32::from(seed[1])
+            let grey = (0.2126 * f32::from(seed[0])
+                + 0.7152 * f32::from(seed[1])
                 + 0.0722 * f32::from(seed[2]))
-                .round()
-                .clamp(0.0, 255.0) as u8;
+            .round()
+            .clamp(0.0, 255.0) as u8;
             [grey, grey, grey]
         }
     };
@@ -1252,11 +1261,8 @@ pub fn media_palette_for_asset(
     palette.secondary_container =
         lucid_container_fill(secondary_seed, if is_light { 90.0 } else { 30.0 }, 0.24);
     palette.on_secondary_container = lucid_at_tone(secondary_seed, on_container_tone);
-    palette.tertiary = lucid_container_fill(
-        tertiary_seed,
-        if is_light { 42.0 } else { 80.0 },
-        0.24,
-    );
+    palette.tertiary =
+        lucid_container_fill(tertiary_seed, if is_light { 42.0 } else { 80.0 }, 0.24);
     palette.on_tertiary = lucid_at_tone(tertiary_seed, on_primary_tone);
     palette.tertiary_container =
         lucid_container_fill(tertiary_seed, if is_light { 90.0 } else { 30.0 }, 0.24);
@@ -1340,10 +1346,7 @@ pub fn lerp_media_palettes(a: &ThemePalette, b: &ThemePalette, t: f32) -> ThemeP
         surface_container_low: mix(a.surface_container_low, b.surface_container_low),
         surface_container: mix(a.surface_container, b.surface_container),
         surface_container_high: mix(a.surface_container_high, b.surface_container_high),
-        surface_container_highest: mix(
-            a.surface_container_highest,
-            b.surface_container_highest,
-        ),
+        surface_container_highest: mix(a.surface_container_highest, b.surface_container_highest),
         outline: mix(a.outline, b.outline),
         outline_variant: mix(a.outline_variant, b.outline_variant),
         inverse_surface: mix(a.inverse_surface, b.inverse_surface),
@@ -1566,7 +1569,9 @@ mod tests {
         let late_url = format!("file://{}", percent_encode_path(&late_path));
         assert!(resolver.resolve(&late_url).is_none());
         fs::write(&late_path, solid_png(4, 4, [9, 8, 7, 255])).unwrap();
-        let late = resolver.resolve(&late_url).expect("late local cover resolves once written");
+        let late = resolver
+            .resolve(&late_url)
+            .expect("late local cover resolves once written");
         assert_eq!(pixel(&late, 0, 0), [9, 8, 7, 255]);
 
         // Oversized regular files are rejected by metadata before any read.
@@ -1659,7 +1664,10 @@ mod tests {
         assert_eq!(detect_image_extension(&png), Some("png"));
         assert_eq!(detect_image_extension(&jpeg), Some("jpg"));
         assert_eq!(detect_image_extension(b"GIF89a...."), Some("gif"));
-        assert_eq!(detect_image_extension(b"RIFF\x00\x00\x00\x00WEBPVP8 "), Some("webp"));
+        assert_eq!(
+            detect_image_extension(b"RIFF\x00\x00\x00\x00WEBPVP8 "),
+            Some("webp")
+        );
         assert_eq!(detect_image_extension(b"BM......"), Some("bmp"));
         assert_eq!(detect_image_extension(b"not an image"), None);
 
@@ -1673,13 +1681,22 @@ mod tests {
 
         let path = cache_remote_art_bytes(&cache, url, &png).expect("cache png");
         assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("png"));
-        assert_eq!(find_cached_remote_art(&cache, url).as_deref(), Some(path.as_path()));
+        assert_eq!(
+            find_cached_remote_art(&cache, url).as_deref(),
+            Some(path.as_path())
+        );
         assert!(cache_remote_art_bytes(&cache, url, b"garbage").is_none());
         // A different container replaces the old extension instead of duplicating.
         let jpeg_path = cache_remote_art_bytes(&cache, url, &jpeg).expect("cache jpeg");
-        assert_eq!(jpeg_path.extension().and_then(|ext| ext.to_str()), Some("jpg"));
+        assert_eq!(
+            jpeg_path.extension().and_then(|ext| ext.to_str()),
+            Some("jpg")
+        );
         assert!(!path.exists());
-        assert_eq!(find_cached_remote_art(&cache, url).as_deref(), Some(jpeg_path.as_path()));
+        assert_eq!(
+            find_cached_remote_art(&cache, url).as_deref(),
+            Some(jpeg_path.as_path())
+        );
 
         let mut resolver = MediaArtResolver::new(16);
         resolver.set_remote_cache_dir(Some(cache.clone()));
@@ -1712,8 +1729,22 @@ mod tests {
 
     #[test]
     fn cover_accent_and_palette_follow_artwork() {
-        let red = IconAsset::from_premultiplied_rgba(2, 2, vec![220, 40, 30, 255, 220, 40, 30, 255, 220, 40, 30, 255, 220, 40, 30, 255]).unwrap();
-        let blue = IconAsset::from_premultiplied_rgba(2, 2, vec![30, 60, 220, 255, 30, 60, 220, 255, 30, 60, 220, 255, 30, 60, 220, 255]).unwrap();
+        let red = IconAsset::from_premultiplied_rgba(
+            2,
+            2,
+            vec![
+                220, 40, 30, 255, 220, 40, 30, 255, 220, 40, 30, 255, 220, 40, 30, 255,
+            ],
+        )
+        .unwrap();
+        let blue = IconAsset::from_premultiplied_rgba(
+            2,
+            2,
+            vec![
+                30, 60, 220, 255, 30, 60, 220, 255, 30, 60, 220, 255, 30, 60, 220, 255,
+            ],
+        )
+        .unwrap();
         let red_seed = accent_from_asset(&red).expect("red seed");
         let blue_seed = accent_from_asset(&blue).expect("blue seed");
         assert!(red_seed[0] > red_seed[1] && red_seed[0] > red_seed[2]);
@@ -1728,7 +1759,8 @@ mod tests {
         assert_ne!(warm.primary, cool.primary);
         assert_ne!(warm.surface_container, base.surface_container);
         assert_eq!(warm.is_light(), base.is_light());
-        let light_base = ThemePalette::default().overlay(&serde_json::json!({"surface": "#f2ecf4"}));
+        let light_base =
+            ThemePalette::default().overlay(&serde_json::json!({"surface": "#f2ecf4"}));
         let light = media_palette(&light_base, red_seed);
         assert!(light.is_light());
     }
@@ -1769,10 +1801,18 @@ mod tests {
 
     #[test]
     fn expressive_only_triggers_for_wide_hue_variety() {
-        let orange = IconAsset::from_premultiplied_rgba(4, 4, [255, 170, 51, 255].repeat(16)).unwrap();
-        let blue = IconAsset::from_premultiplied_rgba(4, 4, [79, 155, 255, 255].repeat(16)).unwrap();
-        assert_eq!(detect_matugen_scheme_for_asset([255, 170, 51], Some(&orange)), "scheme-content");
-        assert_eq!(detect_matugen_scheme_for_asset([79, 155, 255], Some(&blue)), "scheme-content");
+        let orange =
+            IconAsset::from_premultiplied_rgba(4, 4, [255, 170, 51, 255].repeat(16)).unwrap();
+        let blue =
+            IconAsset::from_premultiplied_rgba(4, 4, [79, 155, 255, 255].repeat(16)).unwrap();
+        assert_eq!(
+            detect_matugen_scheme_for_asset([255, 170, 51], Some(&orange)),
+            "scheme-content"
+        );
+        assert_eq!(
+            detect_matugen_scheme_for_asset([79, 155, 255], Some(&blue)),
+            "scheme-content"
+        );
 
         // 6 distinct saturated hues across the wheel -> expressive unlocked.
         let mut rainbow_px = Vec::with_capacity(6 * 6 * 4);
@@ -1791,7 +1831,10 @@ mod tests {
         }
         let rainbow = IconAsset::from_premultiplied_rgba(6, 6, rainbow_px).unwrap();
         assert!(distinct_hue_bands_from_asset(&rainbow) >= 5);
-        assert_eq!(detect_matugen_scheme_for_asset([255, 40, 40], Some(&rainbow)), "scheme-expressive");
+        assert_eq!(
+            detect_matugen_scheme_for_asset([255, 40, 40], Some(&rainbow)),
+            "scheme-expressive"
+        );
     }
 
     #[test]
@@ -1809,7 +1852,10 @@ mod tests {
         }
         let art = IconAsset::from_premultiplied_rgba(10, 10, pixels).unwrap();
         let seed = accent_from_asset(&art).expect("blue seed");
-        assert!(seed[2] > seed[0] && seed[2] > seed[1], "expected blue seed: {seed:?}");
+        assert!(
+            seed[2] > seed[0] && seed[2] > seed[1],
+            "expected blue seed: {seed:?}"
+        );
     }
 
     #[test]
@@ -1818,9 +1864,7 @@ mod tests {
         let cache = dir.path.join("art");
         let mut resolver = MediaArtResolver::new(8);
         resolver.set_remote_cache_dir(Some(cache));
-        assert!(resolver
-            .resolve("http://127.0.0.1:1/never.png")
-            .is_none());
+        assert!(resolver.resolve("http://127.0.0.1:1/never.png").is_none());
         assert!(resolver.resolve("http://").is_none());
         assert!(resolver.resolve("https://bad host/art.png").is_none());
     }

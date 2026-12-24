@@ -161,7 +161,10 @@ pub struct OverviewModel {
     pub tiles: Vec<WorkspaceTileModel>,
 }
 
-pub fn clamp_preview(window: &OverviewWindow, monitor_size: (f32, f32)) -> Option<WindowPreviewModel> {
+pub fn clamp_preview(
+    window: &OverviewWindow,
+    monitor_size: (f32, f32),
+) -> Option<WindowPreviewModel> {
     let (mw, mh) = monitor_size;
     if !mw.is_finite() || !mh.is_finite() || mw <= 0.0 || mh <= 0.0 {
         return None;
@@ -267,10 +270,7 @@ impl OverviewModel {
     }
 
     fn focused_monitor_index(&self) -> usize {
-        self.monitors
-            .iter()
-            .position(|m| m.focused)
-            .unwrap_or(0)
+        self.monitors.iter().position(|m| m.focused).unwrap_or(0)
     }
 
     fn rebuild(&mut self) {
@@ -374,9 +374,7 @@ impl OverviewModel {
             for group_idx in 0..self.monitors.len() {
                 let mut slots = Vec::new();
                 let mut ids: Vec<u32> = (1..=slot_count as u32)
-                    .filter(|id| {
-                        assigned[*id as usize] == group_idx && existing.contains(id)
-                    })
+                    .filter(|id| assigned[*id as usize] == group_idx && existing.contains(id))
                     .collect();
                 ids.sort_unstable();
                 for id in ids {
@@ -448,7 +446,10 @@ impl OverviewModel {
     }
 }
 
-pub fn sanitize_monitors(windows: &[OverviewWindow], monitors: &[OverviewMonitor]) -> Vec<OverviewMonitor> {
+pub fn sanitize_monitors(
+    windows: &[OverviewWindow],
+    monitors: &[OverviewMonitor],
+) -> Vec<OverviewMonitor> {
     if monitors.is_empty() {
         let mut width = 1920.0_f32;
         let mut height = 1080.0_f32;
@@ -613,11 +614,16 @@ pub struct OverviewState {
 
 impl OverviewState {
     pub fn new(model: OverviewModel) -> Self {
-        let selected = model
-            .tiles
-            .iter()
-            .position(|tile| tile.active)
-            .or(if model.tiles.is_empty() { None } else { Some(0) });
+        let selected =
+            model
+                .tiles
+                .iter()
+                .position(|tile| tile.active)
+                .or(if model.tiles.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                });
         Self {
             open: false,
             model,
@@ -638,13 +644,21 @@ impl OverviewState {
     }
 
     pub fn advance_tile_hover(&mut self, now_ms: u64, look: &LookConfig, reduced: bool) {
-        let dt = self.hover_frame_ms.replace(now_ms).map_or(0.0, |last| {
-            now_ms.saturating_sub(last).min(34) as f32
-        });
+        let dt = self
+            .hover_frame_ms
+            .replace(now_ms)
+            .map_or(0.0, |last| now_ms.saturating_sub(last).min(34) as f32);
         self.tile_growth.resize(self.model.tiles.len() + 1, 0.0);
-        let hovered = if self.is_dragging() { None } else { self.hovered_tile };
-        let blend = if reduced || look.ms(1.0) <= 0.001 { 1.0 }
-            else { 1.0 - (-dt / look.ms(48.0)).exp() };
+        let hovered = if self.is_dragging() {
+            None
+        } else {
+            self.hovered_tile
+        };
+        let blend = if reduced || look.ms(1.0) <= 0.001 {
+            1.0
+        } else {
+            1.0 - (-dt / look.ms(48.0)).exp()
+        };
         for (index, value) in self.tile_growth.iter_mut().enumerate() {
             let target = f32::from(hovered == Some(index));
             *value += (target - *value) * blend;
@@ -669,12 +683,13 @@ impl OverviewState {
         self.drag = None;
         self.hovered_tile = None;
         self.hovered_window = None;
-        self.selected = self
-            .model
-            .tiles
-            .iter()
-            .position(|tile| tile.active)
-            .or(if self.model.tiles.is_empty() { None } else { Some(0) });
+        self.selected = self.model.tiles.iter().position(|tile| tile.active).or(
+            if self.model.tiles.is_empty() {
+                None
+            } else {
+                Some(0)
+            },
+        );
     }
 
     pub fn open_at_instant(&mut self, now_ms: u64, now: Instant, anchor: Option<Rect>) {
@@ -760,7 +775,11 @@ impl OverviewState {
 
     /// Evaluates a damped spring from `0 -> 1` using `libglint`'s M3 Expressive
     /// spatial/effects parameters so the overview morph feels fluid and settled.
-    fn eval_spring(elapsed_secs: f32, scheme: glint::motion::MotionScheme, role: glint::motion::MotionRole) -> f32 {
+    fn eval_spring(
+        elapsed_secs: f32,
+        scheme: glint::motion::MotionScheme,
+        role: glint::motion::MotionRole,
+    ) -> f32 {
         if elapsed_secs <= 0.0 {
             return 0.0;
         }
@@ -919,7 +938,8 @@ impl OverviewState {
     }
 
     fn push_pending_move(&mut self, mv: PendingMove) {
-        self.pending_moves.retain(|existing| existing.window != mv.window);
+        self.pending_moves
+            .retain(|existing| existing.window != mv.window);
         if self.pending_moves.len() >= MAX_PENDING {
             self.pending_moves.remove(0);
         }
@@ -927,7 +947,8 @@ impl OverviewState {
     }
 
     fn push_pending_swap(&mut self, sw: PendingSwap) {
-        self.pending_swaps.retain(|existing| existing.window != sw.window);
+        self.pending_swaps
+            .retain(|existing| existing.window != sw.window);
         if self.pending_swaps.len() >= MAX_PENDING {
             self.pending_swaps.remove(0);
         }
@@ -1192,12 +1213,22 @@ impl OverviewState {
         Some(outcome)
     }
 
-    pub fn activate_selection(&mut self, layout: &OverviewLayout, now_ms: u64) -> Option<OverviewOutcome> {
+    pub fn activate_selection(
+        &mut self,
+        layout: &OverviewLayout,
+        now_ms: u64,
+    ) -> Option<OverviewOutcome> {
         let tile = self
             .selected
             .filter(|i| *i < self.model.tiles.len())
             .or_else(|| self.model.tiles.iter().position(|t| t.active))
-            .or_else(|| if self.model.tiles.is_empty() { None } else { Some(0) })?;
+            .or_else(|| {
+                if self.model.tiles.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                }
+            })?;
         let _ = layout;
         self.activate_tile(tile, now_ms)
     }

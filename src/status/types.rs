@@ -10,13 +10,13 @@ pub const COMMAND_TIMEOUT: Duration = Duration::from_millis(2500);
 pub const COMMAND_WAIT_SLICE: Duration = Duration::from_millis(10);
 pub const MAX_COMMAND_OUTPUT: usize = 64 * 1024;
 
-pub use systematics::{
-    AudioStatus, BatteryStatus, BluetoothDevice, BluetoothStatus, NetworkKind, NetworkStatus,
-};
+pub use systematics::media::MediaRunner as CommandRunner;
 pub use systematics::media::{
     MediaStatus, PlaybackState, MAX_ART_URL_FIELD, MAX_TEXT_FIELD, PLAYERCTL_METADATA_FORMAT,
 };
-pub use systematics::media::MediaRunner as CommandRunner;
+pub use systematics::{
+    AudioStatus, BatteryStatus, BluetoothDevice, BluetoothStatus, NetworkKind, NetworkStatus,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SystemStatus {

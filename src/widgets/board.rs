@@ -560,22 +560,15 @@ impl WidgetBoard {
             "warnLow" => opts.warn_low = parse_bool(value, opts.warn_low),
             "set" => opts.toggle_set = bounded_text(value, 16),
             "showFans" => opts.show_fans = parse_bool(value, opts.show_fans),
-            "showControls" => {
-                opts.show_controls = parse_bool(value, opts.show_controls)
-            }
+            "showControls" => opts.show_controls = parse_bool(value, opts.show_controls),
             "units" => opts.units_bits = value.trim().eq_ignore_ascii_case("bits"),
-            "showAddress" => {
-                opts.show_address = parse_bool(value, opts.show_address)
-            }
+            "showAddress" => opts.show_address = parse_bool(value, opts.show_address),
             "card" => opts.lyrics_card = parse_bool(value, opts.lyrics_card),
             "outline" => opts.lyrics_outline = parse_bool(value, opts.lyrics_outline),
             "lines" => opts.lyrics_two_lines = !value.trim().eq_ignore_ascii_case("one"),
-            "order" => {
-                opts.games_by_name = value.trim().eq_ignore_ascii_case("name")
-            }
+            "order" => opts.games_by_name = value.trim().eq_ignore_ascii_case("name"),
             "gameModeOnLaunch" => {
-                opts.game_mode_on_launch =
-                    parse_bool(value, opts.game_mode_on_launch)
+                opts.game_mode_on_launch = parse_bool(value, opts.game_mode_on_launch)
             }
             "start" => {
                 if let Ok(n) = value.trim().parse::<u32>() {
@@ -587,9 +580,7 @@ impl WidgetBoard {
             "showHex" => opts.show_hex = parse_bool(value, opts.show_hex),
             "showShare" => opts.show_share = parse_bool(value, opts.show_share),
             "showRing" => opts.show_ring = parse_bool(value, opts.show_ring),
-            "showClipboard" => {
-                opts.show_clipboard = parse_bool(value, opts.show_clipboard)
-            }
+            "showClipboard" => opts.show_clipboard = parse_bool(value, opts.show_clipboard),
             "showBrowse" => opts.show_browse = parse_bool(value, opts.show_browse),
             "deviceId" => opts.device_id = bounded_text(value, 64),
             "presets" => opts.presets = bounded_text(value, 64),
@@ -787,4 +778,3 @@ impl WidgetLayout {
         px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
     }
 }
-

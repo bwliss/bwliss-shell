@@ -295,15 +295,14 @@ pub fn evaluate_calculator(source: &str) -> Option<String> {
                     | CalcToken::Name(_)
             )
         });
-        let has_number = tokens.iter().any(|token| matches!(token, CalcToken::Num(_)));
+        let has_number = tokens
+            .iter()
+            .any(|token| matches!(token, CalcToken::Num(_)));
         if !has_operator || !has_number {
             return None;
         }
     }
-    let mut parser = CalcParser {
-        tokens,
-        depth: 0,
-    };
+    let mut parser = CalcParser { tokens, depth: 0 };
     let (value, next) = parser.parse_expr(0)?;
     if next != parser.tokens.len() {
         return None;

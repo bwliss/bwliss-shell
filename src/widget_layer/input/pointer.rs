@@ -4,7 +4,6 @@
 use super::*;
 
 impl WidgetInput {
-
     pub fn update_targets(&mut self, lists: &[&WidgetDrawList]) {
         let targets = lists
             .iter()
@@ -37,7 +36,6 @@ impl WidgetInput {
         }
     }
 
-
     /// Input region rectangles for the layer surface. In edit mode the whole
     /// board grabs the pointer (matching Lucid's full-screen mask).
     pub fn regions(&self) -> Vec<[i32; 4]> {
@@ -68,7 +66,6 @@ impl WidgetInput {
         }
         out
     }
-
 
     /// Input regions for the sheets surface (panel/menus/toolbar/drag):
     /// fullscreen while any sheet is open (modal grab), empty otherwise
@@ -104,13 +101,11 @@ impl WidgetInput {
             .collect()
     }
 
-
     pub fn cancel(&mut self) {
         self.pressed = None;
         self.pressed_widget = None;
         self.preview = None;
     }
-
 
     pub fn leave(&mut self) {
         self.text_drag = false;
@@ -130,7 +125,6 @@ impl WidgetInput {
         }
         self.cancel();
     }
-
 
     pub fn motion(&mut self, x: f32, y: f32) {
         if self.panel.open || self.menu.is_some() || self.desktop_menu.open {
@@ -164,7 +158,6 @@ impl WidgetInput {
         }
     }
 
-
     pub fn press(&mut self, x: f32, y: f32) {
         self.cancel();
         self.motion(x, y);
@@ -176,7 +169,6 @@ impl WidgetInput {
         }
         self.motion(x, y);
     }
-
 
     pub(super) fn release_common(&mut self, x: f32, y: f32) -> WidgetRelease {
         self.motion(x, y);
@@ -207,11 +199,9 @@ impl WidgetInput {
         WidgetRelease { media, widget, uid }
     }
 
-
     pub fn release(&mut self, x: f32, y: f32) -> Option<MediaControl> {
         self.release_common(x, y).media
     }
-
 
     /// Additive release entry point for new wayland glue: returns both the
     /// media control and any widget action (Clock, Weather, SystemMetric,
@@ -220,31 +210,25 @@ impl WidgetInput {
         self.release_common(x, y)
     }
 
-
     pub fn release_widget(&mut self, x: f32, y: f32) -> Option<WidgetAction> {
         self.release_common(x, y).widget
     }
-
 
     pub fn release_action(&mut self, x: f32, y: f32) -> Option<WidgetAction> {
         self.release_widget(x, y)
     }
 
-
     pub fn take_widget_action(&mut self) -> Option<(String, WidgetAction)> {
         self.pending_widget_action.take()
     }
-
 
     pub fn take_action(&mut self) -> Option<WidgetAction> {
         self.pending_widget_action.take().map(|(_, action)| action)
     }
 
-
     pub fn pending_action(&self) -> Option<(String, WidgetAction)> {
         self.pending_widget_action.clone()
     }
-
 
     /// Right-click / context action under the pointer.
     pub fn context_target(&self, x: f32, y: f32) -> Option<(String, WidgetAction)> {
@@ -255,7 +239,6 @@ impl WidgetInput {
             .map(|(uid, t)| (uid.clone(), t.action))
     }
 
-
     pub fn secondary_press(&mut self, x: f32, y: f32) -> Option<(String, WidgetAction)> {
         self.cancel();
         self.motion(x, y);
@@ -263,7 +246,6 @@ impl WidgetInput {
         self.pressed_widget = hit.clone();
         hit.map(|(uid, t)| (uid, t.action))
     }
-
 
     pub fn secondary_release(&mut self, x: f32, y: f32) -> Option<(String, WidgetAction)> {
         self.motion(x, y);
@@ -276,18 +258,15 @@ impl WidgetInput {
         matched.then(|| (pressed.0, pressed.1.action))
     }
 
-
     pub fn hovered_widget(&self) -> Option<(&str, WidgetAction)> {
         self.hover_widget
             .as_ref()
             .map(|(uid, t)| (uid.as_str(), t.action))
     }
 
-
     pub fn hovered_widget_uid(&self) -> Option<&str> {
         self.hover_widget.as_ref().map(|(uid, _)| uid.as_str())
     }
-
 
     pub fn hovered_action(&self) -> Option<WidgetAction> {
         self.hover_widget.as_ref().and_then(|(_, t)| {
@@ -298,7 +277,6 @@ impl WidgetInput {
             }
         })
     }
-
 
     pub fn hover_progress(&self) -> f32 {
         self.hover_progress

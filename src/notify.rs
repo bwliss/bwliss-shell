@@ -111,7 +111,6 @@ pub use daemon::*;
 pub use model::*;
 pub use prefs::*;
 
-
 /// Maximum number of characters kept from the application name.
 pub const MAX_APP_NAME_LEN: usize = 128;
 /// Maximum number of characters kept from the summary.
@@ -141,7 +140,6 @@ pub const NOTIFICATIONS_BUS_NAME: &str = "org.freedesktop.Notifications";
 pub const NOTIFICATIONS_OBJECT_PATH: &str = "/org/freedesktop/Notifications";
 /// Interface name exported by the notifications interface.
 pub const NOTIFICATIONS_INTERFACE: &str = "org.freedesktop.Notifications";
-
 
 #[cfg(test)]
 mod tests {
@@ -400,12 +398,14 @@ mod tests {
         assert_eq!(snapshot.history.len(), 3);
         assert_eq!(snapshot.unread_count, 3);
         assert_eq!(snapshot.popups.len(), 2);
-        assert!(!snapshot
-            .history
-            .iter()
-            .find(|n| n.id == expiring.id)
-            .unwrap()
-            .popup);
+        assert!(
+            !snapshot
+                .history
+                .iter()
+                .find(|n| n.id == expiring.id)
+                .unwrap()
+                .popup
+        );
     }
 
     #[test]

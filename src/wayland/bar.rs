@@ -4,7 +4,6 @@
 use super::*;
 
 impl App {
-
     pub(super) fn refresh_clock(&mut self) {
         self.clock.last_fetch = Instant::now();
         let tokens = run_date("+%H %M %S %Y %m %d %u");
@@ -57,7 +56,8 @@ impl App {
             }
             return;
         }
-        let pointer_hold = self.surface_edit_active() || self.bar.revealed
+        let pointer_hold = self.surface_edit_active()
+            || self.bar.revealed
             || self.bar.hover.is_some()
             || self.bar.pressed.is_some()
             || self
@@ -118,8 +118,14 @@ impl App {
                 (base.saturating_add(elapsed) as f32 / len as f32).clamp(0.0, 1.0)
             });
             model.media_rotation = self.bar.media_rotation;
-            model.media_can_previous = self.media_dialog.as_ref().is_none_or(|d| d.controls.can_go_previous_now());
-            model.media_can_next = self.media_dialog.as_ref().is_none_or(|d| d.controls.can_go_next_now());
+            model.media_can_previous = self
+                .media_dialog
+                .as_ref()
+                .is_none_or(|d| d.controls.can_go_previous_now());
+            model.media_can_next = self
+                .media_dialog
+                .as_ref()
+                .is_none_or(|d| d.controls.can_go_next_now());
         }
         model.tray = self.tray_items.clone();
         model.notif_unread = self.notify_snapshot.unread_count;
@@ -479,20 +485,26 @@ impl App {
     /// the workspaces opens the shared context menu with module
     /// visibility toggles, instead of directing to Settings.
     pub(super) fn open_bar_menu(&mut self, x: f32) {
-        let toggle = |label: &str, key: &'static str, on: bool, divider_before: bool| DockMenuChoice {
-            label: label.to_owned(),
-            action: DockMenuAction::TogglePref(key),
-            danger: false,
-            icon: if on { "toggle_on" } else { "toggle_off" },
-            divider_before,
-        };
+        let toggle =
+            |label: &str, key: &'static str, on: bool, divider_before: bool| DockMenuChoice {
+                label: label.to_owned(),
+                action: DockMenuAction::TogglePref(key),
+                danger: false,
+                icon: if on { "toggle_on" } else { "toggle_off" },
+                divider_before,
+            };
         let bar = &self.look.bar;
         let options = vec![
             toggle("Start", "showStart", bar.show_start, false),
             toggle("Workspaces", "showWorkspaces", bar.show_workspaces, false),
             toggle("Media", "showMedia", bar.show_media, false),
             toggle("Clock", "showClock", bar.show_clock, false),
-            toggle("Notifications", "showNotifications", bar.show_notifications, false),
+            toggle(
+                "Notifications",
+                "showNotifications",
+                bar.show_notifications,
+                false,
+            ),
             toggle("System", "showSystem", bar.show_system, false),
             toggle("Tray icons", "showTray", bar.show_tray, false),
             toggle("Window title", "showWindow", bar.show_window, false),
@@ -596,10 +608,7 @@ impl App {
                     hit == Some(BarHit::Media) && self.media_bar_play_rect_hit(x, y);
                 self.dirty_bar = true;
                 if *button == BTN_RIGHT
-                    && matches!(
-                        hit,
-                        None | Some(BarHit::Workspaces | BarHit::Workspace(_))
-                    )
+                    && matches!(hit, None | Some(BarHit::Workspaces | BarHit::Workspace(_)))
                 {
                     self.open_bar_menu(x);
                 } else if let (Some(pressed), Some(hit)) = (pressed, hit) {

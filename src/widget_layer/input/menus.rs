@@ -11,14 +11,16 @@ enum MoveEdge {
 }
 
 impl WidgetInput {
-
     pub fn open_menu(
         &mut self,
         board: &mut WidgetBoard,
         uid: &str,
         anchor: (f32, f32),
     ) -> RouteResult {
-        let mut result = RouteResult { consumed: true, ..Default::default() };
+        let mut result = RouteResult {
+            consumed: true,
+            ..Default::default()
+        };
         if board.instance(uid).is_none() {
             return result;
         }
@@ -37,7 +39,6 @@ impl WidgetInput {
         result
     }
 
-
     pub fn close_menu(&mut self) {
         if let Some(menu) = self.menu.as_mut() {
             menu.open = false;
@@ -47,21 +48,26 @@ impl WidgetInput {
         self.edit.open_menu(None);
     }
 
-
     pub fn toggle_menu(
         &mut self,
         board: &mut WidgetBoard,
         uid: &str,
         anchor: (f32, f32),
     ) -> RouteResult {
-        if self.menu.as_ref().is_some_and(|menu| menu.open && menu.uid == uid) {
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.open && menu.uid == uid)
+        {
             self.close_menu();
-            RouteResult { consumed: true, ..Default::default() }
+            RouteResult {
+                consumed: true,
+                ..Default::default()
+            }
         } else {
             self.open_menu(board, uid, anchor)
         }
     }
-
 
     pub fn open_panel(
         &mut self,
@@ -70,7 +76,10 @@ impl WidgetInput {
         h: f32,
         primary: &str,
     ) -> RouteResult {
-        let result = RouteResult { consumed: true, ..Default::default() };
+        let result = RouteResult {
+            consumed: true,
+            ..Default::default()
+        };
         self.sync_edit_screen(w, h, primary);
         self.cancel_text();
         self.close_menu();
@@ -95,7 +104,6 @@ impl WidgetInput {
         result
     }
 
-
     pub fn close_panel(&mut self) {
         self.panel_search_drag = false;
         self.panel.open = false;
@@ -108,7 +116,6 @@ impl WidgetInput {
         }
     }
 
-
     pub fn open_desktop_menu(&mut self, anchor: (f32, f32), rows: Vec<DesktopRow>) {
         self.desktop_menu.open = true;
         self.desktop_menu.anchor = anchor;
@@ -118,13 +125,11 @@ impl WidgetInput {
         self.desktop_menu.pressed = None;
     }
 
-
     pub fn close_desktop_menu(&mut self) {
         self.desktop_menu.open = false;
         self.desktop_menu.lit = None;
         self.desktop_menu.pressed = None;
     }
-
 
     /// Queues a desktop-menu choice the way Lucid does: the cards fade
     /// first (durQuick + 20ms), then the action runs. A second choice
@@ -134,7 +139,6 @@ impl WidgetInput {
             self.pending_desktop_ready.push_back(old);
         }
     }
-
 
     pub(super) fn commit_text(&mut self, board: &mut WidgetBoard, result: &mut RouteResult) {
         let Some((uid, text)) = self.text_edit.take() else {
@@ -279,8 +283,14 @@ impl WidgetInput {
         self.edit.configure(Some(&uid));
     }
 
-
-    pub(super) fn badge_at(&self, board: &WidgetBoard, x: f32, y: f32, w: f32, h: f32) -> Option<String> {
+    pub(super) fn badge_at(
+        &self,
+        board: &WidgetBoard,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    ) -> Option<String> {
         if !self.panel.open {
             return None;
         }
@@ -292,7 +302,6 @@ impl WidgetInput {
         }
         None
     }
-
 
     pub(super) fn toolbar_at(
         &self,
@@ -321,7 +330,6 @@ impl WidgetInput {
             .map(|((tool, _), _)| *tool)
     }
 
-
     pub(super) fn board_changed_since(&self, board: &WidgetBoard, drag: &PressDrag) -> bool {
         match board.instance(&drag.uid) {
             Some(inst) => {
@@ -333,7 +341,6 @@ impl WidgetInput {
             None => true,
         }
     }
-
 
     pub(super) fn restore_stashed(&mut self, board: &mut WidgetBoard, uid: &str) {
         let Some(inst) = board.instance(uid).cloned() else {
@@ -369,7 +376,6 @@ impl WidgetInput {
         }
     }
 
-
     pub(super) fn add_card(
         &mut self,
         board: &mut WidgetBoard,
@@ -381,11 +387,12 @@ impl WidgetInput {
         h: f32,
     ) -> Option<String> {
         self.sync_edit_screen(w, h, "");
-        let uid = self.edit.add_widget(board, kind, variant, screen_x, screen_y, "")?;
+        let uid = self
+            .edit
+            .add_widget(board, kind, variant, screen_x, screen_y, "")?;
         self.restore_stashed(board, &uid);
         Some(uid)
     }
-
 
     pub(super) fn execute_menu_hit(
         &mut self,
@@ -395,7 +402,10 @@ impl WidgetInput {
         h: f32,
         primary: &str,
     ) -> RouteResult {
-        let mut result = RouteResult { consumed: true, ..Default::default() };
+        let mut result = RouteResult {
+            consumed: true,
+            ..Default::default()
+        };
         let Some(menu) = self.menu.clone() else {
             return result;
         };
@@ -479,15 +489,9 @@ impl WidgetInput {
                             None,
                         );
                         let fit = screen_fit_scale(w, h);
-                        if let Some(new_uid) = self.add_card(
-                            board,
-                            inst.kind,
-                            &inst.variant,
-                            bx * fit,
-                            by * fit,
-                            w,
-                            h,
-                        ) {
+                        if let Some(new_uid) =
+                            self.add_card(board, inst.kind, &inst.variant, bx * fit, by * fit, w, h)
+                        {
                             changed = true;
                             undo = true;
                             self.flash_spot(new_uid);
@@ -514,7 +518,6 @@ impl WidgetInput {
         result
     }
 
-
     pub(super) fn execute_panel_hit(
         &mut self,
         board: &mut WidgetBoard,
@@ -523,7 +526,10 @@ impl WidgetInput {
         h: f32,
         primary: &str,
     ) -> RouteResult {
-        let mut result = RouteResult { consumed: true, ..Default::default() };
+        let mut result = RouteResult {
+            consumed: true,
+            ..Default::default()
+        };
         let before = board.clone();
         match hit {
             PanelHit::Scrollbar => {
@@ -597,9 +603,7 @@ impl WidgetInput {
             PanelHit::Row(uid) => {
                 let already = self.menu_uid() == Some(uid.as_str());
                 if !already {
-                    if let Some(layout) =
-                        WidgetEditState::layout_screen(board, &uid, w, h)
-                    {
+                    if let Some(layout) = WidgetEditState::layout_screen(board, &uid, w, h) {
                         let anchor = (layout.x + layout.w * 0.5, layout.y + layout.h * 0.5);
                         let opened = self.open_menu(board, &uid, anchor);
                         result.board_changed |= opened.board_changed;
@@ -624,9 +628,14 @@ impl WidgetInput {
                 self.panel.pressed = None;
             }
             PanelHit::Behavior(key) => {
-                let index = ["widgetsSnap", "widgetsPinAll", "widgetsAbove", "widgetsHideFullscreen"]
-                    .iter()
-                    .position(|candidate| *candidate == key.as_str());
+                let index = [
+                    "widgetsSnap",
+                    "widgetsPinAll",
+                    "widgetsAbove",
+                    "widgetsHideFullscreen",
+                ]
+                .iter()
+                .position(|candidate| *candidate == key.as_str());
                 if let Some(index) = index {
                     self.behaviors[index] = !self.behaviors[index];
                     match index {
@@ -634,9 +643,14 @@ impl WidgetInput {
                         1 => self.edit.set_lock_all(self.behaviors[1]),
                         _ => {}
                     }
-                    result
-                        .actions
-                        .push(UiAction::BehaviorToggle(["widgetsSnap", "widgetsPinAll", "widgetsAbove", "widgetsHideFullscreen"][index]));
+                    result.actions.push(UiAction::BehaviorToggle(
+                        [
+                            "widgetsSnap",
+                            "widgetsPinAll",
+                            "widgetsAbove",
+                            "widgetsHideFullscreen",
+                        ][index],
+                    ));
                 }
                 self.panel.pressed = None;
             }
@@ -654,9 +668,7 @@ impl WidgetInput {
                     let uids: Vec<String> = board
                         .instances
                         .iter()
-                        .filter(|inst| {
-                            inst.screen_name.is_empty() || inst.screen_name == primary
-                        })
+                        .filter(|inst| inst.screen_name.is_empty() || inst.screen_name == primary)
                         .map(|inst| inst.uid.clone())
                         .collect();
                     let mut changed = false;
@@ -701,7 +713,9 @@ impl WidgetInput {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|dur| dur.as_millis() as i64)
                         .unwrap_or(0);
-                    board.saved.push(make_user_preset(&id, &name, saved_ms, cards));
+                    board
+                        .saved
+                        .push(make_user_preset(&id, &name, saved_ms, cards));
                     self.edit.record_undo(&before);
                     result.board_changed = true;
                 }
@@ -730,7 +744,16 @@ impl WidgetInput {
                             stretch: card.stretch,
                         })
                         .collect();
-                    self.apply_preset(board, &converted, preset.id, w, h, primary, &before, &mut result);
+                    self.apply_preset(
+                        board,
+                        &converted,
+                        preset.id,
+                        w,
+                        h,
+                        primary,
+                        &before,
+                        &mut result,
+                    );
                 } else if let Some(entry) = board
                     .saved
                     .iter()
@@ -753,7 +776,9 @@ impl WidgetInput {
                 let name = board
                     .saved
                     .iter()
-                    .find(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(id.as_str()))
+                    .find(|entry| {
+                        entry.get("id").and_then(serde_json::Value::as_str) == Some(id.as_str())
+                    })
                     .and_then(|entry| entry.get("name").and_then(serde_json::Value::as_str))
                     .unwrap_or("layout")
                     .to_string();
@@ -768,8 +793,7 @@ impl WidgetInput {
                 if let Some((id, _)) = self.panel.doomed.take() {
                     let before_len = board.saved.len();
                     board.saved.retain(|entry| {
-                        entry.get("id").and_then(serde_json::Value::as_str)
-                            != Some(id.as_str())
+                        entry.get("id").and_then(serde_json::Value::as_str) != Some(id.as_str())
                     });
                     if board.saved.len() != before_len {
                         self.edit.record_undo(&before);
@@ -781,7 +805,6 @@ impl WidgetInput {
         }
         result
     }
-
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_preset(
@@ -804,7 +827,11 @@ impl WidgetInput {
             board.last = snapshot_cards(board, primary);
         }
         let fit = screen_fit_scale(w, h);
-        let board_w = w / if fit.is_finite() && fit > 0.0 { fit } else { 1.0 };
+        let board_w = w / if fit.is_finite() && fit > 0.0 {
+            fit
+        } else {
+            1.0
+        };
         let placed = apply_layout(board, cards, primary, board_w);
         board.preset = preset_id.to_string();
         if placed > 0 {
@@ -830,7 +857,6 @@ impl WidgetInput {
         }
     }
 
-
     pub(super) fn undo_desktop_edit(&mut self, board: &mut WidgetBoard, result: &mut RouteResult) {
         if self.surface_undo_at > self.edit.last_undo_at() {
             result.actions.push(UiAction::SurfaceUndo);
@@ -847,10 +873,17 @@ impl WidgetInput {
         h: f32,
         primary: &str,
     ) -> RouteResult {
-        let mut result = RouteResult { consumed: true, ..Default::default() };
+        let mut result = RouteResult {
+            consumed: true,
+            ..Default::default()
+        };
         match tool {
             ToolbarTool::Bar | ToolbarTool::Dock => {
-                let page = if tool == ToolbarTool::Bar { "bar" } else { "dock" };
+                let page = if tool == ToolbarTool::Bar {
+                    "bar"
+                } else {
+                    "dock"
+                };
                 self.close_panel();
                 result.actions.push(UiAction::SurfaceOptions(page));
             }
@@ -864,7 +897,9 @@ impl WidgetInput {
             }
             ToolbarTool::Undo => self.undo_desktop_edit(board, &mut result),
             ToolbarTool::Revert => {
-                if self.surface_changed { result.actions.push(UiAction::SurfaceRevert); }
+                if self.surface_changed {
+                    result.actions.push(UiAction::SurfaceRevert);
+                }
                 if self.edit.revert(board) {
                     result.board_changed = true;
                 }
@@ -875,7 +910,6 @@ impl WidgetInput {
         }
         result
     }
-
 
     pub(super) fn panel_hit_at(
         &self,
@@ -975,7 +1009,6 @@ impl WidgetInput {
         }
         None
     }
-
 
     pub(super) fn menu_layout_for(
         &self,

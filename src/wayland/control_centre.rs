@@ -103,7 +103,6 @@ fn reset_view_queries(surface: &mut ControlCentreSurface, now: Instant) {
 }
 
 impl App {
-
     pub(super) fn bar_rect_to_screen(&self, rect: Rect) -> Rect {
         let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
         if self.look.bar.position == "bottom" {
@@ -527,7 +526,9 @@ impl App {
         crate::control_centre::cancel_control_centre_queries();
         if let Some(surface) = self.control_centre.as_mut() {
             surface.closing_at = None;
-            surface.layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+            surface
+                .layer
+                .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
             surface.layer.wl_surface().set_input_region(None);
             surface.layer.commit();
             surface.shown_at = now;
@@ -682,10 +683,12 @@ impl App {
                 let view = surface.state.view;
                 let previous = surface.last_query;
                 let query = match view {
-                    ControlCentreView::Wifi if surface.state.wifi_checked() => Some(match previous {
-                        Some(ControlCentreQuery::WifiList) => ControlCentreQuery::WifiKnown,
-                        _ => ControlCentreQuery::WifiList,
-                    }),
+                    ControlCentreView::Wifi if surface.state.wifi_checked() => {
+                        Some(match previous {
+                            Some(ControlCentreQuery::WifiList) => ControlCentreQuery::WifiKnown,
+                            _ => ControlCentreQuery::WifiList,
+                        })
+                    }
                     ControlCentreView::Bluetooth if surface.state.bluetooth_checked() => {
                         Some(match previous {
                             Some(ControlCentreQuery::BluetoothPaired) => {
@@ -795,10 +798,7 @@ impl App {
         let wifi = thread::Builder::new()
             .name("bwliss-net-prefetch-wifi".to_owned())
             .spawn(move || {
-                for query in [
-                    ControlCentreQuery::WifiList,
-                    ControlCentreQuery::WifiKnown,
-                ] {
+                for query in [ControlCentreQuery::WifiList, ControlCentreQuery::WifiKnown] {
                     let output = run_query(query, 1);
                     if wifi_tx.send((query, output)).is_err() {
                         break;
@@ -857,8 +857,7 @@ impl App {
             let Some(text) = output else {
                 continue;
             };
-            self.net_prefetch_cache
-                .insert(query, (text.clone(), now));
+            self.net_prefetch_cache.insert(query, (text.clone(), now));
             if self.control_centre.is_some() {
                 self.apply_control_centre_query_result(query, Some(text));
             }
@@ -892,10 +891,11 @@ impl App {
         let mut scene = Scene::new([0.0; 4]);
         let ink = [1.0; 4];
         let mut y = 8.0f32;
-        let mut line = |scene: &mut Scene, text: &str, size: f32, weight: u16, family: FontFamily| {
-            scene.text(10.0, y, text, size, weight, ink, family);
-            y += size * 1.8;
-        };
+        let mut line =
+            |scene: &mut Scene, text: &str, size: f32, weight: u16, family: FontFamily| {
+                scene.text(10.0, y, text, size, weight, ink, family);
+                y += size * 1.8;
+            };
         for text in [
             "Scan for devices",
             "Loading devices…",
@@ -906,7 +906,13 @@ impl App {
             "Connect",
             "Disconnect",
         ] {
-            line(&mut scene, text, look.fs(11.5).max(9.5), 550, FontFamily::Sans);
+            line(
+                &mut scene,
+                text,
+                look.fs(11.5).max(9.5),
+                550,
+                FontFamily::Sans,
+            );
         }
         for glyph in [
             "bluetooth_searching",
@@ -993,11 +999,7 @@ impl App {
                         network.known = true;
                         network.auto_connect = true;
                     }
-                    if let Some(old) = s
-                        .wifi_networks
-                        .iter()
-                        .find(|old| old.ssid == network.ssid)
-                    {
+                    if let Some(old) = s.wifi_networks.iter().find(|old| old.ssid == network.ssid) {
                         network.known = network.known || old.known;
                         network.auto_connect = network.auto_connect || old.auto_connect;
                     }
@@ -1005,10 +1007,11 @@ impl App {
                 s.wifi_networks = networks;
                 s.wifi_scanning = false;
                 s.wifi_error = None;
-                let still_connecting = s
-                    .wifi_connecting
-                    .as_ref()
-                    .is_some_and(|ssid| s.wifi_networks.iter().any(|network| &network.ssid == ssid && network.connecting));
+                let still_connecting = s.wifi_connecting.as_ref().is_some_and(|ssid| {
+                    s.wifi_networks
+                        .iter()
+                        .any(|network| &network.ssid == ssid && network.connecting)
+                });
                 if !still_connecting {
                     s.wifi_connecting = None;
                 }
@@ -1016,12 +1019,7 @@ impl App {
             ControlCentreQuery::WifiKnown => {
                 let names: Vec<String> = text
                     .lines()
-                    .map(|line| {
-                        line.trim()
-                            .replace("\\:", ":")
-                            .trim_matches('"')
-                            .to_owned()
-                    })
+                    .map(|line| line.trim().replace("\\:", ":").trim_matches('"').to_owned())
                     .collect();
                 for network in &mut s.wifi_networks {
                     if names.iter().any(|name| name == &network.ssid) {
@@ -1120,11 +1118,7 @@ impl App {
             ControlCentreQuery::AudioStreams => {
                 let mut streams = AudioStream::parse_pactl_streams(&text);
                 for stream in &mut streams {
-                    if let Some(old) = s
-                        .audio_streams
-                        .iter()
-                        .find(|old| old.id == stream.id)
-                    {
+                    if let Some(old) = s.audio_streams.iter().find(|old| old.id == stream.id) {
                         stream.app = old.app.clone();
                         stream.media = old.media.clone();
                         stream.volume = old.volume;
@@ -1141,7 +1135,11 @@ impl App {
                 let mut available: Vec<PowerProfile> = Vec::new();
                 let mut active: Option<PowerProfile> = None;
                 for line in text.lines() {
-                    let name = line.trim().trim_start_matches('*').trim().trim_end_matches(':');
+                    let name = line
+                        .trim()
+                        .trim_start_matches('*')
+                        .trim()
+                        .trim_end_matches(':');
                     if let Some(profile) = PowerProfile::from_daemon_name(name) {
                         if !available.contains(&profile) {
                             available.push(profile);
@@ -1239,7 +1237,8 @@ impl App {
             } else if !surface.presented_logged {
                 0.0
             } else {
-                now.saturating_duration_since(surface.shown_at).as_secs_f32()
+                now.saturating_duration_since(surface.shown_at)
+                    .as_secs_f32()
             };
             let mut model = surface.state.clone();
             model.caret_visible = surface.caret_visible;
@@ -1361,7 +1360,11 @@ impl App {
         }
     }
 
-    pub(super) fn run_control_centre_command(&mut self, command: ControlCentreCommand, now: Instant) {
+    pub(super) fn run_control_centre_command(
+        &mut self,
+        command: ControlCentreCommand,
+        now: Instant,
+    ) {
         if matches!(
             command,
             ControlCentreCommand::PowerAction(crate::control_centre::PowerActionKind::Lock)
@@ -1397,8 +1400,7 @@ impl App {
                     surface.wifi_override = Some((radios_on, now));
                     surface.bluetooth_override = Some((radios_on, now));
                     let _ = status::send_radio_command(status::RadioCommand::Wifi(radios_on));
-                    let _ =
-                        status::send_radio_command(status::RadioCommand::Bluetooth(radios_on));
+                    let _ = status::send_radio_command(status::RadioCommand::Bluetooth(radios_on));
                     refresh_status = true;
                 }
                 ControlCentreCommand::WifiScan => {
@@ -1422,8 +1424,12 @@ impl App {
                 }
                 ControlCentreCommand::BluetoothScan(active) => {
                     surface.state.bluetooth_discovering = *active;
-                    surface.next_query_at =
-                        now + if *active { Duration::from_millis(400) } else { Duration::from_millis(100) };
+                    surface.next_query_at = now
+                        + if *active {
+                            Duration::from_millis(400)
+                        } else {
+                            Duration::from_millis(100)
+                        };
                     surface.last_query = Some(ControlCentreQuery::BluetoothPaired);
                     failure_slot = Some("bluetooth");
                     refresh_status = true;
@@ -1471,29 +1477,27 @@ impl App {
                         AudioVolumeTarget::Sink(_) | AudioVolumeTarget::Stream(_) => {}
                     }
                 }
-                ControlCentreCommand::VolumeMute { target, muted } => {
-                    match target {
-                        AudioVolumeTarget::MasterSink => {
-                            let percent = surface.state.volume_percent.min(100);
-                            surface.volume_override = Some(TimedAudioOverride {
-                                percent,
-                                muted: *muted,
-                                at: now,
-                            });
-                            osd = Some((OsdKind::Volume, percent, *muted));
-                        }
-                        AudioVolumeTarget::MasterSource => {
-                            let percent = surface.state.mic_percent.min(100);
-                            surface.mic_override = Some(TimedAudioOverride {
-                                percent,
-                                muted: *muted,
-                                at: now,
-                            });
-                            osd = Some((OsdKind::Microphone, percent, *muted));
-                        }
-                        AudioVolumeTarget::Sink(_) | AudioVolumeTarget::Stream(_) => {}
+                ControlCentreCommand::VolumeMute { target, muted } => match target {
+                    AudioVolumeTarget::MasterSink => {
+                        let percent = surface.state.volume_percent.min(100);
+                        surface.volume_override = Some(TimedAudioOverride {
+                            percent,
+                            muted: *muted,
+                            at: now,
+                        });
+                        osd = Some((OsdKind::Volume, percent, *muted));
                     }
-                }
+                    AudioVolumeTarget::MasterSource => {
+                        let percent = surface.state.mic_percent.min(100);
+                        surface.mic_override = Some(TimedAudioOverride {
+                            percent,
+                            muted: *muted,
+                            at: now,
+                        });
+                        osd = Some((OsdKind::Microphone, percent, *muted));
+                    }
+                    AudioVolumeTarget::Sink(_) | AudioVolumeTarget::Stream(_) => {}
+                },
                 ControlCentreCommand::PowerAction(_) => {
                     close_after = true;
                 }
@@ -1524,30 +1528,22 @@ impl App {
                 match failure_slot {
                     Some("wifi") => {
                         surface.wifi_override = None;
-                        surface.state.wifi_error = Some(format!(
-                            "Could not run {}",
-                            describe_command(&command)
-                        ));
+                        surface.state.wifi_error =
+                            Some(format!("Could not run {}", describe_command(&command)));
                     }
                     Some("bluetooth") => {
                         surface.bluetooth_override = None;
                         surface.bluetooth_action_at = None;
-                        surface.state.bluetooth_error = Some(format!(
-                            "Could not run {}",
-                            describe_command(&command)
-                        ));
+                        surface.state.bluetooth_error =
+                            Some(format!("Could not run {}", describe_command(&command)));
                     }
                     Some("audio") => {
-                        surface.state.audio_error = Some(format!(
-                            "Could not run {}",
-                            describe_command(&command)
-                        ));
+                        surface.state.audio_error =
+                            Some(format!("Could not run {}", describe_command(&command)));
                     }
                     Some("power") => {
-                        surface.state.power_error = Some(format!(
-                            "Could not run {}",
-                            describe_command(&command)
-                        ));
+                        surface.state.power_error =
+                            Some(format!("Could not run {}", describe_command(&command)));
                     }
                     _ => {}
                 }
@@ -1603,7 +1599,9 @@ impl App {
                     if let Some((_, value, _)) = tile_state {
                         self.save_look_preference(
                             "colorMode",
-                            serde_json::Value::String(if value { "dark" } else { "light" }.to_owned()),
+                            serde_json::Value::String(
+                                if value { "dark" } else { "light" }.to_owned(),
+                            ),
                         );
                     }
                     return;
@@ -1639,13 +1637,15 @@ impl App {
                 }
                 Some("timer") => {
                     self.close_control_centre();
-                    self.clock_state.set_tab(ClockTab::Timer, self.motion.reduced);
+                    self.clock_state
+                        .set_tab(ClockTab::Timer, self.motion.reduced);
                     self.open_clock_dialog();
                     return;
                 }
                 Some("stopwatch") => {
                     self.close_control_centre();
-                    self.clock_state.set_tab(ClockTab::Stopwatch, self.motion.reduced);
+                    self.clock_state
+                        .set_tab(ClockTab::Stopwatch, self.motion.reduced);
                     self.open_clock_dialog();
                     return;
                 }
@@ -1702,9 +1702,7 @@ impl App {
             self.open_settings(Some("monitors"));
             return;
         }
-        if *target
-            == ControlCentreTarget::Main(ControlCentreHit::Quick(QuickAction::Configure))
-        {
+        if *target == ControlCentreTarget::Main(ControlCentreHit::Quick(QuickAction::Configure)) {
             self.close_control_centre();
             self.open_settings(None);
             return;
@@ -1749,7 +1747,11 @@ impl App {
         self.dirty_control_centre = true;
     }
 
-    pub(super) fn activate_control_centre_target(&mut self, target: ControlCentreTarget, now: Instant) {
+    pub(super) fn activate_control_centre_target(
+        &mut self,
+        target: ControlCentreTarget,
+        now: Instant,
+    ) {
         let Some(surface) = self.control_centre.as_ref() else {
             return;
         };
@@ -1901,12 +1903,7 @@ impl App {
         self.dirty_control_centre = true;
     }
 
-    fn control_centre_password_drag(
-        &mut self,
-        layout: &ControlCentreLayout,
-        x: f32,
-        now: Instant,
-    ) {
+    fn control_centre_password_drag(&mut self, layout: &ControlCentreLayout, x: f32, now: Instant) {
         let Some((_, text_x, max_w, size)) = self.password_field_metrics(layout) else {
             return;
         };
@@ -1974,8 +1971,7 @@ impl App {
                     else {
                         return;
                     };
-                    if let Some(outcome) =
-                        self.apply_text_input_event(&mut edit, event, Some(128))
+                    if let Some(outcome) = self.apply_text_input_event(&mut edit, event, Some(128))
                     {
                         if let Some(surface) = self.control_centre.as_mut() {
                             let changed = surface.state.store_password_edit(edit);
@@ -2124,7 +2120,8 @@ impl App {
                         .and_then(|m| m.length_ms)
                         .filter(|l| *l > 0)
                     {
-                        let target_ms = (frac.clamp(0.0, 1.0) as f64 * length as f64).round() as u64;
+                        let target_ms =
+                            (frac.clamp(0.0, 1.0) as f64 * length as f64).round() as u64;
                         self.status_service.seek(target_ms as f64 / 1000.0);
                     }
                     self.dirty_control_centre = true;
@@ -2173,19 +2170,27 @@ impl App {
                     // press point) on the anim; paint re-resolves the
                     // parent rect every frame and draws the wave inside it.
                     let candidates = ripple_rect_candidates(&model, &layout, &target, &self.look);
-                    if let Some(index) = candidates.iter().position(|(rect, _)| rect.contains(x, y)) {
+                    if let Some(index) = candidates.iter().position(|(rect, _)| rect.contains(x, y))
+                    {
                         let rect = candidates[index].0;
                         if let Some(surface) = self.control_centre.as_mut() {
                             let anim = surface
                                 .anim
                                 .get_or_insert_with(|| ControlCentreAnim::snap(&model));
-                            anim.start_ripple(target.clone(), index, (x - rect.x, y - rect.y), &self.look);
+                            anim.start_ripple(
+                                target.clone(),
+                                index,
+                                (x - rect.x, y - rect.y),
+                                &self.look,
+                            );
                             self.dirty_control_centre = true;
                         }
                     }
                 }
                 self.set_control_centre_hover(target.is_control().then_some(target.clone()));
-                self.set_control_centre_pressed((target != ControlCentreTarget::Panel).then_some(target));
+                self.set_control_centre_pressed(
+                    (target != ControlCentreTarget::Panel).then_some(target),
+                );
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 if self
@@ -2218,7 +2223,8 @@ impl App {
                         .and_then(|m| m.length_ms)
                         .filter(|l| *l > 0)
                     {
-                        let target_ms = (frac.clamp(0.0, 1.0) as f64 * length as f64).round() as u64;
+                        let target_ms =
+                            (frac.clamp(0.0, 1.0) as f64 * length as f64).round() as u64;
                         self.status_service.seek(target_ms as f64 / 1000.0);
                     }
                     self.set_control_centre_pressed(None);

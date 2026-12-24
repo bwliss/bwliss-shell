@@ -10,8 +10,7 @@ use bwliss_shell::theme::ThemePalette;
 
 use crate::render::paint::Rect;
 use crate::render::{
-    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene,
-    TextAnchor,
+    icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
 };
 
 pub const SWITCHER_OPEN_MS: f32 = 180.0;
@@ -71,7 +70,11 @@ impl SwitcherWindow {
     }
 
     pub fn valid_workspace(&self) -> bool {
-        self.workspace.is_some() || self.workspace_name.as_deref().is_some_and(|n| !n.is_empty())
+        self.workspace.is_some()
+            || self
+                .workspace_name
+                .as_deref()
+                .is_some_and(|n| !n.is_empty())
     }
 
     pub fn is_special(&self) -> bool {
@@ -84,7 +87,11 @@ impl SwitcherWindow {
         if let Some(name) = self.workspace_name.as_deref() {
             if let Some(rest) = name.strip_prefix("special:") {
                 let pretty = prettify_app_id(rest);
-                return Some(if pretty.is_empty() { "Special".into() } else { pretty });
+                return Some(if pretty.is_empty() {
+                    "Special".into()
+                } else {
+                    pretty
+                });
             }
             if !name.trim().is_empty() && self.workspace.is_none() {
                 return Some(name.trim().to_owned());
@@ -496,11 +503,7 @@ impl SwitcherState {
 
     /// Reorders rows after a refresh without admitting new windows, preserving
     /// a manual selection (matching `Switcher.reorder`).
-    pub fn reorder(
-        &mut self,
-        windows: &[SwitcherWindow],
-        focused_workspace: Option<u32>,
-    ) {
+    pub fn reorder(&mut self, windows: &[SwitcherWindow], focused_workspace: Option<u32>) {
         self.windows = windows.to_vec();
         self.focused_workspace = focused_workspace;
         let have: HashSet<u64> = self.rows.iter().copied().collect();
@@ -630,8 +633,16 @@ pub fn switcher_layout(
     height: f32,
     now_ms: u64,
 ) -> SwitcherLayout {
-    let width = if width.is_finite() && width > 0.0 { width } else { 1920.0 };
-    let height = if height.is_finite() && height > 0.0 { height } else { 1080.0 };
+    let width = if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        1920.0
+    };
+    let height = if height.is_finite() && height > 0.0 {
+        height
+    } else {
+        1080.0
+    };
     let pad = look.dp(16.0).max(4.0);
     let gap = look.dp(18.0).max(4.0);
     let foot_h = look.dp(40.0).max(16.0);
@@ -656,7 +667,9 @@ pub fn switcher_layout(
     let mut iterations = 0usize;
     let fit = loop {
         let h = tile_h(w);
-        let cols = (((avail_w + gap) / (w + gap)).floor().max(1.0) as usize).min(n).max(1);
+        let cols = (((avail_w + gap) / (w + gap)).floor().max(1.0) as usize)
+            .min(n)
+            .max(1);
         let lines = count.div_ceil(cols);
         let full_w = cols as f32 * w + (cols.saturating_sub(1)) as f32 * gap;
         let full_h = if lines == 0 {
@@ -965,14 +978,7 @@ pub fn build_switcher_ui(
                 color_alpha(rgba(theme.primary, 1.0), reveal),
             );
         } else {
-            scene.round_rect(
-                thumb.x,
-                thumb.y,
-                thumb.w,
-                thumb.h,
-                radius,
-                thumb_fill,
-            );
+            scene.round_rect(thumb.x, thumb.y, thumb.w, thumb.h, radius, thumb_fill);
         }
 
         let shot_radius = (radius - look.dp(5.0)).max(look.dp(6.0));
@@ -1004,10 +1010,7 @@ pub fn build_switcher_ui(
             "select_window",
             icon_size,
             400,
-            color_alpha(
-                rgba(theme.on_surface_variant, 1.0),
-                0.45 * reveal,
-            ),
+            color_alpha(rgba(theme.on_surface_variant, 1.0), 0.45 * reveal),
             FontFamily::Icons,
             TextAnchor::Center,
         );
@@ -1027,7 +1030,8 @@ pub fn build_switcher_ui(
                 h: tile_badge.h,
             };
             if badge.w > look.dp(20.0) && badge.h > 0.0 {
-                let here = window.workspace.is_some() && window.workspace == state.focused_workspace;
+                let here =
+                    window.workspace.is_some() && window.workspace == state.focused_workspace;
                 let fill = if here {
                     color_alpha(rgba(theme.primary, 1.0), reveal)
                 } else {
@@ -1040,7 +1044,9 @@ pub fn build_switcher_ui(
                     color_alpha(rgba(theme.on_surface, 1.0), reveal)
                 };
                 if let Some(label) = window.workspace_badge() {
-                    let max_chars = ((badge.w - look.dp(10.0)) / (badge_size * 0.56)).floor().max(1.0) as usize;
+                    let max_chars = ((badge.w - look.dp(10.0)) / (badge_size * 0.56))
+                        .floor()
+                        .max(1.0) as usize;
                     let label = truncate_chars(&label, max_chars);
                     scene.text_anchored(
                         badge.cx(),
@@ -1059,7 +1065,9 @@ pub fn build_switcher_ui(
         // Caption: icon glyph + elided window title, centered under the thumb.
         let label = truncate_chars(
             &window.label(),
-            ((tile.rect.w - look.dp(22.0)) / (caption_size * 0.56)).floor().max(1.0) as usize,
+            ((tile.rect.w - look.dp(22.0)) / (caption_size * 0.56))
+                .floor()
+                .max(1.0) as usize,
         );
         let label_color = if selected {
             color_alpha(rgba(theme.primary, 1.0), reveal)
@@ -1162,7 +1170,8 @@ pub fn build_switcher_ui(
     } else {
         format!("{} windows", layout.tiles.len())
     };
-    let count_cy = card.y + card.h - (layout.foot_h + layout.pad * 0.5) * 0.5 - layout.pad * 0.25 + slide;
+    let count_cy =
+        card.y + card.h - (layout.foot_h + layout.pad * 0.5) * 0.5 - layout.pad * 0.25 + slide;
     let foot_icon = look.dp(16.0);
     scene.text(
         footer.x,
@@ -1325,7 +1334,10 @@ mod tests {
         assert_eq!(state.index, n - 1);
         // Commit returns selected id and hides.
         let expected = state.selected_id().unwrap();
-        assert_eq!(state.commit(None, 100), Some(SwitcherEvent::Focus(expected)));
+        assert_eq!(
+            state.commit(None, 100),
+            Some(SwitcherEvent::Focus(expected))
+        );
         assert!(!state.open);
         // Release after hidden emits nothing.
         assert_eq!(state.release(true, 200), None);
@@ -1419,12 +1431,7 @@ mod tests {
         state.move_by(2);
         let keep = state.selected_id().unwrap();
         // Close a different window while open.
-        let live: HashSet<u64> = state
-            .rows
-            .iter()
-            .copied()
-            .filter(|id| *id != 4)
-            .collect();
+        let live: HashSet<u64> = state.rows.iter().copied().filter(|id| *id != 4).collect();
         state.prune(&live);
         assert_eq!(state.selected_id(), Some(keep));
         assert!(!state.rows.contains(&4));
@@ -1492,7 +1499,10 @@ mod tests {
             layout.hit_test(close.cx(), close.cy()),
             SwitcherHit::Close(selected.index)
         );
-        assert_eq!(layout.hit_test(layout.card.x + 2.0, layout.card.y + 2.0), SwitcherHit::Card);
+        assert_eq!(
+            layout.hit_test(layout.card.x + 2.0, layout.card.y + 2.0),
+            SwitcherHit::Card
+        );
         assert_eq!(layout.hit_test(5.0, 5.0), SwitcherHit::Backdrop);
     }
 
@@ -1519,14 +1529,7 @@ mod tests {
         let layout = switcher_layout(&state, &look, 1920.0, 1080.0, 500);
         assert!(layout.empty);
         assert!(layout.tiles.is_empty());
-        let ui = build_switcher_ui(
-            &state,
-            &ThemePalette::default(),
-            &look,
-            1920.0,
-            1080.0,
-            500,
-        );
+        let ui = build_switcher_ui(&state, &ThemePalette::default(), &look, 1920.0, 1080.0, 500);
         assert_eq!(ui.hit_test(5.0, 5.0), SwitcherHit::Backdrop);
         assert!(ui.scene.texts.iter().any(|t| t.text == "No windows open"));
         windows.clear();
@@ -1570,6 +1573,9 @@ mod tests {
         assert_eq!(state.index, start_index);
         state.pointer_hover(2, 110.0, 100.0); // travel 10 > 6 -> live
         assert_eq!(state.index, 2);
-        assert_eq!(state.click(2, 1000), Some(SwitcherEvent::Focus(state.rows[2])));
+        assert_eq!(
+            state.click(2, 1000),
+            Some(SwitcherEvent::Focus(state.rows[2]))
+        );
     }
 }

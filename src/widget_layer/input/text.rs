@@ -260,20 +260,13 @@ impl WidgetInput {
     ) -> Option<(bool, bool)> {
         let mut edit = self.inline_text_edit()?;
         let clipboard = self.clipboard.clone();
-        let (max_chars, multiline, allow): (usize, bool, fn(char) -> bool) =
-            match self.text_kind {
-                TextFieldKind::GithubUser => (MAX_GITHUB_USER_CHARS, false, allow_github_char),
-                TextFieldKind::Notes => (MAX_NOTES_CHARS, true, allow_notes_char),
-                TextFieldKind::TodoAdd => (MAX_TODO_TEXT, false, allow_todo_char),
-            };
+        let (max_chars, multiline, allow): (usize, bool, fn(char) -> bool) = match self.text_kind {
+            TextFieldKind::GithubUser => (MAX_GITHUB_USER_CHARS, false, allow_github_char),
+            TextFieldKind::Notes => (MAX_NOTES_CHARS, true, allow_notes_char),
+            TextFieldKind::TodoAdd => (MAX_TODO_TEXT, false, allow_todo_char),
+        };
         let outcome = apply_edit_key(
-            &mut edit,
-            key,
-            &clipboard,
-            result,
-            max_chars,
-            allow,
-            multiline,
+            &mut edit, key, &clipboard, result, max_chars, allow, multiline,
         )?;
         let changed = self.store_inline_text_edit(edit);
         Some((outcome.0, changed || outcome.1))
@@ -329,11 +322,7 @@ impl WidgetInput {
         };
         let mut edit = self.panel_query_edit();
         let measure = |text: &str| bwliss_shell::widget_paint::text_width(text, size, 400);
-        edit.place_cursor_at_x(
-            (x - text_x).clamp(0.0, max_w),
-            extend,
-            measure,
-        );
+        edit.place_cursor_at_x((x - text_x).clamp(0.0, max_w), extend, measure);
         self.store_panel_query_edit(edit);
         true
     }
@@ -420,9 +409,8 @@ impl WidgetInput {
                 let (size, weight, top, lines) = if headline {
                     let avail_h = (body_h - pad * 2.0).max(1.0);
                     let mut size = u(64.0);
-                    let mut lines = bwliss_shell::widget_paint::note_text_lines(
-                        &text, size, 620, avail_w,
-                    );
+                    let mut lines =
+                        bwliss_shell::widget_paint::note_text_lines(&text, size, 620, avail_w);
                     loop {
                         let h = 1.32 * size * lines.len().max(1) as f32;
                         let widest = lines
@@ -435,9 +423,8 @@ impl WidgetInput {
                             break;
                         }
                         size -= u(2.0);
-                        lines = bwliss_shell::widget_paint::note_text_lines(
-                            &text, size, 620, avail_w,
-                        );
+                        lines =
+                            bwliss_shell::widget_paint::note_text_lines(&text, size, 620, avail_w);
                     }
                     let lh = 1.32 * size;
                     let block_h = lh * lines.len().max(1) as f32;
@@ -450,9 +437,8 @@ impl WidgetInput {
                     };
                     let weight = if inst.variant == "sticky" { 480 } else { 420 };
                     let top = if lined { u(48.0) } else { pad };
-                    let lines = bwliss_shell::widget_paint::note_text_lines(
-                        &text, size, weight, avail_w,
-                    );
+                    let lines =
+                        bwliss_shell::widget_paint::note_text_lines(&text, size, weight, avail_w);
                     (size, weight, top, lines)
                 };
                 let lh = 1.32 * size;
@@ -460,29 +446,23 @@ impl WidgetInput {
                     edit.set_cursor(0, extend);
                 } else {
                     let line_f = ((local_y - top) / lh).floor();
-                    let line_idx = line_f
-                        .clamp(0.0, (lines.len() - 1) as f32)
-                        .round() as usize;
+                    let line_idx = line_f.clamp(0.0, (lines.len() - 1) as f32).round() as usize;
                     let line = &lines[line_idx.min(lines.len() - 1)];
-                    let line_w =
-                        bwliss_shell::widget_paint::text_width(&line.text, size, weight);
+                    let line_w = bwliss_shell::widget_paint::text_width(&line.text, size, weight);
                     let origin = if headline {
                         body_w * 0.5 - line_w * 0.5
                     } else {
                         pad
                     };
                     let rel = (local_x - origin).clamp(0.0, avail_w);
-                    let measure = |value: &str| {
-                        bwliss_shell::widget_paint::text_width(value, size, weight)
-                    };
-                    let local_idx =
-                        glint::text_input::index_for_x(&line.text, rel, &measure);
+                    let measure =
+                        |value: &str| bwliss_shell::widget_paint::text_width(value, size, weight);
+                    let local_idx = glint::text_input::index_for_x(&line.text, rel, &measure);
                     let span = line.end_byte.saturating_sub(line.start_byte);
-                    let index = line.start_byte
-                        + local_idx.min(span).min(line.text.len());
+                    let index = line.start_byte + local_idx.min(span).min(line.text.len());
                     let index = (line.start_byte
                         + text_index_at_byte_boundary(&line.text, index - line.start_byte))
-                        .min(text.len());
+                    .min(text.len());
                     edit.set_cursor(index, extend);
                 }
             }

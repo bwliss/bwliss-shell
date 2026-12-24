@@ -316,12 +316,14 @@ fn data_home() -> io::Result<PathBuf> {
             return Ok(path);
         }
     }
-    let home = env::var_os("HOME").filter(|v| !v.is_empty()).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "neither XDG_DATA_HOME nor HOME is usable",
-        )
-    })?;
+    let home = env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "neither XDG_DATA_HOME nor HOME is usable",
+            )
+        })?;
     let home = PathBuf::from(home);
     if !home.is_absolute() {
         return Err(io::Error::new(
@@ -392,7 +394,9 @@ fn scan_applications(
         Err(err) => return Err(err),
     };
 
-    let mut paths: Vec<PathBuf> = read_dir.filter_map(|item| item.ok().map(|e| e.path())).collect();
+    let mut paths: Vec<PathBuf> = read_dir
+        .filter_map(|item| item.ok().map(|e| e.path()))
+        .collect();
     paths.sort();
 
     for path in paths {
@@ -583,10 +587,9 @@ fn unescape(raw: &str) -> String {
                     out.push(b'\\');
                     i += 2;
                 }
-                b'x'
-                    if i + 3 < bytes.len()
-                        && bytes[i + 2].is_ascii_hexdigit()
-                        && bytes[i + 3].is_ascii_hexdigit() =>
+                b'x' if i + 3 < bytes.len()
+                    && bytes[i + 2].is_ascii_hexdigit()
+                    && bytes[i + 3].is_ascii_hexdigit() =>
                 {
                     let high = hex_value(bytes[i + 2]);
                     let low = hex_value(bytes[i + 3]);
@@ -655,10 +658,9 @@ fn parse_exec_tokens(value: &str) -> Vec<String> {
                         current.push(b'\\');
                         i += 2;
                     }
-                    b'x'
-                        if i + 3 < bytes.len()
-                            && bytes[i + 2].is_ascii_hexdigit()
-                            && bytes[i + 3].is_ascii_hexdigit() =>
+                    b'x' if i + 3 < bytes.len()
+                        && bytes[i + 2].is_ascii_hexdigit()
+                        && bytes[i + 3].is_ascii_hexdigit() =>
                     {
                         let high = hex_value(bytes[i + 2]);
                         let low = hex_value(bytes[i + 3]);
@@ -740,11 +742,7 @@ fn entry_score(entry: &DesktopEntry, tokens: &[String], full: &str) -> Option<i3
     let comment = entry.comment.to_lowercase();
     let id = entry.id.to_lowercase();
     let keywords: Vec<String> = entry.keywords.iter().map(|k| k.to_lowercase()).collect();
-    let categories: Vec<String> = entry
-        .categories
-        .iter()
-        .map(|c| c.to_lowercase())
-        .collect();
+    let categories: Vec<String> = entry.categories.iter().map(|c| c.to_lowercase()).collect();
 
     let mut total = 0;
     for token in tokens {
@@ -797,10 +795,8 @@ mod tests {
     impl Fixture {
         fn new(label: &str) -> Self {
             let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let root = env::temp_dir().join(format!(
-                "bwliss-apps-{label}-{}-{id}",
-                std::process::id()
-            ));
+            let root =
+                env::temp_dir().join(format!("bwliss-apps-{label}-{}-{id}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).expect("create fixture root");
             Self { root }
@@ -830,9 +826,7 @@ mod tests {
     }
 
     fn entry_text(name: &str, exec: &str) -> String {
-        format!(
-            "[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\nIcon=demo\n"
-        )
+        format!("[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\nIcon=demo\n")
     }
 
     fn no_locales() -> Vec<String> {
@@ -926,10 +920,14 @@ mod tests {
             &no_locales(),
         )
         .is_none());
-        assert!(parse_entry_with_locale("junk.desktop", "not a desktop file\n", &no_locales())
-            .is_none());
-        assert!(parse_entry_with_locale("../escape.desktop", &entry_text("X", "x"), &no_locales())
-            .is_none());
+        assert!(
+            parse_entry_with_locale("junk.desktop", "not a desktop file\n", &no_locales())
+                .is_none()
+        );
+        assert!(
+            parse_entry_with_locale("../escape.desktop", &entry_text("X", "x"), &no_locales())
+                .is_none()
+        );
     }
 
     #[test]
@@ -938,21 +936,27 @@ mod tests {
         let home = fixture.base("home");
         let system = fixture.base("system");
         fixture.text(&home, "dup.desktop", &entry_text("From Home", "home-app"));
-        fixture.text(&system, "dup.desktop", &entry_text("From System", "system-app"));
-        fixture.text(&system, "unique.desktop", &entry_text("Unique", "unique-app"));
+        fixture.text(
+            &system,
+            "dup.desktop",
+            &entry_text("From System", "system-app"),
+        );
+        fixture.text(
+            &system,
+            "unique.desktop",
+            &entry_text("Unique", "unique-app"),
+        );
         fs::create_dir_all(home.join("applications").join("nested.desktop"))
             .expect("create decoy directory");
 
-        let index = AppIndex::discover_from_with_env(
-            &home,
-            &[system],
-            None,
-            &no_locales(),
-        )
-        .unwrap();
+        let index =
+            AppIndex::discover_from_with_env(&home, &[system], None, &no_locales()).unwrap();
 
         assert_eq!(index.len(), 2);
-        assert_eq!(index.get(index_of(&index, "dup.desktop")).unwrap().name, "From Home");
+        assert_eq!(
+            index.get(index_of(&index, "dup.desktop")).unwrap().name,
+            "From Home"
+        );
         let ids: Vec<&str> = index.entries.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, ["dup.desktop", "unique.desktop"]);
     }
@@ -967,9 +971,14 @@ mod tests {
             "dup.desktop",
             "[Desktop Entry]\nType=Application\nName=Hidden Local\nExec=x\nNoDisplay=true\n",
         );
-        fixture.text(&system, "dup.desktop", &entry_text("From System", "system-app"));
+        fixture.text(
+            &system,
+            "dup.desktop",
+            &entry_text("From System", "system-app"),
+        );
 
-        let index = AppIndex::discover_from_with_env(&home, &[system], None, &no_locales()).unwrap();
+        let index =
+            AppIndex::discover_from_with_env(&home, &[system], None, &no_locales()).unwrap();
         assert!(index.is_empty(), "hidden local entry must mask system copy");
     }
 
@@ -1082,7 +1091,11 @@ mod tests {
     fn search_ranks_names_and_is_deterministic() {
         let fixture = Fixture::new("search");
         let home = fixture.base("home");
-        fixture.text(&home, "z.desktop", &entry_text("Firefox Browser", "firefox"));
+        fixture.text(
+            &home,
+            "z.desktop",
+            &entry_text("Firefox Browser", "firefox"),
+        );
         fixture.text(&home, "a.desktop", &entry_text("Browser", "browser"));
         fixture.text(&home, "b.desktop", &entry_text("FireFox", "firefox"));
         fixture.text(
@@ -1109,7 +1122,9 @@ mod tests {
             .collect();
         assert_eq!(ids, ["a.desktop", "z.desktop", "c.desktop"]);
 
-        assert!(index.search("browser firefox").contains(&index_of(&index, "z.desktop")));
+        assert!(index
+            .search("browser firefox")
+            .contains(&index_of(&index, "z.desktop")));
         assert!(index.search("does-not-exist").is_empty());
     }
 

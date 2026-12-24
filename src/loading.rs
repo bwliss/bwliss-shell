@@ -160,9 +160,8 @@ impl LoadingState {
     pub fn exit_start_ms(&self, look: &LookConfig) -> Option<u64> {
         let started = self.started_ms?;
         let ready = self.ready_ms?;
-        let earliest = started
-            + look.ms(LOADING_ENTER_MS) as u64
-            + look.ms(LOADING_MIN_HOLD_MS) as u64;
+        let earliest =
+            started + look.ms(LOADING_ENTER_MS) as u64 + look.ms(LOADING_MIN_HOLD_MS) as u64;
         Some(ready.max(earliest))
     }
 
@@ -212,8 +211,7 @@ impl LoadingState {
         }
 
         let indicator_t = elapsed / look.ms(LOADING_INDICATOR_STEP_MS).max(1.0);
-        let indicator_scale = (0.85 + 0.15 * back_out(enter_t))
-            * (1.0 - 0.15 * smoothstep(exit_t));
+        let indicator_scale = (0.85 + 0.15 * back_out(enter_t)) * (1.0 - 0.15 * smoothstep(exit_t));
         let indicator_alpha = dim_in * (1.0 - smoothstep(exit_t));
 
         LoadingFrame {
@@ -350,17 +348,7 @@ pub fn reveal_window_motion(
     let z_spec = expressive_spatial(0.22, 0.42);
     let tilt_spec = expressive_spatial(0.10, 0.40);
     let layer = reveal_layer(
-        bake_t,
-        delay,
-        z_spec,
-        z_start,
-        tilt_spec,
-        rot_x,
-        cam_pitch,
-        cam_yaw,
-        12.0,
-        8.0,
-        0.12,
+        bake_t, delay, z_spec, z_start, tilt_spec, rot_x, cam_pitch, cam_yaw, 12.0, 8.0, 0.12,
     );
     // Critically damped SlowEffects decay keeps the extra lift shadow strictly
     // monotonic into KitWM's exact settled shadow (no overshoot pulse).
@@ -509,13 +497,7 @@ pub fn build_loading_scene(
         with_alpha(rgba(theme.primary, 1.0), frame.indicator_alpha),
         None,
     );
-    scene.append_scaled_transformed(
-        &indicator,
-        (0.0, 0.0),
-        frame.indicator_scale,
-        (cx, cy),
-        1.0,
-    );
+    scene.append_scaled_transformed(&indicator, (0.0, 0.0), frame.indicator_scale, (cx, cy), 1.0);
 
     scene
 }
@@ -534,9 +516,7 @@ mod tests {
         let mut state = LoadingState::new(1_000);
         state.mark_ready(1_050); // ready almost instantly
         let earliest_exit = state.exit_start_ms(&lk).unwrap();
-        let expect = 1_000
-            + lk.ms(LOADING_ENTER_MS) as u64
-            + lk.ms(LOADING_MIN_HOLD_MS) as u64;
+        let expect = 1_000 + lk.ms(LOADING_ENTER_MS) as u64 + lk.ms(LOADING_MIN_HOLD_MS) as u64;
         assert_eq!(earliest_exit, expect);
         // Not done before the exit window elapses.
         let before = state.frame_at(expect + lk.ms(LOADING_EXIT_MS) as u64 - 1, &lk);
@@ -559,10 +539,18 @@ mod tests {
         let f = state.frame_at(5_000, &lk);
         assert!(!f.done);
         assert_eq!(f.dim, 1.0);
-        assert!(f.indicator_t > 6.0, "indicator keeps morphing: {}", f.indicator_t);
+        assert!(
+            f.indicator_t > 6.0,
+            "indicator keeps morphing: {}",
+            f.indicator_t
+        );
         state.mark_ready(8_000);
         assert_eq!(state.exit_start_ms(&lk), Some(8_000));
-        assert!(state.frame_at(8_000 + lk.ms(LOADING_EXIT_MS) as u64 + 1, &lk).done);
+        assert!(
+            state
+                .frame_at(8_000 + lk.ms(LOADING_EXIT_MS) as u64 + 1, &lk)
+                .done
+        );
     }
 
     #[test]
@@ -606,7 +594,11 @@ mod tests {
         state.mark_bake_started(2_000);
         let hold_ms = lk.ms(LOADING_BLACK_HOLD_MS) as u64;
         assert_eq!(state.frame_at(2_000 + hold_ms / 2, &lk).bake_t, 0.0);
-        assert!(state.frame_at(2_000 + hold_ms + lk.ms(LOADING_BAKE_MS) as u64 + 1, &lk).bake_done);
+        assert!(
+            state
+                .frame_at(2_000 + hold_ms + lk.ms(LOADING_BAKE_MS) as u64 + 1, &lk)
+                .bake_done
+        );
 
         let start = reveal_motion_at(0.0, false);
         assert_eq!(start.wall.alpha, 0.0);
@@ -632,18 +624,36 @@ mod tests {
         // Bands hold the springy calibration (softness in
         // `expressive_spatial`): each layer must cushion measurably past
         // rest, but never into bouncy territory.
-        assert!(min_wall_scale < 0.995 && min_wall_scale > 0.985, "wallpaper uses M3 expressive cushion: {min_wall_scale}");
-        assert!(min_bar_scale < 0.993 && min_bar_scale > 0.98, "bar uses M3 expressive cushion: {min_bar_scale}");
-        assert!(min_dock_scale < 0.990 && min_dock_scale > 0.975, "dock uses M3 expressive cushion: {min_dock_scale}");
-        assert!(min_dock_rx < -0.0045, "dock tilt should cushion past 0: {min_dock_rx}");
+        assert!(
+            min_wall_scale < 0.995 && min_wall_scale > 0.985,
+            "wallpaper uses M3 expressive cushion: {min_wall_scale}"
+        );
+        assert!(
+            min_bar_scale < 0.993 && min_bar_scale > 0.98,
+            "bar uses M3 expressive cushion: {min_bar_scale}"
+        );
+        assert!(
+            min_dock_scale < 0.990 && min_dock_scale > 0.975,
+            "dock uses M3 expressive cushion: {min_dock_scale}"
+        );
+        assert!(
+            min_dock_rx < -0.0045,
+            "dock tilt should cushion past 0: {min_dock_rx}"
+        );
 
         let w0 = reveal_window_motion(0.0, 0, start.wall.rot_x, start.wall.rot_y);
         let w1 = reveal_window_motion(0.0, 1, start.wall.rot_x, start.wall.rot_y);
-        assert!(w1.layer.z_dp < w0.layer.z_dp, "higher z-order window floats closer");
+        assert!(
+            w1.layer.z_dp < w0.layer.z_dp,
+            "higher z-order window floats closer"
+        );
         let mut prev_sh = w0.shadow_alpha;
         for step in 1..=100 {
             let wm = reveal_window_motion(step as f32 / 100.0, 0, 0.0, 0.0);
-            assert!(wm.shadow_alpha <= prev_sh + 1e-6, "lift shadow must decay monotonically");
+            assert!(
+                wm.shadow_alpha <= prev_sh + 1e-6,
+                "lift shadow must decay monotonically"
+            );
             prev_sh = wm.shadow_alpha;
         }
         let w_end = reveal_window_motion(1.0, 2, 0.0, 0.0);

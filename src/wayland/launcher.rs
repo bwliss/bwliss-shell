@@ -11,14 +11,19 @@ use bwliss_shell::launcher::MAX_QUERY_CHARS;
 static WALL_THUMBS: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<PathBuf, Option<Arc<IconAsset>>>>,
 > = std::sync::OnceLock::new();
-static WALL_THUMB_PENDING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
-    std::sync::OnceLock::new();
+static WALL_THUMB_PENDING: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+> = std::sync::OnceLock::new();
 static WALL_THUMB_GEN: AtomicU64 = AtomicU64::new(0);
 static WALL_THUMB_SEEN: AtomicU64 = AtomicU64::new(0);
 
 fn wallpaper_thumb_cached(path: &Path) -> Option<Arc<IconAsset>> {
     let cache = WALL_THUMBS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    cache.lock().ok().and_then(|map| map.get(path).cloned()).flatten()
+    cache
+        .lock()
+        .ok()
+        .and_then(|map| map.get(path).cloned())
+        .flatten()
 }
 
 fn request_wallpaper_thumbs(paths: &[PathBuf]) {
@@ -31,9 +36,9 @@ fn request_wallpaper_thumbs(paths: &[PathBuf]) {
             // Bound concurrent decodes; the model rebuild each frame (the
             // poll loop repaints as decodes land) refills the queue.
             !cached
-                && pending.lock().is_ok_and(|mut set| {
-                    set.len() < 8 && set.insert(path.clone())
-                })
+                && pending
+                    .lock()
+                    .is_ok_and(|mut set| set.len() < 8 && set.insert(path.clone()))
         };
         if !should_spawn {
             continue;
@@ -63,7 +68,6 @@ fn request_wallpaper_thumbs(paths: &[PathBuf]) {
 }
 
 impl App {
-
     pub(super) fn launcher_is_visible(&self) -> bool {
         self.launcher
             .as_ref()
@@ -84,7 +88,8 @@ impl App {
             self.wallpaper_snapshot.current.clone(),
             self.wallpaper_snapshot.theme.clone(),
         );
-        self.launcher_state.apply_preferences(&self.look, &self.prefs);
+        self.launcher_state
+            .apply_preferences(&self.look, &self.prefs);
         self.launcher_state.set_kit_windows(&self.kit_windows);
         self.launcher_state.set_armed_power(None);
         self.launcher_power_armed_until = None;
@@ -493,11 +498,8 @@ impl App {
                 let Some(LauncherAction::Wallpaper(path)) = &result.action else {
                     continue;
                 };
-                let applied = self
-                    .launcher_state
-                    .current_wallpaper
-                    .as_ref()
-                    .is_some_and(|current_wallpaper| {
+                let applied = self.launcher_state.current_wallpaper.as_ref().is_some_and(
+                    |current_wallpaper| {
                         current_wallpaper == path
                             || matches!(
                                 (
@@ -506,7 +508,8 @@ impl App {
                                 ),
                                 (Ok(a), Ok(b)) if a == b
                             )
-                    });
+                    },
+                );
                 if Some(result_index) == selected {
                     current = items.len();
                 }
@@ -599,7 +602,8 @@ impl App {
             if let Some(confirm) = launcher.confirm_clear_clipboard.as_mut() {
                 let now = Instant::now();
                 let dt = glint::modal::modal_dt(
-                    now.saturating_duration_since(confirm.last_tick).as_secs_f32(),
+                    now.saturating_duration_since(confirm.last_tick)
+                        .as_secs_f32(),
                     self.look.motion_scale,
                     self.motion.reduced,
                 );
@@ -614,12 +618,8 @@ impl App {
                     let offset = dock_rect
                         .map_or(0.0, |dock| docked_launcher_offset(&model, dock, &self.look));
                     let panel = layout.panel;
-                    let viewport = glint::render::Rect::new(
-                        panel.x,
-                        panel.y + offset,
-                        panel.w,
-                        panel.h,
-                    );
+                    let viewport =
+                        glint::render::Rect::new(panel.x, panel.y + offset, panel.w, panel.h);
                     let style = glint::modal::ConfirmDialogStyle {
                         icon: Some("delete_sweep"),
                         destructive: true,
@@ -855,7 +855,8 @@ impl App {
                 eprintln!("Bwliss: launched {label} (pid {})", child.id());
                 self.launched_children.push(child);
                 if let Some(entry) = self.launcher_state.entry_for_result(entry_index) {
-                    let (app_id, icon, name) = (entry.id.clone(), entry.icon.clone(), entry.name.clone());
+                    let (app_id, icon, name) =
+                        (entry.id.clone(), entry.icon.clone(), entry.name.clone());
                     self.start_launch_bounce(&app_id, &icon, &name);
                 }
                 self.launcher_state.record_launch(entry_index);
@@ -1257,7 +1258,8 @@ impl App {
         let double = self
             .launcher_last_click
             .is_some_and(|at| now.duration_since(at) < Duration::from_millis(400));
-        let (text_x, _, size) = crate::render::paint::launcher_search_text_metrics(layout, &self.look);
+        let (text_x, _, size) =
+            crate::render::paint::launcher_search_text_metrics(layout, &self.look);
         let mut edit = self.launcher_state.query_edit();
         let index = edit.place_cursor_at_x(x - text_x, false, |text| {
             crate::render::paint::full_text_width(text, size, 0.0)
@@ -1274,7 +1276,8 @@ impl App {
     }
 
     fn launcher_text_drag_to(&mut self, layout: &crate::render::paint::LauncherLayout, x: f32) {
-        let (text_x, _, size) = crate::render::paint::launcher_search_text_metrics(layout, &self.look);
+        let (text_x, _, size) =
+            crate::render::paint::launcher_search_text_metrics(layout, &self.look);
         let mut edit = self.launcher_state.query_edit();
         edit.place_cursor_at_x(x - text_x, true, |text| {
             crate::render::paint::full_text_width(text, size, 0.0)
@@ -1288,11 +1291,9 @@ impl App {
     /// edit state + clipboard glue. Returns `(handled, text_changed)`.
     fn launcher_text_key(&mut self, event: &KeyEvent) -> (bool, bool) {
         use glint::text_input::TextInputKey;
-        let Some(key) = super::text_input::text_input_key(
-            event,
-            self.ctrl_pressed,
-            self.alt_pressed,
-        ) else {
+        let Some(key) =
+            super::text_input::text_input_key(event, self.ctrl_pressed, self.alt_pressed)
+        else {
             return (false, false);
         };
         if matches!(key, TextInputKey::Delete)
@@ -1321,11 +1322,7 @@ impl App {
         let mut text_changed = outcome.changed;
         if outcome.paste_requested {
             if let Some(text) = self.clipboard_read_text() {
-                let text = super::text_input::clamp_insert_for_edit(
-                    &edit,
-                    &text,
-                    MAX_QUERY_CHARS,
-                );
+                let text = super::text_input::clamp_insert_for_edit(&edit, &text, MAX_QUERY_CHARS);
                 if edit.apply_paste(&text) {
                     text_changed = true;
                 }
@@ -1639,9 +1636,13 @@ impl App {
                         if count > 1 {
                             if scrollbar {
                                 let area = layout.picker_area;
-                                let px = |v: f32| self.look.dp(v * LauncherRowMetrics::from_look(&self.look).scale);
-                                let track_w =
-                                    crate::render::paint::wallpaper_scrollbar_track_w(area.w, &self.look);
+                                let px = |v: f32| {
+                                    self.look
+                                        .dp(v * LauncherRowMetrics::from_look(&self.look).scale)
+                                };
+                                let track_w = crate::render::paint::wallpaper_scrollbar_track_w(
+                                    area.w, &self.look,
+                                );
                                 let track_x = area.cx() - track_w * 0.5;
                                 let thumb_w = (track_w / count as f32).clamp(
                                     px(crate::render::paint::WALLPAPER_SCROLLBAR_MIN_THUMB_W),
@@ -1649,8 +1650,10 @@ impl App {
                                 );
                                 let frac = ((x - (track_x + thumb_w * 0.5))
                                     / (track_w - thumb_w).max(1.0))
-                                    .clamp(0.0, 1.0);
-                                self.motion.launcher.set_picker_scrollbar_drag_frac(Some(frac));
+                                .clamp(0.0, 1.0);
+                                self.motion
+                                    .launcher
+                                    .set_picker_scrollbar_drag_frac(Some(frac));
                                 let target = (frac * (count - 1) as f32).round() as usize;
                                 if let Some(item) = picker.items.get(target) {
                                     self.launcher_state.select_result_index(item.result_index);
@@ -1719,12 +1722,17 @@ impl App {
                     let count = picker.items.len();
                     if count > 1 {
                         let area = layout.picker_area;
-                        let px = |v: f32| self.look.dp(v * LauncherRowMetrics::from_look(&self.look).scale);
+                        let px = |v: f32| {
+                            self.look
+                                .dp(v * LauncherRowMetrics::from_look(&self.look).scale)
+                        };
                         let track_w =
                             crate::render::paint::wallpaper_scrollbar_track_w(area.w, &self.look);
                         let track_x = area.cx() - track_w * 0.5;
-                        let track_y =
-                            crate::render::paint::wallpaper_scrollbar_track_y(area.bottom(), &self.look);
+                        let track_y = crate::render::paint::wallpaper_scrollbar_track_y(
+                            area.bottom(),
+                            &self.look,
+                        );
                         let track_h = px(crate::render::paint::WALLPAPER_SCROLLBAR_TRACK_H);
                         let ly = y - offset;
                         let on_scrollbar = x >= track_x - px(12.0)
@@ -1738,8 +1746,10 @@ impl App {
                             );
                             let frac = ((x - (track_x + thumb_w * 0.5))
                                 / (track_w - thumb_w).max(1.0))
-                                .clamp(0.0, 1.0);
-                            self.motion.launcher.set_picker_scrollbar_drag_frac(Some(frac));
+                            .clamp(0.0, 1.0);
+                            self.motion
+                                .launcher
+                                .set_picker_scrollbar_drag_frac(Some(frac));
                             let target = (frac * (count - 1) as f32).round() as usize;
                             if let Some(item) = picker.items.get(target) {
                                 self.launcher_state.select_result_index(item.result_index);
@@ -1806,7 +1816,11 @@ impl App {
                 }
                 let picker_over = self.launcher_picker_scrollbar_hover(&model, &layout, x, y);
                 self.motion.launcher.set_picker_scrollbar_drag_frac(None);
-                if self.motion.launcher.set_picker_scrollbar(picker_over, false) {
+                if self
+                    .motion
+                    .launcher
+                    .set_picker_scrollbar(picker_over, false)
+                {
                     self.dirty_launcher = true;
                 }
                 if let Some((_, moved, _)) = self.launcher_picker_drag.take() {
@@ -1895,8 +1909,8 @@ impl App {
                         horizontal.discrete,
                         horizontal.value120,
                     );
-                    let vertical_mode = self.launcher_state.options.wallpaper_picker.scroll_axis
-                        == "vertical";
+                    let vertical_mode =
+                        self.launcher_state.options.wallpaper_picker.scroll_axis == "vertical";
                     let effective = if vertical_mode {
                         notches_v
                     } else if notches_h != 0.0 {
@@ -1905,10 +1919,8 @@ impl App {
                         notches_v
                     };
                     if effective != 0.0 {
-                        let (steps, remainder) = glint::scroll::accumulate_steps(
-                            self.launcher_wheel_accum,
-                            effective,
-                        );
+                        let (steps, remainder) =
+                            glint::scroll::accumulate_steps(self.launcher_wheel_accum, effective);
                         self.launcher_wheel_accum = remainder;
                         if steps != 0 {
                             if matches!(

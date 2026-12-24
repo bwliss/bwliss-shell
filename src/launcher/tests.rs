@@ -39,10 +39,16 @@ fn actions(launcher: &Launcher) -> Vec<LauncherAction> {
 #[test]
 fn prefix_mode_table_matches_lucid() {
     assert_eq!(LauncherMode::for_query(""), LauncherMode::Apps);
-    assert_eq!(LauncherMode::for_query(">wallpaper"), LauncherMode::Wallpapers);
+    assert_eq!(
+        LauncherMode::for_query(">wallpaper"),
+        LauncherMode::Wallpapers
+    );
     assert_eq!(LauncherMode::for_query(">live"), LauncherMode::Wallpapers);
     assert_eq!(LauncherMode::for_query(">theme nord"), LauncherMode::Themes);
-    assert_eq!(LauncherMode::for_query(">clip thing"), LauncherMode::Clipboard);
+    assert_eq!(
+        LauncherMode::for_query(">clip thing"),
+        LauncherMode::Clipboard
+    );
     assert_eq!(LauncherMode::for_query(">power"), LauncherMode::Power);
     assert_eq!(LauncherMode::for_query(">"), LauncherMode::Commands);
     assert_eq!(LauncherMode::for_query("? rust"), LauncherMode::Web);
@@ -74,10 +80,7 @@ fn typing_filters_and_resets_selection() {
     let app_rows: Vec<_> = launcher
         .results
         .iter()
-        .filter(|row| {
-            row.selectable
-                && matches!(row.action, Some(LauncherAction::App(_)))
-        })
+        .filter(|row| row.selectable && matches!(row.action, Some(LauncherAction::App(_))))
         .collect();
     assert_eq!(app_rows.len(), 1);
     assert_eq!(app_rows[0].title, "Firefox");
@@ -161,10 +164,7 @@ fn launch_argv_resolves_selected_entry() {
     let mut launcher = Launcher::new();
     launcher.apply_index(index());
     launcher.insert_text("firefox");
-    assert_eq!(
-        launcher.selected_action(),
-        Some(LauncherAction::App(1))
-    );
+    assert_eq!(launcher.selected_action(), Some(LauncherAction::App(1)));
     assert_eq!(
         launcher.launch_argv_for(1).unwrap(),
         vec!["Firefox".to_owned()]
@@ -188,10 +188,7 @@ fn recent_frequent_and_all_apps_group_when_empty() {
     usage.counts.insert("b.desktop".to_owned(), 7);
     usage.counts.insert("c.desktop".to_owned(), 3);
     usage.counts.insert("d.desktop".to_owned(), 2);
-    usage.recent = vec![
-        "a.desktop".to_owned(),
-        "b.desktop".to_owned(),
-    ];
+    usage.recent = vec!["a.desktop".to_owned(), "b.desktop".to_owned()];
     let mut launcher = Launcher::with_usage(usage);
     launcher.apply_index(entries);
     let titles: Vec<_> = launcher
@@ -200,8 +197,14 @@ fn recent_frequent_and_all_apps_group_when_empty() {
         .map(|row| row.title.as_str())
         .collect();
     let recent_at = titles.iter().position(|title| *title == "Recent").unwrap();
-    let frequent_at = titles.iter().position(|title| *title == "Frequent").unwrap();
-    let all_at = titles.iter().position(|title| *title == "All apps").unwrap();
+    let frequent_at = titles
+        .iter()
+        .position(|title| *title == "Frequent")
+        .unwrap();
+    let all_at = titles
+        .iter()
+        .position(|title| *title == "All apps")
+        .unwrap();
     assert!(recent_at < frequent_at && frequent_at < all_at);
     let recent_titles: Vec<_> = launcher.results[recent_at + 1..frequent_at]
         .iter()
@@ -308,8 +311,10 @@ fn commands_wallpapers_themes_clipboard_and_power_are_real_rows() {
     );
 
     launcher.set_mode(LauncherMode::Themes);
-    assert!(launcher.results.iter().any(|row| row.title == "Nord"
-        && row.trailing.as_deref() == Some("check")));
+    assert!(launcher
+        .results
+        .iter()
+        .any(|row| row.title == "Nord" && row.trailing.as_deref() == Some("check")));
     launcher.insert_text("nord");
     assert_eq!(
         launcher.selected_action(),
@@ -480,10 +485,7 @@ fn calculator_evaluates_safely_and_builds_copy_row() {
         Some("0.3333333333")
     );
     assert_eq!(evaluate_calculator("=2").as_deref(), Some("2"));
-    assert_eq!(
-        evaluate_calculator("=pi").as_deref(),
-        Some("3.1415926536")
-    );
+    assert_eq!(evaluate_calculator("=pi").as_deref(), Some("3.1415926536"));
     assert_eq!(
         evaluate_calculator("=1000000000000000").as_deref(),
         Some("1.000000e+15")
@@ -508,7 +510,10 @@ fn calculator_evaluates_safely_and_builds_copy_row() {
     assert_eq!(calc.glyph.as_deref(), Some(CALC_GLYPH));
     assert_eq!(calc.trailing.as_deref(), Some("hint:Copy"));
     assert_eq!(calc.action, Some(LauncherAction::CopyText("4".to_owned())));
-    assert_eq!(launcher.selected_action(), Some(LauncherAction::CopyText("4".to_owned())));
+    assert_eq!(
+        launcher.selected_action(),
+        Some(LauncherAction::CopyText("4".to_owned()))
+    );
     assert_eq!(launcher.selected_copy_text().as_deref(), Some("4"));
 
     let mut options = launcher.options.clone();
@@ -537,10 +542,13 @@ fn hidden_apps_filter_results_and_round_trip_csv() {
     launcher.set_hidden_apps_csv("a.desktop, B");
     assert_eq!(launcher.hidden_apps(), &["a".to_owned(), "b".to_owned()]);
     assert_eq!(launcher.hidden_apps_csv(), "a,b");
-    assert!(launcher.results.iter().all(|row| row.title != "Files"
-        && row.title != "Firefox"));
-    assert!(actions(&launcher).iter().all(|action| *action != LauncherAction::App(0)
-        && *action != LauncherAction::App(1)));
+    assert!(launcher
+        .results
+        .iter()
+        .all(|row| row.title != "Files" && row.title != "Firefox"));
+    assert!(actions(&launcher)
+        .iter()
+        .all(|action| *action != LauncherAction::App(0) && *action != LauncherAction::App(1)));
     launcher.insert_text("fire");
     assert!(launcher
         .results
@@ -574,7 +582,10 @@ fn hidden_apps_filter_results_and_round_trip_csv() {
         entry("c.desktop", "Terminal", "Commands"),
     ]));
     applied.apply_preferences(&look, &prefs);
-    assert!(applied.results.iter().all(|row| row.header || row.kind != LauncherResultKind::App));
+    assert!(applied
+        .results
+        .iter()
+        .all(|row| row.header || row.kind != LauncherResultKind::App));
 }
 
 #[test]
@@ -608,7 +619,10 @@ fn settings_search_routes_pages_and_controls() {
         .iter()
         .position(|row| row.settings_page.as_deref() == Some("launcher"))
         .unwrap();
-    assert_eq!(launcher.settings_page_for_result(result_index), Some("launcher"));
+    assert_eq!(
+        launcher.settings_page_for_result(result_index),
+        Some("launcher")
+    );
 
     launcher.set_mode(LauncherMode::Commands);
     launcher.insert_text("bluetooth");
@@ -642,7 +656,10 @@ fn web_ordering_address_first_and_search_engine_choices() {
         .iter()
         .position(|row| row.header && row.title == "Web")
         .expect("web header missing");
-    assert_eq!(launcher.results[web_header + 1].kind, LauncherResultKind::Web);
+    assert_eq!(
+        launcher.results[web_header + 1].kind,
+        LauncherResultKind::Web
+    );
     assert_eq!(
         launcher.results[web_header + 1].action,
         Some(LauncherAction::Web(
@@ -657,7 +674,10 @@ fn web_ordering_address_first_and_search_engine_choices() {
     options.address_first = false;
     options.web_row = false;
     launcher.set_options(options);
-    assert!(launcher.results.iter().all(|row| row.kind != LauncherResultKind::Web));
+    assert!(launcher
+        .results
+        .iter()
+        .all(|row| row.kind != LauncherResultKind::Web));
 
     let mut options = launcher.options.clone();
     options.address_first = true;
@@ -701,9 +721,19 @@ fn frequent_first_toggle_keeps_all_apps_and_deterministic_ties() {
     usage.recent = vec!["a.desktop".to_owned()];
     let mut launcher = Launcher::with_usage(usage);
     launcher.apply_index(entries);
-    let titles: Vec<&str> = launcher.results.iter().map(|row| row.title.as_str()).collect();
-    let frequent_at = titles.iter().position(|title| *title == "Frequent").unwrap();
-    let all_at = titles.iter().position(|title| *title == "All apps").unwrap();
+    let titles: Vec<&str> = launcher
+        .results
+        .iter()
+        .map(|row| row.title.as_str())
+        .collect();
+    let frequent_at = titles
+        .iter()
+        .position(|title| *title == "Frequent")
+        .unwrap();
+    let all_at = titles
+        .iter()
+        .position(|title| *title == "All apps")
+        .unwrap();
     let frequent: Vec<&str> = launcher.results[frequent_at + 1..all_at]
         .iter()
         .map(|row| row.title.as_str())
@@ -718,8 +748,14 @@ fn frequent_first_toggle_keeps_all_apps_and_deterministic_ties() {
     let mut options = launcher.options.clone();
     options.frequent_first = false;
     launcher.set_options(options);
-    assert!(launcher.results.iter().all(|row| !(row.header && row.title == "Frequent")));
-    assert!(launcher.results.iter().any(|row| row.header && row.title == "All apps"));
+    assert!(launcher
+        .results
+        .iter()
+        .all(|row| !(row.header && row.title == "Frequent")));
+    assert!(launcher
+        .results
+        .iter()
+        .any(|row| row.header && row.title == "All apps"));
 }
 
 #[test]
@@ -748,7 +784,10 @@ fn desktop_actions_parse_and_appear_nested_and_standalone() {
     assert_eq!(parsed[0].command, "zen --private-window");
     assert!(!parsed[0].terminal);
     assert_eq!(parsed[1].command, "zen --new-window --class 'Zen Browser'");
-    assert_eq!(parse_desktop_actions("[Desktop Entry]\nName=X\n", &host).len(), 0);
+    assert_eq!(
+        parse_desktop_actions("[Desktop Entry]\nName=X\n", &host).len(),
+        0
+    );
 
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -774,7 +813,10 @@ fn desktop_actions_parse_and_appear_nested_and_standalone() {
         .position(|row| row.kind == LauncherResultKind::App)
         .expect("app row missing");
     assert_eq!(launcher.results[app_pos].title, "Zen Browser");
-    assert_eq!(launcher.results[app_pos + 1].kind, LauncherResultKind::Action);
+    assert_eq!(
+        launcher.results[app_pos + 1].kind,
+        LauncherResultKind::Action
+    );
     assert_eq!(launcher.results[app_pos + 1].title, "New Private Window");
     assert!(launcher.results[app_pos + 1].subtitle.is_empty());
     assert!(matches!(
@@ -808,8 +850,7 @@ fn desktop_actions_parse_and_appear_nested_and_standalone() {
     assert!(launcher
         .results
         .iter()
-        .all(|row| row.kind != LauncherResultKind::Action
-            && row.kind != LauncherResultKind::App));
+        .all(|row| row.kind != LauncherResultKind::Action && row.kind != LauncherResultKind::App));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -832,11 +873,17 @@ fn window_search_ranks_open_windows_and_windows_mode_filters() {
     launcher.set_query("firefox");
     let first = &launcher.results[0];
     assert_eq!(first.kind, LauncherResultKind::Window);
-    assert_eq!(first.action, Some(LauncherAction::FocusWindow("11".to_owned())));
+    assert_eq!(
+        first.action,
+        Some(LauncherAction::FocusWindow("11".to_owned()))
+    );
     assert_eq!(first.title, "Firefox Private");
     assert_eq!(first.subtitle, "firefox");
     assert_eq!(first.trailing.as_deref(), Some("hint:Switch"));
-    assert!(launcher.results.iter().any(|row| row.kind == LauncherResultKind::App));
+    assert!(launcher
+        .results
+        .iter()
+        .any(|row| row.kind == LauncherResultKind::App));
 
     assert_eq!(LauncherMode::for_query(">windows"), LauncherMode::Windows);
     assert_eq!(query_for(">windows fire"), "fire");
@@ -844,7 +891,10 @@ fn window_search_ranks_open_windows_and_windows_mode_filters() {
     assert_eq!(launcher.mode(), LauncherMode::Windows);
     assert_eq!(launcher.results.len(), 3);
     launcher.insert_text("fire");
-    assert!(launcher.results.iter().all(|row| row.title.contains("Firefox")));
+    assert!(launcher
+        .results
+        .iter()
+        .all(|row| row.title.contains("Firefox")));
     launcher.set_query(">windows terminal");
     assert_eq!(launcher.results.len(), 1);
     assert_eq!(launcher.results[0].title, "Terminal");
@@ -855,10 +905,7 @@ fn window_search_ranks_open_windows_and_windows_mode_filters() {
     );
     launcher.set_query(">windows missing");
     assert!(launcher.results.is_empty());
-    assert_eq!(
-        launcher.empty_label().as_deref(),
-        Some("No windows match")
-    );
+    assert_eq!(launcher.empty_label().as_deref(), Some("No windows match"));
 
     let mut hidden_options = launcher.options.clone();
     hidden_options.hidden_apps = vec!["firefox".to_owned()];
@@ -921,16 +968,7 @@ fn power_search_covers_keywords_in_apps_and_power_mode() {
 fn mixed_height_scroll_window_keeps_selection_visible() {
     let heights = [26.0, 67.0, 38.0, 50.0, 50.0, 38.0, 50.0, 26.0, 38.0];
     let indices: Vec<usize> = (0..heights.len()).collect();
-    let window = launcher_scroll_window(
-        &heights,
-        &indices,
-        2.0,
-        8.0,
-        140.0,
-        Some(6),
-        0.0,
-        0,
-    );
+    let window = launcher_scroll_window(&heights, &indices, 2.0, 8.0, 140.0, Some(6), 0.0, 0);
     assert!(window.offset > 0.0);
     assert!(window.indices.contains(&6));
     assert!(window.indices.contains(&5));
@@ -951,29 +989,11 @@ fn mixed_height_scroll_window_keeps_selection_visible() {
     assert!(bars.thumb_y + bars.thumb_h <= bars.track_h + 0.001);
     assert!(window.max_offset > 0.0);
 
-    let first = launcher_scroll_window(
-        &heights,
-        &indices,
-        2.0,
-        8.0,
-        140.0,
-        Some(0),
-        500.0,
-        0,
-    );
+    let first = launcher_scroll_window(&heights, &indices, 2.0, 8.0, 140.0, Some(0), 500.0, 0);
     assert_eq!(first.offset, 0.0);
     assert_eq!(first.indices.first(), Some(&0));
 
-    let last = launcher_scroll_window(
-        &heights,
-        &indices,
-        2.0,
-        8.0,
-        140.0,
-        Some(8),
-        0.0,
-        0,
-    );
+    let last = launcher_scroll_window(&heights, &indices, 2.0, 8.0, 140.0, Some(8), 0.0, 0);
     assert!(last.offset > 0.0);
     assert_eq!(last.indices.last(), Some(&8));
     let last_bottom = last.row_tops[8] + heights[8] - last.offset;
@@ -1005,8 +1025,14 @@ fn mixed_height_scroll_window_keeps_selection_visible() {
     assert!(top >= -0.001);
     assert!(top + moved.row_heights[moved_selected] <= 110.0 + 0.001);
     // Mixed heights exist because headers are shorter than two-line rows.
-    assert!(moved.row_heights.iter().any(|h| (*h - metrics.row_header).abs() < 0.01));
-    assert!(moved.row_heights.iter().any(|h| (*h - metrics.row_two).abs() < 0.01));
+    assert!(moved
+        .row_heights
+        .iter()
+        .any(|h| (*h - metrics.row_header).abs() < 0.01));
+    assert!(moved
+        .row_heights
+        .iter()
+        .any(|h| (*h - metrics.row_two).abs() < 0.01));
 }
 
 #[test]
@@ -1057,14 +1083,12 @@ fn wallpaper_picker_config_parses_extra_prefs() {
         "wallpaperPickerKeys".to_owned(),
         Value::String("updown".to_owned()),
     );
-    prefs.extra.insert(
-        "wallpaperTilesRows".to_owned(),
-        Value::Number(4.into()),
-    );
-    prefs.extra.insert(
-        "wallpaperBentoPrev".to_owned(),
-        Value::Bool(false),
-    );
+    prefs
+        .extra
+        .insert("wallpaperTilesRows".to_owned(), Value::Number(4.into()));
+    prefs
+        .extra
+        .insert("wallpaperBentoPrev".to_owned(), Value::Bool(false));
     let config = WallpaperPickerConfig::from_preferences(&prefs);
     assert_eq!(config.style, "bento");
     assert!(config.keys_updown());

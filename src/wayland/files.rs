@@ -7,8 +7,9 @@ pub(super) const APP_ID: &str = "net.buwryy.Bwliss.Files";
 pub(super) const DESKTOP_ID: &str = "net.buwryy.Bwliss.Files.desktop";
 
 pub(super) fn add_launcher_entry(index: &mut AppIndex) {
-    index.entries.retain(|entry| entry.id != DESKTOP_ID
-        && !entry.id.eq_ignore_ascii_case("lucid.lumen.desktop"));
+    index.entries.retain(|entry| {
+        entry.id != DESKTOP_ID && !entry.id.eq_ignore_ascii_case("lucid.lumen.desktop")
+    });
     index.entries.push(bwliss_shell::apps::DesktopEntry {
         id: DESKTOP_ID.into(),
         name: "Files".into(),
@@ -29,8 +30,13 @@ impl App {
         if bwliss_shell::ipc::send_files(&Command::FilesOpen).is_ok() {
             return Ok(());
         }
-        let sibling = std::env::current_exe().ok().map(|p| p.with_file_name("bwliss-files"));
-        let binary = sibling.as_deref().filter(|p| p.is_file()).unwrap_or(Path::new("bwliss-files"));
+        let sibling = std::env::current_exe()
+            .ok()
+            .map(|p| p.with_file_name("bwliss-files"));
+        let binary = sibling
+            .as_deref()
+            .filter(|p| p.is_file())
+            .unwrap_or(Path::new("bwliss-files"));
         let child = ProcessCommand::new(binary)
             .stdin(Stdio::null())
             .spawn()

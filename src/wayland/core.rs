@@ -108,8 +108,12 @@ impl App {
         let compact = self.prefs.compact_bar;
         let logo_color = self.prefs.logo_color;
         self.tick_control_centre_system(now);
-        self.motion
-            .sync_bar_with_look(&self.workspace_bar, self.bar.hover, self.bar.pressed, &self.look);
+        self.motion.sync_bar_with_look(
+            &self.workspace_bar,
+            self.bar.hover,
+            self.bar.pressed,
+            &self.look,
+        );
         self.motion.sync_bar_media_play(
             self.bar.media_play_hover,
             self.bar.media_play_pressed,
@@ -119,8 +123,13 @@ impl App {
         self.motion.sync_bar_media(bar_media.as_ref(), &self.look);
         let live_bar_media = self.look.bar.enabled
             && self.look.bar.show_media
-            && matches!(self.look.bar.media_style.as_str(), "disc" | "progress" | "compact")
-            && bar_media.as_ref().is_some_and(|m| m.status == status::PlaybackState::Playing)
+            && matches!(
+                self.look.bar.media_style.as_str(),
+                "disc" | "progress" | "compact"
+            )
+            && bar_media
+                .as_ref()
+                .is_some_and(|m| m.status == status::PlaybackState::Playing)
             && self.bar.hide_progress < 0.999;
         if live_bar_media {
             let elapsed = now.saturating_duration_since(self.bar.media_frame_at);
@@ -139,11 +148,8 @@ impl App {
         }
 
         let bar_status = bar_status_from(&self.status);
-        self.motion.sync_bar_battery(
-            bar_status.battery,
-            bar_status.battery_percent,
-            &self.look,
-        );
+        self.motion
+            .sync_bar_battery(bar_status.battery, bar_status.battery_percent, &self.look);
         self.motion.sync_settings(
             settings_w,
             settings_h,
@@ -157,9 +163,10 @@ impl App {
             settings_rail_scroll,
         );
         let editing_settings_input = self.settings_is_visible()
-            && self.settings.as_ref().is_some_and(|settings| {
-                settings.search_focus || settings.font_dropdown.is_some()
-            });
+            && self
+                .settings
+                .as_ref()
+                .is_some_and(|settings| settings.search_focus || settings.font_dropdown.is_some());
         if editing_settings_input && self.caret_blink.tick(unix_millis_now()) {
             self.dirty_settings = true;
         }
@@ -168,9 +175,7 @@ impl App {
                 .launcher
                 .as_ref()
                 .is_some_and(|launcher| !launcher.closing);
-        if editing_launcher_input
-            && self.launcher_state.tick_query_blink(unix_millis_now())
-        {
+        if editing_launcher_input && self.launcher_state.tick_query_blink(unix_millis_now()) {
             self.dirty_launcher = true;
         }
         if self.settings_is_visible() {
@@ -179,11 +184,8 @@ impl App {
                 settings.scroll_target = settings.scroll_target.clamp(0.0, limit);
                 let target = settings.scroll_target;
                 if (settings.scroll - target).abs() > 0.05 {
-                    let next = crate::render::paint::smooth_scroll_step(
-                        settings.scroll,
-                        target,
-                        dt,
-                    );
+                    let next =
+                        crate::render::paint::smooth_scroll_step(settings.scroll, target, dt);
                     settings.scroll = if (next - target).abs() < 0.2 {
                         target
                     } else {
@@ -405,7 +407,8 @@ impl App {
             }
             let hides =
                 self.look.dock.auto_hide && (!self.look.dock.dynamic_hide || dock.dynamic_hidden);
-            let pointer_hold = surface_edit_active || dock.revealed
+            let pointer_hold = surface_edit_active
+                || dock.revealed
                 || dock.pointer.hover.is_some()
                 || dock.pointer.pressed.is_some()
                 || dock.leave_at.is_some_and(|at| {
@@ -498,7 +501,8 @@ impl App {
         let visualizer = status::shared_visualizer();
         visualizer.set_consumer_active(status::VISUALIZER_CONSUMER_AUDIO_CONTROLS, meter_active);
         if let Some(surface) = self.control_centre.as_mut() {
-            let meter = meter_active.then(|| (visualizer.snapshot().max_level() * 100.0).round() as u8);
+            let meter =
+                meter_active.then(|| (visualizer.snapshot().max_level() * 100.0).round() as u8);
             if surface.state.output_meter != meter {
                 surface.state.output_meter = meter;
                 self.dirty_control_centre = true;
@@ -571,8 +575,7 @@ impl App {
                         dialog.unmute_volume = vol;
                     }
                 }
-                if dialog.controls != next_controls
-                    || dialog.controls_instance != snapshot.instance
+                if dialog.controls != next_controls || dialog.controls_instance != snapshot.instance
                 {
                     dialog.controls = next_controls;
                     dialog.controls_instance = snapshot.instance;
@@ -708,28 +711,37 @@ impl App {
                 .as_ref()
                 .is_some_and(|media| media.status == status::PlaybackState::Playing);
             if let Some(dialog) = self.media_dialog.as_mut() {
-                let elapsed = now.saturating_duration_since(dialog.record_tick).as_secs_f32();
+                let elapsed = now
+                    .saturating_duration_since(dialog.record_tick)
+                    .as_secs_f32();
                 dialog.record_tick = now;
                 if playing && !self.motion.reduced {
-                    dialog.record_angle = (dialog.record_angle + elapsed * std::f32::consts::TAU / 24.0).rem_euclid(std::f32::consts::TAU);
+                    dialog.record_angle = (dialog.record_angle
+                        + elapsed * std::f32::consts::TAU / 24.0)
+                        .rem_euclid(std::f32::consts::TAU);
                 }
             }
             let visualizer = status::shared_visualizer();
-            visualizer.set_consumer_active(status::VISUALIZER_CONSUMER_MEDIA, playing && self.look.bar.audio_meters);
+            visualizer.set_consumer_active(
+                status::VISUALIZER_CONSUMER_MEDIA,
+                playing && self.look.bar.audio_meters,
+            );
             let animating = self
                 .media_dialog
                 .as_ref()
                 .is_some_and(|dialog| dialog.anim.is_animating() || dialog.anim.wave_amp > 0.05);
-            let live_progress = self.status.media.as_ref().is_some_and(|media| {
-                media.status == status::PlaybackState::Playing
-            }) || animating
+            let live_progress = self
+                .status
+                .media
+                .as_ref()
+                .is_some_and(|media| media.status == status::PlaybackState::Playing)
+                || animating
                 || self.media_dialog.as_ref().is_some_and(|dialog| {
-                    dialog
-                        .volume_percent
-                        .is_some_and(|(_, at)| now.saturating_duration_since(at) < Duration::from_millis(1100))
-                        || dialog.seek_preview_ms.is_some_and(|(_, at)| {
-                            now.saturating_duration_since(at) < Duration::from_millis(1100)
-                        })
+                    dialog.volume_percent.is_some_and(|(_, at)| {
+                        now.saturating_duration_since(at) < Duration::from_millis(1100)
+                    }) || dialog.seek_preview_ms.is_some_and(|(_, at)| {
+                        now.saturating_duration_since(at) < Duration::from_millis(1100)
+                    })
                 })
                 || (visualizer.is_active() && playing);
             if live_progress {
@@ -851,10 +863,13 @@ impl App {
             return;
         }
         let previous = self.page;
-        let visible_in_rail = self.settings_model_for(None, None, String::new())
+        let visible_in_rail = self
+            .settings_model_for(None, None, String::new())
             .is_some_and(|model| {
                 crate::render::paint::settings_layout_for(&model, model.height, previous)
-                    .nav.iter().any(|(page, ..)| *page == next)
+                    .nav
+                    .iter()
+                    .any(|(page, ..)| *page == next)
             });
         self.page = next;
         self.motion.change_settings_page(previous, next);
@@ -1067,10 +1082,11 @@ impl App {
             let mut events = self
                 .osd_tracker
                 .observe_bluetooth(self.status.bluetooth.as_ref(), now_ms);
-            events.extend(
-                self.osd_tracker
-                    .observe_wifi(self.status.network.as_ref(), self.status.wifi_enabled, now_ms),
-            );
+            events.extend(self.osd_tracker.observe_wifi(
+                self.status.network.as_ref(),
+                self.status.wifi_enabled,
+                now_ms,
+            ));
             for model in events {
                 if osd_trigger.is_none() {
                     osd_trigger = Some(model);
@@ -1089,7 +1105,10 @@ impl App {
             .as_ref()
             .and_then(|media| media.art_url.clone());
         let track_key = self.status.media.as_ref().map(|media| {
-            format!("{}\u{1f}{}\u{1f}{}", media.player, media.title, media.artist)
+            format!(
+                "{}\u{1f}{}\u{1f}{}",
+                media.player, media.title, media.artist
+            )
         });
         if art_url != self.media_art_seen_url || track_key != self.media_art_seen_track {
             self.media_art_seen_url = art_url.clone();

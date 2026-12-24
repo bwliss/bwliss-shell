@@ -531,7 +531,9 @@ impl DockService {
             Err(err) => (Vec::new(), Some(format!("pinned config: {err}"))),
         };
         for pin in &mut pinned {
-            if pin.id.eq_ignore_ascii_case("lucid.lumen") || pin.app_id.eq_ignore_ascii_case("lucid.lumen") {
+            if pin.id.eq_ignore_ascii_case("lucid.lumen")
+                || pin.app_id.eq_ignore_ascii_case("lucid.lumen")
+            {
                 pin.app_id = "net.buwryy.Bwliss.Files".into();
                 pin.id = pin.app_id.clone();
                 pin.name = "Files".into();
@@ -724,11 +726,7 @@ impl DockService {
     /// requests for the same id while pending are ignored. A `None` target
     /// (or a zero-size one) sends the bare restore, so KitWM unfolds the
     /// window from the icon captured when it minimized.
-    pub fn restore_client(
-        &mut self,
-        id: u64,
-        target: Option<GenieTarget>,
-    ) -> DispatchOutcome {
+    pub fn restore_client(&mut self, id: u64, target: Option<GenieTarget>) -> DispatchOutcome {
         if id == 0 {
             return DispatchOutcome::Failed;
         }
@@ -851,10 +849,8 @@ fn poll_loop(
                                 last_genie_error = None;
                             }
                             Err(err) => {
-                                let reason = format!(
-                                    "Kit genie targets {}: {err}",
-                                    kit.path().display()
-                                );
+                                let reason =
+                                    format!("Kit genie targets {}: {err}", kit.path().display());
                                 if last_genie_error.as_deref() != Some(reason.as_str()) {
                                     let _ = updates.send(DockUpdate::Error(reason.clone()));
                                     last_genie_error = Some(reason);
@@ -1817,9 +1813,11 @@ mod tests {
             Duration::from_millis(20),
             Duration::from_millis(80),
         );
-        let seen = wait_for_update(&mut service, Duration::from_secs(3), |update| {
-            matches!(update, DockUpdate::GenieDone(done) if done.id == 7)
-        });
+        let seen = wait_for_update(
+            &mut service,
+            Duration::from_secs(3),
+            |update| matches!(update, DockUpdate::GenieDone(done) if done.id == 7),
+        );
         assert!(seen.iter().any(|update| matches!(
             update,
             DockUpdate::GenieDone(done)

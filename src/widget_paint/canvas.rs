@@ -376,7 +376,9 @@ impl Canvas {
         anchor: TextAnchor,
         max_width: Option<f32>,
     ) {
-        self.styled_text_at(x, center_y, text, size, weight, color, anchor, max_width, false, None);
+        self.styled_text_at(
+            x, center_y, text, size, weight, color, anchor, max_width, false, None,
+        );
     }
 
     /// Like [`Self::text_at`] with Lucid `LText.tabular` (`tnum`) on.
@@ -392,7 +394,9 @@ impl Canvas {
         anchor: TextAnchor,
         max_width: Option<f32>,
     ) {
-        self.styled_text_at(x, center_y, text, size, weight, color, anchor, max_width, true, None);
+        self.styled_text_at(
+            x, center_y, text, size, weight, color, anchor, max_width, true, None,
+        );
     }
 
     /// Tabular text with an explicit Lucid letter spacing (em). The stack
@@ -442,7 +446,9 @@ impl Canvas {
         max_width: f32,
     ) {
         let clipped = fit_text_clip(text, size, weight, max_width);
-        self.styled_text_at(x, center_y, clipped, size, weight, color, anchor, None, false, None);
+        self.styled_text_at(
+            x, center_y, clipped, size, weight, color, anchor, None, false, None,
+        );
     }
 
     /// Lucid `Marquee`: pause 2.2s, then scroll at 34dp/s looping with
@@ -471,14 +477,18 @@ impl Canvas {
         // First copy, scrolled/clipped into [x, x+max_width].
         let suffix = marquee_suffix(text, size, weight, offset);
         let first = fit_text_clip(&suffix, size, weight, max_width);
-        self.styled_text_at(x, center_y, first, size, weight, color, anchor, None, false, None);
+        self.styled_text_at(
+            x, center_y, first, size, weight, color, anchor, None, false, None,
+        );
         // Trailing copy while scrolling.
         if offset > 0.0 {
             let second_x = x + step_len - offset;
             let room = (x + max_width - second_x).max(0.0);
             if room > 1.0 {
                 let head = fit_text_clip(text, size, weight, room);
-                self.styled_text_at(second_x, center_y, head, size, weight, color, anchor, None, false, None);
+                self.styled_text_at(
+                    second_x, center_y, head, size, weight, color, anchor, None, false, None,
+                );
             }
         }
     }
@@ -526,17 +536,33 @@ impl Canvas {
             let full = sweep >= 359.99;
             let sweep = sweep.min(359.99);
             let steps = (sweep * r / 100.0).ceil().clamp(4.0, 360.0) as usize;
-            let pts: Vec<_> = (0..=steps).map(|i| {
-                let angle = start + sweep * i as f32 / steps as f32;
-                point(angle, r + amp * (waves * angle.to_radians()).sin())
-            }).collect();
-            self.polygon(super::media::stroke_ribbon(&pts, thickness * 0.5, !full, None), ink, None);
+            let pts: Vec<_> = (0..=steps)
+                .map(|i| {
+                    let angle = start + sweep * i as f32 / steps as f32;
+                    point(angle, r + amp * (waves * angle.to_radians()).sin())
+                })
+                .collect();
+            self.polygon(
+                super::media::stroke_ribbon(&pts, thickness * 0.5, !full, None),
+                ink,
+                None,
+            );
         };
         if v <= 0.001 {
             arc(0.0, 360.0, 0.0, track_color);
         } else {
-            arc(filled + gap_deg, 360.0 - filled - 2.0 * gap_deg, 0.0, track_color);
-            arc(0.0, if v >= 0.999 { 360.0 } else { filled }, amplitude, color);
+            arc(
+                filled + gap_deg,
+                360.0 - filled - 2.0 * gap_deg,
+                0.0,
+                track_color,
+            );
+            arc(
+                0.0,
+                if v >= 0.999 { 360.0 } else { filled },
+                amplitude,
+                color,
+            );
         }
     }
 
@@ -616,7 +642,10 @@ impl Canvas {
             .map(|i| {
                 let t = i as f32 / steps as f32;
                 let y = y0 + len * t;
-                (x + amplitude * (2.0 * std::f32::consts::PI * (y - y0) / wl).sin(), y)
+                (
+                    x + amplitude * (2.0 * std::f32::consts::PI * (y - y0) / wl).sin(),
+                    y,
+                )
             })
             .collect();
         self.items.push(DrawItem::Polyline {
@@ -673,7 +702,17 @@ impl Canvas {
         shadow_text: bool,
     ) {
         self.styled_text_top(
-            x, y, text, size, weight, color, anchor, max_width, shadow_text, false, None,
+            x,
+            y,
+            text,
+            size,
+            weight,
+            color,
+            anchor,
+            max_width,
+            shadow_text,
+            false,
+            None,
         );
     }
 
@@ -843,7 +882,6 @@ impl Canvas {
         });
     }
 }
-
 
 /// Text remaining after scrolling `offset` px into it (whole chars).
 fn marquee_suffix(text: &str, size: f32, weight: u16, offset: f32) -> String {

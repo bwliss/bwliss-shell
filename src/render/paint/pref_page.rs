@@ -7,13 +7,13 @@ use bwliss_shell::prefs_schema::{
     PrefPage, PrefRow,
 };
 
-use bwliss_shell::theme::ThemePalette;
-use crate::render::Rgba;
 use super::{
     capped_text, overlay_for, paint_hit_ripple, paint_switch, text_vcenter, with_alpha, FontFamily,
     Palette, Rect, RippleSurface, Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel,
     TextAnchor, TypeRole,
 };
+use crate::render::Rgba;
+use bwliss_shell::theme::ThemePalette;
 
 /// Font dropdown geometry, in unscrolled page-content coordinates.
 pub const FONT_ITEM_H: f32 = 36.0;
@@ -392,7 +392,7 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
                     None
                 }
             }
-        PrefControl::Number { key, .. } => {
+            PrefControl::Number { key, .. } => {
                 if row_layout.control_rect.contains(x, y) {
                     row_layout
                         .slider_value(x)
@@ -475,8 +475,8 @@ fn paint_row(
         palette.on_surface_variant,
         if row.enabled { 1.0 } else { 0.55 },
     );
-    let overlay = row_state_hit(model, row.key)
-        .and_then(|hit| overlay_for(model, anim, &hit, palette));
+    let overlay =
+        row_state_hit(model, row.key).and_then(|hit| overlay_for(model, anim, &hit, palette));
     let tile_style = glint::views::ListTileStyle {
         pad_x: ROW_PAD,
         pad_y: 14.0,
@@ -629,7 +629,15 @@ fn paint_row(
                     scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
                 }
             }
-            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [rect.h * 0.5; 4]);
+            paint_hit_ripple(
+                scene,
+                anim,
+                palette,
+                &hit,
+                RippleSurface::Content,
+                rect,
+                [rect.h * 0.5; 4],
+            );
         }
         PrefControl::Number {
             key,
@@ -811,7 +819,14 @@ pub fn paint_font_dropdown(
             let ex = (text_x + super::full_text_width(&filter[..sel_end], 13.0, 0.0))
                 .clamp(text_x, max_text_x);
             if ex - sx > 0.5 {
-                scene.round_rect(sx, panel.search.cy() - 9.0, ex - sx, 18.0, 4.0, with_alpha(palette.primary, 0.35));
+                scene.round_rect(
+                    sx,
+                    panel.search.cy() - 9.0,
+                    ex - sx,
+                    18.0,
+                    4.0,
+                    with_alpha(palette.primary, 0.35),
+                );
             }
         }
         let shown = capped_text(filter, (panel.search.w - 40.0).max(40.0), 13.0);
@@ -827,7 +842,9 @@ pub fn paint_font_dropdown(
         );
         glint::widgets::text_caret(
             scene,
-            (text_x + super::full_text_width(&filter[..clamp_idx(dropdown.filter_cursor)], 13.0, 0.0) + 1.0)
+            (text_x
+                + super::full_text_width(&filter[..clamp_idx(dropdown.filter_cursor)], 13.0, 0.0)
+                + 1.0)
                 .clamp(text_x, max_text_x),
             panel.search.cy(),
             16.0,
@@ -888,7 +905,15 @@ pub fn paint_font_dropdown(
         if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
             scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
         }
-        paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, *rect, [rect.h * 0.5; 4]);
+        paint_hit_ripple(
+            scene,
+            anim,
+            palette,
+            &hit,
+            RippleSurface::Content,
+            *rect,
+            [rect.h * 0.5; 4],
+        );
         let ink = if is_current {
             palette.on_primary
         } else {
@@ -1198,7 +1223,15 @@ fn paint_page_extras(
             if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
                 scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
             }
-            paint_hit_ripple(scene, anim, palette, &hit, RippleSurface::Content, rect, [rect.h * 0.5; 4]);
+            paint_hit_ripple(
+                scene,
+                anim,
+                palette,
+                &hit,
+                RippleSurface::Content,
+                rect,
+                [rect.h * 0.5; 4],
+            );
             scene.text_anchored(
                 rect.cx(),
                 text_vcenter(rect.cy(), 12.5),

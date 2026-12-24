@@ -146,8 +146,14 @@ fn wallpaper_buttons_are_hit_testable_and_do_not_steal_other_hits() {
             let scroll = (rect.cy() - (layout.pane.bottom() - 20.0)).max(0.0);
             settings_hit_scrolled(model, rect.cx(), rect.cy() - scroll, height, scroll)
         };
-        assert_eq!(hit_at(&model, wallpaper.prev), Some(SettingsHit::WallpaperPrev));
-        assert_eq!(hit_at(&model, wallpaper.next), Some(SettingsHit::WallpaperNext));
+        assert_eq!(
+            hit_at(&model, wallpaper.prev),
+            Some(SettingsHit::WallpaperPrev)
+        );
+        assert_eq!(
+            hit_at(&model, wallpaper.next),
+            Some(SettingsHit::WallpaperNext)
+        );
         let close = layout.close;
         assert_eq!(
             settings_hit(&model, close.cx(), close.cy()),
@@ -168,7 +174,9 @@ fn wallpaper_strip_hit_testing_paint_and_scroll() {
     model.wallpaper_candidates = (0..6)
         .map(|i| std::path::PathBuf::from(format!("/tmp/wallpapers/w{i}.png")))
         .collect();
-    let thumb = crate::icons::IconAsset::from_premultiplied_rgba(4, 4, vec![255u8, 0, 0, 255].repeat(16)).unwrap();
+    let thumb =
+        crate::icons::IconAsset::from_premultiplied_rgba(4, 4, vec![255u8, 0, 0, 255].repeat(16))
+            .unwrap();
     model.wallpaper_thumbs = vec![
         Some(std::sync::Arc::new(thumb)),
         None,
@@ -208,15 +216,19 @@ fn wallpaper_strip_hit_testing_paint_and_scroll() {
         Some(SettingsHit::WallpaperScrollbar)
     );
     assert!(wallpaper_strip_content_width(6) > strip.w);
-    assert!((wallpaper_scroll_limit(6, strip.w)
-        - (wallpaper_strip_content_width(6) - strip.w))
-    .abs()
-        < 0.01);
+    assert!(
+        (wallpaper_scroll_limit(6, strip.w) - (wallpaper_strip_content_width(6) - strip.w)).abs()
+            < 0.01
+    );
 
     // Paint: one real thumbnail image, placeholders for the rest, and a
     // selected ring on the current wallpaper's tile.
     let scene = settings_scene(&model0);
-    assert_eq!(scene.images.len(), 1, "only the decoded thumb paints as an image");
+    assert_eq!(
+        scene.images.len(),
+        1,
+        "only the decoded thumb paints as an image"
+    );
     assert!(
         scene.rects.iter().any(|r| r.border.is_some()),
         "selected tile must wear an outline ring"
@@ -230,8 +242,15 @@ fn wallpaper_strip_tiles_never_bleed_past_strip_edges() {
     model.wallpaper_candidates = (0..8)
         .map(|i| std::path::PathBuf::from(format!("/tmp/wallpapers/w{i}.png")))
         .collect();
-    let thumb = crate::icons::IconAsset::from_premultiplied_rgba(320, 192, vec![200u8, 90, 40, 255].repeat(320 * 192)).unwrap();
-    model.wallpaper_thumbs = (0..8).map(|_| Some(std::sync::Arc::new(thumb.clone()))).collect();
+    let thumb = crate::icons::IconAsset::from_premultiplied_rgba(
+        320,
+        192,
+        vec![200u8, 90, 40, 255].repeat(320 * 192),
+    )
+    .unwrap();
+    model.wallpaper_thumbs = (0..8)
+        .map(|_| Some(std::sync::Arc::new(thumb.clone())))
+        .collect();
     let layout = settings_layout(1180.0, 800.0, SettingsPage::General);
     let wallpaper = layout.wallpaper.as_ref().unwrap();
     let strip = wallpaper.strip;
@@ -507,8 +526,10 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
     model.page = SettingsPage::About;
     let mid_scene = settings_scene_animated(&model, &ThemePalette::default(), &mid);
     let settled_scene = settings_scene_with_palette(&model, &ThemePalette::default());
-    let header_size =
-        bwliss_shell::typography::role_size(TypeRole::HeadlineMedium, LookConfig::default().type_scale);
+    let header_size = bwliss_shell::typography::role_size(
+        TypeRole::HeadlineMedium,
+        LookConfig::default().type_scale,
+    );
     let mid_title = mid_scene
         .texts
         .iter()
@@ -638,7 +659,10 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_desktop_page() {
     // Dock there. Once the user has scrolled, rail_scroll stays Some.
     let auto = settings_layout(model.width, model.height, SettingsPage::Dock);
     let scroll = auto.rail_scroll;
-    assert!(scroll > 0.0, "Dock should need rail scrolling at this height");
+    assert!(
+        scroll > 0.0,
+        "Dock should need rail scrolling at this height"
+    );
     let mut scrolled =
         settings_layout_with_rail_t(model.width, model.height, SettingsPage::Dock, 1.0);
     scrolled.layout_navigation(model.height, SettingsPage::Dock, Some(scroll));
@@ -667,7 +691,10 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_desktop_page() {
         model.logo_color,
         Some(scroll),
     );
-    assert!(!motion.nav_y.is_settled(), "nav pill springs must move on a scrolled rail");
+    assert!(
+        !motion.nav_y.is_settled(),
+        "nav pill springs must move on a scrolled rail"
+    );
     assert_eq!(motion.snapshot().nav.y, general_nav.y);
 
     for _ in 0..8 {
@@ -689,7 +716,10 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_desktop_page() {
     let scene = settings_scene_animated(&model, &ThemePalette::default(), &mid);
     assert!(
         scene.rects.iter().any(|rect| {
-            rect.fill.iter().zip(pill_color).all(|(a, b)| (a - b).abs() < 1e-4)
+            rect.fill
+                .iter()
+                .zip(pill_color)
+                .all(|(a, b)| (a - b).abs() < 1e-4)
                 && (rect.x - mid.nav.x).abs() < 0.5
                 && (rect.y - mid.nav.y.max(196.0)).abs() < 1.5
         }),
@@ -746,7 +776,12 @@ fn settings_scene_fills_pane_gutters_and_corner_spandrels() {
         })
     };
     assert!(has_rect(0.0, 0.0, layout.pane.x, model.height));
-    assert!(has_rect(layout.pane.x, 0.0, model.width - layout.pane.x, layout.pane.y));
+    assert!(has_rect(
+        layout.pane.x,
+        0.0,
+        model.width - layout.pane.x,
+        layout.pane.y
+    ));
     assert!(has_rect(
         layout.pane.right(),
         layout.pane.y,
@@ -764,10 +799,8 @@ fn settings_scene_fills_pane_gutters_and_corner_spandrels() {
     // The gutters now meet the rounded pane outline cleanly with no dark
     // corner braces on the transparent base layer.
     let r = PANE_RADIUS.min(layout.pane.w.min(layout.pane.h) * 0.5);
-    assert!(
-        !base
-            .shapes
-            .iter()
-            .any(|s| (s.w - r).abs() < 0.5 && (s.h - r).abs() < 0.5)
-    );
+    assert!(!base
+        .shapes
+        .iter()
+        .any(|s| (s.w - r).abs() < 0.5 && (s.h - r).abs() < 0.5));
 }

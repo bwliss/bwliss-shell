@@ -346,10 +346,7 @@ pub fn parse_equalizerrc(content: &str) -> Option<EqState> {
 /// Parses an EasyEffects JSON preset file into an `EqState`.
 pub fn parse_preset_json(content: &str) -> Option<EqState> {
     let v: Value = serde_json::from_str(content).ok()?;
-    let eq = v
-        .get("output")?
-        .as_object()?
-        .get("equalizer#0")?;
+    let eq = v.get("output")?.as_object()?.get("equalizer#0")?;
     let mut state = EqState::default();
     if let Some(bypass) = eq.get("bypass").and_then(Value::as_bool) {
         state.enabled = !bypass;

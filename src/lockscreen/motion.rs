@@ -135,8 +135,7 @@ impl LockscreenState {
             0.0
         };
         let shade = enter * out;
-        let backdrop_scale =
-            1.07 - 0.07 * enter + focus_k * 0.02 + (1.0 - out) * 0.06;
+        let backdrop_scale = 1.07 - 0.07 * enter + focus_k * 0.02 + (1.0 - out) * 0.06;
         let blur_radius = if self.blur_enabled {
             64.0 * look.blur * (enter * out * (0.5 + focus_k * 0.32)).clamp(0.0, 1.0)
         } else {

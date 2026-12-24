@@ -32,7 +32,12 @@ const SHORTCUT_SHAPES: [MaterialShape; 4] = [
 ];
 
 /// Lucid mixed fills/inks per index, or the picked tone for every shape.
-fn shortcut_fill(i: usize, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) -> (Rgba, Rgba) {
+fn shortcut_fill(
+    i: usize,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) -> (Rgba, Rgba) {
     if inst.opts.tone != Tone::Auto {
         return (with_alpha(style.card_fill, 1.0), style.ink);
     }
@@ -41,7 +46,10 @@ fn shortcut_fill(i: usize, inst: &WidgetInstance, style: &Style, ctx: &PaintCont
     let step = if light { 80.0 } else { 42.0 };
     let ink_tone = if light { 20.0 } else { 94.0 };
     match i % 4 {
-        0 => (rgba(t.primary_container, 1.0), rgba(t.on_primary_container, 1.0)),
+        0 => (
+            rgba(t.primary_container, 1.0),
+            rgba(t.on_primary_container, 1.0),
+        ),
         1 => (
             rgba(lucid_at_tone(t.tertiary, step), 1.0),
             rgba(lucid_at_tone(t.tertiary, ink_tone), 1.0),
@@ -50,7 +58,10 @@ fn shortcut_fill(i: usize, inst: &WidgetInstance, style: &Style, ctx: &PaintCont
             rgba(lucid_at_tone(t.primary, step), 1.0),
             rgba(lucid_at_tone(t.primary, ink_tone), 1.0),
         ),
-        _ => (rgba(t.tertiary_container, 1.0), rgba(t.on_tertiary_container, 1.0)),
+        _ => (
+            rgba(t.tertiary_container, 1.0),
+            rgba(t.on_tertiary_container, 1.0),
+        ),
     }
 }
 
@@ -82,14 +93,31 @@ fn paint_shortcuts_empty(canvas: &mut Canvas, style: &Style, bare_white: bool) {
     let mut y = canvas.h * 0.5 - total * 0.5 + line_height(size) * 0.5;
     let color = if bare_white { WHITE } else { style.dim };
     for line in &lines {
-        canvas.text_at(canvas.w * 0.5, y, line.clone(), size, 520, color, TextAnchor::Center, Some(canvas.w - canvas.u(32.0)));
+        canvas.text_at(
+            canvas.w * 0.5,
+            y,
+            line.clone(),
+            size,
+            520,
+            color,
+            TextAnchor::Center,
+            Some(canvas.w - canvas.u(32.0)),
+        );
         y += line_height(size);
     }
 }
 
 /// App glyph in a `box_d` square: themed image when the icon is a path,
 /// otherwise the initial letter (Lucid AppGlyph).
-fn paint_app_glyph(canvas: &mut Canvas, app: &ShortcutApp, cx: f32, cy: f32, box_d: f32, ink: Rgba, image_radius: f32) {
+fn paint_app_glyph(
+    canvas: &mut Canvas,
+    app: &ShortcutApp,
+    cx: f32,
+    cy: f32,
+    box_d: f32,
+    ink: Rgba,
+    image_radius: f32,
+) {
     if app.icon.contains('/') {
         canvas.items.push(DrawItem::Image {
             x: cx - box_d * 0.5,
@@ -102,11 +130,25 @@ fn paint_app_glyph(canvas: &mut Canvas, app: &ShortcutApp, cx: f32, cy: f32, box
             alpha: 1.0,
         });
     } else {
-        canvas.text_at(cx, cy, shortcut_letter(&app.name), box_d * 0.56, 640, ink, TextAnchor::Center, None);
+        canvas.text_at(
+            cx,
+            cy,
+            shortcut_letter(&app.name),
+            box_d * 0.56,
+            640,
+            ink,
+            TextAnchor::Center,
+            None,
+        );
     }
 }
 
-fn paint_shortcuts_shapes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_shortcuts_shapes(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let apps = shortcut_slice(inst, ctx);
     if apps.is_empty() {
         paint_shortcuts_empty(canvas, style, true);
@@ -128,7 +170,15 @@ fn paint_shortcuts_shapes(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
         let prog = shortcut_hover(ctx, inst, global);
         let (fill, ink) = shortcut_fill(i, inst, style, ctx);
         let size = cell * (1.0 + 0.04 * prog);
-        paint_shape(canvas, SHORTCUT_SHAPES[i % 4], cx, cy, size, 24.0 * prog, fill);
+        paint_shape(
+            canvas,
+            SHORTCUT_SHAPES[i % 4],
+            cx,
+            cy,
+            size,
+            24.0 * prog,
+            fill,
+        );
         let glyph_d = (cell * 0.42).round().max(1.0);
         paint_app_glyph(canvas, app, cx, cy, glyph_d, ink, glyph_d * 0.5);
         canvas.widget_target(WidgetAction::ShortcutLaunch(global), x, y, cell, cell);
@@ -147,7 +197,12 @@ fn rotate_points(points: &[(f32, f32)], cx: f32, cy: f32, deg: f32) -> Vec<(f32,
         .collect()
 }
 
-fn paint_shortcuts_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_shortcuts_row(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let apps = shortcut_slice(inst, ctx);
     if apps.is_empty() {
         paint_shortcuts_empty(canvas, style, false);
@@ -155,7 +210,9 @@ fn paint_shortcuts_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
     }
     let n = apps.len() as f32;
     let gap = canvas.u(10.0);
-    let btn = canvas.u(60.0).min(((canvas.w - gap * (n - 1.0)) / n).max(1.0));
+    let btn = canvas
+        .u(60.0)
+        .min(((canvas.w - gap * (n - 1.0)) / n).max(1.0));
     let total = btn * n + gap * (n - 1.0);
     let mut x = (canvas.w - total) * 0.5;
     let cy = canvas.h * 0.5;
@@ -163,25 +220,40 @@ fn paint_shortcuts_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
         let global = inst.opts.shortcut_start as usize + i;
         let cx = x + btn * 0.5;
         let prog = shortcut_hover(ctx, inst, global);
-        let fill = mix(with_alpha(style.accent, 0.12), with_alpha(style.accent, 0.24), prog);
+        let fill = mix(
+            with_alpha(style.accent, 0.12),
+            with_alpha(style.accent, 0.24),
+            prog,
+        );
         let bx = cx - btn * 0.5;
         let by = cy - btn * 0.5;
         if prog > 0.001 {
             let pts = rotate_points(
-                &shape_outline_points(MaterialShape::Circle, MaterialShape::Cookie9Sided, prog, bx, by, btn),
+                &shape_outline_points(
+                    MaterialShape::Circle,
+                    MaterialShape::Cookie9Sided,
+                    prog,
+                    bx,
+                    by,
+                    btn,
+                ),
                 cx,
                 cy,
                 20.0 * prog,
             );
-            canvas.polygon(pts, fill, Some(DrawItem::Rect {
-                x: bx,
-                y: by,
-                w: btn,
-                h: btn,
-                radii: [btn * 0.5; 4],
+            canvas.polygon(
+                pts,
                 fill,
-                border: None,
-            }));
+                Some(DrawItem::Rect {
+                    x: bx,
+                    y: by,
+                    w: btn,
+                    h: btn,
+                    radii: [btn * 0.5; 4],
+                    fill,
+                    border: None,
+                }),
+            );
         } else {
             canvas.circle(cx, cy, btn * 0.5, fill);
         }
@@ -199,14 +271,34 @@ fn paint_shortcuts_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
                 alpha: 1.0,
             });
         } else {
-            canvas.text_at(cx, cy, shortcut_letter(&app.name), glyph_d * 0.56, 640, style.ink, TextAnchor::Center, None);
+            canvas.text_at(
+                cx,
+                cy,
+                shortcut_letter(&app.name),
+                glyph_d * 0.56,
+                640,
+                style.ink,
+                TextAnchor::Center,
+                None,
+            );
         }
-        canvas.widget_target(WidgetAction::ShortcutLaunch(global), x, cy - btn * 0.5, btn, btn);
+        canvas.widget_target(
+            WidgetAction::ShortcutLaunch(global),
+            x,
+            cy - btn * 0.5,
+            btn,
+            btn,
+        );
         x += btn + gap;
     }
 }
 
-fn paint_shortcuts_folder(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_shortcuts_folder(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let apps = shortcut_slice(inst, ctx);
     if apps.is_empty() {
         paint_shortcuts_empty(canvas, style, false);
@@ -225,11 +317,21 @@ fn paint_shortcuts_folder(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
         let global = inst.opts.shortcut_start as usize + i;
         let prog = shortcut_hover(ctx, inst, global);
         if prog > 0.001 {
-            canvas.rect(x, y, cell_w, cell_h, canvas.u(20.0), with_alpha(style.ink, 0.06 * prog));
+            canvas.rect(
+                x,
+                y,
+                cell_w,
+                cell_h,
+                canvas.u(20.0),
+                with_alpha(style.ink, 0.06 * prog),
+            );
         }
         let name_size = canvas.u(14.0);
         let name_lh = line_height(name_size);
-        let icon_d = canvas.u(62.0).min(cell_w).min((cell_h - canvas.u(8.0) - name_lh).max(1.0));
+        let icon_d = canvas
+            .u(62.0)
+            .min(cell_w)
+            .min((cell_h - canvas.u(8.0) - name_lh).max(1.0));
         let col_h = icon_d + canvas.u(8.0) + name_lh;
         let top = y + (cell_h - col_h) * 0.5;
         let cy = top + icon_d * 0.5;
@@ -258,7 +360,12 @@ fn paint_shortcuts_folder(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
     }
 }
 
-pub fn paint_shortcuts(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_shortcuts(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match inst.variant.as_str() {
         "row" => paint_shortcuts_row(canvas, inst, style, ctx),
         "folder" => paint_shortcuts_folder(canvas, inst, style, ctx),

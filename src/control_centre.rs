@@ -13,9 +13,7 @@ use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widgets::SystemInfo;
 
 use crate::render::paint::Rect;
-use crate::render::{
-    line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
-};
+use crate::render::{line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 
 mod commands;
 mod panels;
@@ -28,18 +26,17 @@ pub use panels::*;
 pub use studio::*;
 pub use views::*;
 
-
-mod model;
-mod helpers;
 mod anim;
+mod helpers;
+mod model;
 mod paint;
 
 #[allow(unused_imports)]
-pub use model::*;
+pub use anim::*;
 #[allow(unused_imports)]
 pub use helpers::*;
 #[allow(unused_imports)]
-pub use anim::*;
+pub use model::*;
 #[allow(unused_imports)]
 pub use paint::*;
 
@@ -102,8 +99,18 @@ mod tests {
         let model = sample_model();
         let readings = gauge_readings(&model);
         let layout = GaugeLayout {
-            cell: Rect { x: 10.0, y: 10.0, w: 200.0, h: 80.0 },
-            ring: Rect { x: 90.0, y: 10.0, w: 42.0, h: 42.0 },
+            cell: Rect {
+                x: 10.0,
+                y: 10.0,
+                w: 200.0,
+                h: 80.0,
+            },
+            ring: Rect {
+                x: 90.0,
+                y: 10.0,
+                w: 42.0,
+                h: 42.0,
+            },
         };
         let mut scene = Scene::new([0.0; 4]);
         paint_gauge(&mut scene, &layout, &readings[0], &model, &theme, &look);
@@ -116,7 +123,10 @@ mod tests {
         );
         let (track_w, _) = track.border.expect("track stroke");
         let (arc_w, _) = arc.border.expect("arc stroke");
-        assert!((track_w - arc_w).abs() < 1e-6, "track {track_w} vs arc {arc_w}");
+        assert!(
+            (track_w - arc_w).abs() < 1e-6,
+            "track {track_w} vs arc {arc_w}"
+        );
         match arc.mask {
             glint::render::RectMask::RingArc { start, sweep } => {
                 assert!((start + PI * 0.5).abs() < 1e-5);
@@ -132,7 +142,10 @@ mod tests {
         let mut model = sample_model();
         model.wifi_hide_name = false;
         let layout = control_centre_layout(&model, &look);
-        assert!((layout.panel.w - look.dp(PANEL_MAX_WIDTH).min(1280.0 - look.dp(17.0) * 2.0)).abs() < 0.01);
+        assert!(
+            (layout.panel.w - look.dp(PANEL_MAX_WIDTH).min(1280.0 - look.dp(17.0) * 2.0)).abs()
+                < 0.01
+        );
         assert!(layout.panel.x >= look.dp(17.0).max(8.0));
         assert!(layout.panel.right() <= 1280.0 - look.dp(17.0).max(8.0) + 0.01);
         assert!(layout.panel.y >= 12.0 + 35.0);
@@ -144,7 +157,10 @@ mod tests {
         assert!(layout.volume.icon.x >= layout.volume.track.x);
         assert!(layout.volume.icon.right() > layout.volume.track.x);
         assert!(layout.volume.track.right() <= layout.volume.value.x + 0.01);
-        assert!(layout.volume.foot.is_some_and(|foot| foot.x >= layout.volume.track.right()));
+        assert!(layout
+            .volume
+            .foot
+            .is_some_and(|foot| foot.x >= layout.volume.track.right()));
         assert!(layout.volume.row.y > layout.brightness.row.bottom());
         assert!(layout.sliders_card.bottom() >= layout.volume.row.bottom());
         assert!(layout.bigtiles.y >= layout.sliders_card.bottom());
@@ -152,7 +168,10 @@ mod tests {
         assert!(layout.media.card.y >= layout.tiles.bottom());
         assert!(layout.gauges.y >= layout.media.card.bottom());
         assert!(layout.gauges.bottom() <= layout.panel.bottom() + 0.01);
-        assert!(layout.actions.y >= layout.header.y && layout.actions.bottom() <= layout.header.bottom());
+        assert!(
+            layout.actions.y >= layout.header.y
+                && layout.actions.bottom() <= layout.header.bottom()
+        );
         assert!(layout.wifi.rect.right() <= layout.bluetooth.rect.x);
         for pair in layout.gauges_layout.windows(2) {
             assert!(pair[0].ring.right() <= pair[1].ring.x);
@@ -362,8 +381,14 @@ mod tests {
         let look = LookConfig::default();
         let theme = ThemePalette::default();
         let mut model = sample_model();
-        model.panel.block_styles.insert("tiles".to_owned(), "shapes".to_owned());
-        model.panel.block_styles.insert("bigtiles".to_owned(), "shapes".to_owned());
+        model
+            .panel
+            .block_styles
+            .insert("tiles".to_owned(), "shapes".to_owned());
+        model
+            .panel
+            .block_styles
+            .insert("bigtiles".to_owned(), "shapes".to_owned());
         let scene = control_centre_scene(&model, &theme, &look);
         let has_morph = scene.shapes.iter().any(|shape| match &shape.source {
             crate::render::ShapeSource::Morph { from, to, progress } => {
@@ -371,8 +396,14 @@ mod tests {
             }
             _ => false,
         });
-        assert!(has_morph, "checked tiles morph from circle to their lit shape");
-        assert!(scene.shapes.iter().any(|shape| shape.rotation == 0.0 || shape.rotation == -60.0));
+        assert!(
+            has_morph,
+            "checked tiles morph from circle to their lit shape"
+        );
+        assert!(scene
+            .shapes
+            .iter()
+            .any(|shape| shape.rotation == 0.0 || shape.rotation == -60.0));
     }
 
     #[test]
@@ -459,7 +490,10 @@ mod tests {
             model.activate_target(ControlCentreTarget::WifiNetwork(1)),
             None
         );
-        assert_eq!(model.wifi_password.as_ref().map(|p| p.ssid.as_str()), Some("Secret"));
+        assert_eq!(
+            model.wifi_password.as_ref().map(|p| p.ssid.as_str()),
+            Some("Secret")
+        );
         let layout = control_centre_layout(&model, &look);
         let password = layout.subview.password.expect("password card laid out");
         assert_eq!(
@@ -493,12 +527,7 @@ mod tests {
         let layout = control_centre_layout(&model, &look);
         let row_home = layout.subview.rows[0];
         assert_eq!(
-            hit_control_centre_target(
-                &model,
-                &layout,
-                row_home.rect.x + 20.0,
-                row_home.rect.cy()
-            ),
+            hit_control_centre_target(&model, &layout, row_home.rect.x + 20.0, row_home.rect.cy()),
             ControlCentreTarget::WifiNetwork(0)
         );
         let cmd = model.activate_target(ControlCentreTarget::WifiNetwork(0));
@@ -527,7 +556,11 @@ mod tests {
         let look = LookConfig::default();
         let mut model = sample_model();
         model.bluetooth_enabled = Some(true);
-        model.bluetooth_devices = vec![BluetoothDevice::new("AA:BB:CC:DD:EE:FF", "Headphones", false)];
+        model.bluetooth_devices = vec![BluetoothDevice::new(
+            "AA:BB:CC:DD:EE:FF",
+            "Headphones",
+            false,
+        )];
         model.open_view(ControlCentreView::Bluetooth);
         let layout = control_centre_layout(&model, &look);
         let row = layout.subview.rows[0];
@@ -722,9 +755,8 @@ mod tests {
             hit_control_centre_target(&model, &layout, row.rect.x + 12.0, row.rect.cy()),
             ControlCentreTarget::PowerProfile(PowerProfile::Performance)
         );
-        let cmd = model.activate_target(ControlCentreTarget::PowerProfile(
-            PowerProfile::Performance,
-        ));
+        let cmd =
+            model.activate_target(ControlCentreTarget::PowerProfile(PowerProfile::Performance));
         assert_eq!(
             cmd,
             Some(ControlCentreCommand::SetPowerProfile(
@@ -961,7 +993,9 @@ mod tests {
         model.handle_key(ControlCentreKey::Tab, &layout);
         assert_eq!(
             model.focus,
-            Some(ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Wifi)))
+            Some(ControlCentreTarget::Main(ControlCentreHit::Tile(
+                ControlTile::Wifi
+            )))
         );
         let out = model.handle_key(ControlCentreKey::Escape, &layout);
         assert!(out.close && out.handled);
@@ -996,14 +1030,7 @@ mod tests {
         let key = panel.add_custom_tile();
         assert_eq!(key, "own1");
         let custom_index = panel.tiles.len() - 1;
-        panel.set_custom_tile(
-            custom_index,
-            "Lamp",
-            "lightbulb",
-            "lamp on",
-            "lamp off",
-            "",
-        );
+        panel.set_custom_tile(custom_index, "Lamp", "lightbulb", "lamp on", "lamp off", "");
         assert!(apply_studio_action(
             &mut panel,
             &mut selected,
@@ -1014,7 +1041,10 @@ mod tests {
 
         let layout = control_centre_layout(&model, &look);
         let custom = layout.custom.as_ref().expect("custom main layout built");
-        assert!(custom.blocks.iter().any(|b| b.kind == ControlCentreBlockKind::Sliders));
+        assert!(custom
+            .blocks
+            .iter()
+            .any(|b| b.kind == ControlCentreBlockKind::Sliders));
         let sliders_block = custom
             .blocks
             .iter()
@@ -1050,7 +1080,10 @@ mod tests {
 
         let scene = control_centre_scene(&model, &theme, &look);
         let texts: Vec<&str> = scene.texts.iter().map(|t| t.text.as_str()).collect();
-        assert!(texts.iter().any(|t| t.contains("Lamp")), "custom tile painted");
+        assert!(
+            texts.iter().any(|t| t.contains("Lamp")),
+            "custom tile painted"
+        );
         // Standing sliders show their value only in the drag bubble
         // (CcStandingSlider), never as a persistent readout.
         assert!(
@@ -1188,12 +1221,7 @@ mod tests {
             ControlCentreTarget::Studio(StudioAction::ToggleLie(0))
         );
         assert_eq!(
-            hit_control_centre_target(
-                &model,
-                &layout,
-                studio.add_tile.cx(),
-                studio.add_tile.cy()
-            ),
+            hit_control_centre_target(&model, &layout, studio.add_tile.cx(), studio.add_tile.cy()),
             ControlCentreTarget::Studio(StudioAction::AddCustomTile)
         );
         assert_eq!(
@@ -1248,7 +1276,8 @@ mod tests {
 
         full_look.bar.popup_mode = true;
         let popup_layout = control_centre_layout(&model, &full_look);
-        let popup_start = control_centre_morph(&model, &popup_layout, &full_look, 0.0, false, false);
+        let popup_start =
+            control_centre_morph(&model, &popup_layout, &full_look, 0.0, false, false);
         assert!((popup_start.panel.w - anchor.w).abs() < 0.01);
         assert!((popup_start.panel.h - anchor.h).abs() < 0.01);
 
@@ -1358,7 +1387,10 @@ mod tests {
         let layout = control_centre_layout(&model, &look);
         let target = ControlCentreTarget::Main(ControlCentreHit::Tile(ControlTile::Wifi));
         let candidates = ripple_rect_candidates(&model, &layout, &target, &look);
-        assert!(!candidates.is_empty(), "wifi tile must have a ripple candidate");
+        assert!(
+            !candidates.is_empty(),
+            "wifi tile must have a ripple candidate"
+        );
         let (rect, _) = candidates[0];
 
         let mut anim = ControlCentreAnim::snap(&model);
@@ -1392,7 +1424,10 @@ mod tests {
         assert!(anim.advance(&model, 0.05, &look, false));
         assert!(anim.ripple_active());
         let _ = anim.advance(&model, 0.05, &look, true);
-        assert!(!anim.ripple_active(), "reduced advance must snap the ripple off");
+        assert!(
+            !anim.ripple_active(),
+            "reduced advance must snap the ripple off"
+        );
         // Candidate resolution is stable/priority-ordered for press reuse.
         let via_point = ripple_rect_for_target(
             &model,
@@ -1442,5 +1477,4 @@ mod tests {
         assert!(model.pop_password_char());
         assert_eq!(model.password_edit().unwrap().cursor(), 3);
     }
-
 }

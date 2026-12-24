@@ -12,7 +12,12 @@ use super::*;
 // Progress
 // ---------------------------------------------------------------------------
 
-fn paint_progress_ring(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_progress_ring(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let now = ctx.data.now;
     let frac = progress_fraction(now, inst.opts.span, ctx.data.week_starts_monday);
     // Lucid: CircularProgress fills the card with 14dp margins.
@@ -72,7 +77,12 @@ fn paint_progress_ring(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
     );
 }
 
-fn paint_progress_bars(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_progress_bars(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let spans = [
         ProgressSpan::Day,
         ProgressSpan::Week,
@@ -88,7 +98,11 @@ fn paint_progress_bars(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
     let total_h = block_h * 4.0 + canvas.u(10.0) * 3.0;
     let mut y = ((canvas.h - total_h) * 0.5).max(pad);
     let hovered = ctx.hovered_uid == Some(inst.uid.as_str());
-    let phase = if hovered { ctx.frame_seconds * std::f32::consts::TAU / 1.4 } else { 0.0 };
+    let phase = if hovered {
+        ctx.frame_seconds * std::f32::consts::TAU / 1.4
+    } else {
+        0.0
+    };
     for span in spans.iter() {
         let frac = progress_fraction(ctx.data.now, *span, ctx.data.week_starts_monday);
         canvas.text_at(
@@ -129,7 +143,12 @@ fn paint_progress_bars(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
     }
 }
 
-fn paint_progress_dots(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_progress_dots(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let _ = inst;
     let now = ctx.data.now;
     let (doy, total) = year_day_index(now);
@@ -203,12 +222,22 @@ fn paint_progress_dots(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
         } else {
             let month = month_of_year_day(now.year, idx);
             let alpha = if month % 2 == 0 { 0.13 } else { 0.24 };
-            canvas.circle(cx, cy, (pitch * 0.32).max(0.6), with_alpha(style.ink, alpha));
+            canvas.circle(
+                cx,
+                cy,
+                (pitch * 0.32).max(0.6),
+                with_alpha(style.ink, alpha),
+            );
         }
     }
 }
 
-pub fn paint_progress(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_progress(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match inst.variant.as_str() {
         "bars" => paint_progress_bars(canvas, inst, style, ctx),
         "dots" => paint_progress_dots(canvas, inst, style, ctx),

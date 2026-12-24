@@ -570,13 +570,7 @@ pub fn eased_second_angle_deg(second: u8, ms_into_second: u32, reduced: bool) ->
 /// the desktop clock widgets so both paint Lucid's hand proportions
 /// (hour 0.25d × 0.075d, minute 0.36d × 0.05d of dial diameter) from one
 /// definition; callers add round caps as needed.
-pub fn analog_hand_quad(
-    cx: f32,
-    cy: f32,
-    angle_deg: f32,
-    len: f32,
-    thick: f32,
-) -> [(f32, f32); 4] {
+pub fn analog_hand_quad(cx: f32, cy: f32, angle_deg: f32, len: f32, thick: f32) -> [(f32, f32); 4] {
     let a = angle_deg.to_radians();
     let dir = (a.sin(), -a.cos());
     let perp = (-dir.1, dir.0);
@@ -600,7 +594,11 @@ mod second_hand_tests {
         assert_eq!(ease_out_back(1.0), 1.0);
         let mid = ease_out_back(0.5);
         assert!(mid > 1.1 && mid < 1.2, "mid-transition overshoot: {mid}");
-        assert!(ease_out_back(0.25) > 0.85, "fast attack: {}", ease_out_back(0.25));
+        assert!(
+            ease_out_back(0.25) > 0.85,
+            "fast attack: {}",
+            ease_out_back(0.25)
+        );
     }
 
     #[test]
@@ -622,4 +620,3 @@ mod second_hand_tests {
         assert_eq!(eased_second_angle_deg(11, 130, true), 66.0);
     }
 }
-

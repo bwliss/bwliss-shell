@@ -48,9 +48,7 @@ pub fn parse_cava_frame(line: &str, previous: &[f32]) -> Vec<f32> {
 pub fn settle_levels(from: &[f32], elapsed: Duration) -> Vec<f32> {
     const TAU_MS: f32 = 180.0;
     let k = (-(elapsed.as_secs_f32() * 1000.0) / TAU_MS).exp();
-    from.iter()
-        .map(|v| (v * k).clamp(0.0, 1.0))
-        .collect()
+    from.iter().map(|v| (v * k).clamp(0.0, 1.0)).collect()
 }
 
 /// Widget-side consumer handle over the single process-wide visualiser
@@ -146,9 +144,7 @@ impl VisualiserSampler {
         }
         if let Some((start, from)) = &self.settling {
             let decayed = settle_levels(from, now.saturating_duration_since(*start));
-            let rest = decayed
-                .iter()
-                .all(|v| !v.is_finite() || *v < 0.008);
+            let rest = decayed.iter().all(|v| !v.is_finite() || *v < 0.008);
             if rest {
                 self.levels.clear();
                 self.settling = None;

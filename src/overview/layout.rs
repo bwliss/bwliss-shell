@@ -73,7 +73,11 @@ pub struct OverviewLayout {
 impl OverviewLayout {
     pub fn tile_at(&self, x: f32, y: f32) -> Option<usize> {
         for idx in self.visual_order.iter().rev() {
-            if self.tiles.get(*idx).is_some_and(|tile| tile.tile.contains(x, y)) {
+            if self
+                .tiles
+                .get(*idx)
+                .is_some_and(|tile| tile.tile.contains(x, y))
+            {
                 return Some(*idx);
             }
         }
@@ -131,8 +135,16 @@ pub fn overview_layout(
     height: f32,
     now_ms: u64,
 ) -> OverviewLayout {
-    let width = if width.is_finite() && width > 0.0 { width } else { 1920.0 };
-    let height = if height.is_finite() && height > 0.0 { height } else { 1080.0 };
+    let width = if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        1920.0
+    };
+    let height = if height.is_finite() && height > 0.0 {
+        height
+    } else {
+        1080.0
+    };
     let model = &state.model;
     let frame = state.frame(now_ms, look);
     let reveal = frame.reveal;
@@ -165,7 +177,11 @@ pub fn overview_layout(
     let avail_w = width * 0.86 - base_card_padding * 2.0;
     let avail_h = height * 0.78 - base_card_padding * 2.0;
     let label_block = base_label_gap + base_label_height;
-    let head = if model.multi_display { label_block } else { 0.0 };
+    let head = if model.multi_display {
+        label_block
+    } else {
+        0.0
+    };
     let fixed_width = |total: usize| -> f32 {
         let groups_len = groups.len().max(1);
         let between = total.saturating_sub(groups_len) as f32 * base_tile_spacing;
@@ -236,7 +252,10 @@ pub fn overview_layout(
 
     let grid_scale = best.scale.max(0.5);
     let preview_w = best.preview_w.round().max(1.0);
-    let preview_h = (best.preview_w / tile_aspect).round().max(look.dp(24.0)).max(1.0);
+    let preview_h = (best.preview_w / tile_aspect)
+        .round()
+        .max(look.dp(24.0))
+        .max(1.0);
     let label_gap = look.dp(3.0).max((base_label_gap * grid_scale).round());
     let label_height = look.dp(11.0).max((base_label_height * grid_scale).round());
     let tile_w = preview_w;
@@ -267,8 +286,7 @@ pub fn overview_layout(
     let header_h = look.dp(26.0).max(20.0);
     let header_gap = look.dp(10.0).max(6.0);
     let header_block = header_h + header_gap;
-    let regular_bottom =
-        group_head + regular_rows as f32 * (tile_h + tile_spacing) - tile_spacing;
+    let regular_bottom = group_head + regular_rows as f32 * (tile_h + tile_spacing) - tile_spacing;
     let card_width = (grid_width + card_padding * 2.0).max(1.0).round();
     let card_height = (header_block + regular_bottom.max(tile_h) + card_padding * 2.0)
         .max(1.0)
@@ -376,7 +394,11 @@ pub fn overview_layout(
                             .flatten()
                             .map(OverviewMonitor::logical_size)
                     })
-                    .unwrap_or_else(|| focus_monitor.map(OverviewMonitor::logical_size).unwrap_or((1920.0, 1080.0)));
+                    .unwrap_or_else(|| {
+                        focus_monitor
+                            .map(OverviewMonitor::logical_size)
+                            .unwrap_or((1920.0, 1080.0))
+                    });
                 let Some(preview) = clamp_preview(window, size) else {
                     continue;
                 };
@@ -392,8 +414,7 @@ pub fn overview_layout(
                     w: rect.w.min(inner.right() - rect.x).max(1.0),
                     h: rect.h.min(inner.bottom() - rect.y).max(1.0),
                 };
-                let swap_target = drag_swap == Some(window.id)
-                    && drag_target_tile == Some(index);
+                let swap_target = drag_swap == Some(window.id) && drag_target_tile == Some(index);
                 windows_layout.push(WindowLayout {
                     id: window.id,
                     title: window.title.clone(),

@@ -399,15 +399,31 @@ pub fn draw_linear_progress_ex(
     let mid = center_y;
     let track_x = (split + if v > 0.001 { gap } else { 0.0 }).min(width);
     let show_dot = end_dot && width - track_x > thickness * 4.0;
-    let track_end = if show_dot { width - gap - thickness } else { width };
+    let track_end = if show_dot {
+        width - gap - thickness
+    } else {
+        width
+    };
     let track_w = track_end - track_x;
     if track_w > 0.5 {
-        canvas.rect(x + track_x, mid - thickness * 0.5, track_w, thickness,
-            thickness * 0.5, track_color);
+        canvas.rect(
+            x + track_x,
+            mid - thickness * 0.5,
+            track_w,
+            thickness,
+            thickness * 0.5,
+            track_color,
+        );
     }
     if show_dot {
-        canvas.rect(x + width - thickness, mid - thickness * 0.5, thickness,
-            thickness, thickness * 0.5, color);
+        canvas.rect(
+            x + width - thickness,
+            mid - thickness * 0.5,
+            thickness,
+            thickness,
+            thickness * 0.5,
+            color,
+        );
     }
     if amplitude <= 0.05 {
         if split > 0.0 {
@@ -463,7 +479,11 @@ pub fn draw_linear_progress_ex(
         return;
     }
 
-    canvas.polygon(stroke_ribbon(&centers, half, true, Some((x, x + split))), color, None);
+    canvas.polygon(
+        stroke_ribbon(&centers, half, true, Some((x, x + split))),
+        color,
+        None,
+    );
 }
 
 /// A continuous stroke with semicircular ends, filled in one pass.

@@ -51,7 +51,6 @@ mod calc;
 pub use calc::*;
 mod results;
 
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LauncherTheme {
     pub id: String,
@@ -64,13 +63,25 @@ pub struct LauncherTheme {
 pub fn builtin_themes() -> Vec<LauncherTheme> {
     [
         ("matugen", "Matugen", "Colors generated from your wallpaper"),
-        ("pywal", "Pywal", "Wallpaper colors via pywal's classic palette"),
-        ("catppuccin-mocha", "Catppuccin Mocha", "Soothing pastel dark theme"),
+        (
+            "pywal",
+            "Pywal",
+            "Wallpaper colors via pywal's classic palette",
+        ),
+        (
+            "catppuccin-mocha",
+            "Catppuccin Mocha",
+            "Soothing pastel dark theme",
+        ),
         ("gruvbox", "Gruvbox", "Retro groove warm palette"),
         ("nightfox", "Nightfox", "Deep navy with muted blue accents"),
         ("nord", "Nord", "Arctic blue-grey palette"),
         ("tokyo-night", "Tokyo Night", "Dark blues and violets"),
-        ("colour", "Your colour", "A palette built from one colour you pick"),
+        (
+            "colour",
+            "Your colour",
+            "A palette built from one colour you pick",
+        ),
     ]
     .into_iter()
     .map(|(id, name, description)| LauncherTheme {
@@ -212,7 +223,9 @@ impl WallpaperPickerConfig {
                 .get(key)
                 .and_then(Value::as_str)
                 .map(str::to_owned)
-                .or_else(|| lucid_prefs_value(key).and_then(|value| value.as_str().map(str::to_owned)))
+                .or_else(|| {
+                    lucid_prefs_value(key).and_then(|value| value.as_str().map(str::to_owned))
+                })
         };
         if let Some(style) = choice("wallpaperPickerStyle") {
             if ["strip", "pills", "tiles", "bento"].contains(&style.as_str()) {
@@ -411,11 +424,7 @@ pub struct LauncherWindow {
 
 impl LauncherWindow {
     #[must_use]
-    pub fn new(
-        id: impl Into<String>,
-        title: impl Into<String>,
-        app: impl Into<String>,
-    ) -> Self {
+    pub fn new(id: impl Into<String>, title: impl Into<String>, app: impl Into<String>) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
@@ -562,7 +571,10 @@ fn search_settings_results(query: &str, limit: usize) -> Vec<LauncherResult> {
         let mut score = 40;
         if title.starts_with(&normalized) {
             score = 200;
-        } else if title.split_whitespace().any(|word| word.starts_with(&normalized)) {
+        } else if title
+            .split_whitespace()
+            .any(|word| word.starts_with(&normalized))
+        {
             score = 140;
         } else if title.contains(&normalized) {
             score = 100;
@@ -686,8 +698,16 @@ impl LauncherRowMetrics {
             edge_space,
             between_space: look.dp(12.0 * scale).round(),
             pad: px(LAUNCHER_PAD_VALUE).max(8.0),
-            mode_h: if look.launcher.mode_bar { px(38.0) } else { 0.0 },
-            mode_gap: if look.launcher.mode_bar { px(10.0) } else { 0.0 },
+            mode_h: if look.launcher.mode_bar {
+                px(38.0)
+            } else {
+                0.0
+            },
+            mode_gap: if look.launcher.mode_bar {
+                px(10.0)
+            } else {
+                0.0
+            },
             search_h: px(56.0),
             content_gap: look.dp(12.0),
             footer_h: px(22.0),
@@ -729,10 +749,7 @@ pub struct LauncherScrollWindow {
 
 impl LauncherScrollWindow {
     #[must_use]
-    pub fn visible<'a>(
-        &self,
-        results: &'a [LauncherResult],
-    ) -> Vec<(usize, &'a LauncherResult)> {
+    pub fn visible<'a>(&self, results: &'a [LauncherResult]) -> Vec<(usize, &'a LauncherResult)> {
         self.indices
             .iter()
             .filter_map(|index| results.get(*index).map(|result| (*index, result)))
@@ -1091,7 +1108,9 @@ impl Launcher {
     pub fn unhide_app(&mut self, id: &str) -> bool {
         let base = normalize_desktop_base(id);
         let before = self.options.hidden_apps.len();
-        self.options.hidden_apps.retain(|candidate| candidate != &base);
+        self.options
+            .hidden_apps
+            .retain(|candidate| candidate != &base);
         let changed = self.options.hidden_apps.len() != before;
         if changed {
             let selected = self.selected_action();
@@ -1512,7 +1531,10 @@ impl Launcher {
 
     #[must_use]
     pub fn result_count(&self) -> usize {
-        self.results.iter().filter(|result| result.selectable).count()
+        self.results
+            .iter()
+            .filter(|result| result.selectable)
+            .count()
     }
 
     #[must_use]
@@ -1524,12 +1546,11 @@ impl Launcher {
 
     #[must_use]
     pub fn selected_settings_page(&self) -> Option<String> {
-        self.selected_result_index()
-            .and_then(|result_index| {
-                self.results
-                    .get(result_index)
-                    .and_then(|result| result.settings_page.clone())
-            })
+        self.selected_result_index().and_then(|result_index| {
+            self.results
+                .get(result_index)
+                .and_then(|result| result.settings_page.clone())
+        })
     }
 
     #[must_use]
@@ -1540,7 +1561,10 @@ impl Launcher {
                 LauncherAction::CopyText(text) | LauncherAction::Emoji(text) => {
                     return Some(text.clone())
                 }
-                LauncherAction::Run { command, terminal: false } => {
+                LauncherAction::Run {
+                    command,
+                    terminal: false,
+                } => {
                     return Some(command.clone());
                 }
                 _ => {}
@@ -1742,7 +1766,9 @@ impl Launcher {
             LauncherMode::Clipboard if self.clipboard_available => {
                 Some("Anything you copy from here on shows up in this list.".to_owned())
             }
-            LauncherMode::Wallpapers if self.wallpapers.is_empty() && self.filter_query().is_empty() => {
+            LauncherMode::Wallpapers
+                if self.wallpapers.is_empty() && self.filter_query().is_empty() =>
+            {
                 Some("Add images to ~/Pictures/Wallpapers or set wallpaperFolder.".to_owned())
             }
             LauncherMode::Apps if self.index.as_ref().is_none_or(|index| index.is_empty()) => {
@@ -1794,9 +1820,7 @@ impl Launcher {
     pub fn selected_clipboard_remove(&self) -> Option<LauncherAction> {
         let action = self.selected_action()?;
         match action {
-            LauncherAction::ClipboardCopy { id, .. }
-                if self.mode() == LauncherMode::Clipboard =>
-            {
+            LauncherAction::ClipboardCopy { id, .. } if self.mode() == LauncherMode::Clipboard => {
                 Some(LauncherAction::ClipboardRemove(id))
             }
             _ => None,

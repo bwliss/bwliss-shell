@@ -46,13 +46,39 @@ fn weather_glyph(kind: WeatherKind, night: bool) -> &'static str {
 }
 
 fn paint_weather_loading(canvas: &mut Canvas, style: &Style, ctx: &PaintContext<'_>) {
-    canvas.loading_indicator(canvas.w * 0.5, canvas.h * 0.4, canvas.u(36.0), ctx.loading_t, style.accent, None);
-    canvas.text_at(canvas.w * 0.5, canvas.h * 0.64, "Fetching weather", canvas.u(14.0), 560, style.dim, TextAnchor::Center, None);
+    canvas.loading_indicator(
+        canvas.w * 0.5,
+        canvas.h * 0.4,
+        canvas.u(36.0),
+        ctx.loading_t,
+        style.accent,
+        None,
+    );
+    canvas.text_at(
+        canvas.w * 0.5,
+        canvas.h * 0.64,
+        "Fetching weather",
+        canvas.u(14.0),
+        560,
+        style.dim,
+        TextAnchor::Center,
+        None,
+    );
 }
 
-fn paint_weather_current(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>, w: &WeatherInfo) {
+fn paint_weather_current(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+    w: &WeatherInfo,
+) {
     let _ = inst;
-    let place = if w.place_short().is_empty() { "Here" } else { w.place_short() };
+    let place = if w.place_short().is_empty() {
+        "Here"
+    } else {
+        w.place_short()
+    };
     canvas.text_at(
         canvas.u(20.0),
         canvas.u(16.0) + line_height(canvas.u(14.0)) * 0.5,
@@ -116,18 +142,46 @@ fn paint_weather_current(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
     let cx = canvas.w - canvas.u(60.0);
     let cy = canvas.u(60.0);
     let rotation = (ctx.frame_seconds * 360.0 / 90.0) % 360.0;
-    paint_shape(canvas, MaterialShape::Sunny, cx, cy, canvas.u(96.0), rotation, with_alpha(style.ink, 0.10));
-    canvas.icon_centered(weather_glyph(w.kind(), w.night()), cx, cy, canvas.u(72.0), style.accent, 1.0);
+    paint_shape(
+        canvas,
+        MaterialShape::Sunny,
+        cx,
+        cy,
+        canvas.u(96.0),
+        rotation,
+        with_alpha(style.ink, 0.10),
+    );
+    canvas.icon_centered(
+        weather_glyph(w.kind(), w.night()),
+        cx,
+        cy,
+        canvas.u(72.0),
+        style.accent,
+        1.0,
+    );
 }
 
-fn paint_weather_forecast(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>, w: &WeatherInfo) {
+fn paint_weather_forecast(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+    w: &WeatherInfo,
+) {
     let _ = inst;
     let pad = canvas.u(16.0);
     // Header: icon 46 + display temp + desc/place column.
     let icon_d = canvas.u(46.0);
     let icon_cx = pad + icon_d * 0.5;
     let head_cy = pad + icon_d * 0.5;
-    canvas.icon_centered(weather_glyph(w.kind(), w.night()), icon_cx, head_cy, icon_d, style.accent, 1.0);
+    canvas.icon_centered(
+        weather_glyph(w.kind(), w.night()),
+        icon_cx,
+        head_cy,
+        icon_d,
+        style.accent,
+        1.0,
+    );
     let temp_size = canvas.u(36.0); // displaySmall
     let temp_x = pad + icon_d + canvas.u(10.0);
     canvas.tabular_text_at(
@@ -155,7 +209,11 @@ fn paint_weather_forecast(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
         TextAnchor::Start,
         Some(canvas.w - pad - col_x),
     );
-    let place = if w.place_short().is_empty() { "Here" } else { w.place_short() };
+    let place = if w.place_short().is_empty() {
+        "Here"
+    } else {
+        w.place_short()
+    };
     canvas.text_at(
         col_x,
         head_cy - col_h * 0.5 + line_height(desc_size) + line_height(place_size) * 0.5,
@@ -194,12 +252,38 @@ fn paint_weather_forecast(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
                     let dt = DateTime::new(yy, mm, dd, 12, 0, 0).unwrap_or(ctx.data.now);
                     dt.short_weekday_name().to_string()
                 })
-                .unwrap_or_else(|| ctx.data.now.add_days((i + 1) as i64).short_weekday_name().to_string())
+                .unwrap_or_else(|| {
+                    ctx.data
+                        .now
+                        .add_days((i + 1) as i64)
+                        .short_weekday_name()
+                        .to_string()
+                })
         } else {
-            ctx.data.now.add_days((i + 1) as i64).short_weekday_name().to_string()
+            ctx.data
+                .now
+                .add_days((i + 1) as i64)
+                .short_weekday_name()
+                .to_string()
         };
-        canvas.text_at(pad, cy, name, canvas.u(14.0), 560, style.ink, TextAnchor::Start, Some(canvas.u(40.0)));
-        canvas.icon_centered(weather_glyph(weather_kind(day.code), false), pad + canvas.u(42.0) + canvas.u(11.0), cy, canvas.u(22.0), style.accent, 1.0);
+        canvas.text_at(
+            pad,
+            cy,
+            name,
+            canvas.u(14.0),
+            560,
+            style.ink,
+            TextAnchor::Start,
+            Some(canvas.u(40.0)),
+        );
+        canvas.icon_centered(
+            weather_glyph(weather_kind(day.code), false),
+            pad + canvas.u(42.0) + canvas.u(11.0),
+            cy,
+            canvas.u(22.0),
+            style.accent,
+            1.0,
+        );
         let (min_t, max_t) = (temp_of(day, false), temp_of(day, true));
         canvas.tabular_text_at(
             pad + canvas.u(104.0),
@@ -214,10 +298,24 @@ fn paint_weather_forecast(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
         let bar_x = pad + canvas.u(112.0);
         let bar_w = (content_w - canvas.u(112.0) - canvas.u(40.0)).max(1.0);
         let bar_h = canvas.u(6.0);
-        canvas.rect(bar_x, cy - bar_h * 0.5, bar_w, bar_h, bar_h * 0.5, with_alpha(style.ink, 0.12));
+        canvas.rect(
+            bar_x,
+            cy - bar_h * 0.5,
+            bar_w,
+            bar_h,
+            bar_h * 0.5,
+            with_alpha(style.ink, 0.12),
+        );
         let seg_x = bar_x + bar_w * ((min_t as f32 - lo) / span);
         let seg_w = (bar_w * ((max_t - min_t).max(0) as f32 / span)).max(canvas.u(6.0));
-        canvas.rect(seg_x, cy - bar_h * 0.5, seg_w.min(bar_x + bar_w - seg_x).max(1.0), bar_h, bar_h * 0.5, style.accent);
+        canvas.rect(
+            seg_x,
+            cy - bar_h * 0.5,
+            seg_w.min(bar_x + bar_w - seg_x).max(1.0),
+            bar_h,
+            bar_h * 0.5,
+            style.accent,
+        );
         canvas.tabular_text_at(
             canvas.w - pad,
             cy,
@@ -231,12 +329,33 @@ fn paint_weather_forecast(canvas: &mut Canvas, inst: &WidgetInstance, style: &St
     }
 }
 
-fn paint_weather_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>, w: &WeatherInfo) {
+fn paint_weather_compact(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+    w: &WeatherInfo,
+) {
     let _ = inst;
     let shape_cx = canvas.u(14.0) + canvas.u(30.0);
     let cy = canvas.h * 0.5;
-    paint_shape(canvas, MaterialShape::Cookie9Sided, shape_cx, cy, canvas.u(60.0), 0.0, with_alpha(style.ink, 0.10));
-    canvas.icon_centered(weather_glyph(w.kind(), w.night()), shape_cx, cy, canvas.u(44.0), style.accent, 1.0);
+    paint_shape(
+        canvas,
+        MaterialShape::Cookie9Sided,
+        shape_cx,
+        cy,
+        canvas.u(60.0),
+        0.0,
+        with_alpha(style.ink, 0.10),
+    );
+    canvas.icon_centered(
+        weather_glyph(w.kind(), w.night()),
+        shape_cx,
+        cy,
+        canvas.u(44.0),
+        style.accent,
+        1.0,
+    );
     let col_x = canvas.u(14.0) + canvas.u(60.0) + canvas.u(12.0);
     let temp_size = canvas.u(26.0);
     let desc_size = canvas.u(12.0);
@@ -264,7 +383,13 @@ fn paint_weather_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
     );
 }
 
-fn paint_weather_hourly(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>, w: &WeatherInfo) {
+fn paint_weather_hourly(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+    w: &WeatherInfo,
+) {
     let hours = w.sampled_hours();
     if hours.is_empty() {
         paint_weather_current(canvas, inst, style, ctx, w);
@@ -278,14 +403,22 @@ fn paint_weather_hourly(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     canvas.text_at(
         canvas.u(18.0),
         head_cy,
-        format!("{} · {}", weather_condition_name(w.kind()), w.temp_text(ctx.data.use_celsius)),
+        format!(
+            "{} · {}",
+            weather_condition_name(w.kind()),
+            w.temp_text(ctx.data.use_celsius)
+        ),
         head_size,
         560,
         style.ink,
         TextAnchor::Start,
         Some(canvas.w - canvas.u(120.0)),
     );
-    let place = if w.place_short().is_empty() { "Here" } else { w.place_short() };
+    let place = if w.place_short().is_empty() {
+        "Here"
+    } else {
+        w.place_short()
+    };
     canvas.text_at(
         canvas.w - canvas.u(18.0),
         head_cy,
@@ -298,14 +431,27 @@ fn paint_weather_hourly(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     );
     let n = hours.len() as f32;
     let col_w = (canvas.w - canvas.u(32.0)) / n.max(1.0);
-    let temps: Vec<i16> = hours.iter().map(|h| if ctx.data.use_celsius { h.temp_c } else { h.temp_f }).collect();
+    let temps: Vec<i16> = hours
+        .iter()
+        .map(|h| {
+            if ctx.data.use_celsius {
+                h.temp_c
+            } else {
+                h.temp_f
+            }
+        })
+        .collect();
     let lo = *temps.iter().min().unwrap_or(&0) as f32;
     let hi = *temps.iter().max().unwrap_or(&1) as f32;
     let span = (hi - lo).max(1.0);
     // Lucid band: y in [62, 96]dp regardless of card height.
     let y_at = |t: i16| canvas.u(62.0) + (1.0 - (t as f32 - lo) / span) * canvas.u(34.0);
     let x_at = |i: usize| pad + col_w * (i as f32 + 0.5);
-    let pts: Vec<(f32, f32)> = temps.iter().enumerate().map(|(i, t)| (x_at(i), y_at(*t))).collect();
+    let pts: Vec<(f32, f32)> = temps
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (x_at(i), y_at(*t)))
+        .collect();
     // Smooth cubic through the points (Lucid PathSvg control points).
     if pts.len() >= 2 {
         let mut smooth: Vec<(f32, f32)> = Vec::new();
@@ -318,8 +464,14 @@ fn paint_weather_hourly(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
             for s in 0..steps {
                 let t = s as f32 / steps as f32;
                 let u = 1.0 - t;
-                let px = u * u * u * x0 + 3.0 * u * u * t * c0.0 + 3.0 * u * t * t * c1.0 + t * t * t * x1;
-                let py = u * u * u * y0 + 3.0 * u * u * t * c0.1 + 3.0 * u * t * t * c1.1 + t * t * t * y1;
+                let px = u * u * u * x0
+                    + 3.0 * u * u * t * c0.0
+                    + 3.0 * u * t * t * c1.0
+                    + t * t * t * x1;
+                let py = u * u * u * y0
+                    + 3.0 * u * u * t * c0.1
+                    + 3.0 * u * t * t * c1.1
+                    + t * t * t * y1;
                 smooth.push((px, py));
             }
         }
@@ -341,8 +493,24 @@ fn paint_weather_hourly(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         let cx = x_at(i);
         let (x, y) = pts[i];
         canvas.circle(x, y, canvas.u(4.0), style.accent);
-        canvas.tabular_text_at(cx, y - canvas.u(22.0) + line_height(canvas.u(12.0)) * 0.5, format!("{}°", temps[i]), canvas.u(12.0), 640, style.ink, TextAnchor::Center, None);
-        canvas.icon_centered(weather_glyph(weather_kind(h.code), !h.is_day), cx, icon_cy, canvas.u(24.0), style.dim, 1.0);
+        canvas.tabular_text_at(
+            cx,
+            y - canvas.u(22.0) + line_height(canvas.u(12.0)) * 0.5,
+            format!("{}°", temps[i]),
+            canvas.u(12.0),
+            640,
+            style.ink,
+            TextAnchor::Center,
+            None,
+        );
+        canvas.icon_centered(
+            weather_glyph(weather_kind(h.code), !h.is_day),
+            cx,
+            icon_cy,
+            canvas.u(24.0),
+            style.dim,
+            1.0,
+        );
         let label = if i == 0 {
             "Now".to_string()
         } else if !h.time.is_empty() {
@@ -374,7 +542,13 @@ fn paint_weather_hourly(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     }
 }
 
-fn paint_weather_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>, w: &WeatherInfo) {
+fn paint_weather_detail(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+    w: &WeatherInfo,
+) {
     let _ = inst;
     let pad = canvas.u(20.0);
     let split = canvas.u(140.0);
@@ -386,19 +560,69 @@ fn paint_weather_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     let col_h = line_height(place_size) + icon_d + line_height(temp_size) + line_height(desc_size);
     let mut y = ((canvas.h - col_h) * 0.5).max(0.0);
     let col_w = (split - canvas.u(34.0)).max(1.0);
-    let place = if w.place_short().is_empty() { "Here" } else { w.place_short() };
-    canvas.text_at(pad, y + line_height(place_size) * 0.5, place.to_string(), place_size, 560, style.dim, TextAnchor::Start, Some(col_w));
+    let place = if w.place_short().is_empty() {
+        "Here"
+    } else {
+        w.place_short()
+    };
+    canvas.text_at(
+        pad,
+        y + line_height(place_size) * 0.5,
+        place.to_string(),
+        place_size,
+        560,
+        style.dim,
+        TextAnchor::Start,
+        Some(col_w),
+    );
     y += line_height(place_size);
-    canvas.icon_centered(weather_glyph(w.kind(), w.night()), pad + icon_d * 0.5, y + icon_d * 0.5, icon_d, style.accent, 1.0);
+    canvas.icon_centered(
+        weather_glyph(w.kind(), w.night()),
+        pad + icon_d * 0.5,
+        y + icon_d * 0.5,
+        icon_d,
+        style.accent,
+        1.0,
+    );
     y += icon_d;
-    canvas.tabular_text_at(pad, y + line_height(temp_size) * 0.5, w.temp_text(ctx.data.use_celsius), temp_size, 600, style.ink, TextAnchor::Start, Some(col_w));
+    canvas.tabular_text_at(
+        pad,
+        y + line_height(temp_size) * 0.5,
+        w.temp_text(ctx.data.use_celsius),
+        temp_size,
+        600,
+        style.ink,
+        TextAnchor::Start,
+        Some(col_w),
+    );
     y += line_height(temp_size);
-    canvas.text_at(pad, y + line_height(desc_size) * 0.5, weather_condition_name(w.kind()), desc_size, 560, style.ink, TextAnchor::Start, Some(col_w));
+    canvas.text_at(
+        pad,
+        y + line_height(desc_size) * 0.5,
+        weather_condition_name(w.kind()),
+        desc_size,
+        560,
+        style.ink,
+        TextAnchor::Start,
+        Some(col_w),
+    );
     // Vertical wavy divider at the split (Lucid LinearProgress rotated).
-    canvas.wavy_vertical(split, canvas.u(20.0), canvas.h - canvas.u(20.0), canvas.u(2.0), canvas.u(3.0), canvas.u(18.0), with_alpha(style.ink, 0.22));
+    canvas.wavy_vertical(
+        split,
+        canvas.u(20.0),
+        canvas.h - canvas.u(20.0),
+        canvas.u(2.0),
+        canvas.u(3.0),
+        canvas.u(18.0),
+        with_alpha(style.ink, 0.22),
+    );
     // Facts column, vertically centred, 5dp spacing.
     let hi_lo = if let Some(d) = w.days.first() {
-        let (mx, mn) = if ctx.data.use_celsius { (d.max_c, d.min_c) } else { (d.max_f, d.min_f) };
+        let (mx, mn) = if ctx.data.use_celsius {
+            (d.max_c, d.min_c)
+        } else {
+            (d.max_f, d.min_f)
+        };
         format!("{mx}° · {mn}°")
     } else {
         "–".to_string()
@@ -422,13 +646,36 @@ fn paint_weather_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     let total_h = row_h * facts.len() as f32 + canvas.u(5.0) * (facts.len() - 1) as f32;
     let mut fy = ((canvas.h - total_h) * 0.5).max(0.0);
     for (label, value) in &facts {
-        canvas.text_at(list_x, fy + row_h * 0.5, *label, canvas.u(14.0), 520, style.dim, TextAnchor::Start, None);
-        canvas.tabular_text_at(canvas.w - pad, fy + row_h * 0.5, value.clone(), canvas.u(14.0), 620, style.ink, TextAnchor::End, Some((canvas.w - list_x - pad - canvas.u(90.0)).max(1.0)));
+        canvas.text_at(
+            list_x,
+            fy + row_h * 0.5,
+            *label,
+            canvas.u(14.0),
+            520,
+            style.dim,
+            TextAnchor::Start,
+            None,
+        );
+        canvas.tabular_text_at(
+            canvas.w - pad,
+            fy + row_h * 0.5,
+            value.clone(),
+            canvas.u(14.0),
+            620,
+            style.ink,
+            TextAnchor::End,
+            Some((canvas.w - list_x - pad - canvas.u(90.0)).max(1.0)),
+        );
         fy += row_h + canvas.u(5.0);
     }
 }
 
-pub fn paint_weather(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_weather(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match &ctx.data.weather {
         None => paint_weather_loading(canvas, style, ctx),
         Some(w) => match inst.variant.as_str() {

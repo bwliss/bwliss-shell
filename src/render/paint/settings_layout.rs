@@ -469,11 +469,7 @@ pub struct SettingsTextMenu {
 }
 
 /// Whether item `index` (0 Cut, 1 Copy, 2 Paste, 3 Select all) is enabled.
-pub fn settings_text_menu_item_enabled(
-    index: usize,
-    has_selection: bool,
-    can_paste: bool,
-) -> bool {
+pub fn settings_text_menu_item_enabled(index: usize, has_selection: bool, can_paste: bool) -> bool {
     match index {
         0 | 1 => has_selection,
         2 => can_paste,
@@ -489,7 +485,8 @@ pub const SETTINGS_TEXT_MENU_ITEMS: usize = 4;
 /// Rect of the text context menu opened at `(x, y)`, clamped/flipped
 /// inside the window (shared by painting and hit testing).
 pub fn settings_text_menu_rect(width: f32, height: f32, x: f32, y: f32) -> Rect {
-    let h = SETTINGS_TEXT_MENU_PAD * 2.0 + SETTINGS_TEXT_MENU_ITEMS as f32 * SETTINGS_TEXT_MENU_ROW_H;
+    let h =
+        SETTINGS_TEXT_MENU_PAD * 2.0 + SETTINGS_TEXT_MENU_ITEMS as f32 * SETTINGS_TEXT_MENU_ROW_H;
     glint::widgets::context_menu_rect(
         Rect::new(0.0, 0.0, width.max(1.0), height.max(1.0)),
         x,
@@ -516,7 +513,11 @@ pub fn settings_hit_rect(
         SettingsHit::ResetPage(_) => return Some((window_layout.reset, true)),
         SettingsHit::ToggleRail => return Some((window_layout.rail_toggle, true)),
         SettingsHit::Nav(page) => {
-            if *page == SettingsPage::Users && window_layout.user_card.contains(x, window_layout.user_card.cy()) {
+            if *page == SettingsPage::Users
+                && window_layout
+                    .user_card
+                    .contains(x, window_layout.user_card.cy())
+            {
                 return Some((window_layout.user_card, true));
             }
             if let Some((_, _, _, rect)) = window_layout.nav.iter().find(|(p, ..)| p == page) {
@@ -549,7 +550,10 @@ pub fn settings_hit_rect(
         SettingsHit::WallpaperPrev => layout.wallpaper.map(|w| (w.prev, false)),
         SettingsHit::WallpaperNext => layout.wallpaper.map(|w| (w.next, false)),
         SettingsHit::WallpaperTile(index) => layout.wallpaper.as_ref().map(|w| {
-            (wallpaper_tile_rect(w.strip, *index, model.wallpaper_scroll), false)
+            (
+                wallpaper_tile_rect(w.strip, *index, model.wallpaper_scroll),
+                false,
+            )
         }),
         SettingsHit::WallpaperScrollbar => layout.wallpaper.map(|w| (w.scrollbar, false)),
         SettingsHit::CompositorKind(kind) => layout
@@ -590,10 +594,12 @@ pub fn settings_hit_rect(
                         .map(|(_, rect, _)| (*rect, false))
                 })
             }),
-        SettingsHit::SearchResult(page, key) => search_result_layouts(model, &layout, content_height)
-            .iter()
-            .find(|row| row.page == *page && row.key == *key)
-            .map(|row| (row.rect, false)),
+        SettingsHit::SearchResult(page, key) => {
+            search_result_layouts(model, &layout, content_height)
+                .iter()
+                .find(|row| row.page == *page && row.key == *key)
+                .map(|row| (row.rect, false))
+        }
         SettingsHit::ResetPref(key) => pref_page::glass_action_layouts(model, &layout)
             .iter()
             .find(|(candidate, _, _)| matches!(candidate, SettingsHit::ResetPref(k) if k == key))
@@ -607,7 +613,13 @@ pub fn settings_hit_rect(
 }
 
 /// Item index under window point `(x, y)` for an open text menu, if any.
-pub fn settings_text_menu_item_at(menu: &SettingsTextMenu, width: f32, height: f32, x: f32, y: f32) -> Option<usize> {
+pub fn settings_text_menu_item_at(
+    menu: &SettingsTextMenu,
+    width: f32,
+    height: f32,
+    x: f32,
+    y: f32,
+) -> Option<usize> {
     let rect = settings_text_menu_rect(width, height, menu.x, menu.y);
     if !rect.contains(x, y) {
         return None;
@@ -1007,7 +1019,9 @@ pub fn wallpaper_section_layout(
     };
     // The strip (and its scrollbar) sit a comfort margin inside the card
     // padding on both sides — narrower than the card, never edge-to-edge.
-    let strip_w = (width - WALLPAPER_STRIP_INSET_X * 2.0).max(40.0).min(inner_w);
+    let strip_w = (width - WALLPAPER_STRIP_INSET_X * 2.0)
+        .max(40.0)
+        .min(inner_w);
     let strip = Rect {
         x: card.x + WALLPAPER_STRIP_INSET_X,
         y: card.y + strip_top,
@@ -1021,8 +1035,9 @@ pub fn wallpaper_section_layout(
         h: WALLPAPER_SCROLLBAR_H,
     };
     let button_w = ((inner_w - WALLPAPER_BUTTON_GAP) * 0.5).clamp(64.0, 132.0);
-    let buttons_left = (card.right() - WALLPAPER_CARD_PAD_X - (button_w * 2.0 + WALLPAPER_BUTTON_GAP))
-        .max(card.x + WALLPAPER_CARD_PAD_X);
+    let buttons_left =
+        (card.right() - WALLPAPER_CARD_PAD_X - (button_w * 2.0 + WALLPAPER_BUTTON_GAP))
+            .max(card.x + WALLPAPER_CARD_PAD_X);
     let button_y = card.y + buttons_top;
     let prev = Rect {
         x: buttons_left,
@@ -1068,7 +1083,7 @@ pub fn general_section_layout(
         - stacked_shell_min_h
         - stacked_heading_y
         - wallpaper_fixed_card_h(stacked_inner_w))
-        .clamp(32.0, WALLPAPER_TILE_H);
+    .clamp(32.0, WALLPAPER_TILE_H);
     let mut stacked_wallpaper =
         wallpaper_section_layout(content_x, stacked_heading_y, content_w, stacked_tile_h);
     stacked_wallpaper.error_max_lines = WALLPAPER_ERROR_MAX_LINES;
@@ -1092,11 +1107,9 @@ pub fn general_section_layout(
     let top = logo_card.bottom() + 14.0;
     let col_w = ((content_w - columns_gap) * 0.5).max(120.0);
     let col_inner_w = (col_w - WALLPAPER_CARD_PAD_X * 2.0).max(40.0);
-    let col_tile_h = (pane.bottom()
-        - WALLPAPER_ERROR_SPACE
-        - top
-        - wallpaper_fixed_card_h(col_inner_w))
-    .clamp(32.0, WALLPAPER_TILE_H);
+    let col_tile_h =
+        (pane.bottom() - WALLPAPER_ERROR_SPACE - top - wallpaper_fixed_card_h(col_inner_w))
+            .clamp(32.0, WALLPAPER_TILE_H);
     let mut wallpaper = wallpaper_section_layout(content_x, top, col_w, col_tile_h);
     let error_room = (pane.bottom() - wallpaper.error_y).max(0.0);
     wallpaper.error_max_lines = ((error_room / WALLPAPER_ERROR_LINE_H).floor() as usize)
@@ -1137,7 +1150,12 @@ pub fn settings_layout_for(
     let mut layout = settings_layout_with_rail_t(model.width, height, page, rail_t);
     if !model.show_close {
         layout.reset.x = layout.close.x;
-        layout.close = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+        layout.close = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        };
     }
     layout.layout_navigation(model.height, page, model.rail_scroll);
     layout
@@ -1481,7 +1499,11 @@ pub fn settings_slider(
     let hot_t = anim.slider_hot(key).unwrap_or_else(|| {
         let dragging = model.pressed.as_ref().and_then(settings_slider_key) == Some(key);
         let hot = dragging || model.hover.as_ref().and_then(settings_slider_key) == Some(key);
-        if hot { 1.0 } else { 0.0 }
+        if hot {
+            1.0
+        } else {
+            0.0
+        }
     });
     let drag_t = anim.slider_drag(key).unwrap_or_else(|| {
         if model.pressed.as_ref().and_then(settings_slider_key) == Some(key) {
@@ -1762,7 +1784,9 @@ pub fn settings_hit_scrolled(
         }
         if wallpaper.strip.contains(x, y) {
             for index in 0..model.wallpaper_candidates.len() {
-                if wallpaper_tile_rect(wallpaper.strip, index, model.wallpaper_scroll).contains(x, y) {
+                if wallpaper_tile_rect(wallpaper.strip, index, model.wallpaper_scroll)
+                    .contains(x, y)
+                {
                     return Some(SettingsHit::WallpaperTile(index));
                 }
             }
@@ -1850,32 +1874,61 @@ mod rail_tests {
         model.height = 420.0;
         model.rail_scroll = Some(37.5);
         let layout = settings_layout_for(&model, model.height, model.page);
-        assert!(layout.rail_scroll_limit > 37.5, "limit {}", layout.rail_scroll_limit);
-        assert!((layout.rail_scroll - 37.5).abs() < 1e-4, "scroll {}", layout.rail_scroll);
+        assert!(
+            layout.rail_scroll_limit > 37.5,
+            "limit {}",
+            layout.rail_scroll_limit
+        );
+        assert!(
+            (layout.rail_scroll - 37.5).abs() < 1e-4,
+            "scroll {}",
+            layout.rail_scroll
+        );
         // Rows slide continuously: the first visible row sits part-way up.
         let first = layout.nav.first().expect("nav rows");
-        assert!(first.3.y < layout.search.bottom() + 8.0 + 42.0, "first row y {}", first.3.y);
+        assert!(
+            first.3.y < layout.search.bottom() + 8.0 + 42.0,
+            "first row y {}",
+            first.3.y
+        );
         // Clamped past the end.
         model.rail_scroll = Some(1.0e9);
         let layout = settings_layout_for(&model, model.height, model.page);
         assert!((layout.rail_scroll - layout.rail_scroll_limit).abs() < 1e-4);
         // Scrollbar metrics use the same pixel units.
-        let metrics = settings_rail_scrollbar_metrics(&layout, model.height).expect("rail scrollbar");
+        let metrics =
+            settings_rail_scrollbar_metrics(&layout, model.height).expect("rail scrollbar");
         assert!((metrics.thumb.y - metrics.track.y).abs() < metrics.track.h);
     }
 
     #[test]
     fn wallpaper_strip_stays_comfortably_inside_its_card() {
-        for (width, tile_h) in [(900.0, WALLPAPER_TILE_H), (520.0, WALLPAPER_TILE_H), (340.0, 32.0)] {
+        for (width, tile_h) in [
+            (900.0, WALLPAPER_TILE_H),
+            (520.0, WALLPAPER_TILE_H),
+            (340.0, 32.0),
+        ] {
             let layout = wallpaper_section_layout(100.0, 200.0, width, tile_h);
             let card = layout.card;
             let strip = layout.strip;
-            assert!(strip.x >= card.x + WALLPAPER_STRIP_INSET_X - 1e-4, "{strip:?} vs {card:?}");
-            assert!(strip.right() <= card.right() - WALLPAPER_STRIP_INSET_X + 1e-4, "{strip:?} vs {card:?}");
-            assert!(strip.y >= card.y && strip.bottom() <= card.bottom(), "{strip:?} vs {card:?}");
+            assert!(
+                strip.x >= card.x + WALLPAPER_STRIP_INSET_X - 1e-4,
+                "{strip:?} vs {card:?}"
+            );
+            assert!(
+                strip.right() <= card.right() - WALLPAPER_STRIP_INSET_X + 1e-4,
+                "{strip:?} vs {card:?}"
+            );
+            assert!(
+                strip.y >= card.y && strip.bottom() <= card.bottom(),
+                "{strip:?} vs {card:?}"
+            );
             assert!(layout.scrollbar.x >= card.x && layout.scrollbar.right() <= card.right());
             assert!(layout.scrollbar.y >= card.y && layout.scrollbar.bottom() <= card.bottom());
-            assert!(layout.prev.x >= card.x && layout.next.right() <= card.right(), "buttons OOB at width {width}");
+            assert!(
+                layout.prev.x >= card.x && layout.next.right() <= card.right(),
+                "buttons OOB at width {width}"
+            );
             // Tiles never paint outside the (narrower) strip at any scroll.
             let max_scroll = wallpaper_scroll_limit(9, strip.w);
             for scroll in [0.0, max_scroll * 0.5, max_scroll] {
@@ -1895,7 +1948,10 @@ mod rail_tests {
     #[test]
     fn text_menu_rect_clamps_and_hit_tests_items() {
         let rect = settings_text_menu_rect(800.0, 600.0, 780.0, 590.0);
-        assert!(rect.right() <= 800.0 - 8.0 + 1.0 && rect.bottom() <= 600.0 - 8.0 + 1.0, "{rect:?}");
+        assert!(
+            rect.right() <= 800.0 - 8.0 + 1.0 && rect.bottom() <= 600.0 - 8.0 + 1.0,
+            "{rect:?}"
+        );
         let menu = SettingsTextMenu {
             x: 100.0,
             y: 100.0,
@@ -1904,10 +1960,34 @@ mod rail_tests {
             can_paste: true,
         };
         let rect = settings_text_menu_rect(800.0, 600.0, menu.x, menu.y);
-        assert_eq!(settings_text_menu_item_at(&menu, 800.0, 600.0, rect.x + 10.0, rect.y + SETTINGS_TEXT_MENU_PAD + 5.0), Some(0));
-        assert_eq!(settings_text_menu_item_at(&menu, 800.0, 600.0, rect.x + 10.0, rect.y + SETTINGS_TEXT_MENU_PAD + SETTINGS_TEXT_MENU_ROW_H * 3.0 + 5.0), Some(3));
-        assert_eq!(settings_text_menu_item_at(&menu, 800.0, 600.0, rect.x + 10.0, rect.y + 2.0), None);
-        assert_eq!(settings_text_menu_item_at(&menu, 800.0, 600.0, 10.0, 10.0), None);
+        assert_eq!(
+            settings_text_menu_item_at(
+                &menu,
+                800.0,
+                600.0,
+                rect.x + 10.0,
+                rect.y + SETTINGS_TEXT_MENU_PAD + 5.0
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            settings_text_menu_item_at(
+                &menu,
+                800.0,
+                600.0,
+                rect.x + 10.0,
+                rect.y + SETTINGS_TEXT_MENU_PAD + SETTINGS_TEXT_MENU_ROW_H * 3.0 + 5.0
+            ),
+            Some(3)
+        );
+        assert_eq!(
+            settings_text_menu_item_at(&menu, 800.0, 600.0, rect.x + 10.0, rect.y + 2.0),
+            None
+        );
+        assert_eq!(
+            settings_text_menu_item_at(&menu, 800.0, 600.0, 10.0, 10.0),
+            None
+        );
         assert!(settings_text_menu_item_enabled(0, true, false));
         assert!(!settings_text_menu_item_enabled(0, false, true));
         assert!(!settings_text_menu_item_enabled(1, false, true));

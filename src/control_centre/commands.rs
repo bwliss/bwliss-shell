@@ -26,9 +26,8 @@ const MAX_CAPTURE_BYTES: u64 = 64 * 1024;
 fn command_timeout(command: &ControlCentreCommand) -> Duration {
     match command {
         ControlCentreCommand::BluetoothScan(true) => Duration::from_secs(10),
-        ControlCentreCommand::BluetoothPair { .. } | ControlCentreCommand::BluetoothConnect { .. } => {
-            Duration::from_secs(30)
-        }
+        ControlCentreCommand::BluetoothPair { .. }
+        | ControlCentreCommand::BluetoothConnect { .. } => Duration::from_secs(30),
         ControlCentreCommand::BluetoothDisconnect { .. }
         | ControlCentreCommand::BluetoothForget { .. }
         | ControlCentreCommand::BluetoothScan(false) => Duration::from_secs(12),
@@ -66,9 +65,8 @@ impl ControlCentreCommand {
     /// Returns an allowlisted argv for the command, or `None` when the action
     /// is model-only (for example the night-light schedule, which is stored).
     pub fn argv(&self) -> Option<Vec<String>> {
-        let own = |parts: &[&str]| -> Vec<String> {
-            parts.iter().map(|s| (*s).to_owned()).collect()
-        };
+        let own =
+            |parts: &[&str]| -> Vec<String> { parts.iter().map(|s| (*s).to_owned()).collect() };
         let argv = match self {
             Self::WifiRadio(true) => own(&["nmcli", "radio", "wifi", "on"]),
             Self::WifiRadio(false) => own(&["nmcli", "radio", "wifi", "off"]),
@@ -252,20 +250,14 @@ impl ControlCentreQuery {
                 "devices".to_owned(),
                 "Connected".to_owned(),
             ],
-            Self::BluetoothDevices => vec![
-                "bluetoothctl".to_owned(),
-                "devices".to_owned(),
-            ],
+            Self::BluetoothDevices => vec!["bluetoothctl".to_owned(), "devices".to_owned()],
             Self::AudioSinks => vec![
                 "pactl".to_owned(),
                 "list".to_owned(),
                 "short".to_owned(),
                 "sinks".to_owned(),
             ],
-            Self::AudioDefaultSink => vec![
-                "pactl".to_owned(),
-                "get-default-sink".to_owned(),
-            ],
+            Self::AudioDefaultSink => vec!["pactl".to_owned(), "get-default-sink".to_owned()],
             Self::AudioStreams => vec![
                 "pactl".to_owned(),
                 "list".to_owned(),
@@ -507,9 +499,7 @@ impl Drop for QueryWorker {
 }
 
 fn query_worker() -> Option<&'static QueryWorker> {
-    QUERY_WORKER
-        .get_or_init(QueryWorker::spawn)
-        .as_ref()
+    QUERY_WORKER.get_or_init(QueryWorker::spawn).as_ref()
 }
 
 fn query_worker_loop(rx: Receiver<QueryJob>, current: Arc<Mutex<Option<Arc<AtomicBool>>>>) {
@@ -521,11 +511,8 @@ fn query_worker_loop(rx: Receiver<QueryJob>, current: Arc<Mutex<Option<Arc<Atomi
             job = next;
         }
         if !job.cancel.load(Ordering::Acquire) {
-            let output = run_bounded_capture_cancel(
-                &job.argv,
-                job.timeout,
-                Some(job.cancel.as_ref()),
-            );
+            let output =
+                run_bounded_capture_cancel(&job.argv, job.timeout, Some(job.cancel.as_ref()));
             if !job.cancel.load(Ordering::Acquire) {
                 let _ = job.reply.send((job.query, output));
             }
@@ -700,9 +687,11 @@ mod tests {
             ControlCentreCommand::SetBrightness(140).argv().unwrap(),
             vec!["brightnessctl", "set", "100%"]
         );
-        assert!(ControlCentreCommand::SetNightLightSchedule(NightLightSchedule::Sun)
-            .argv()
-            .is_none());
+        assert!(
+            ControlCentreCommand::SetNightLightSchedule(NightLightSchedule::Sun)
+                .argv()
+                .is_none()
+        );
         let night = ControlCentreCommand::SetNightLight {
             active: true,
             temperature_k: 4000,
@@ -719,19 +708,27 @@ mod tests {
             ControlCentreQuery::BluetoothConnected.argv(),
             vec!["bluetoothctl", "devices", "Connected"]
         );
-        assert!(command_timeout(&ControlCentreCommand::BluetoothPair {
-            address: "AA:BB:CC:DD:EE:FF".to_owned()
-        }) >= Duration::from_secs(25));
-        assert!(command_timeout(&ControlCentreCommand::BluetoothConnect {
-            address: "AA:BB:CC:DD:EE:FF".to_owned()
-        }) >= Duration::from_secs(25));
-        assert!(command_timeout(&ControlCentreCommand::WifiConnect {
-            ssid: "Home".to_owned(),
-            password: None,
-            hidden: false,
-        }) >= Duration::from_secs(25));
-        assert!(command_timeout(&ControlCentreCommand::BluetoothPowered(false))
-            >= Duration::from_secs(8));
+        assert!(
+            command_timeout(&ControlCentreCommand::BluetoothPair {
+                address: "AA:BB:CC:DD:EE:FF".to_owned()
+            }) >= Duration::from_secs(25)
+        );
+        assert!(
+            command_timeout(&ControlCentreCommand::BluetoothConnect {
+                address: "AA:BB:CC:DD:EE:FF".to_owned()
+            }) >= Duration::from_secs(25)
+        );
+        assert!(
+            command_timeout(&ControlCentreCommand::WifiConnect {
+                ssid: "Home".to_owned(),
+                password: None,
+                hidden: false,
+            }) >= Duration::from_secs(25)
+        );
+        assert!(
+            command_timeout(&ControlCentreCommand::BluetoothPowered(false))
+                >= Duration::from_secs(8)
+        );
     }
 
     #[test]
@@ -764,8 +761,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    static NEXT_WORKER_DIR: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
+    static NEXT_WORKER_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn worker_temp_dir(name: &str) -> std::path::PathBuf {
         let n = NEXT_WORKER_DIR.fetch_add(1, Ordering::Relaxed);

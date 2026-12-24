@@ -15,6 +15,7 @@ use super::desktop::{
     PanelState, PanelTab, ToolbarTool,
 };
 use super::WidgetAdapter;
+use crate::render::paint::Rect;
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::render::{
     icon_vcenter, text_vcenter, FontFamily, Scene, TextAnchor as SceneTextAnchor,
@@ -27,10 +28,14 @@ use bwliss_shell::widgets::{
     OptionValue, Tone, WidgetBoard, WidgetData, WidgetInstance, WidgetKind, WidgetLayout,
     DESIGN_RADIUS_XL,
 };
-use crate::render::paint::Rect;
 
 fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
-    [rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0, alpha]
+    [
+        rgb[0] as f32 / 255.0,
+        rgb[1] as f32 / 255.0,
+        rgb[2] as f32 / 255.0,
+        alpha,
+    ]
 }
 
 fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
@@ -55,18 +60,19 @@ fn text(
     color: Rgba,
     anchor: SceneTextAnchor,
 ) {
-    scene.text_anchored(x, text_vcenter(y_center, size), value, size, weight, color, FontFamily::Sans, anchor);
+    scene.text_anchored(
+        x,
+        text_vcenter(y_center, size),
+        value,
+        size,
+        weight,
+        color,
+        FontFamily::Sans,
+        anchor,
+    );
 }
 
-fn icon(
-    scene: &mut Scene,
-    cx: f32,
-    cy: f32,
-    size: f32,
-    name: &str,
-    color: Rgba,
-    filled: bool,
-) {
+fn icon(scene: &mut Scene, cx: f32, cy: f32, size: f32, name: &str, color: Rgba, filled: bool) {
     scene.text_anchored(
         cx,
         icon_vcenter(cy, size),
@@ -120,7 +126,13 @@ fn paint_button_group(
 ) {
     let size = dp(scale, 12.0).max(9.0);
     glint::controls::paint_sliding_segment_group(
-        scene, rects, selected_pos, alpha, theme, size, size,
+        scene,
+        rects,
+        selected_pos,
+        alpha,
+        theme,
+        size,
+        size,
     );
 }
 
@@ -184,7 +196,15 @@ fn paint_icon_button(
     );
 }
 
-fn mark(scene: &mut Scene, rect: Rect, glyph: &str, pinned: bool, alpha: f32, theme: &ThemePalette, scale: f32) {
+fn mark(
+    scene: &mut Scene,
+    rect: Rect,
+    glyph: &str,
+    pinned: bool,
+    alpha: f32,
+    theme: &ThemePalette,
+    scale: f32,
+) {
     let fill = if pinned {
         rgba(theme.surface_container_highest, alpha)
     } else {
@@ -203,7 +223,15 @@ fn mark(scene: &mut Scene, rect: Rect, glyph: &str, pinned: bool, alpha: f32, th
 fn scale_item_alpha(item: &DrawItem, factor: f32) -> DrawItem {
     let mul = |color: Rgba| -> Rgba { [color[0], color[1], color[2], color[3] * factor] };
     match item {
-        DrawItem::Rect { x, y, w, h, radii, fill, border } => DrawItem::Rect {
+        DrawItem::Rect {
+            x,
+            y,
+            w,
+            h,
+            radii,
+            fill,
+            border,
+        } => DrawItem::Rect {
             x: *x,
             y: *y,
             w: *w,
@@ -212,13 +240,25 @@ fn scale_item_alpha(item: &DrawItem, factor: f32) -> DrawItem {
             fill: mul(*fill),
             border: border.map(|(width, color)| (width, mul(color))),
         },
-        DrawItem::TileFill { bounds, radius, fraction, fill } => DrawItem::TileFill {
+        DrawItem::TileFill {
+            bounds,
+            radius,
+            fraction,
+            fill,
+        } => DrawItem::TileFill {
             bounds: *bounds,
             radius: *radius,
             fraction: *fraction,
             fill: mul(*fill),
         },
-        DrawItem::LoadingIndicator { cx, cy, size, t, color, container } => DrawItem::LoadingIndicator {
+        DrawItem::LoadingIndicator {
+            cx,
+            cy,
+            size,
+            t,
+            color,
+            container,
+        } => DrawItem::LoadingIndicator {
             cx: *cx,
             cy: *cy,
             size: *size,
@@ -226,7 +266,15 @@ fn scale_item_alpha(item: &DrawItem, factor: f32) -> DrawItem {
             color: mul(*color),
             container: container.map(mul),
         },
-        DrawItem::Checkbox { cx, cy, size, state, accent, on_accent, outline } => DrawItem::Checkbox {
+        DrawItem::Checkbox {
+            cx,
+            cy,
+            size,
+            state,
+            accent,
+            on_accent,
+            outline,
+        } => DrawItem::Checkbox {
             cx: *cx,
             cy: *cy,
             size: *size,
@@ -235,27 +283,45 @@ fn scale_item_alpha(item: &DrawItem, factor: f32) -> DrawItem {
             on_accent: mul(*on_accent),
             outline: mul(*outline),
         },
-        DrawItem::Text { x, y, text, size, weight, color, anchor, max_width, shadow_text, tabular, tracking_em, glow } => {
-            DrawItem::Text {
-                x: *x,
-                y: *y,
-                text: text.clone(),
-                size: *size,
-                weight: *weight,
-                color: mul(*color),
-                anchor: *anchor,
-                max_width: *max_width,
-                shadow_text: *shadow_text,
-                tabular: *tabular,
-                tracking_em: *tracking_em,
-                glow: glow.map(|glow| glint::render::TextGlow {
-                    color: mul(glow.color),
-                    radius: glow.radius,
-                    intensity: glow.intensity,
-                }),
-            }
-        }
-        DrawItem::Icon { name, x, y, size, color, alpha } => DrawItem::Icon {
+        DrawItem::Text {
+            x,
+            y,
+            text,
+            size,
+            weight,
+            color,
+            anchor,
+            max_width,
+            shadow_text,
+            tabular,
+            tracking_em,
+            glow,
+        } => DrawItem::Text {
+            x: *x,
+            y: *y,
+            text: text.clone(),
+            size: *size,
+            weight: *weight,
+            color: mul(*color),
+            anchor: *anchor,
+            max_width: *max_width,
+            shadow_text: *shadow_text,
+            tabular: *tabular,
+            tracking_em: *tracking_em,
+            glow: glow.map(|glow| glint::render::TextGlow {
+                color: mul(glow.color),
+                radius: glow.radius,
+                intensity: glow.intensity,
+            }),
+        },
+        DrawItem::Icon {
+            name,
+            x,
+            y,
+            size,
+            color,
+            alpha,
+        } => DrawItem::Icon {
             name,
             x: *x,
             y: *y,
@@ -263,7 +329,16 @@ fn scale_item_alpha(item: &DrawItem, factor: f32) -> DrawItem {
             color: *color,
             alpha: alpha * factor,
         },
-        DrawItem::Image { x, y, w, h, source, shape, corner, alpha } => DrawItem::Image {
+        DrawItem::Image {
+            x,
+            y,
+            w,
+            h,
+            source,
+            shape,
+            corner,
+            alpha,
+        } => DrawItem::Image {
             x: *x,
             y: *y,
             w: *w,
@@ -273,27 +348,46 @@ fn scale_item_alpha(item: &DrawItem, factor: f32) -> DrawItem {
             corner: *corner,
             alpha: alpha * factor,
         },
-        DrawItem::MorphImage { x, y, w, h, source, shape_from, shape_to, morph, alpha } => {
-            DrawItem::MorphImage {
-                x: *x,
-                y: *y,
-                w: *w,
-                h: *h,
-                source: source.clone(),
-                shape_from: shape_from.clone(),
-                shape_to: shape_to.clone(),
-                morph: *morph,
-                alpha: alpha * factor,
-            }
-        }
-        DrawItem::Polygon { points, fill, fallback } => DrawItem::Polygon {
+        DrawItem::MorphImage {
+            x,
+            y,
+            w,
+            h,
+            source,
+            shape_from,
+            shape_to,
+            morph,
+            alpha,
+        } => DrawItem::MorphImage {
+            x: *x,
+            y: *y,
+            w: *w,
+            h: *h,
+            source: source.clone(),
+            shape_from: shape_from.clone(),
+            shape_to: shape_to.clone(),
+            morph: *morph,
+            alpha: alpha * factor,
+        },
+        DrawItem::Polygon {
+            points,
+            fill,
+            fallback,
+        } => DrawItem::Polygon {
             points: points.clone(),
             fill: mul(*fill),
             fallback: fallback
                 .as_ref()
                 .map(|item| Box::new(scale_item_alpha(item, factor))),
         },
-        DrawItem::Polyline { points, width, color, closed, fill, fallback } => DrawItem::Polyline {
+        DrawItem::Polyline {
+            points,
+            width,
+            color,
+            closed,
+            fill,
+            fallback,
+        } => DrawItem::Polyline {
             points: points.clone(),
             width: *width,
             color: mul(*color),
@@ -314,28 +408,59 @@ fn item_outside(item: &DrawItem, thumb: Rect) -> bool {
         h: thumb.h + 4.0,
     };
     match item {
-        DrawItem::Rect { x, y, w, h, .. } => {
-            !intersects(Rect { x: *x, y: *y, w: *w, h: *h }, inflated)
-        }
+        DrawItem::Rect { x, y, w, h, .. } => !intersects(
+            Rect {
+                x: *x,
+                y: *y,
+                w: *w,
+                h: *h,
+            },
+            inflated,
+        ),
         DrawItem::TileFill { bounds, .. } => !intersects(
-            Rect { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h },
+            Rect {
+                x: bounds.x,
+                y: bounds.y,
+                w: bounds.w,
+                h: bounds.h,
+            },
             inflated,
         ),
         DrawItem::Image { x, y, w, h, .. } | DrawItem::MorphImage { x, y, w, h, .. } => {
-            !intersects(Rect { x: *x, y: *y, w: *w, h: *h }, inflated)
-        }
-        DrawItem::Icon { x, y, size, .. } => {
-            !intersects(Rect { x: *x, y: *y, w: *size, h: *size }, inflated)
-        }
-        DrawItem::Text { x, y, size, .. } => {
-            *x < inflated.x - 4.0 || *x > inflated.right() + 4.0 || *y > inflated.bottom() + 4.0 || *y + size < inflated.y - 4.0
-        }
-        DrawItem::LoadingIndicator { cx, cy, size, .. } => {
             !intersects(
-                Rect { x: cx - size * 0.5, y: cy - size * 0.5, w: *size, h: *size },
+                Rect {
+                    x: *x,
+                    y: *y,
+                    w: *w,
+                    h: *h,
+                },
                 inflated,
             )
         }
+        DrawItem::Icon { x, y, size, .. } => !intersects(
+            Rect {
+                x: *x,
+                y: *y,
+                w: *size,
+                h: *size,
+            },
+            inflated,
+        ),
+        DrawItem::Text { x, y, size, .. } => {
+            *x < inflated.x - 4.0
+                || *x > inflated.right() + 4.0
+                || *y > inflated.bottom() + 4.0
+                || *y + size < inflated.y - 4.0
+        }
+        DrawItem::LoadingIndicator { cx, cy, size, .. } => !intersects(
+            Rect {
+                x: cx - size * 0.5,
+                y: cy - size * 0.5,
+                w: *size,
+                h: *size,
+            },
+            inflated,
+        ),
         _ => false,
     }
 }
@@ -358,11 +483,19 @@ fn paint_preview(
     if thumb.w <= 1.0 || thumb.h <= 1.0 || alpha <= 0.01 {
         return;
     }
-    let ss = if inst.kind.is_resizable_variant(&inst.variant) { 1.0 } else { laid_scale };
+    let ss = if inst.kind.is_resizable_variant(&inst.variant) {
+        1.0
+    } else {
+        laid_scale
+    };
     let body_w = (inst.bw * ss).round().max(1.0);
     let body_h = (inst.bh * ss).round().max(1.0);
     let fit = (thumb.w / body_w).min(thumb.h / body_h).min(1.0);
-    let fit = if fit.is_finite() && fit > 0.0 { fit } else { 0.01 };
+    let fit = if fit.is_finite() && fit > 0.0 {
+        fit
+    } else {
+        0.01
+    };
     let w = body_w * fit;
     let h = body_h * fit;
     let layout = WidgetLayout {
@@ -447,13 +580,7 @@ fn preview_instance(
 /// schemes, 50% on dark, eased by the input shade reveal.
 pub fn paint_shade(scene: &mut Scene, theme: &ThemePalette, shade_value: f32, w: f32, h: f32) {
     let alpha = shade_value.clamp(0.0, 1.0) * 0.5;
-    glint::views::paint_scrim(
-        scene,
-        Rect::new(0.0, 0.0, w, h),
-        theme,
-        alpha,
-        0.80,
-    );
+    glint::views::paint_scrim(scene, Rect::new(0.0, 0.0, w, h), theme, alpha, 0.80);
 }
 
 /// Dim behind the widget panel sheet while it is up.
@@ -469,13 +596,7 @@ pub fn paint_panel_dim(
         return;
     }
     let alpha = reveal.clamp(0.0, 1.0) * if blurred { 0.3 } else { 0.5 };
-    glint::views::paint_scrim(
-        scene,
-        Rect::new(0.0, 0.0, w, h),
-        theme,
-        alpha,
-        0.80,
-    );
+    glint::views::paint_scrim(scene, Rect::new(0.0, 0.0, w, h), theme, alpha, 0.80);
 }
 
 /// Live marquee box: translucent accent fill, solid square edge.
@@ -483,7 +604,6 @@ pub fn paint_marquee(scene: &mut Scene, theme: &ThemePalette, rect: (f32, f32, f
     let (x, y, w, h) = rect;
     glint::views::paint_selection_band(scene, Rect::new(x, y, w, h), theme);
 }
-
 
 /// The options sheet for the card whose menu is open (Lucid WidgetMenu).
 #[allow(clippy::too_many_arguments)]
@@ -547,10 +667,23 @@ pub fn paint_menu(
         h: dp(scale, 42.0),
     };
     if visible(mark_rect) {
-        mark(scene, mark_rect, inst.kind.glyph(), false, a(1.0), theme, scale);
+        mark(
+            scene,
+            mark_rect,
+            inst.kind.glyph(),
+            false,
+            a(1.0),
+            theme,
+            scale,
+        );
         let text_x = mark_rect.right() + dp(scale, 12.0);
         let text_w = layout.lock_btn.x - text_x - dp(scale, 6.0);
-        let type_name = fit_text(inst.kind.display_name(), dp(scale, 16.0).max(10.0), 620, text_w.max(dp(scale, 40.0)));
+        let type_name = fit_text(
+            inst.kind.display_name(),
+            dp(scale, 16.0).max(10.0),
+            620,
+            text_w.max(dp(scale, 40.0)),
+        );
         text(
             scene,
             text_x,
@@ -567,7 +700,12 @@ pub fn paint_menu(
         } else {
             variant_name
         };
-        let sub = fit_text(&sub, dp(scale, 12.0).max(9.0), 400, text_w.max(dp(scale, 40.0)));
+        let sub = fit_text(
+            &sub,
+            dp(scale, 12.0).max(9.0),
+            400,
+            text_w.max(dp(scale, 40.0)),
+        );
         text(
             scene,
             text_x,
@@ -578,8 +716,24 @@ pub fn paint_menu(
             rgba(theme.on_surface_variant, a(1.0)),
             SceneTextAnchor::Start,
         );
-        paint_icon_button(scene, layout.lock_btn, "keep", inst.pinned, a(1.0), theme, scale);
-        paint_icon_button(scene, layout.close_btn, "close", false, a(1.0), theme, scale);
+        paint_icon_button(
+            scene,
+            layout.lock_btn,
+            "keep",
+            inst.pinned,
+            a(1.0),
+            theme,
+            scale,
+        );
+        paint_icon_button(
+            scene,
+            layout.close_btn,
+            "close",
+            false,
+            a(1.0),
+            theme,
+            scale,
+        );
     }
 
     // Style faces.
@@ -589,8 +743,17 @@ pub fn paint_menu(
         }
         let hovered = menu.hover == Some(MenuHit::Variant(id.clone()));
         let thumb_h = rect.h - dp(scale, 24.0);
-        let thumb = Rect { x: rect.x, y: rect.y, w: rect.w, h: thumb_h };
-        let radius = if *on { dp(scale, 14.0) } else { dp(scale, 18.0) };
+        let thumb = Rect {
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: thumb_h,
+        };
+        let radius = if *on {
+            dp(scale, 14.0)
+        } else {
+            dp(scale, 18.0)
+        };
         if *on {
             scene.outlined_round_rect(
                 thumb.x,
@@ -613,7 +776,14 @@ pub fn paint_menu(
             );
         }
         if hovered {
-            scene.round_rect(thumb.x, thumb.y, thumb.w, thumb.h, radius, rgba(theme.on_surface, a(0.08)));
+            scene.round_rect(
+                thumb.x,
+                thumb.y,
+                thumb.w,
+                thumb.h,
+                radius,
+                rgba(theme.on_surface, a(0.08)),
+            );
         }
         let face = preview_instance(&inst, inst.kind, id, board.laid_scale);
         let inset = dp(scale, 6.0);
@@ -639,7 +809,15 @@ pub fn paint_menu(
             let bx = thumb.right() - dp(scale, 4.0) - badge_r;
             let by = thumb.y + dp(scale, 4.0) + badge_r;
             scene.circle(bx, by, badge_r, rgba(theme.primary, a(1.0)));
-            icon(scene, bx, by, dp(scale, 13.0).max(8.0), "check", rgba(theme.on_primary, a(1.0)), true);
+            icon(
+                scene,
+                bx,
+                by,
+                dp(scale, 13.0).max(8.0),
+                "check",
+                rgba(theme.on_primary, a(1.0)),
+                true,
+            );
         }
         text(
             scene,
@@ -648,7 +826,14 @@ pub fn paint_menu(
             inst.kind.variant_info(id).name,
             dp(scale, 12.0).max(9.0),
             500,
-            rgba(if *on { theme.primary } else { theme.on_surface_variant }, a(1.0)),
+            rgba(
+                if *on {
+                    theme.primary
+                } else {
+                    theme.on_surface_variant
+                },
+                a(1.0),
+            ),
             SceneTextAnchor::Center,
         );
     }
@@ -698,10 +883,25 @@ pub fn paint_menu(
                     rgba(theme.on_surface, a(0.22)),
                 );
             } else {
-                scene.round_rect(cx - sw * 0.5, cy - sw * 0.5, sw, sw, sw_radius, rgba(fill, a(surface_alpha)));
+                scene.round_rect(
+                    cx - sw * 0.5,
+                    cy - sw * 0.5,
+                    sw,
+                    sw,
+                    sw_radius,
+                    rgba(fill, a(surface_alpha)),
+                );
             }
             if *tone == Tone::Auto {
-                icon(scene, cx, cy, dp(scale, 18.0).max(10.0), "auto_awesome", rgba(dot, a(1.0)), true);
+                icon(
+                    scene,
+                    cx,
+                    cy,
+                    dp(scale, 18.0).max(10.0),
+                    "auto_awesome",
+                    rgba(dot, a(1.0)),
+                    true,
+                );
             } else {
                 scene.circle(cx, cy, dp(scale, 6.0), rgba(dot, a(1.0)));
             }
@@ -720,7 +920,14 @@ pub fn paint_menu(
                 label,
                 dp(scale, 11.0).max(8.0),
                 500,
-                rgba(if on { theme.primary } else { theme.on_surface_variant }, a(1.0)),
+                rgba(
+                    if on {
+                        theme.primary
+                    } else {
+                        theme.on_surface_variant
+                    },
+                    a(1.0),
+                ),
                 SceneTextAnchor::Center,
             );
         }
@@ -737,17 +944,46 @@ pub fn paint_menu(
                     body_w.0.round() as i32,
                     body_w.1.round() as i32
                 );
-                text(scene, note.x + dp(scale, 4.0), note.cy(), &label, dp(scale, 12.0).max(9.0), 400, rgba(theme.on_surface_variant, a(1.0)), SceneTextAnchor::Start);
+                text(
+                    scene,
+                    note.x + dp(scale, 4.0),
+                    note.cy(),
+                    &label,
+                    dp(scale, 12.0).max(9.0),
+                    400,
+                    rgba(theme.on_surface_variant, a(1.0)),
+                    SceneTextAnchor::Start,
+                );
             }
         }
         if let Some(rect) = layout.full_width {
             if visible(rect) {
-                paint_tonal_button(scene, rect, Some("width_full"), "Full width", false, false, a(1.0), theme, scale);
+                paint_tonal_button(
+                    scene,
+                    rect,
+                    Some("width_full"),
+                    "Full width",
+                    false,
+                    false,
+                    a(1.0),
+                    theme,
+                    scale,
+                );
             }
         }
         if let Some(rect) = layout.reset_size {
             if visible(rect) {
-                paint_tonal_button(scene, rect, Some("restart_alt"), "Reset", false, false, a(1.0), theme, scale);
+                paint_tonal_button(
+                    scene,
+                    rect,
+                    Some("restart_alt"),
+                    "Reset",
+                    false,
+                    false,
+                    a(1.0),
+                    theme,
+                    scale,
+                );
             }
         }
     } else if !layout.zoom_buttons.is_empty() {
@@ -765,7 +1001,9 @@ pub fn paint_menu(
             })
             .collect();
         let sel = segments.iter().position(|(_, _, on)| *on).unwrap_or(0) as f32;
-        let pos = adapter.input.control_spring(format!("menu:{}:zoom", inst.uid), sel);
+        let pos = adapter
+            .input
+            .control_spring(format!("menu:{}:zoom", inst.uid), sel);
         paint_button_group(scene, &segments, pos, a(1.0), theme, scale);
     }
 
@@ -777,10 +1015,26 @@ pub fn paint_menu(
         let first = index == 0;
         let last = index + 1 == layout.bools.len() && layout.choices.is_empty();
         let radii = [
-            if first { dp(scale, 18.0) } else { dp(scale, 4.0) },
-            if first { dp(scale, 18.0) } else { dp(scale, 4.0) },
-            if last { dp(scale, 18.0) } else { dp(scale, 4.0) },
-            if last { dp(scale, 18.0) } else { dp(scale, 4.0) },
+            if first {
+                dp(scale, 18.0)
+            } else {
+                dp(scale, 4.0)
+            },
+            if first {
+                dp(scale, 18.0)
+            } else {
+                dp(scale, 4.0)
+            },
+            if last {
+                dp(scale, 18.0)
+            } else {
+                dp(scale, 4.0)
+            },
+            if last {
+                dp(scale, 18.0)
+            } else {
+                dp(scale, 4.0)
+            },
         ];
         scene.round_rect_radii(
             row.x,
@@ -792,7 +1046,14 @@ pub fn paint_menu(
         );
         let hovered = menu.hover == Some(MenuHit::Bool(key.clone()));
         if hovered {
-            scene.round_rect_radii(row.x, row.y, row.w, row.h, radii, rgba(theme.on_surface, a(0.14)));
+            scene.round_rect_radii(
+                row.x,
+                row.y,
+                row.w,
+                row.h,
+                radii,
+                rgba(theme.on_surface, a(0.14)),
+            );
         }
         let label = inst
             .kind
@@ -805,14 +1066,22 @@ pub fn paint_menu(
             scene,
             row.x + dp(scale, 16.0),
             row.cy(),
-            &fit_text(label, dp(scale, 14.0).max(10.0), 500, (switch.x - row.x - dp(scale, 26.0)).max(dp(scale, 40.0))),
+            &fit_text(
+                label,
+                dp(scale, 14.0).max(10.0),
+                500,
+                (switch.x - row.x - dp(scale, 26.0)).max(dp(scale, 40.0)),
+            ),
             dp(scale, 14.0).max(10.0),
             500,
             rgba(theme.on_surface, a(1.0)),
             SceneTextAnchor::Start,
         );
         let on = matches!(inst.option_value(key), Some(OptionValue::Bool(true)));
-        let t = adapter.input.control_spring(format!("menu:{}:bool:{key}", inst.uid), if on { 1.0 } else { 0.0 });
+        let t = adapter.input.control_spring(
+            format!("menu:{}:bool:{key}", inst.uid),
+            if on { 1.0 } else { 0.0 },
+        );
         paint_switch(scene, *switch, t, a(1.0), theme);
     }
 
@@ -857,7 +1126,9 @@ pub fn paint_menu(
             })
             .collect();
         let sel = segments.iter().position(|(_, _, on)| *on).unwrap_or(0) as f32;
-        let pos = adapter.input.control_spring(format!("menu:{}:choice:{key}", inst.uid), sel);
+        let pos = adapter
+            .input
+            .control_spring(format!("menu:{}:choice:{key}", inst.uid), sel);
         paint_button_group(scene, &segments, pos, a(1.0), theme, scale);
     }
 
@@ -881,7 +1152,9 @@ pub fn paint_menu(
             })
             .collect();
         let sel = segments.iter().position(|(_, _, on)| *on).unwrap_or(0) as f32;
-        let pos = adapter.input.control_spring(format!("menu:{}:screen", inst.uid), sel);
+        let pos = adapter
+            .input
+            .control_spring(format!("menu:{}:screen", inst.uid), sel);
         paint_button_group(scene, &segments, pos, a(1.0), theme, scale);
     }
 
@@ -912,7 +1185,11 @@ pub fn paint_menu(
 }
 
 fn layout_screen_body(inst: &WidgetInstance, laid: f32) -> (f32, f32) {
-    let ss = if inst.kind.is_resizable_variant(&inst.variant) { 1.0 } else { laid };
+    let ss = if inst.kind.is_resizable_variant(&inst.variant) {
+        1.0
+    } else {
+        laid
+    };
     ((inst.bw * ss).round(), (inst.bh * ss).round())
 }
 
@@ -972,7 +1249,16 @@ pub fn paint_panel(
     };
     mark(scene, mark_rect, "widgets", false, a(1.0), theme, scale);
     let text_x = mark_rect.right() + dp(scale, 14.0);
-    text(scene, text_x, sheet.y + layout.pad + dp(scale, 18.0), "Widgets", dp(scale, 20.0).max(12.0), 600, rgba(theme.on_surface, a(1.0)), SceneTextAnchor::Start);
+    text(
+        scene,
+        text_x,
+        sheet.y + layout.pad + dp(scale, 18.0),
+        "Widgets",
+        dp(scale, 20.0).max(12.0),
+        600,
+        rgba(theme.on_surface, a(1.0)),
+        SceneTextAnchor::Start,
+    );
     let full = board.instances.len() >= bwliss_shell::widgets::MAX_WIDGETS;
     let placed_sub = format!(
         "{} of {} on the desktop",
@@ -988,13 +1274,22 @@ pub fn paint_panel(
             PanelTab::Add => "Drag one onto the desktop, or click to add it",
         }
     };
-    let sub_color = if full { theme.error } else { theme.on_surface_variant };
+    let sub_color = if full {
+        theme.error
+    } else {
+        theme.on_surface_variant
+    };
     let sub_w = layout.close_btn.x - text_x - dp(scale, 8.0);
     text(
         scene,
         text_x,
         sheet.y + layout.pad + dp(scale, 38.0),
-        &fit_text(subtitle, dp(scale, 12.0).max(9.0), 400, sub_w.max(dp(scale, 60.0))),
+        &fit_text(
+            subtitle,
+            dp(scale, 12.0).max(9.0),
+            400,
+            sub_w.max(dp(scale, 60.0)),
+        ),
         dp(scale, 12.0).max(9.0),
         400,
         rgba(sub_color, a(1.0)),
@@ -1106,10 +1401,25 @@ fn paint_search_bar(
             rgba(theme.primary, a(1.0)),
         );
     } else {
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, rgba(theme.surface_container_high, a(0.9)));
+        scene.round_rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius,
+            rgba(theme.surface_container_high, a(0.9)),
+        );
     }
     // Search glyph.
-    icon(scene, rect.x + dp(scale, 26.0), rect.cy(), dp(scale, 20.0).max(12.0), "search", rgba(theme.on_surface_variant, a(1.0)), false);
+    icon(
+        scene,
+        rect.x + dp(scale, 26.0),
+        rect.cy(),
+        dp(scale, 20.0).max(12.0),
+        "search",
+        rgba(theme.on_surface_variant, a(1.0)),
+        false,
+    );
     let placeholder = match panel.tab {
         PanelTab::Placed => "Search your desktop",
         PanelTab::Layouts => "Search layouts",
@@ -1158,7 +1468,10 @@ fn paint_panel_tabs(
     // as the pane pager (Lucid TabBar's moving indicator, Configure System
     // nav-rail rhythm).
     let count = layout.tabs.len();
-    let position = panel.slides.position().clamp(0.0, (count.saturating_sub(1)) as f32);
+    let position = panel
+        .slides
+        .position()
+        .clamp(0.0, (count.saturating_sub(1)) as f32);
     let selected = PanelState::tab_index(panel.tab);
     if count > 1 {
         let lo = position.floor() as usize;
@@ -1227,7 +1540,15 @@ fn paint_panel_tabs(
         );
     }
     // Close button lives in the header computed by panel_layout.
-    paint_icon_button(scene, layout.close_btn, "close", false, a(1.0), theme, scale);
+    paint_icon_button(
+        scene,
+        layout.close_btn,
+        "close",
+        false,
+        a(1.0),
+        theme,
+        scale,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1266,13 +1587,19 @@ fn paint_panel_add(
         }
     }
     for inst in &board.instances {
-        if let Some((_, count)) = placed_counts.iter_mut().find(|(kind, _)| *kind == inst.kind) {
+        if let Some((_, count)) = placed_counts
+            .iter_mut()
+            .find(|(kind, _)| *kind == inst.kind)
+        {
             *count += 1;
         }
     }
     let mut last_kind: Option<WidgetKind> = None;
     for (kind, variant, rect) in &layout.tiles {
-        let shifted = Rect { x: rect.x + cat_offset, ..*rect };
+        let shifted = Rect {
+            x: rect.x + cat_offset,
+            ..*rect
+        };
         let rect = &shifted;
         if last_kind != Some(*kind) {
             last_kind = Some(*kind);
@@ -1283,11 +1610,37 @@ fn paint_panel_add(
                 .find(|(existing, _)| existing == kind)
                 .map(|(_, count)| *count)
                 .unwrap_or(0);
-            if intersects(Rect { x: rect.x, y: top, w: rect.w, h: dp(scale, 22.0) }, sheet) {
-                text(scene, rect.x, top + dp(scale, 11.0), kind.display_name(), dp(scale, 14.0).max(10.0), 600, rgba(theme.primary, a(cat_alpha)), SceneTextAnchor::Start);
+            if intersects(
+                Rect {
+                    x: rect.x,
+                    y: top,
+                    w: rect.w,
+                    h: dp(scale, 22.0),
+                },
+                sheet,
+            ) {
+                text(
+                    scene,
+                    rect.x,
+                    top + dp(scale, 11.0),
+                    kind.display_name(),
+                    dp(scale, 14.0).max(10.0),
+                    600,
+                    rgba(theme.primary, a(cat_alpha)),
+                    SceneTextAnchor::Start,
+                );
                 if count > 0 {
                     let label = format!("{count} on the desktop");
-                    text(scene, sheet.right() - layout.pad, top + dp(scale, 11.0), &label, dp(scale, 12.0).max(9.0), 400, rgba(theme.on_surface_variant, a(cat_alpha)), SceneTextAnchor::End);
+                    text(
+                        scene,
+                        sheet.right() - layout.pad,
+                        top + dp(scale, 11.0),
+                        &label,
+                        dp(scale, 12.0).max(9.0),
+                        400,
+                        rgba(theme.on_surface_variant, a(cat_alpha)),
+                        SceneTextAnchor::End,
+                    );
                 }
             }
         }
@@ -1300,7 +1653,13 @@ fn paint_panel_add(
                 .ghost
                 .as_ref()
                 .is_some_and(|ghost| ghost.kind == *kind && ghost.variant == *variant);
-        let tile_alpha = a(if full { 0.4 } else if is_carried { 0.5 } else { 1.0 }) * cat_alpha;
+        let tile_alpha = a(if full {
+            0.4
+        } else if is_carried {
+            0.5
+        } else {
+            1.0
+        }) * cat_alpha;
         let hovered = panel.hover == Some(PanelHit::Tile(*kind, variant.clone()));
         let fill = if hovered && !full {
             rgba(theme.surface_container_highest, tile_alpha * surface_alpha)
@@ -1331,7 +1690,18 @@ fn paint_panel_add(
         };
         let (bw, bh) = kind.fresh_size(variant, board.laid_scale);
         let base = WidgetInstance { bw, bh, ..base };
-        paint_preview(adapter, scene, theme, data, look, board.laid_scale, surface_alpha, &base, stage, tile_alpha);
+        paint_preview(
+            adapter,
+            scene,
+            theme,
+            data,
+            look,
+            board.laid_scale,
+            surface_alpha,
+            &base,
+            stage,
+            tile_alpha,
+        );
         // Placed count badge.
         let placed = board
             .instances
@@ -1349,8 +1719,24 @@ fn paint_panel_add(
                 w: bw2,
                 h: dp(scale, 20.0),
             };
-            scene.round_rect(badge.x, badge.y, badge.w, badge.h, badge.h * 0.5, rgba(theme.primary, tile_alpha));
-            text(scene, badge.cx(), badge.cy(), &label, size, 500, rgba(theme.on_primary, tile_alpha), SceneTextAnchor::Center);
+            scene.round_rect(
+                badge.x,
+                badge.y,
+                badge.w,
+                badge.h,
+                badge.h * 0.5,
+                rgba(theme.primary, tile_alpha),
+            );
+            text(
+                scene,
+                badge.cx(),
+                badge.cy(),
+                &label,
+                size,
+                500,
+                rgba(theme.on_primary, tile_alpha),
+                SceneTextAnchor::Center,
+            );
         }
         let info = kind.variant_info(variant);
         let name_y = stage.bottom() + dp(scale, 16.0);
@@ -1358,7 +1744,12 @@ fn paint_panel_add(
             scene,
             rect.x + dp(scale, 14.0),
             name_y,
-            &fit_text(info.name, dp(scale, 14.0).max(10.0), 600, rect.w - dp(scale, 28.0)),
+            &fit_text(
+                info.name,
+                dp(scale, 14.0).max(10.0),
+                600,
+                rect.w - dp(scale, 28.0),
+            ),
             dp(scale, 14.0).max(10.0),
             600,
             rgba(theme.on_surface, tile_alpha),
@@ -1367,25 +1758,69 @@ fn paint_panel_add(
         let blurb_size = dp(scale, 12.0).max(9.0);
         let blurb_w = rect.w - dp(scale, 28.0);
         let line1 = fit_text(info.blurb, blurb_size, 400, blurb_w);
-        text(scene, rect.x + dp(scale, 14.0), name_y + dp(scale, 24.0), &line1, blurb_size, 400, rgba(theme.on_surface_variant, tile_alpha), SceneTextAnchor::Start);
+        text(
+            scene,
+            rect.x + dp(scale, 14.0),
+            name_y + dp(scale, 24.0),
+            &line1,
+            blurb_size,
+            400,
+            rgba(theme.on_surface_variant, tile_alpha),
+            SceneTextAnchor::Start,
+        );
         if line1.chars().count() < info.blurb.chars().count() {
             let rest = &info.blurb[line1.chars().count().min(info.blurb.len())..];
             let line2 = fit_text(rest.trim_start(), blurb_size, 400, blurb_w);
-            text(scene, rect.x + dp(scale, 14.0), name_y + dp(scale, 42.0), &line2, blurb_size, 400, rgba(theme.on_surface_variant, tile_alpha), SceneTextAnchor::Start);
+            text(
+                scene,
+                rect.x + dp(scale, 14.0),
+                name_y + dp(scale, 42.0),
+                &line2,
+                blurb_size,
+                400,
+                rgba(theme.on_surface_variant, tile_alpha),
+                SceneTextAnchor::Start,
+            );
         }
     }
 
     if layout.tiles.is_empty() && !panel.query.is_empty() {
         let cx = sheet.cx();
         let cy = layout.panes.cy();
-        icon(scene, cx, cy - dp(scale, 56.0), dp(scale, 40.0).max(20.0), "search_off", rgba(theme.on_surface_variant, a(1.0)), false);
-        text(scene, cx, cy - dp(scale, 16.0), "No widgets match", dp(scale, 16.0).max(11.0), 600, rgba(theme.on_surface, a(1.0)), SceneTextAnchor::Center);
+        icon(
+            scene,
+            cx,
+            cy - dp(scale, 56.0),
+            dp(scale, 40.0).max(20.0),
+            "search_off",
+            rgba(theme.on_surface_variant, a(1.0)),
+            false,
+        );
+        text(
+            scene,
+            cx,
+            cy - dp(scale, 16.0),
+            "No widgets match",
+            dp(scale, 16.0).max(11.0),
+            600,
+            rgba(theme.on_surface, a(1.0)),
+            SceneTextAnchor::Center,
+        );
         let hint = if panel.category.is_some() {
             "Nothing in this category fits the search. Try All."
         } else {
             "Try another word, such as clock, music or notes."
         };
-        text(scene, cx, cy + dp(scale, 10.0), hint, dp(scale, 13.0).max(9.0), 400, rgba(theme.on_surface_variant, a(1.0)), SceneTextAnchor::Center);
+        text(
+            scene,
+            cx,
+            cy + dp(scale, 10.0),
+            hint,
+            dp(scale, 13.0).max(9.0),
+            400,
+            rgba(theme.on_surface_variant, a(1.0)),
+            SceneTextAnchor::Center,
+        );
     }
 
     // Category chips paint last (above the gallery tiles) behind a
@@ -1434,7 +1869,13 @@ fn paint_panel_add(
     let selected_idx = PanelState::chip_category_index(panel.category);
     if let Some(first) = layout.chips.first() {
         let first_idx = PanelState::chip_id_index(&first.0) as f32;
-        let last_idx = PanelState::chip_id_index(&layout.chips.last().map(|(id, _)| id.as_str()).unwrap_or("all")) as f32;
+        let last_idx = PanelState::chip_id_index(
+            &layout
+                .chips
+                .last()
+                .map(|(id, _)| id.as_str())
+                .unwrap_or("all"),
+        ) as f32;
         if last_idx > first_idx {
             let pos = chip_pos.clamp(first_idx, last_idx);
             let lo = layout
@@ -1486,10 +1927,25 @@ fn paint_panel_add(
         let label = if id == "all" {
             "All".to_string()
         } else {
-            WidgetKind::parse(id).map(|kind| kind.display_name().to_string()).unwrap_or_default()
+            WidgetKind::parse(id)
+                .map(|kind| kind.display_name().to_string())
+                .unwrap_or_default()
         };
-        let weight = if idx as usize == selected_idx { 600 } else { 500 };
-        text(scene, rect.cx(), rect.cy(), &label, dp(scale, 13.0).max(9.0), weight, ink, SceneTextAnchor::Center);
+        let weight = if idx as usize == selected_idx {
+            600
+        } else {
+            500
+        };
+        text(
+            scene,
+            rect.cx(),
+            rect.cy(),
+            &label,
+            dp(scale, 13.0).max(9.0),
+            weight,
+            ink,
+            SceneTextAnchor::Center,
+        );
     }
 }
 
@@ -1525,10 +1981,35 @@ fn paint_panel_placed(
         );
         if let Some(rect) = layout.remove_all {
             if panel.clear_armed {
-                scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, rgba(theme.error, a(1.0)));
-                text(scene, rect.cx(), rect.cy(), "Remove all?", dp(scale, 13.0).max(9.0), 600, rgba(theme.on_error, a(1.0)), SceneTextAnchor::Center);
+                scene.round_rect(
+                    rect.x,
+                    rect.y,
+                    rect.w,
+                    rect.h,
+                    rect.h * 0.5,
+                    rgba(theme.error, a(1.0)),
+                );
+                text(
+                    scene,
+                    rect.cx(),
+                    rect.cy(),
+                    "Remove all?",
+                    dp(scale, 13.0).max(9.0),
+                    600,
+                    rgba(theme.on_error, a(1.0)),
+                    SceneTextAnchor::Center,
+                );
             } else {
-                text(scene, rect.cx(), rect.cy(), "Remove all", dp(scale, 13.0).max(9.0), 600, rgba(theme.error, a(1.0)), SceneTextAnchor::Center);
+                text(
+                    scene,
+                    rect.cx(),
+                    rect.cy(),
+                    "Remove all",
+                    dp(scale, 13.0).max(9.0),
+                    600,
+                    rgba(theme.error, a(1.0)),
+                    SceneTextAnchor::Center,
+                );
             }
         }
     }
@@ -1541,12 +2022,35 @@ fn paint_panel_placed(
         let first = index == 0;
         let last = index + 1 == total;
         let radii = [
-            if first { dp(scale, 20.0) } else { dp(scale, 4.0) },
-            if first { dp(scale, 20.0) } else { dp(scale, 4.0) },
-            if last { dp(scale, 20.0) } else { dp(scale, 4.0) },
-            if last { dp(scale, 20.0) } else { dp(scale, 4.0) },
+            if first {
+                dp(scale, 20.0)
+            } else {
+                dp(scale, 4.0)
+            },
+            if first {
+                dp(scale, 20.0)
+            } else {
+                dp(scale, 4.0)
+            },
+            if last {
+                dp(scale, 20.0)
+            } else {
+                dp(scale, 4.0)
+            },
+            if last {
+                dp(scale, 20.0)
+            } else {
+                dp(scale, 4.0)
+            },
         ];
-        scene.round_rect_radii(row.x, row.y, row.w, row.h, radii, rgba(theme.surface_container_high, a(surface_alpha)));
+        scene.round_rect_radii(
+            row.x,
+            row.y,
+            row.w,
+            row.h,
+            radii,
+            rgba(theme.surface_container_high, a(surface_alpha)),
+        );
         let hovered = panel.hover == Some(PanelHit::Row(uid.clone()));
         if hovered {
             scene.round_rect_radii(row.x, row.y, row.w, row.h, radii, [1.0, 1.0, 1.0, a(0.06)]);
@@ -1560,13 +2064,26 @@ fn paint_panel_placed(
             w: dp(scale, 40.0),
             h: dp(scale, 40.0),
         };
-        mark(scene, mark_rect, inst.kind.glyph(), inst.pinned, a(1.0), theme, scale);
+        mark(
+            scene,
+            mark_rect,
+            inst.kind.glyph(),
+            inst.pinned,
+            a(1.0),
+            theme,
+            scale,
+        );
         let tx = mark_rect.right() + dp(scale, 14.0);
         text(
             scene,
             tx,
             row.y + row.h * 0.36,
-            &fit_text(inst.kind.display_name(), dp(scale, 14.0).max(10.0), 600, (lock.x - tx - dp(scale, 8.0)).max(dp(scale, 40.0))),
+            &fit_text(
+                inst.kind.display_name(),
+                dp(scale, 14.0).max(10.0),
+                600,
+                (lock.x - tx - dp(scale, 8.0)).max(dp(scale, 40.0)),
+            ),
             dp(scale, 14.0).max(10.0),
             600,
             rgba(theme.on_surface, a(1.0)),
@@ -1581,7 +2098,12 @@ fn paint_panel_placed(
             scene,
             tx,
             row.y + row.h * 0.68,
-            &fit_text(&sub, dp(scale, 12.0).max(9.0), 400, (lock.x - tx - dp(scale, 8.0)).max(dp(scale, 40.0))),
+            &fit_text(
+                &sub,
+                dp(scale, 12.0).max(9.0),
+                400,
+                (lock.x - tx - dp(scale, 8.0)).max(dp(scale, 40.0)),
+            ),
             dp(scale, 12.0).max(9.0),
             400,
             rgba(theme.on_surface_variant, a(1.0)),
@@ -1601,13 +2123,31 @@ fn paint_panel_placed(
             h: dp(scale, 64.0),
         };
         mark(scene, mark_rect, "widgets", false, a(1.0), theme, scale);
-        text(scene, cx, cy + dp(scale, 56.0), "Nothing on the desktop yet", dp(scale, 16.0).max(11.0), 600, rgba(theme.on_surface, a(1.0)), SceneTextAnchor::Center);
+        text(
+            scene,
+            cx,
+            cy + dp(scale, 56.0),
+            "Nothing on the desktop yet",
+            dp(scale, 16.0).max(11.0),
+            600,
+            rgba(theme.on_surface, a(1.0)),
+            SceneTextAnchor::Center,
+        );
         let hint = if super::desktop::can_restore(board) {
             "Drag one out of Add, or bring back the last layout from Layouts."
         } else {
             "Drag one out of Add, or start from a ready-made layout."
         };
-        text(scene, cx, cy + dp(scale, 82.0), hint, dp(scale, 13.0).max(9.0), 400, rgba(theme.on_surface_variant, a(1.0)), SceneTextAnchor::Center);
+        text(
+            scene,
+            cx,
+            cy + dp(scale, 82.0),
+            hint,
+            dp(scale, 13.0).max(9.0),
+            400,
+            rgba(theme.on_surface_variant, a(1.0)),
+            SceneTextAnchor::Center,
+        );
     }
 
     // Behaviour switches. The heading anchors to the first behaviour
@@ -1620,13 +2160,24 @@ fn paint_panel_placed(
             let mut by = layout.panes.y + dp(scale, 14.0);
             if !board.instances.is_empty() {
                 by += dp(scale, 36.0) + dp(scale, 18.0);
-                by += layout.rows.len() as f32 * (dp(scale, 64.0) + dp(scale, 2.0)) + dp(scale, 18.0);
+                by +=
+                    layout.rows.len() as f32 * (dp(scale, 64.0) + dp(scale, 2.0)) + dp(scale, 18.0);
             }
-            by += dp(scale, 22.0) + dp(scale, 8.0) - panel.scroll - dp(scale, 8.0) + dp(scale, 11.0);
+            by +=
+                dp(scale, 22.0) + dp(scale, 8.0) - panel.scroll - dp(scale, 8.0) + dp(scale, 11.0);
             by
         }
     };
-    text(scene, sheet.x + layout.pad, heading_cy, "Behaviour", dp(scale, 14.0).max(10.0), 600, rgba(theme.primary, a(1.0)), SceneTextAnchor::Start);
+    text(
+        scene,
+        sheet.x + layout.pad,
+        heading_cy,
+        "Behaviour",
+        dp(scale, 14.0).max(10.0),
+        600,
+        rgba(theme.primary, a(1.0)),
+        SceneTextAnchor::Start,
+    );
     for (index, (key, row, switch)) in layout.behaviors.iter().enumerate() {
         if !visible(*row) {
             continue;
@@ -1634,21 +2185,51 @@ fn paint_panel_placed(
         let info = super::desktop::PANEL_BEHAVIORS
             .iter()
             .find(|(candidate, _, _)| *candidate == key.as_str());
-        let (label, blurb) = info.map(|(_, label, blurb)| (*label, *blurb)).unwrap_or(("", ""));
+        let (label, blurb) = info
+            .map(|(_, label, blurb)| (*label, *blurb))
+            .unwrap_or(("", ""));
         let first = index == 0;
         let last = index + 1 == layout.behaviors.len();
         let radii = [
-            if first { dp(scale, 20.0) } else { dp(scale, 4.0) },
-            if first { dp(scale, 20.0) } else { dp(scale, 4.0) },
-            if last { dp(scale, 20.0) } else { dp(scale, 4.0) },
-            if last { dp(scale, 20.0) } else { dp(scale, 4.0) },
+            if first {
+                dp(scale, 20.0)
+            } else {
+                dp(scale, 4.0)
+            },
+            if first {
+                dp(scale, 20.0)
+            } else {
+                dp(scale, 4.0)
+            },
+            if last {
+                dp(scale, 20.0)
+            } else {
+                dp(scale, 4.0)
+            },
+            if last {
+                dp(scale, 20.0)
+            } else {
+                dp(scale, 4.0)
+            },
         ];
-        scene.round_rect_radii(row.x, row.y, row.w, row.h, radii, rgba(theme.surface_container_high, a(surface_alpha)));
+        scene.round_rect_radii(
+            row.x,
+            row.y,
+            row.w,
+            row.h,
+            radii,
+            rgba(theme.surface_container_high, a(surface_alpha)),
+        );
         text(
             scene,
             row.x + dp(scale, 16.0),
             row.y + row.h * 0.36,
-            &fit_text(label, dp(scale, 14.0).max(10.0), 500, (switch.x - row.x - dp(scale, 26.0)).max(dp(scale, 40.0))),
+            &fit_text(
+                label,
+                dp(scale, 14.0).max(10.0),
+                500,
+                (switch.x - row.x - dp(scale, 26.0)).max(dp(scale, 40.0)),
+            ),
             dp(scale, 14.0).max(10.0),
             500,
             rgba(theme.on_surface, a(1.0)),
@@ -1658,18 +2239,31 @@ fn paint_panel_placed(
             scene,
             row.x + dp(scale, 16.0),
             row.y + row.h * 0.68,
-            &fit_text(blurb, dp(scale, 12.0).max(9.0), 400, (switch.x - row.x - dp(scale, 26.0)).max(dp(scale, 40.0))),
+            &fit_text(
+                blurb,
+                dp(scale, 12.0).max(9.0),
+                400,
+                (switch.x - row.x - dp(scale, 26.0)).max(dp(scale, 40.0)),
+            ),
             dp(scale, 12.0).max(9.0),
             400,
             rgba(theme.on_surface_variant, a(1.0)),
             SceneTextAnchor::Start,
         );
-        let behavior_index = ["widgetsSnap", "widgetsPinAll", "widgetsAbove", "widgetsHideFullscreen"]
-            .iter()
-            .position(|candidate| *candidate == key.as_str())
-            .unwrap_or(0);
+        let behavior_index = [
+            "widgetsSnap",
+            "widgetsPinAll",
+            "widgetsAbove",
+            "widgetsHideFullscreen",
+        ]
+        .iter()
+        .position(|candidate| *candidate == key.as_str())
+        .unwrap_or(0);
         let on = adapter.input.behaviors[behavior_index];
-        let t = adapter.input.control_spring(format!("panel:behavior:{behavior_index}"), if on { 1.0 } else { 0.0 });
+        let t = adapter.input.control_spring(
+            format!("panel:behavior:{behavior_index}"),
+            if on { 1.0 } else { 0.0 },
+        );
         paint_switch(scene, *switch, t, a(1.0), theme);
     }
 }
@@ -1719,12 +2313,32 @@ fn paint_panel_layouts(
                 rgba(theme.primary, a(1.0)),
             );
         } else {
-            scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, rgba(theme.surface_container_high, a(surface_alpha)));
+            scene.round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                radius,
+                rgba(theme.surface_container_high, a(surface_alpha)),
+            );
         }
         let stage_h = rect.h - dp(scale, 52.0);
-        let stage = Rect { x: rect.x + dp(scale, 10.0), y: rect.y + dp(scale, 10.0), w: rect.w - dp(scale, 20.0), h: stage_h };
+        let stage = Rect {
+            x: rect.x + dp(scale, 10.0),
+            y: rect.y + dp(scale, 10.0),
+            w: rect.w - dp(scale, 20.0),
+            h: stage_h,
+        };
         if let Some(glyph) = glyph {
-            icon(scene, stage.cx(), stage.cy(), dp(scale, 36.0).max(18.0), glyph, rgba(theme.on_surface_variant, a(1.0)), false);
+            icon(
+                scene,
+                stage.cx(),
+                stage.cy(),
+                dp(scale, 36.0).max(18.0),
+                glyph,
+                rgba(theme.on_surface_variant, a(1.0)),
+                false,
+            );
         } else {
             // Miniature desktop: preset cards scaled into the stage.
             for (cx0, cy0, cw0, ch0) in cards {
@@ -1741,7 +2355,12 @@ fn paint_panel_layouts(
             scene,
             rect.x + dp(scale, 14.0),
             rect.y + stage_h + dp(scale, 26.0),
-            &fit_text(title, dp(scale, 14.0).max(10.0), 600, rect.w - dp(scale, 28.0)),
+            &fit_text(
+                title,
+                dp(scale, 14.0).max(10.0),
+                600,
+                rect.w - dp(scale, 28.0),
+            ),
             dp(scale, 14.0).max(10.0),
             600,
             rgba(theme.on_surface, a(1.0)),
@@ -1752,7 +2371,12 @@ fn paint_panel_layouts(
                 scene,
                 rect.x + dp(scale, 14.0),
                 rect.y + stage_h + dp(scale, 44.0),
-                &fit_text(blurb, dp(scale, 12.0).max(9.0), 400, rect.w - dp(scale, 28.0)),
+                &fit_text(
+                    blurb,
+                    dp(scale, 12.0).max(9.0),
+                    400,
+                    rect.w - dp(scale, 28.0),
+                ),
                 dp(scale, 12.0).max(9.0),
                 400,
                 rgba(theme.on_surface_variant, a(1.0)),
@@ -1763,7 +2387,15 @@ fn paint_panel_layouts(
 
     if let Some(rect) = layout.layout_save {
         if intersects(rect, sheet) {
-            tile(scene, rect, "Save current layout", "Keep this arrangement", false, Some("add"), &[]);
+            tile(
+                scene,
+                rect,
+                "Save current layout",
+                "Keep this arrangement",
+                false,
+                Some("add"),
+                &[],
+            );
         }
     }
     if let Some(rect) = layout.layout_last {
@@ -1772,7 +2404,15 @@ fn paint_panel_layouts(
                 .iter()
                 .map(|card| (card.wx, card.wy, card.bw * card.zoom, card.bh * card.zoom))
                 .collect();
-            tile(scene, rect, "Last layout", "Not saved", false, Some("refresh"), &cards);
+            tile(
+                scene,
+                rect,
+                "Last layout",
+                "Not saved",
+                false,
+                Some("refresh"),
+                &cards,
+            );
         }
     }
     let users = super::desktop::user_presets(board);
@@ -1791,12 +2431,19 @@ fn paint_panel_layouts(
                     (card.x, card.y, w * card.zoom, h * card.zoom)
                 })
                 .collect();
-            tile(scene, *rect, preset.name, preset.blurb, board.preset == *id, None, &cards);
+            tile(
+                scene,
+                *rect,
+                preset.name,
+                preset.blurb,
+                board.preset == *id,
+                None,
+                &cards,
+            );
         } else if let Some(user) = users.iter().find(|user| user.id == *id) {
-            let entry = board
-                .saved
-                .iter()
-                .find(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(id.as_str()));
+            let entry = board.saved.iter().find(|entry| {
+                entry.get("id").and_then(serde_json::Value::as_str) == Some(id.as_str())
+            });
             let cards: Vec<(f32, f32, f32, f32)> = entry
                 .and_then(|entry| entry.get("cards"))
                 .and_then(serde_json::Value::as_array)
@@ -1808,7 +2455,15 @@ fn paint_panel_layouts(
                 })
                 .unwrap_or_default();
             let blurb = saved_blurb(user.saved_ms);
-            tile(scene, *rect, &user.name, &blurb, board.preset == *id, None, &cards);
+            tile(
+                scene,
+                *rect,
+                &user.name,
+                &blurb,
+                board.preset == *id,
+                None,
+                &cards,
+            );
             // Remove affordance (top-right corner, matches hit area).
             let del = Rect {
                 x: rect.right() - dp(scale, 32.0),
@@ -1852,9 +2507,34 @@ fn paint_panel_layouts(
             w: dp(scale, 80.0),
             h: keep.h,
         };
-        text(scene, keep.cx(), keep.cy(), "Keep", dp(scale, 13.0).max(9.0), 600, rgba(theme.on_error_container, a(1.0)), SceneTextAnchor::Center);
-        scene.round_rect(drop.x, drop.y, drop.w, drop.h, drop.h * 0.5, rgba(theme.error, a(1.0)));
-        text(scene, drop.cx(), drop.cy(), "Delete", dp(scale, 13.0).max(9.0), 600, rgba(theme.on_error, a(1.0)), SceneTextAnchor::Center);
+        text(
+            scene,
+            keep.cx(),
+            keep.cy(),
+            "Keep",
+            dp(scale, 13.0).max(9.0),
+            600,
+            rgba(theme.on_error_container, a(1.0)),
+            SceneTextAnchor::Center,
+        );
+        scene.round_rect(
+            drop.x,
+            drop.y,
+            drop.w,
+            drop.h,
+            drop.h * 0.5,
+            rgba(theme.error, a(1.0)),
+        );
+        text(
+            scene,
+            drop.cx(),
+            drop.cy(),
+            "Delete",
+            dp(scale, 13.0).max(9.0),
+            600,
+            rgba(theme.on_error, a(1.0)),
+            SceneTextAnchor::Center,
+        );
     }
 }
 
@@ -1956,15 +2636,56 @@ fn paint_panel_foot(
     let text_w = "Settings".chars().count() as f32 * size * 0.58;
     let total = dp(scale, 20.0) + dp(scale, 8.0) + text_w;
     let start_x = settings.x + (settings.w - total) * 0.5;
-    icon(scene, start_x + dp(scale, 10.0), settings.cy(), dp(scale, 20.0).max(11.0), "settings", rgba(theme.primary, a(1.0)), false);
-    text(scene, start_x + dp(scale, 20.0) + dp(scale, 8.0), settings.cy(), "Settings", size, 600, rgba(theme.primary, a(1.0)), SceneTextAnchor::Start);
+    icon(
+        scene,
+        start_x + dp(scale, 10.0),
+        settings.cy(),
+        dp(scale, 20.0).max(11.0),
+        "settings",
+        rgba(theme.primary, a(1.0)),
+        false,
+    );
+    text(
+        scene,
+        start_x + dp(scale, 20.0) + dp(scale, 8.0),
+        settings.cy(),
+        "Settings",
+        size,
+        600,
+        rgba(theme.primary, a(1.0)),
+        SceneTextAnchor::Start,
+    );
     let done = layout.done_btn;
-    scene.round_rect(done.x, done.y, done.w, done.h, done.h * 0.5, rgba(theme.primary, a(1.0)));
+    scene.round_rect(
+        done.x,
+        done.y,
+        done.w,
+        done.h,
+        done.h * 0.5,
+        rgba(theme.primary, a(1.0)),
+    );
     let text_w = "Done".chars().count() as f32 * size * 0.58;
     let total = dp(scale, 20.0) + dp(scale, 6.0) + text_w;
     let start_x = done.x + (done.w - total) * 0.5;
-    icon(scene, start_x + dp(scale, 10.0), done.cy(), dp(scale, 20.0).max(11.0), "check", rgba(theme.on_primary, a(1.0)), true);
-    text(scene, start_x + dp(scale, 20.0) + dp(scale, 6.0), done.cy(), "Done", size, 600, rgba(theme.on_primary, a(1.0)), SceneTextAnchor::Start);
+    icon(
+        scene,
+        start_x + dp(scale, 10.0),
+        done.cy(),
+        dp(scale, 20.0).max(11.0),
+        "check",
+        rgba(theme.on_primary, a(1.0)),
+        true,
+    );
+    text(
+        scene,
+        start_x + dp(scale, 20.0) + dp(scale, 6.0),
+        done.cy(),
+        "Done",
+        size,
+        600,
+        rgba(theme.on_primary, a(1.0)),
+        SceneTextAnchor::Start,
+    );
 }
 
 /// The carried gallery ghost with its snap guides.
@@ -1982,15 +2703,34 @@ pub fn paint_ghost(
         return;
     };
     if let Some(gx) = ghost.guide_x {
-        scene.round_rect(gx, 0.0, 1.0, adapter.input.edit_state().screen_h.max(1.0), 0.0, rgba(theme.primary, 0.65));
+        scene.round_rect(
+            gx,
+            0.0,
+            1.0,
+            adapter.input.edit_state().screen_h.max(1.0),
+            0.0,
+            rgba(theme.primary, 0.65),
+        );
     }
     if let Some(gy) = ghost.guide_y {
-        scene.round_rect(0.0, gy, adapter.input.edit_state().screen_w.max(1.0), 1.0, 0.0, rgba(theme.primary, 0.65));
+        scene.round_rect(
+            0.0,
+            gy,
+            adapter.input.edit_state().screen_w.max(1.0),
+            1.0,
+            0.0,
+            rgba(theme.primary, 0.65),
+        );
     }
     let s = ghost.scale();
     let x = ghost.x + ghost.grab_x - ghost.grab_x * s;
     let y = ghost.y + ghost.grab_y - ghost.grab_y * s;
-    let thumb = Rect { x, y, w: ghost.nat_w * s, h: ghost.nat_h * s };
+    let thumb = Rect {
+        x,
+        y,
+        w: ghost.nat_w * s,
+        h: ghost.nat_h * s,
+    };
     let mut inst = WidgetInstance {
         uid: String::new(),
         kind: ghost.kind,
@@ -2112,7 +2852,10 @@ pub fn paint_toolbar(
         changed,
     );
     let dy = (1.0 - reveal) * dp(scale, 28.0) * if input.bar_bottom { -1.0 } else { 1.0 };
-    let pill = Rect { y: layout.pill.y + dy, ..layout.pill };
+    let pill = Rect {
+        y: layout.pill.y + dy,
+        ..layout.pill
+    };
     let sheet_alpha = surface_alpha.max(0.90);
     scene.round_rect(
         pill.x,
@@ -2123,14 +2866,39 @@ pub fn paint_toolbar(
         rgba(theme.surface_container, reveal * sheet_alpha),
     );
     // Lead block.
-    let lead = Rect { y: layout.lead.y + dy, ..layout.lead };
+    let lead = Rect {
+        y: layout.lead.y + dy,
+        ..layout.lead
+    };
     let d = dp(scale, 38.0);
     let circle_x = lead.x + dp(scale, 4.0);
     let circle_cy = lead.cy();
-    scene.circle(circle_x + d * 0.5, circle_cy, d * 0.5, rgba(theme.primary, reveal * 0.16));
-    icon(scene, circle_x + d * 0.5, circle_cy, dp(scale, 20.0).max(11.0), "edit", rgba(theme.primary, reveal), true);
+    scene.circle(
+        circle_x + d * 0.5,
+        circle_cy,
+        d * 0.5,
+        rgba(theme.primary, reveal * 0.16),
+    );
+    icon(
+        scene,
+        circle_x + d * 0.5,
+        circle_cy,
+        dp(scale, 20.0).max(11.0),
+        "edit",
+        rgba(theme.primary, reveal),
+        true,
+    );
     let tx = circle_x + d + dp(scale, 12.0);
-    text(scene, tx, lead.cy() - dp(scale, 9.0), "Edit mode", dp(scale, 14.0).max(10.0), 600, rgba(theme.on_surface, reveal), SceneTextAnchor::Start);
+    text(
+        scene,
+        tx,
+        lead.cy() - dp(scale, 9.0),
+        "Edit mode",
+        dp(scale, 14.0).max(10.0),
+        600,
+        rgba(theme.on_surface, reveal),
+        SceneTextAnchor::Start,
+    );
     text(
         scene,
         tx,
@@ -2148,14 +2916,31 @@ pub fn paint_toolbar(
     );
     // Separator after lead.
     let sep_x = lead.right() + dp(scale, 6.0);
-    scene.round_rect(sep_x, pill.cy() - dp(scale, 14.0), 1.0, dp(scale, 28.0), 0.0, rgba(theme.outline, reveal * 0.45));
+    scene.round_rect(
+        sep_x,
+        pill.cy() - dp(scale, 14.0),
+        1.0,
+        dp(scale, 28.0),
+        0.0,
+        rgba(theme.outline, reveal * 0.45),
+    );
 
     for (index, (tool, rect)) in layout.tools.iter().enumerate() {
-        let rect = Rect { y: rect.y + dy, ..*rect };
+        let rect = Rect {
+            y: rect.y + dy,
+            ..*rect
+        };
         let disabled = layout.disabled.get(index).copied().unwrap_or(false);
         let filled = *tool == ToolbarTool::Done;
         if filled {
-            scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, rgba(theme.primary, reveal));
+            scene.round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                rect.h * 0.5,
+                rgba(theme.primary, reveal),
+            );
         }
         let hovered = input.toolbar_hover == Some(*tool);
         let pressed = input.toolbar_pressed == Some(*tool);
@@ -2180,7 +2965,24 @@ pub fn paint_toolbar(
         let text_w = tool.label().chars().count() as f32 * size * 0.58;
         let total = dp(scale, 20.0) + dp(scale, 8.0) + text_w;
         let start_x = rect.cx() - total * 0.5;
-        icon(scene, start_x + dp(scale, 10.0), rect.cy(), dp(scale, 20.0).max(11.0), tool.glyph(), ink, filled);
-        text(scene, start_x + dp(scale, 20.0) + dp(scale, 8.0), rect.cy(), tool.label(), size, 500, ink, SceneTextAnchor::Start);
+        icon(
+            scene,
+            start_x + dp(scale, 10.0),
+            rect.cy(),
+            dp(scale, 20.0).max(11.0),
+            tool.glyph(),
+            ink,
+            filled,
+        );
+        text(
+            scene,
+            start_x + dp(scale, 20.0) + dp(scale, 8.0),
+            rect.cy(),
+            tool.label(),
+            size,
+            500,
+            ink,
+            SceneTextAnchor::Start,
+        );
     }
 }

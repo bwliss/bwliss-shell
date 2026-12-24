@@ -964,7 +964,14 @@ fn paint_emoji_or_kaomoji_tab(
             .unwrap_or(0.0);
         let cx = model.motion.map(|m| m.cat_x).unwrap_or(active_cx);
         if let Some(first) = layout.rail_items.first() {
-            scene.round_rect(cx - 8.0, first.bottom() - 2.5, 16.0, 2.5, 1.25, palette.primary);
+            scene.round_rect(
+                cx - 8.0,
+                first.bottom() - 2.5,
+                16.0,
+                2.5,
+                1.25,
+                palette.primary,
+            );
         }
     }
 
@@ -991,7 +998,12 @@ fn paint_emoji_or_kaomoji_tab(
         } else if idx == 1 {
             Some("star")
         } else if model.tab == EmojiTab::Emoji {
-            Some(EMOJI_GROUP_ICONS.get(idx - 2).copied().unwrap_or("category"))
+            Some(
+                EMOJI_GROUP_ICONS
+                    .get(idx - 2)
+                    .copied()
+                    .unwrap_or("category"),
+            )
         } else {
             None
         };
@@ -1184,7 +1196,14 @@ fn paint_gif_tab(
     if let Some(back) = layout.gif_back {
         let hovered = model.hover == Some(EmojiHit::GifBack);
         if hovered {
-            scene.round_rect(back.x, back.y, back.w, back.h, back.h * 0.5, with_alpha(palette.on_surface, 0.1));
+            scene.round_rect(
+                back.x,
+                back.y,
+                back.w,
+                back.h,
+                back.h * 0.5,
+                with_alpha(palette.on_surface, 0.1),
+            );
         }
         scene.text_anchored(
             back.cx(),
@@ -1227,7 +1246,11 @@ fn paint_gif_tab(
             lane.label(),
             11.5,
             if active { 700 } else { 600 },
-            if active { palette.primary } else { palette.on_surface_variant },
+            if active {
+                palette.primary
+            } else {
+                palette.on_surface_variant
+            },
             FontFamily::Sans,
             TextAnchor::Center,
         );
@@ -1246,14 +1269,20 @@ fn paint_gif_tab(
         } else {
             with_alpha(palette.primary, 0.32)
         };
-        scene.outlined_round_rect(banner.x, banner.y, banner.w, banner.h, SHAPE_S, 1.0, bg, border);
+        scene.outlined_round_rect(
+            banner.x, banner.y, banner.w, banner.h, SHAPE_S, 1.0, bg, border,
+        );
         scene.text_anchored(
             banner.x + 18.0,
             icon_vcenter(banner.cy(), 17.0),
             if is_tenor { "warning" } else { "key" },
             17.0,
             600,
-            if is_tenor { palette.error } else { palette.primary },
+            if is_tenor {
+                palette.error
+            } else {
+                palette.primary
+            },
             FontFamily::Icons,
             TextAnchor::Center,
         );
@@ -1263,7 +1292,14 @@ fn paint_gif_tab(
             let line1 = fit_inline_text(TENOR_SHUTDOWN_NOTE, text_w, 10.5);
             scene.text(
                 text_x,
-                text_vcenter(if gif.has_key { banner.cy() } else { banner.cy() - 8.0 }, 10.5),
+                text_vcenter(
+                    if gif.has_key {
+                        banner.cy()
+                    } else {
+                        banner.cy() - 8.0
+                    },
+                    10.5,
+                ),
                 &line1,
                 10.5,
                 600,
@@ -1284,7 +1320,10 @@ fn paint_gif_tab(
             }
         } else {
             let line1 = fit_inline_text(
-                &format!("{} API key not configured — Browse Local, Favourites & Recents below", gif.provider.label()),
+                &format!(
+                    "{} API key not configured — Browse Local, Favourites & Recents below",
+                    gif.provider.label()
+                ),
                 text_w,
                 11.0,
             );
@@ -1357,7 +1396,11 @@ fn paint_gif_tab(
                     1.0,
                 );
                 scene.cover_crop_last_image();
-                scene.tint_last_image([0.0, 0.0, 0.0, 1.0], if hovered { 0.35 } else { 0.52 }, false);
+                scene.tint_last_image(
+                    [0.0, 0.0, 0.0, 1.0],
+                    if hovered { 0.35 } else { 0.52 },
+                    false,
+                );
             }
             let title_color = if tile.preview.is_some() {
                 [1.0, 1.0, 1.0, 1.0]
@@ -1383,7 +1426,11 @@ fn paint_gif_tab(
                     icon,
                     20.0,
                     500,
-                    if hovered { palette.primary } else { palette.on_surface_variant },
+                    if hovered {
+                        palette.primary
+                    } else {
+                        palette.on_surface_variant
+                    },
                     FontFamily::Icons,
                     TextAnchor::Center,
                 );
@@ -1525,11 +1572,18 @@ fn paint_gif_tab(
     // Empty state for Favourites, Recents, Local, Search, Trending.
     if gif.entries.is_empty() {
         let (icon, msg) = match gif.lane {
-            GifLane::Favourites => ("star", "Hover or select a GIF and click the star to save it"),
+            GifLane::Favourites => (
+                "star",
+                "Hover or select a GIF and click the star to save it",
+            ),
             GifLane::Recents => ("schedule", "GIFs you copy appear here"),
             GifLane::Local => ("folder_open", "No .gif files found in your GIFs folder"),
-            GifLane::Search if !gif.has_key => ("key", "Configure an API key to search online GIFs"),
-            GifLane::Trending if !gif.has_key => ("key", "Configure an API key to load trending GIFs"),
+            GifLane::Search if !gif.has_key => {
+                ("key", "Configure an API key to search online GIFs")
+            }
+            GifLane::Trending if !gif.has_key => {
+                ("key", "Configure an API key to load trending GIFs")
+            }
             _ => ("search_off", "No GIFs matched your search"),
         };
         scene.text_anchored(
@@ -1608,13 +1662,32 @@ fn paint_gif_tab(
                 border,
             );
         }
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, SHAPE_S, palette.container_high);
+        scene.round_rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            SHAPE_S,
+            palette.container_high,
+        );
 
         if let Some(Some(asset)) = gif.previews.get(card.index) {
-            scene.image_rounded(rect.x, rect.y, rect.w, rect.h, SHAPE_S, Arc::clone(asset), 1.0);
+            scene.image_rounded(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                SHAPE_S,
+                Arc::clone(asset),
+                1.0,
+            );
             scene.cover_crop_last_image();
             if hovered || copied {
-                let tint = if copied { palette.primary } else { [0.0, 0.0, 0.0, 1.0] };
+                let tint = if copied {
+                    palette.primary
+                } else {
+                    [0.0, 0.0, 0.0, 1.0]
+                };
                 scene.tint_last_image(tint, if copied { 0.28 } else { 0.22 }, false);
             }
         } else {
@@ -1775,7 +1848,11 @@ fn paint_gif_footer(
             "star",
             20.0,
             if is_fav { 700 } else { 400 },
-            if is_fav { palette.primary } else { palette.on_surface_variant },
+            if is_fav {
+                palette.primary
+            } else {
+                palette.on_surface_variant
+            },
             FontFamily::Icons,
             TextAnchor::Center,
         );
@@ -1857,7 +1934,15 @@ fn paint_emoji_footer(
         if let Some(sc) = &current.shortcode {
             let sc_shown = fit_inline_text(sc, meta_w * 0.65, 12.5);
             let sc_w = full_text_width(&sc_shown, 12.5, 0.0);
-            scene.text(meta_x, title_y, &sc_shown, 12.5, 700, palette.primary, FontFamily::Sans);
+            scene.text(
+                meta_x,
+                title_y,
+                &sc_shown,
+                12.5,
+                700,
+                palette.primary,
+                FontFamily::Sans,
+            );
             let rem_w = (meta_w - sc_w - 8.0).max(0.0);
             if rem_w > 24.0 {
                 let name_shown = fit_inline_text(&current.name, rem_w, 12.0);
@@ -1873,7 +1958,15 @@ fn paint_emoji_footer(
             }
         } else {
             let name_shown = fit_inline_text(&current.name, meta_w, 12.5);
-            scene.text(meta_x, title_y, &name_shown, 12.5, 700, palette.on_surface, FontFamily::Sans);
+            scene.text(
+                meta_x,
+                title_y,
+                &name_shown,
+                12.5,
+                700,
+                palette.on_surface,
+                FontFamily::Sans,
+            );
         }
 
         let sub = if current.keywords.is_empty() {
@@ -1906,8 +1999,17 @@ fn paint_emoji_footer(
     for (idx, dot) in layout.tone_dots.iter().enumerate() {
         let selected = model.skin_tone == idx;
         let hovered = model.hover == Some(EmojiHit::SkinTone(idx));
-        let size = if selected { 13.0 } else if hovered { 11.0 } else { 9.5 };
-        let color = rgba(SKIN_TONE_COLORS[idx], if selected || hovered { 1.0 } else { 0.72 });
+        let size = if selected {
+            13.0
+        } else if hovered {
+            11.0
+        } else {
+            9.5
+        };
+        let color = rgba(
+            SKIN_TONE_COLORS[idx],
+            if selected || hovered { 1.0 } else { 0.72 },
+        );
         if selected {
             scene.round_rect(
                 dot.cx() - size * 0.5 - 2.0,
@@ -2037,8 +2139,14 @@ mod tests {
         // Separate Tenor and Klipy tabs exist and are clickable.
         let tenor_r = layout.tab_rect(EmojiTab::Tenor);
         let klipy_r = layout.tab_rect(EmojiTab::Klipy);
-        assert_eq!(emoji_picker_hit(&model, tenor_r.cx(), tenor_r.cy()), EmojiHit::Tab(EmojiTab::Tenor));
-        assert_eq!(emoji_picker_hit(&model, klipy_r.cx(), klipy_r.cy()), EmojiHit::Tab(EmojiTab::Klipy));
+        assert_eq!(
+            emoji_picker_hit(&model, tenor_r.cx(), tenor_r.cy()),
+            EmojiHit::Tab(EmojiTab::Tenor)
+        );
+        assert_eq!(
+            emoji_picker_hit(&model, klipy_r.cx(), klipy_r.cy()),
+            EmojiHit::Tab(EmojiTab::Klipy)
+        );
         assert_ne!(tenor_r.x, klipy_r.x);
         assert!(layout.grid.bottom() <= layout.footer.y - 10.0);
         let scene = emoji_picker_scene(&model, &ThemePalette::default(), &LookConfig::default());
@@ -2049,8 +2157,18 @@ mod tests {
     #[test]
     fn tab_motion_interpolates_like_configure_system_rail() {
         let mut motion = EmojiMotion::new();
-        let r0 = Rect { x: 100.0, y: 20.0, w: 50.0, h: 30.0 };
-        let r1 = Rect { x: 260.0, y: 20.0, w: 64.0, h: 30.0 };
+        let r0 = Rect {
+            x: 100.0,
+            y: 20.0,
+            w: 50.0,
+            h: 30.0,
+        };
+        let r1 = Rect {
+            x: 260.0,
+            y: 20.0,
+            w: 64.0,
+            h: 30.0,
+        };
         motion.sync_targets(EmojiTab::Emoji, r0, Some(50.0), 0, 0, false);
         assert_eq!(motion.tab_x.value, 100.0);
         motion.sync_targets(EmojiTab::Klipy, r1, Some(50.0), 0, 3, false);
@@ -2146,10 +2264,34 @@ mod tests {
                     previews: Vec::new(),
                     fav_flags: Vec::new(),
                     browse_tiles: vec![
-                        GifBrowseTile { lane: GifLane::Favourites, label: "Favourites".into(), search_term: None, count: Some(2), preview: None },
-                        GifBrowseTile { lane: GifLane::Trending, label: "Trending GIFs".into(), search_term: None, count: Some(0), preview: None },
-                        GifBrowseTile { lane: GifLane::Recents, label: "Recents".into(), search_term: None, count: Some(3), preview: None },
-                        GifBrowseTile { lane: GifLane::Local, label: "Local".into(), search_term: None, count: Some(0), preview: None },
+                        GifBrowseTile {
+                            lane: GifLane::Favourites,
+                            label: "Favourites".into(),
+                            search_term: None,
+                            count: Some(2),
+                            preview: None,
+                        },
+                        GifBrowseTile {
+                            lane: GifLane::Trending,
+                            label: "Trending GIFs".into(),
+                            search_term: None,
+                            count: Some(0),
+                            preview: None,
+                        },
+                        GifBrowseTile {
+                            lane: GifLane::Recents,
+                            label: "Recents".into(),
+                            search_term: None,
+                            count: Some(3),
+                            preview: None,
+                        },
+                        GifBrowseTile {
+                            lane: GifLane::Local,
+                            label: "Local".into(),
+                            search_term: None,
+                            count: Some(0),
+                            preview: None,
+                        },
                     ],
                     categories: Vec::new(),
                     selected: 0,
@@ -2159,8 +2301,16 @@ mod tests {
                 }),
                 motion: None,
             };
-            let sc = emoji_picker_scene(&klipy_browse, &ThemePalette::default(), &LookConfig::default());
-            renderer.render_to_image(&sc, 640, 700).expect("klipy").save_png(out_dir.join("gif-klipy-browse.png")).expect("save");
+            let sc = emoji_picker_scene(
+                &klipy_browse,
+                &ThemePalette::default(),
+                &LookConfig::default(),
+            );
+            renderer
+                .render_to_image(&sc, 640, 700)
+                .expect("klipy")
+                .save_png(out_dir.join("gif-klipy-browse.png"))
+                .expect("save");
 
             // 2. Tenor Browse tab (shutdown notice + honest legacy key note)
             let mut tenor_browse = klipy_browse.clone();
@@ -2168,8 +2318,16 @@ mod tests {
             if let Some(g) = tenor_browse.gif.as_mut() {
                 g.provider = GifProvider::Tenor;
             }
-            let sc = emoji_picker_scene(&tenor_browse, &ThemePalette::default(), &LookConfig::default());
-            renderer.render_to_image(&sc, 640, 700).expect("tenor").save_png(out_dir.join("gif-tenor-browse.png")).expect("save");
+            let sc = emoji_picker_scene(
+                &tenor_browse,
+                &ThemePalette::default(),
+                &LookConfig::default(),
+            );
+            renderer
+                .render_to_image(&sc, 640, 700)
+                .expect("tenor")
+                .save_png(out_dir.join("gif-tenor-browse.png"))
+                .expect("save");
 
             // 3. Klipy Search results masonry wall (synthetic decoded frames showing real aspect-ratio cards + Link copied badge)
             let mk_frame = |r: u8, g: u8, b: u8, w: u32, h: u32| -> Arc<IconAsset> {
@@ -2188,32 +2346,52 @@ mod tests {
             };
             let sample_entries = vec![
                 GifEntry {
-                    id: "1".into(), provider: "klipy".into(), title: "Cat Jamming".into(),
+                    id: "1".into(),
+                    provider: "klipy".into(),
+                    title: "Cat Jamming".into(),
                     share_url: "https://static.klipy.com/ii/demo/cat-jam.gif".into(),
                     page_url: "https://klipy.com/gifs/cat-jam".into(),
                     preview_url: "https://static.klipy.com/ii/demo/cat-jam-sm.gif".into(),
-                    width: 480, height: 320, slug: "cat-jam".into(), ..Default::default()
+                    width: 480,
+                    height: 320,
+                    slug: "cat-jam".into(),
+                    ..Default::default()
                 },
                 GifEntry {
-                    id: "2".into(), provider: "klipy".into(), title: "Big Celebrate".into(),
+                    id: "2".into(),
+                    provider: "klipy".into(),
+                    title: "Big Celebrate".into(),
                     share_url: "https://static.klipy.com/ii/demo/party.gif".into(),
                     page_url: "https://klipy.com/gifs/party".into(),
                     preview_url: "https://static.klipy.com/ii/demo/party-sm.gif".into(),
-                    width: 300, height: 360, slug: "party".into(), ..Default::default()
+                    width: 300,
+                    height: 360,
+                    slug: "party".into(),
+                    ..Default::default()
                 },
                 GifEntry {
-                    id: "3".into(), provider: "klipy".into(), title: "Approved Thumbs Up".into(),
+                    id: "3".into(),
+                    provider: "klipy".into(),
+                    title: "Approved Thumbs Up".into(),
                     share_url: "https://static.klipy.com/ii/demo/ok.gif".into(),
                     page_url: "https://klipy.com/gifs/ok".into(),
                     preview_url: "https://static.klipy.com/ii/demo/ok-sm.gif".into(),
-                    width: 400, height: 240, slug: "ok".into(), ..Default::default()
+                    width: 400,
+                    height: 240,
+                    slug: "ok".into(),
+                    ..Default::default()
                 },
                 GifEntry {
-                    id: "4".into(), provider: "klipy".into(), title: "Mind Blown".into(),
+                    id: "4".into(),
+                    provider: "klipy".into(),
+                    title: "Mind Blown".into(),
                     share_url: "https://static.klipy.com/ii/demo/boom.gif".into(),
                     page_url: "https://klipy.com/gifs/boom".into(),
                     preview_url: "https://static.klipy.com/ii/demo/boom-sm.gif".into(),
-                    width: 360, height: 360, slug: "boom".into(), ..Default::default()
+                    width: 360,
+                    height: 360,
+                    slug: "boom".into(),
+                    ..Default::default()
                 },
             ];
             let klipy_results = EmojiPickerModel {
@@ -2262,8 +2440,16 @@ mod tests {
                 }),
                 motion: None,
             };
-            let sc = emoji_picker_scene(&klipy_results, &ThemePalette::default(), &LookConfig::default());
-            renderer.render_to_image(&sc, 640, 700).expect("results").save_png(out_dir.join("gif-klipy-results-demo.png")).expect("save");
+            let sc = emoji_picker_scene(
+                &klipy_results,
+                &ThemePalette::default(),
+                &LookConfig::default(),
+            );
+            renderer
+                .render_to_image(&sc, 640, 700)
+                .expect("results")
+                .save_png(out_dir.join("gif-klipy-results-demo.png"))
+                .expect("save");
         }
     }
 }

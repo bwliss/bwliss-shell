@@ -64,9 +64,16 @@ const LIT_SHAPES: [MaterialShape; 4] = [
     MaterialShape::Flower,
 ];
 
-fn toggle_hover(canvas: &Canvas, ctx: &PaintContext<'_>, inst: &WidgetInstance, key: &'static str) -> f32 {
+fn toggle_hover(
+    canvas: &Canvas,
+    ctx: &PaintContext<'_>,
+    inst: &WidgetInstance,
+    key: &'static str,
+) -> f32 {
     let _ = canvas;
-    if ctx.hovered_uid == Some(inst.uid.as_str()) && ctx.hovered_action == Some(WidgetAction::Toggle(key)) {
+    if ctx.hovered_uid == Some(inst.uid.as_str())
+        && ctx.hovered_action == Some(WidgetAction::Toggle(key))
+    {
         clamp01(ctx.hover_progress)
     } else {
         0.0
@@ -83,7 +90,12 @@ fn mix_rgba_toggle(a: Rgba, b: Rgba, t: f32) -> Rgba {
     ]
 }
 
-fn paint_toggles_shapes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_toggles_shapes(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let infos = resolved_toggles(inst, ctx);
     let gap = canvas.u(10.0);
     // Lucid cell comes from the width only: floor((w - spacing) / 2).
@@ -120,7 +132,12 @@ fn paint_toggles_shapes(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     }
 }
 
-fn paint_toggles_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_toggles_row(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let infos = resolved_toggles(inst, ctx);
     let n = infos.len().max(1) as f32;
     let gap = canvas.u(10.0);
@@ -154,7 +171,12 @@ fn paint_toggles_row(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     }
 }
 
-fn paint_toggles_tiles(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_toggles_tiles(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let infos = resolved_toggles(inst, ctx);
     let pad = canvas.u(14.0);
     let gap = canvas.u(8.0);
@@ -219,7 +241,12 @@ fn paint_toggles_tiles(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
     }
 }
 
-pub fn paint_toggles(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_toggles(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match inst.variant.as_str() {
         "row" => paint_toggles_row(canvas, inst, style, ctx),
         "tiles" => paint_toggles_tiles(canvas, inst, style, ctx),

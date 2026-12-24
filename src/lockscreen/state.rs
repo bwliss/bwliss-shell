@@ -475,11 +475,7 @@ impl LockscreenState {
     /// Nothing may be typed while PAM owns the turn, the account is barred,
     /// the lock is granting/leaving, or it is not locked.
     pub fn accepts_input(&self, now_ms: u64) -> bool {
-        self.locked
-            && !self.busy()
-            && !self.granted()
-            && !self.leaving
-            && !self.locked_out(now_ms)
+        self.locked && !self.busy() && !self.granted() && !self.leaving && !self.locked_out(now_ms)
     }
 
     pub fn has_status(&self, now_ms: u64) -> bool {
@@ -909,7 +905,11 @@ impl LockscreenState {
             self.field.clear();
             self.field.reveal = false;
             self.reset_caret_blink(now_ms);
-            return if changed { LockAction::Changed } else { LockAction::None };
+            return if changed {
+                LockAction::Changed
+            } else {
+                LockAction::None
+            };
         }
         if !self.accepts_input(now_ms) {
             return LockAction::None;
@@ -1092,9 +1092,8 @@ impl LockscreenState {
         if self.hover != Some(target) {
             return 0.0;
         }
-        let u = clamp01(
-            now_ms.saturating_sub(self.hover_since_ms) as f32 / look.ms(180.0).max(1.0),
-        );
+        let u =
+            clamp01(now_ms.saturating_sub(self.hover_since_ms) as f32 / look.ms(180.0).max(1.0));
         bezier(EASE_EMPHASIZED_DECEL, u)
     }
 
@@ -1105,10 +1104,9 @@ impl LockscreenState {
 
     /// Confirm-pill expansion (or recant shrink) still in flight.
     pub fn power_animating(&self, now_ms: u64, look: &LookConfig) -> bool {
-        if self
-            .power_pending
-            .is_some_and(|_| now_ms.saturating_sub(self.power_pending_since_ms) < look.ms(380.0) as u64)
-        {
+        if self.power_pending.is_some_and(|_| {
+            now_ms.saturating_sub(self.power_pending_since_ms) < look.ms(380.0) as u64
+        }) {
             return true;
         }
         self.power_dead
@@ -1147,7 +1145,11 @@ impl LockscreenState {
                 }
             }
             LockscreenTarget::ToggleReveal => {
-                if !self.busy() && self.field.secret && !self.field.is_empty() && self.accepts_input(now_ms) {
+                if !self.busy()
+                    && self.field.secret
+                    && !self.field.is_empty()
+                    && self.accepts_input(now_ms)
+                {
                     self.field.reveal = !self.field.reveal;
                     self.engage(now_ms);
                     LockAction::Changed

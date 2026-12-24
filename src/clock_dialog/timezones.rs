@@ -65,7 +65,10 @@ pub fn valid_zone_name(name: &str) -> bool {
     }
     name.split('/')
         .all(|part| !part.is_empty() && part != "." && part != "..")
-        && name.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic())
+        && name
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic())
 }
 
 pub fn merge_zones(lists: &[&[String]]) -> Vec<String> {
@@ -153,8 +156,7 @@ pub fn zoneinfo_zones(root: &Path) -> Vec<String> {
                 if prefix.matches('/').count() < 2 {
                     stack.push((entry.path(), rel));
                 }
-            } else if (file_type.is_file()
-                || (file_type.is_symlink() && entry.path().is_file()))
+            } else if (file_type.is_file() || (file_type.is_symlink() && entry.path().is_file()))
                 && !SKIP_FILES.contains(&name.as_str())
             {
                 if valid_zone_name(&rel) {
@@ -324,7 +326,10 @@ fn fetch_iana_tab(member: &str) -> Option<String> {
         .ok()?;
     let mut tar_stdout = tar.stdout.take()?;
     let mut bytes = Vec::new();
-    let read = tar_stdout.by_ref().take(512 * 1024 + 1).read_to_end(&mut bytes);
+    let read = tar_stdout
+        .by_ref()
+        .take(512 * 1024 + 1)
+        .read_to_end(&mut bytes);
     drop(tar_stdout);
     let tar_status = tar.wait().ok()?;
     let _ = curl.wait();
@@ -431,7 +436,6 @@ impl ZoneFetcher {
             Err(TryRecvError::Empty | TryRecvError::Disconnected) => None,
         }
     }
-
 }
 
 /// Ranked search over the catalog. Ranking mirrors Lucid's World page:
@@ -462,8 +466,7 @@ pub fn search_zones(
             || (!compact.is_empty() && city_compact.starts_with(&compact))
         {
             0
-        } else if city.contains(&needle)
-            || (!compact.is_empty() && city_compact.contains(&compact))
+        } else if city.contains(&needle) || (!compact.is_empty() && city_compact.contains(&compact))
         {
             1
         } else if lower.contains(&needle) {
@@ -547,9 +550,8 @@ struct TtInfo {
 /// Reads the given TZif block (v1 seconds or v2+ 64-bit seconds starting at
 /// `base`) and returns the UTC offset in seconds at `unix`.
 fn tzif_offset_at(bytes: &[u8], base: usize, wide: bool, unix: i64) -> Option<i32> {
-    let count = |off: usize| -> Option<usize> {
-        be32(bytes, base + off).map(|v| v.max(0) as usize)
-    };
+    let count =
+        |off: usize| -> Option<usize> { be32(bytes, base + off).map(|v| v.max(0) as usize) };
     let timecnt = count(32)?;
     let typecnt = count(36)?;
     let charcnt = count(40)?;
@@ -559,7 +561,10 @@ fn tzif_offset_at(bytes: &[u8], base: usize, wide: bool, unix: i64) -> Option<i3
     let idx_start = trans_start.checked_add(timecnt.checked_mul(word)?)?;
     let info_start = idx_start.checked_add(timecnt)?;
     let info_end = info_start.checked_add(typecnt.checked_mul(6)?)?;
-    if info_end.checked_add(charcnt)?.checked_add(leapcnt.checked_mul(word + 4)?)? > bytes.len()
+    if info_end
+        .checked_add(charcnt)?
+        .checked_add(leapcnt.checked_mul(word + 4)?)?
+        > bytes.len()
         || typecnt == 0
     {
         return None;
@@ -617,9 +622,7 @@ fn parse_tzif(bytes: &[u8], unix: i64) -> Option<i32> {
         return tzif_offset_at(bytes, 0, false, unix);
     }
     // Skip the v1 block, then parse the 64-bit block that follows.
-    let count = |off: usize| -> Option<usize> {
-        be32(bytes, off).map(|v| v.max(0) as usize)
-    };
+    let count = |off: usize| -> Option<usize> { be32(bytes, off).map(|v| v.max(0) as usize) };
     let v1_size = 44usize
         .checked_add(count(32)?.checked_mul(4)?)?
         .checked_add(count(32)?)?
@@ -694,9 +697,15 @@ XX\t+0000\t../escape\n";
         assert_eq!(hits.first().map(String::as_str), Some("Europe/London"));
         // Space and compact spellings find New_York-style names.
         let hits = search_zones(&catalog, "los angeles", &[], 5);
-        assert_eq!(hits.first().map(String::as_str), Some("America/Los_Angeles"));
+        assert_eq!(
+            hits.first().map(String::as_str),
+            Some("America/Los_Angeles")
+        );
         let hits = search_zones(&catalog, "losangeles", &[], 5);
-        assert_eq!(hits.first().map(String::as_str), Some("America/Los_Angeles"));
+        assert_eq!(
+            hits.first().map(String::as_str),
+            Some("America/Los_Angeles")
+        );
         // Region match lands in the last tier.
         let hits = search_zones(&catalog, "asia", &[], 5);
         assert_eq!(hits, vec!["Asia/Tokyo".to_string()]);

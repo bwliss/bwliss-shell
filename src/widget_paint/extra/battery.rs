@@ -12,11 +12,20 @@ use super::*;
 // Battery
 // ---------------------------------------------------------------------------
 
-fn battery_tint(batt: Option<&BatteryInfo>, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) -> Rgba {
+fn battery_tint(
+    batt: Option<&BatteryInfo>,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) -> Rgba {
     // Lucid `low`: warnLow on, not charging/held, level at most 20%.
     // Presence is not part of the test, so an absent battery tints error.
     let (frac, charging, held) = match batt {
-        Some(b) => (b.fraction(), b.charging, b.state == BatteryState::PendingCharge),
+        Some(b) => (
+            b.fraction(),
+            b.charging,
+            b.state == BatteryState::PendingCharge,
+        ),
         None => (0.0, false, false),
     };
     if inst.opts.warn_low && !charging && !held && frac <= 0.2 {
@@ -28,7 +37,11 @@ fn battery_tint(batt: Option<&BatteryInfo>, inst: &WidgetInstance, style: &Style
 
 fn battery_is_low(batt: Option<&BatteryInfo>, inst: &WidgetInstance) -> bool {
     let (frac, charging, held) = match batt {
-        Some(b) => (b.fraction(), b.charging, b.state == BatteryState::PendingCharge),
+        Some(b) => (
+            b.fraction(),
+            b.charging,
+            b.state == BatteryState::PendingCharge,
+        ),
         None => (0.0, false, false),
     };
     inst.opts.warn_low && !charging && !held && frac <= 0.2
@@ -41,7 +54,12 @@ fn battery_state_text(batt: Option<&BatteryInfo>) -> String {
     }
 }
 
-fn paint_battery_ring(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_battery_ring(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let batt = ctx.data.battery.as_ref();
     let tint = battery_tint(batt, inst, style, ctx);
     let present = batt.is_some_and(|b| b.present);
@@ -74,7 +92,16 @@ fn paint_battery_ring(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style,
             with_alpha(tint, 0.08),
         );
     }
-    canvas.circular_progress(cx, cy, d, canvas.u(10.0), frac, tint, with_alpha(style.ink, 0.10), true);
+    canvas.circular_progress(
+        cx,
+        cy,
+        d,
+        canvas.u(10.0),
+        frac,
+        tint,
+        with_alpha(style.ink, 0.10),
+        true,
+    );
     // Centre column (spacing -4dp): icon, percent row, sub-label.
     let icon_name = if charging {
         "bolt"
@@ -92,7 +119,14 @@ fn paint_battery_ring(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style,
     let sub_lh = line_height(sub_size);
     let total_h = line_height(icon_d) - canvas.u(4.0) + pct_lh - canvas.u(4.0) + sub_lh;
     let mut y = cy - total_h * 0.5;
-    canvas.icon_centered(icon_name, cx, y + line_height(icon_d) * 0.5, icon_d, tint, 1.0);
+    canvas.icon_centered(
+        icon_name,
+        cx,
+        y + line_height(icon_d) * 0.5,
+        icon_d,
+        tint,
+        1.0,
+    );
     y += line_height(icon_d) - canvas.u(4.0);
     let pct_text = if present {
         batt.map(|b| b.percent.to_string()).unwrap_or_default()
@@ -100,7 +134,11 @@ fn paint_battery_ring(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style,
         "—".to_string()
     };
     let pct_w = text_width(&pct_text, pct_size, 680);
-    let sym_w = if present { text_width("%", small_size, 600) } else { 0.0 };
+    let sym_w = if present {
+        text_width("%", small_size, 600)
+    } else {
+        0.0
+    };
     let row_w = pct_w + sym_w;
     let pct_cy = y + pct_lh * 0.5;
     canvas.tabular_text_at(
@@ -139,10 +177,24 @@ fn paint_battery_ring(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style,
         }
         _ => "No battery".to_string(),
     };
-    canvas.text_at(cx, y + sub_lh * 0.5, sub, sub_size, 520, style.dim, TextAnchor::Center, Some(d));
+    canvas.text_at(
+        cx,
+        y + sub_lh * 0.5,
+        sub,
+        sub_size,
+        520,
+        style.dim,
+        TextAnchor::Center,
+        Some(d),
+    );
 }
 
-fn paint_battery_bar(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_battery_bar(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let batt = ctx.data.battery.as_ref();
     let tint = battery_tint(batt, inst, style, ctx);
     let low = battery_is_low(batt, inst);
@@ -154,12 +206,23 @@ fn paint_battery_bar(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     let x = pad;
     let y = pad;
     let radius = canvas.u(16.0);
-    canvas.rect_radii(x, y, cell_w, cell_h, [radius; 4], with_alpha(style.ink, 0.10));
+    canvas.rect_radii(
+        x,
+        y,
+        cell_w,
+        cell_h,
+        [radius; 4],
+        with_alpha(style.ink, 0.10),
+    );
     // Flush fill, at least a 32dp stub (Lucid).
     let fill_w = (cell_w * frac).max(canvas.u(32.0)).min(cell_w);
     canvas.rect_radii(x, y, fill_w, cell_h, [radius; 4], tint);
     // Terminal nub.
-    let nub_color = if frac >= 0.999 { tint } else { with_alpha(style.ink, 0.10) };
+    let nub_color = if frac >= 0.999 {
+        tint
+    } else {
+        with_alpha(style.ink, 0.10)
+    };
     canvas.rect(
         x + cell_w + canvas.u(3.0),
         y + cell_h * 0.5 - canvas.u(9.0),
@@ -175,11 +238,22 @@ fn paint_battery_bar(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     let mut cur_x = read_x;
     if charging {
         let bolt_color = if on_fill { style.fg_accent } else { style.ink };
-        canvas.icon_centered("bolt", cur_x + canvas.u(10.0), read_cy, canvas.u(20.0), bolt_color, 1.0);
+        canvas.icon_centered(
+            "bolt",
+            cur_x + canvas.u(10.0),
+            read_cy,
+            canvas.u(20.0),
+            bolt_color,
+            1.0,
+        );
         cur_x += canvas.u(20.0) + canvas.u(6.0);
     }
     let read_color = if on_fill {
-        if low { rgba(ctx.theme.on_error, 1.0) } else { style.fg_accent }
+        if low {
+            rgba(ctx.theme.on_error, 1.0)
+        } else {
+            style.fg_accent
+        }
     } else {
         style.ink
     };
@@ -201,14 +275,39 @@ fn paint_battery_bar(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, 
     let label_size = canvas.u(14.0);
     let label_lh = line_height(label_size);
     let by = canvas.h - pad - label_lh * 0.5;
-    canvas.text_at(pad, by, battery_state_text(batt), label_size, 560, style.ink, TextAnchor::Start, None);
-    let time = batt.map(|b| b.time_text(inst.opts.show_time)).unwrap_or_default();
+    canvas.text_at(
+        pad,
+        by,
+        battery_state_text(batt),
+        label_size,
+        560,
+        style.ink,
+        TextAnchor::Start,
+        None,
+    );
+    let time = batt
+        .map(|b| b.time_text(inst.opts.show_time))
+        .unwrap_or_default();
     if !time.is_empty() {
-        canvas.text_at(canvas.w - pad, by, time, label_size, 560, style.dim, TextAnchor::End, None);
+        canvas.text_at(
+            canvas.w - pad,
+            by,
+            time,
+            label_size,
+            560,
+            style.dim,
+            TextAnchor::End,
+            None,
+        );
     }
 }
 
-fn paint_battery_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_battery_detail(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let batt = ctx.data.battery.as_ref();
     let tint = battery_tint(batt, inst, style, ctx);
     let charging = batt.is_some_and(|b| b.charging);
@@ -218,12 +317,26 @@ fn paint_battery_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     // Head: 44dp tinted icon box + percent/state column.
     let box_d = canvas.u(44.0);
     let head_y = pad;
-    canvas.rect(head_y, head_y, box_d, box_d, canvas.u(14.0), with_alpha(tint, 0.16));
+    canvas.rect(
+        head_y,
+        head_y,
+        box_d,
+        box_d,
+        canvas.u(14.0),
+        with_alpha(tint, 0.16),
+    );
     let glyph = match batt {
         Some(b) => battery_level_glyph(b.fraction(), b.charging, b.state == BatteryState::Full),
         None => "battery_0_bar",
     };
-    canvas.icon_centered(glyph, head_y + box_d * 0.5, head_y + box_d * 0.5, canvas.u(24.0), tint, 1.0);
+    canvas.icon_centered(
+        glyph,
+        head_y + box_d * 0.5,
+        head_y + box_d * 0.5,
+        canvas.u(24.0),
+        tint,
+        1.0,
+    );
     let col_x = head_y + box_d + canvas.u(12.0);
     let pct_size = canvas.u(26.0);
     let pct_lh = line_height(pct_size);
@@ -234,7 +347,16 @@ fn paint_battery_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         Some(b) if b.present => format!("{}%", b.percent),
         _ => "—".to_string(),
     };
-    canvas.tabular_text_at(col_x, pct_cy, pct_text, pct_size, 680, style.ink, TextAnchor::Start, None);
+    canvas.tabular_text_at(
+        col_x,
+        pct_cy,
+        pct_text,
+        pct_size,
+        680,
+        style.ink,
+        TextAnchor::Start,
+        None,
+    );
     canvas.text_at(
         col_x,
         pct_cy + pct_lh * 0.5 - canvas.u(4.0) + state_lh * 0.5,
@@ -247,7 +369,11 @@ fn paint_battery_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     );
     // Charge bar under the head, wavy while charging.
     let bar_cy = head_y + box_d + canvas.u(14.0) + canvas.u(3.0);
-    let phase = if charging { ctx.frame_seconds * std::f32::consts::TAU / 1.4 } else { 0.0 };
+    let phase = if charging {
+        ctx.frame_seconds * std::f32::consts::TAU / 1.4
+    } else {
+        0.0
+    };
     draw_linear_progress(
         canvas,
         pad,
@@ -279,7 +405,16 @@ fn paint_battery_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     let col_w = content_w / stats.len().max(1) as f32;
     for (i, (label, value)) in stats.iter().enumerate() {
         let x = pad + col_w * i as f32;
-        canvas.text_at(x, stats_y + label_lh * 0.5, label.clone(), label_size, 560, style.faint, TextAnchor::Start, Some((col_w - canvas.u(8.0)).max(1.0)));
+        canvas.text_at(
+            x,
+            stats_y + label_lh * 0.5,
+            label.clone(),
+            label_size,
+            560,
+            style.faint,
+            TextAnchor::Start,
+            Some((col_w - canvas.u(8.0)).max(1.0)),
+        );
         canvas.tabular_text_at(
             x,
             stats_y + label_lh + value_lh * 0.5,
@@ -293,7 +428,12 @@ fn paint_battery_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     }
 }
 
-fn paint_battery_devices(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_battery_devices(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let pad = canvas.u(14.0);
     let row_h = canvas.u(48.0);
     let gap = canvas.u(4.0);
@@ -311,7 +451,9 @@ fn paint_battery_devices(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
                 name: "This computer".to_string(),
                 glyph: "laptop_chromebook",
                 frac: b.fraction(),
-                plugged: b.charging || b.state == BatteryState::PendingCharge || b.state == BatteryState::Full,
+                plugged: b.charging
+                    || b.state == BatteryState::PendingCharge
+                    || b.state == BatteryState::Full,
             });
         }
         for dev in b.devices.iter().take(3) {
@@ -335,7 +477,14 @@ fn paint_battery_devices(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
             if last { canvas.u(18.0) } else { canvas.u(6.0) },
             if last { canvas.u(18.0) } else { canvas.u(6.0) },
         ];
-        canvas.rect_radii(pad, y, canvas.w - pad * 2.0, row_h, radii, with_alpha(style.ink, 0.07));
+        canvas.rect_radii(
+            pad,
+            y,
+            canvas.w - pad * 2.0,
+            row_h,
+            radii,
+            with_alpha(style.ink, 0.07),
+        );
         let hue = if row.frac <= 0.2 && !row.plugged {
             error_color(ctx)
         } else {
@@ -344,11 +493,24 @@ fn paint_battery_devices(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
         let ring_d = canvas.u(34.0);
         let rcx = pad + canvas.u(8.0) + ring_d * 0.5;
         let rcy = y + row_h * 0.5;
-        canvas.circular_progress(rcx, rcy, ring_d, canvas.u(3.5), row.frac, hue, with_alpha(style.ink, 0.12), false);
+        canvas.circular_progress(
+            rcx,
+            rcy,
+            ring_d,
+            canvas.u(3.5),
+            row.frac,
+            hue,
+            with_alpha(style.ink, 0.12),
+            false,
+        );
         canvas.icon_centered(row.glyph, rcx, rcy, canvas.u(17.0), style.ink, 1.0);
         let val_text = format!("{}%", (row.frac * 100.0).round() as i64);
         let val_w = text_width(&val_text, canvas.u(14.0), 660)
-            + if row.plugged { canvas.u(15.0) + canvas.u(2.0) } else { 0.0 };
+            + if row.plugged {
+                canvas.u(15.0) + canvas.u(2.0)
+            } else {
+                0.0
+            };
         let name_x = rcx + ring_d * 0.5 + canvas.u(12.0);
         canvas.text_at(
             name_x,
@@ -362,7 +524,14 @@ fn paint_battery_devices(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
         );
         if row.plugged {
             let vx = canvas.w - pad - canvas.u(14.0) - text_width(&val_text, canvas.u(14.0), 660);
-            canvas.icon_centered("bolt", vx - canvas.u(2.0) - canvas.u(7.5), rcy, canvas.u(15.0), style.accent, 1.0);
+            canvas.icon_centered(
+                "bolt",
+                vx - canvas.u(2.0) - canvas.u(7.5),
+                rcy,
+                canvas.u(15.0),
+                style.accent,
+                1.0,
+            );
         }
         canvas.tabular_text_at(
             canvas.w - pad - canvas.u(14.0),
@@ -377,8 +546,12 @@ fn paint_battery_devices(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
     }
     if wireless_empty {
         let hint = "Wireless devices show up here when they report a charge";
-        let hint_y = pad + n as f32 * (row_h + gap) + canvas.u(6.0) + line_height(canvas.u(12.0)) * 0.5;
-        for (li, line) in wrap_text(hint, canvas.u(12.0), 520, canvas.w - pad * 2.0).iter().enumerate() {
+        let hint_y =
+            pad + n as f32 * (row_h + gap) + canvas.u(6.0) + line_height(canvas.u(12.0)) * 0.5;
+        for (li, line) in wrap_text(hint, canvas.u(12.0), 520, canvas.w - pad * 2.0)
+            .iter()
+            .enumerate()
+        {
             canvas.text_at(
                 canvas.w * 0.5,
                 hint_y + li as f32 * line_height(canvas.u(12.0)),
@@ -394,7 +567,12 @@ fn paint_battery_devices(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
     let _ = inst;
 }
 
-pub fn paint_battery(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_battery(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match inst.variant.as_str() {
         "bar" => paint_battery_bar(canvas, inst, style, ctx),
         "detail" => paint_battery_detail(canvas, inst, style, ctx),

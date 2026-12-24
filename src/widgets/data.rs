@@ -320,14 +320,16 @@ impl BatteryInfo {
             } else {
                 "REMAINING"
             };
-            let value = time
-                .replace(" to full", "")
-                .replace(" left", "");
+            let value = time.replace(" to full", "").replace(" left", "");
             out.push((label, value));
         }
         if self.rate_w > 0.05 {
             out.push((
-                if self.charging { "CHARGING AT" } else { "DRAWING" },
+                if self.charging {
+                    "CHARGING AT"
+                } else {
+                    "DRAWING"
+                },
                 format!("{:.1} W", self.rate_w),
             ));
         }
@@ -602,4 +604,3 @@ impl WidgetData {
         None
     }
 }
-

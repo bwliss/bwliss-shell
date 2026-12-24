@@ -254,8 +254,7 @@ impl WidgetKind {
     pub fn variant_ids(self) -> &'static [&'static str] {
         match self {
             Self::Clock => &[
-                "digital", "stack", "analog", "shape", "minimal", "world", "oval", "dial",
-                "poster",
+                "digital", "stack", "analog", "shape", "minimal", "world", "oval", "dial", "poster",
             ],
             Self::Calendar => &["month", "week", "today", "agenda"],
             Self::Progress => &["ring", "bars", "dots"],
@@ -377,17 +376,15 @@ impl WidgetKind {
                     Tone::Primary
                 }
             }
-            Self::Notes => {
-                match opts.note_tint.as_str() {
-                    "accent" => Tone::Primary,
-                    "tertiary" => Tone::Tertiary,
-                    _ => match variant {
-                        "sticky" => Tone::Secondary,
-                        "headline" => Tone::Primary,
-                        _ => Tone::Surface,
-                    },
-                }
-            }
+            Self::Notes => match opts.note_tint.as_str() {
+                "accent" => Tone::Primary,
+                "tertiary" => Tone::Tertiary,
+                _ => match variant {
+                    "sticky" => Tone::Secondary,
+                    "headline" => Tone::Primary,
+                    _ => Tone::Surface,
+                },
+            },
             other => other.default_tone(),
         }
     }
@@ -844,7 +841,9 @@ impl Default for WidgetOptions {
 pub fn known_option_keys(kind: WidgetKind) -> &'static [&'static str] {
     match kind {
         WidgetKind::Calendar => &["showMonthName"],
-        WidgetKind::System => &["showCpu", "showRam", "showDisk", "showTemp", "showGpu", "interval"],
+        WidgetKind::System => &[
+            "showCpu", "showRam", "showDisk", "showTemp", "showGpu", "interval",
+        ],
         WidgetKind::Media => &["artTint", "showProgress", "scroll"],
         WidgetKind::Visualiser => &["density", "tint", "frost", "rounded", "flip", "idleFade"],
         WidgetKind::Github => &["months", "user"],
@@ -992,15 +991,12 @@ impl WidgetOptions {
             WidgetKind::Lyrics => {
                 out.lyrics_card = Self::opt_bool(&value, "card", true);
                 out.lyrics_outline = Self::opt_bool(&value, "outline", true);
-                out.lyrics_two_lines =
-                    Self::opt_text(&value, "lines", "two", 8) != "one";
+                out.lyrics_two_lines = Self::opt_text(&value, "lines", "two", 8) != "one";
                 out.idle_fade = Self::opt_bool(&value, "idleFade", true);
             }
             WidgetKind::Games => {
-                out.games_by_name =
-                    Self::opt_text(&value, "order", "recent", 16) == "name";
-                out.game_mode_on_launch =
-                    Self::opt_bool(&value, "gameModeOnLaunch", false);
+                out.games_by_name = Self::opt_text(&value, "order", "recent", 16) == "name";
+                out.game_mode_on_launch = Self::opt_bool(&value, "gameModeOnLaunch", false);
             }
             WidgetKind::Shortcuts => {
                 out.shortcut_start = Self::opt_text(&value, "start", "0", 8)
@@ -1128,27 +1124,18 @@ impl WidgetOptions {
                 map.insert("idleFade".into(), Value::Bool(self.idle_fade));
             }
             WidgetKind::Progress => {
-                map.insert(
-                    "span".into(),
-                    Value::String(self.span.as_str().into()),
-                );
+                map.insert("span".into(), Value::String(self.span.as_str().into()));
             }
             WidgetKind::Battery => {
                 map.insert("showTime".into(), Value::Bool(self.show_time));
                 map.insert("warnLow".into(), Value::Bool(self.warn_low));
             }
             WidgetKind::Toggles => {
-                map.insert(
-                    "set".into(),
-                    Value::String(self.toggle_set.clone()),
-                );
+                map.insert("set".into(), Value::String(self.toggle_set.clone()));
             }
             WidgetKind::Thermal => {
                 map.insert("showFans".into(), Value::Bool(self.show_fans));
-                map.insert(
-                    "showControls".into(),
-                    Value::Bool(self.show_controls),
-                );
+                map.insert("showControls".into(), Value::Bool(self.show_controls));
                 map.insert(
                     "interval".into(),
                     Value::String(interval_text(self.interval_ms)),
@@ -1157,14 +1144,9 @@ impl WidgetOptions {
             WidgetKind::Network => {
                 map.insert(
                     "units".into(),
-                    Value::String(
-                        if self.units_bits { "bits" } else { "bytes" }.into(),
-                    ),
+                    Value::String(if self.units_bits { "bits" } else { "bytes" }.into()),
                 );
-                map.insert(
-                    "showAddress".into(),
-                    Value::Bool(self.show_address),
-                );
+                map.insert("showAddress".into(), Value::Bool(self.show_address));
                 map.insert(
                     "interval".into(),
                     Value::String(interval_text(self.interval_ms)),
@@ -1175,28 +1157,14 @@ impl WidgetOptions {
                 map.insert("outline".into(), Value::Bool(self.lyrics_outline));
                 map.insert(
                     "lines".into(),
-                    Value::String(
-                        if self.lyrics_two_lines {
-                            "two"
-                        } else {
-                            "one"
-                        }
-                        .into(),
-                    ),
+                    Value::String(if self.lyrics_two_lines { "two" } else { "one" }.into()),
                 );
                 map.insert("idleFade".into(), Value::Bool(self.idle_fade));
             }
             WidgetKind::Games => {
                 map.insert(
                     "order".into(),
-                    Value::String(
-                        if self.games_by_name {
-                            "name"
-                        } else {
-                            "recent"
-                        }
-                        .into(),
-                    ),
+                    Value::String(if self.games_by_name { "name" } else { "recent" }.into()),
                 );
                 map.insert(
                     "gameModeOnLaunch".into(),
@@ -1212,10 +1180,7 @@ impl WidgetOptions {
             WidgetKind::Weather | WidgetKind::Sun | WidgetKind::Search | WidgetKind::Fetch => {}
             WidgetKind::Notes => {
                 map.insert("tint".into(), Value::String(self.note_tint.clone()));
-                map.insert(
-                    "edited".into(),
-                    Value::Number(self.note_edited_ms.into()),
-                );
+                map.insert("edited".into(), Value::Number(self.note_edited_ms.into()));
                 map.insert("text".into(), Value::String(self.note_text.clone()));
             }
             WidgetKind::Todo => {
@@ -1231,33 +1196,21 @@ impl WidgetOptions {
             WidgetKind::KdeConnect => {
                 map.insert("showShare".into(), Value::Bool(self.show_share));
                 map.insert("showRing".into(), Value::Bool(self.show_ring));
-                map.insert(
-                    "showClipboard".into(),
-                    Value::Bool(self.show_clipboard),
-                );
+                map.insert("showClipboard".into(), Value::Bool(self.show_clipboard));
                 map.insert("showBrowse".into(), Value::Bool(self.show_browse));
-                map.insert(
-                    "deviceId".into(),
-                    Value::String(self.device_id.clone()),
-                );
+                map.insert("deviceId".into(), Value::String(self.device_id.clone()));
             }
             WidgetKind::Timer => {
                 map.insert("presets".into(), Value::String(self.presets.clone()));
             }
             WidgetKind::Photo => {
-                map.insert(
-                    "source".into(),
-                    Value::String(self.photo_source.clone()),
-                );
+                map.insert("source".into(), Value::String(self.photo_source.clone()));
                 map.insert(
                     "every".into(),
                     Value::String(self.photo_every_mins.to_string()),
                 );
                 map.insert("shape".into(), Value::String(self.shape.clone()));
-                map.insert(
-                    "showDate".into(),
-                    Value::Bool(self.photo_show_date),
-                );
+                map.insert("showDate".into(), Value::Bool(self.photo_show_date));
             }
             WidgetKind::Glance => {}
             WidgetKind::Github => {
@@ -1370,4 +1323,3 @@ pub fn clamp_f32(value: f32, lo: f32, hi: f32) -> f32 {
         lo
     }
 }
-

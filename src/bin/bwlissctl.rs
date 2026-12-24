@@ -41,7 +41,11 @@ fn send(command: &Command) -> std::io::Result<()> {
         Command::FilesClose => ipc::send_files(command),
         Command::FilesOpen => ipc::send_files(command).or_else(|_| {
             let sibling = env::current_exe()?.with_file_name("bwliss-files");
-            let bin = if sibling.is_file() { sibling } else { "bwliss-files".into() };
+            let bin = if sibling.is_file() {
+                sibling
+            } else {
+                "bwliss-files".into()
+            };
             std::process::Command::new(bin).spawn().map(|_| ())
         }),
         _ => ipc::send(command),
@@ -111,10 +115,7 @@ where
                 Some("open") => Command::EmojiOpen,
                 Some("close") => Command::EmojiClose,
                 Some(action) => {
-                    return Err(format!(
-                        "unknown emoji action `{}`",
-                        action.escape_debug()
-                    ))
+                    return Err(format!("unknown emoji action `{}`", action.escape_debug()))
                 }
                 None => return Err("action must be valid UTF-8".to_owned()),
             };
@@ -179,11 +180,15 @@ where
             if args.len() == 2 && args[1].to_str() == Some("toggle") {
                 return Ok(Action::Send(Command::ClockToggle));
             }
-            let tab = match (args.len(), args.get(1).and_then(|s| s.to_str())) {
-                (1, _) => "today",
-                (2, Some(tab)) => tab,
-                _ => return Err("`clock` takes zero or one tab: today, calendar, timer, stopwatch or world".to_owned()),
-            };
+            let tab =
+                match (args.len(), args.get(1).and_then(|s| s.to_str())) {
+                    (1, _) => "today",
+                    (2, Some(tab)) => tab,
+                    _ => return Err(
+                        "`clock` takes zero or one tab: today, calendar, timer, stopwatch or world"
+                            .to_owned(),
+                    ),
+                };
             let command = Command::ClockOpen(tab.to_owned());
             command
                 .encode()
@@ -399,9 +404,15 @@ mod tests {
 
     #[test]
     fn parses_files_commands() {
-        assert_eq!(parse_args(args(&["files","open"])), Ok(Action::Send(Command::FilesOpen)));
-        assert_eq!(parse_args(args(&["files","close"])), Ok(Action::Send(Command::FilesClose)));
-        assert!(parse_args(args(&["files","open","/"])).is_err());
+        assert_eq!(
+            parse_args(args(&["files", "open"])),
+            Ok(Action::Send(Command::FilesOpen))
+        );
+        assert_eq!(
+            parse_args(args(&["files", "close"])),
+            Ok(Action::Send(Command::FilesClose))
+        );
+        assert!(parse_args(args(&["files", "open", "/"])).is_err());
     }
 
     #[test]

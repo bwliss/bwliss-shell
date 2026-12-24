@@ -13,7 +13,11 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 fn up_tint(style: &Style) -> Rgba {
-    if style.tonal { style.secondary } else { style.dim }
+    if style.tonal {
+        style.secondary
+    } else {
+        style.dim
+    }
 }
 
 fn paint_rate_cell(
@@ -41,7 +45,16 @@ fn paint_rate_cell(
         0.12,
     );
     let vy = y + canvas.u(11.0) + canvas.u(1.0) + line_height(big) * 0.5;
-    canvas.tabular_text_at(x, vy, value.to_string(), big, 700, tint, TextAnchor::Start, None);
+    canvas.tabular_text_at(
+        x,
+        vy,
+        value.to_string(),
+        big,
+        700,
+        tint,
+        TextAnchor::Start,
+        None,
+    );
 }
 
 fn rate_cell_height(canvas: &Canvas, big: f32) -> f32 {
@@ -59,15 +72,26 @@ fn paint_network_head(canvas: &mut Canvas, style: &Style, ctx: &PaintContext<'_>
         _ => "wifi_off",
     };
     let icon_color = if online { style.accent } else { style.dim };
-    canvas.icon(icon, pad, canvas.u(18.0) + canvas.u(2.0), canvas.u(16.0), icon_color, 1.0);
+    canvas.icon(
+        icon,
+        pad,
+        canvas.u(18.0) + canvas.u(2.0),
+        canvas.u(16.0),
+        icon_color,
+        1.0,
+    );
     let title = net
         .map(|n| n.connection.clone())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Offline".to_string());
     // Reserve room for the badge.
     let badge_w = match net {
-        Some(n) if !n.vpn.is_empty() => canvas.u(12.0) + canvas.u(4.0) + text_width(&n.vpn, canvas.u(11.0), 700),
-        Some(n) if n.signal.is_some() => text_width(&format!("{}%", n.signal.unwrap()), canvas.u(11.0), 700),
+        Some(n) if !n.vpn.is_empty() => {
+            canvas.u(12.0) + canvas.u(4.0) + text_width(&n.vpn, canvas.u(11.0), 700)
+        }
+        Some(n) if n.signal.is_some() => {
+            text_width(&format!("{}%", n.signal.unwrap()), canvas.u(11.0), 700)
+        }
         _ => 0.0,
     };
     canvas.text_at(
@@ -85,7 +109,14 @@ fn paint_network_head(canvas: &mut Canvas, style: &Style, ctx: &PaintContext<'_>
             let shield_d = canvas.u(12.0);
             let text_w = text_width(&n.vpn, canvas.u(11.0), 700);
             let sx = canvas.w - pad - shield_d - canvas.u(4.0) - text_w;
-            canvas.icon_centered("shield", sx + shield_d * 0.5, canvas.u(18.0) + canvas.u(10.0), shield_d, style.accent, 1.0);
+            canvas.icon_centered(
+                "shield",
+                sx + shield_d * 0.5,
+                canvas.u(18.0) + canvas.u(10.0),
+                shield_d,
+                style.accent,
+                1.0,
+            );
             canvas.tabular_text_at(
                 canvas.w - pad,
                 canvas.u(18.0) + canvas.u(10.0),
@@ -112,7 +143,12 @@ fn paint_network_head(canvas: &mut Canvas, style: &Style, ctx: &PaintContext<'_>
     canvas.u(20.0)
 }
 
-fn paint_network_graph(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_network_graph(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let pad = canvas.u(18.0);
     let head_h = paint_network_head(canvas, style, ctx, pad);
     let bits = inst.opts.units_bits;
@@ -129,7 +165,12 @@ fn paint_network_graph(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
         style.accent,
         big,
     );
-    let down_w = text_width(&format_network_rate(ctx.data.system.net_down_bps, bits), big, 700).max(canvas.u(60.0));
+    let down_w = text_width(
+        &format_network_rate(ctx.data.system.net_down_bps, bits),
+        big,
+        700,
+    )
+    .max(canvas.u(60.0));
     paint_rate_cell(
         canvas,
         style,
@@ -143,16 +184,59 @@ fn paint_network_graph(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style
     );
     let spark_y = rates_y + rate_cell_height(canvas, big) + canvas.u(10.0);
     let spark_h = (canvas.h - spark_y - canvas.u(18.0)).max(1.0);
-    let down: Vec<f32> = ctx.data.system.down_history.iter().map(|v| v.max(0.0)).collect();
-    let up: Vec<f32> = ctx.data.system.up_history.iter().map(|v| v.max(0.0)).collect();
+    let down: Vec<f32> = ctx
+        .data
+        .system
+        .down_history
+        .iter()
+        .map(|v| v.max(0.0))
+        .collect();
+    let up: Vec<f32> = ctx
+        .data
+        .system
+        .up_history
+        .iter()
+        .map(|v| v.max(0.0))
+        .collect();
     let peak_floor = 24.0 * 1024.0;
-    let peak = down.iter().chain(up.iter()).copied().fold(peak_floor, f32::max);
+    let peak = down
+        .iter()
+        .chain(up.iter())
+        .copied()
+        .fold(peak_floor, f32::max);
     let norm = |hist: &[f32]| -> Vec<f32> { hist.iter().map(|v| v / peak).collect() };
-    paint_spark(canvas, pad, spark_y, canvas.w - pad * 2.0, spark_h, &norm(&up), false, up_tint(style), canvas.u(1.8), false);
-    paint_spark(canvas, pad, spark_y, canvas.w - pad * 2.0, spark_h, &norm(&down), false, style.accent, canvas.u(2.2), true);
+    paint_spark(
+        canvas,
+        pad,
+        spark_y,
+        canvas.w - pad * 2.0,
+        spark_h,
+        &norm(&up),
+        false,
+        up_tint(style),
+        canvas.u(1.8),
+        false,
+    );
+    paint_spark(
+        canvas,
+        pad,
+        spark_y,
+        canvas.w - pad * 2.0,
+        spark_h,
+        &norm(&down),
+        false,
+        style.accent,
+        canvas.u(2.2),
+        true,
+    );
 }
 
-fn paint_network_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_network_detail(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let net = ctx.data.network.as_ref();
     let pad = canvas.u(18.0);
     let head_h = paint_network_head(canvas, style, ctx, pad);
@@ -180,7 +264,9 @@ fn paint_network_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     // VPN is always listed, Off when there is none (Lucid facts).
     facts.push((
         "VPN".into(),
-        net.map(|n| n.vpn.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Off".to_string()),
+        net.map(|n| n.vpn.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Off".to_string()),
     ));
     if let Some(n) = net {
         if !n.internet.is_empty() {
@@ -188,10 +274,22 @@ fn paint_network_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         }
     }
     facts.truncate(5);
-    let label_w = facts.iter().map(|(l, _)| text_width(l, canvas.u(12.0), 520)).fold(0.0f32, f32::max);
+    let label_w = facts
+        .iter()
+        .map(|(l, _)| text_width(l, canvas.u(12.0), 520))
+        .fold(0.0f32, f32::max);
     let mut y = canvas.u(18.0) + head_h + canvas.u(10.0);
     for (label, value) in facts.iter() {
-        canvas.text_at(pad, y + canvas.u(11.0), label.clone(), canvas.u(12.0), 520, style.dim, TextAnchor::Start, None);
+        canvas.text_at(
+            pad,
+            y + canvas.u(11.0),
+            label.clone(),
+            canvas.u(12.0),
+            520,
+            style.dim,
+            TextAnchor::Start,
+            None,
+        );
         canvas.text_at(
             canvas.w - pad,
             y + canvas.u(11.0),
@@ -209,7 +307,14 @@ fn paint_network_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     let fy = canvas.h - pad;
     let down_text = format_network_rate(ctx.data.system.net_down_bps, bits);
     let up_text = format_network_rate(ctx.data.system.net_up_bps, bits);
-    canvas.icon("arrow_downward", pad, fy - canvas.u(14.0), canvas.u(14.0), style.accent, 1.0);
+    canvas.icon(
+        "arrow_downward",
+        pad,
+        fy - canvas.u(14.0),
+        canvas.u(14.0),
+        style.accent,
+        1.0,
+    );
     canvas.tabular_text_at(
         pad + canvas.u(18.0),
         fy - canvas.u(7.0),
@@ -221,7 +326,14 @@ fn paint_network_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
         None,
     );
     let up_x = pad + canvas.u(18.0) + text_width(&down_text, canvas.u(13.0), 700) + canvas.u(18.0);
-    canvas.icon("arrow_upward", up_x, fy - canvas.u(14.0), canvas.u(14.0), up_tint(style), 1.0);
+    canvas.icon(
+        "arrow_upward",
+        up_x,
+        fy - canvas.u(14.0),
+        canvas.u(14.0),
+        up_tint(style),
+        1.0,
+    );
     canvas.tabular_text_at(
         up_x + canvas.u(18.0),
         fy - canvas.u(7.0),
@@ -234,7 +346,12 @@ fn paint_network_detail(canvas: &mut Canvas, inst: &WidgetInstance, style: &Styl
     );
 }
 
-fn paint_network_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+fn paint_network_compact(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     let bits = inst.opts.units_bits;
     let big = canvas.u(20.0);
     let row_w = canvas.w - canvas.u(36.0);
@@ -266,7 +383,12 @@ fn paint_network_compact(canvas: &mut Canvas, inst: &WidgetInstance, style: &Sty
     );
 }
 
-pub fn paint_network(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style, ctx: &PaintContext<'_>) {
+pub fn paint_network(
+    canvas: &mut Canvas,
+    inst: &WidgetInstance,
+    style: &Style,
+    ctx: &PaintContext<'_>,
+) {
     match inst.variant.as_str() {
         "detail" => paint_network_detail(canvas, inst, style, ctx),
         "compact" => paint_network_compact(canvas, inst, style, ctx),

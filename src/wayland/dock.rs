@@ -71,16 +71,23 @@ pub(super) fn dock_desktop_entry_index(
     candidates: &[String],
     name: &str,
 ) -> Option<usize> {
-    let base = |id: &str| id.trim().to_lowercase().trim_end_matches(".desktop").to_owned();
+    let base = |id: &str| {
+        id.trim()
+            .to_lowercase()
+            .trim_end_matches(".desktop")
+            .to_owned()
+    };
     let wanted: Vec<String> = candidates
         .iter()
         .map(|candidate| base(candidate))
         .filter(|candidate| !candidate.is_empty() && !candidate.starts_with("client:"))
         .collect();
     if !wanted.is_empty() {
-        if let Some(found) = index.entries.iter().position(|entry| {
-            wanted.iter().any(|candidate| candidate == &base(&entry.id))
-        }) {
+        if let Some(found) = index
+            .entries
+            .iter()
+            .position(|entry| wanted.iter().any(|candidate| candidate == &base(&entry.id)))
+        {
             return Some(found);
         }
     }
@@ -136,7 +143,6 @@ pub(super) fn dock_menu_segment_transform(
 }
 
 impl App {
-
     pub(super) fn create_dock_surface(&mut self, animate_in: bool) -> Result<(), String> {
         if !self.look.dock.enabled {
             return Ok(());
@@ -178,13 +184,7 @@ impl App {
             .map_or(1280, |(width, _)| width.max(1));
         let target = self
             .renderer
-            .create_target(
-                wgpu_surface,
-                true,
-                logical_w,
-                surface_h,
-                1.0,
-            )
+            .create_target(wgpu_surface, true, logical_w, surface_h, 1.0)
             .map_err(|err| err.to_string())?;
         self.dock_surface = Some(DockSurface {
             layer,
@@ -287,9 +287,8 @@ impl App {
             .renderer
             .create_target(wgpu_surface, true, logical_w, height, 1.0)
             .map_err(|err| err.to_string())?;
-        self.dock_visualiser_surface = Some(DockVisualiserSurface::new(
-            layer, target, logical_w, height,
-        ));
+        self.dock_visualiser_surface =
+            Some(DockVisualiserSurface::new(layer, target, logical_w, height));
         self.dirty_dock_visualiser = true;
         eprintln!("Bwliss: dock visualiser strip shown ({}px)", height);
         Ok(())
@@ -427,10 +426,7 @@ impl App {
         }
         for outcome in self.dock.poll_restore_results() {
             if let Err(err) = outcome.result {
-                self.log_dock_error(format!(
-                    "genie restore client {} failed: {err}",
-                    outcome.id
-                ));
+                self.log_dock_error(format!("genie restore client {} failed: {err}", outcome.id));
             }
         }
         self.tick_dock_restore_fallback();
@@ -668,7 +664,9 @@ impl App {
         eprintln!(
             "Bwliss: genie restore client {id} app {} target {:?}",
             app_id.unwrap_or(""),
-            target.as_ref().map(|target| (target.x, target.y, target.width, target.height))
+            target
+                .as_ref()
+                .map(|target| (target.x, target.y, target.width, target.height))
         );
         match self.dock.restore_client(id, target) {
             DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {
@@ -1001,7 +999,11 @@ impl App {
             return;
         }
         let key = pinned_keys.remove(from);
-        let insert = if from < to { to.min(pinned_keys.len()) } else { to.min(pinned_keys.len()) };
+        let insert = if from < to {
+            to.min(pinned_keys.len())
+        } else {
+            to.min(pinned_keys.len())
+        };
         pinned_keys.insert(insert, key);
         self.save_look_preference(
             "dockPinnedOrder",
@@ -1048,7 +1050,11 @@ impl App {
             self.save_dock_extra_pins(&extra);
         }
         let mut unpinned = self.dock_unpinned_pref();
-        if self.dock_items.iter().any(|item| item.key == key && item.pinned) {
+        if self
+            .dock_items
+            .iter()
+            .any(|item| item.key == key && item.pinned)
+        {
             if !unpinned.iter().any(|candidate| candidate == key) {
                 unpinned.push(key.to_owned());
                 self.save_look_preference(
@@ -1293,17 +1299,20 @@ impl App {
                 }),
         );
         let tip = dock.tip_motion.and_then(|motion| {
-            dock.tooltip.current().zip(dock.tip_index).map(|((label, detail), index)| DockTip {
-                index,
-                label: label.to_owned(),
-                detail: detail.map(str::to_owned),
-                alpha: motion.alpha,
-                // Lucid `DockTooltip.qml` scales 0.92 -> 1 about the bottom
-                // edge (the tracker authors the generic 0.75 -> 1 ramp).
-                scale: dock_tooltip_scale(motion.scale),
-                // Lucid lift: `dp(4)` while hovered, animated with the fade.
-                y_offset: motion.y_offset - dock_tooltip_lift_px(&self.look, motion.alpha),
-            })
+            dock.tooltip
+                .current()
+                .zip(dock.tip_index)
+                .map(|((label, detail), index)| DockTip {
+                    index,
+                    label: label.to_owned(),
+                    detail: detail.map(str::to_owned),
+                    alpha: motion.alpha,
+                    // Lucid `DockTooltip.qml` scales 0.92 -> 1 about the bottom
+                    // edge (the tracker authors the generic 0.75 -> 1 ramp).
+                    scale: dock_tooltip_scale(motion.scale),
+                    // Lucid lift: `dp(4)` while hovered, animated with the fade.
+                    y_offset: motion.y_offset - dock_tooltip_lift_px(&self.look, motion.alpha),
+                })
         });
         Some(DockModel {
             width: dock.logical_w as f32,
@@ -1350,15 +1359,14 @@ impl App {
         let Some(model) = self.dock_model() else {
             return;
         };
-        let target: Option<(usize, String, Option<String>)> =
-            model.hover.and_then(|index| {
-                let entry = model.entries.get(index)?;
-                if self.dock_window_count_for_entry(index) > 1 {
-                    return None;
-                }
-                let detail = dock_window_count_detail(self.dock_window_count_for_entry(index));
-                Some((index, entry.name.clone(), detail))
-            });
+        let target: Option<(usize, String, Option<String>)> = model.hover.and_then(|index| {
+            let entry = model.entries.get(index)?;
+            if self.dock_window_count_for_entry(index) > 1 {
+                return None;
+            }
+            let detail = dock_window_count_detail(self.dock_window_count_for_entry(index));
+            Some((index, entry.name.clone(), detail))
+        });
         let reduced = self.motion.reduced;
         let delay_ms = dock_tooltip_delay_ms(&self.look, reduced);
         let Some(dock) = self.dock_surface.as_mut() else {
@@ -1455,7 +1463,10 @@ impl App {
     }
 
     pub(super) fn render_dock(&mut self) {
-        let dragging_dock = matches!(self.surface_edit.drag, Some(super::surface_edit::Drag::Dock { .. }));
+        let dragging_dock = matches!(
+            self.surface_edit.drag,
+            Some(super::surface_edit::Drag::Dock { .. })
+        );
         if self.surface_edit_active() && !dragging_dock {
             self.mark_widgets_dirty();
         }
@@ -1506,7 +1517,8 @@ impl App {
             );
             let slide = hide_progress.max(enabled_slide);
             if slide > 0.001 {
-                let shift_y = slide * (layout.panel.h + self.look.dp(24.0) + self.look.dock_bottom_margin_px());
+                let shift_y = slide
+                    * (layout.panel.h + self.look.dp(24.0) + self.look.dock_bottom_margin_px());
                 let mut shifted = Scene::new([0.0; 4]);
                 shifted.append_scaled_transformed(
                     &base,
@@ -1543,7 +1555,13 @@ impl App {
         }
     }
 
-    pub(super) fn dock_window_obstructs(&self, dock_x: f32, dock_w: f32, dock_y: f32, dock_h: f32) -> bool {
+    pub(super) fn dock_window_obstructs(
+        &self,
+        dock_x: f32,
+        dock_w: f32,
+        dock_y: f32,
+        dock_h: f32,
+    ) -> bool {
         let active_tag = self
             .workspace_bar
             .workspaces
@@ -1684,14 +1702,18 @@ impl App {
             }
             card_h += row_h;
         }
-        let x = (menu.anchor.0 - card_w * 0.5)
-            .clamp(self.look.dp(8.0), (screen_w - card_w - self.look.dp(8.0)).max(0.0));
+        let x = (menu.anchor.0 - card_w * 0.5).clamp(
+            self.look.dp(8.0),
+            (screen_w - card_w - self.look.dp(8.0)).max(0.0),
+        );
         let y_above = menu.anchor.1 - card_h - self.look.dp(10.0);
         let y = if y_above >= self.look.dp(8.0) {
             y_above
         } else {
-            (menu.anchor.1 + self.look.dp(18.0))
-                .clamp(self.look.dp(8.0), (screen_h - card_h - self.look.dp(8.0)).max(0.0))
+            (menu.anchor.1 + self.look.dp(18.0)).clamp(
+                self.look.dp(8.0),
+                (screen_h - card_h - self.look.dp(8.0)).max(0.0),
+            )
         };
         let card = Rect {
             x,
@@ -1740,7 +1762,9 @@ impl App {
                 ((1.0, 1.0), false, false)
             };
         }
-        let t = now.saturating_duration_since(menu.anim_started_at).as_secs_f32()
+        let t = now
+            .saturating_duration_since(menu.anim_started_at)
+            .as_secs_f32()
             / menu.anim_duration.as_secs_f32().max(0.001);
         if t >= 1.0 {
             return if menu.closing {
@@ -1908,7 +1932,8 @@ impl App {
                 },
             ]
         } else {
-            let item_index = display_index.saturating_sub(usize::from(!self.look.dock.hide_launcher));
+            let item_index =
+                display_index.saturating_sub(usize::from(!self.look.dock.hide_launcher));
             let Some(item) = self
                 .dock_items
                 .iter()
@@ -1975,9 +2000,7 @@ impl App {
             if window_count > 1 {
                 options.push(DockMenuChoice {
                     label: format!("Close All ({window_count})"),
-                    action: DockMenuAction::CloseAll(
-                        item.windows.iter().map(|w| w.id).collect(),
-                    ),
+                    action: DockMenuAction::CloseAll(item.windows.iter().map(|w| w.id).collect()),
                     danger: true,
                     icon: "close",
                     divider_before: false,
@@ -2028,9 +2051,10 @@ impl App {
     ) {
         // Lucid `openAt` toggles: a second open for the same app while the
         // menu is showing closes it (animated) instead of restarting it.
-        let toggle_close = self.dock_menu.as_ref().is_some_and(|menu| {
-            !menu.closing && !menu_key.is_empty() && menu.item_key == menu_key
-        });
+        let toggle_close = self
+            .dock_menu
+            .as_ref()
+            .is_some_and(|menu| !menu.closing && !menu_key.is_empty() && menu.item_key == menu_key);
         if toggle_close {
             self.close_dock_menu();
             return;
@@ -2109,7 +2133,11 @@ impl App {
                     self.dispatch_kit_close_window(id);
                 }
             }
-            DockMenuAction::DesktopAction { name, command, terminal } => {
+            DockMenuAction::DesktopAction {
+                name,
+                command,
+                terminal,
+            } => {
                 eprintln!("Bwliss: dock desktop action {name}");
                 self.launcher_run_command(&command, terminal);
             }
@@ -2195,10 +2223,7 @@ impl App {
             );
             scene.text(
                 head_x,
-                text_vcenter(
-                    head_top + name_lh + sub_size * 1.3 * 0.5,
-                    sub_size,
-                ),
+                text_vcenter(head_top + name_lh + sub_size * 1.3 * 0.5, sub_size),
                 subtitle.clone(),
                 sub_size,
                 500,
@@ -2224,7 +2249,11 @@ impl App {
                     row.y,
                     row.w,
                     row.h,
-                    if cm.styled { look.rad(cm.pill_radius) } else { 0.0 },
+                    if cm.styled {
+                        look.rad(cm.pill_radius)
+                    } else {
+                        0.0
+                    },
                     theme_rgba(theme.on_surface, 0.12),
                 );
             } else if menu.hover == Some(index) {
@@ -2233,7 +2262,11 @@ impl App {
                     row.y,
                     row.w,
                     row.h,
-                    if cm.styled { look.rad(cm.pill_radius) } else { 0.0 },
+                    if cm.styled {
+                        look.rad(cm.pill_radius)
+                    } else {
+                        0.0
+                    },
                     theme_rgba(theme.on_surface, 0.07),
                 );
             }
@@ -2772,10 +2805,9 @@ mod dock_visualiser_gate_tests {
 #[cfg(test)]
 mod dock_tooltip_menu_tests {
     use super::{
-        dock_desktop_action_glyph, dock_desktop_entry_index, dock_menu_enter_ms,
-        dock_menu_exit_ms, dock_menu_segment_transform, dock_tooltip_delay_ms,
-        dock_tooltip_delay_ready, dock_tooltip_lift_px, dock_tooltip_scale,
-        dock_window_count_detail, DOCK_MENU_CLOSED_SCALE,
+        dock_desktop_action_glyph, dock_desktop_entry_index, dock_menu_enter_ms, dock_menu_exit_ms,
+        dock_menu_segment_transform, dock_tooltip_delay_ms, dock_tooltip_delay_ready,
+        dock_tooltip_lift_px, dock_tooltip_scale, dock_window_count_detail, DOCK_MENU_CLOSED_SCALE,
     };
     use bwliss_shell::apps::{AppIndex, DesktopEntry};
     use bwliss_shell::look::LookConfig;

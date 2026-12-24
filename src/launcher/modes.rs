@@ -304,11 +304,17 @@ pub enum LauncherAction {
     Wallpaper(PathBuf),
     WallpaperCycle(i32),
     Theme(String),
-    ClipboardCopy { id: String, mime: Option<String> },
+    ClipboardCopy {
+        id: String,
+        mime: Option<String>,
+    },
     ClipboardRemove(String),
     Power(PowerAction),
     Web(String),
-    Run { command: String, terminal: bool },
+    Run {
+        command: String,
+        terminal: bool,
+    },
     Emoji(String),
     /// Open the centered emoji/GIF picker popup, optionally on a specific tab.
     OpenEmoji(Option<String>),
@@ -433,7 +439,6 @@ impl LauncherResult {
 impl LauncherResult {
     #[must_use]
     pub fn is_calc(&self) -> bool {
-        self.kind == LauncherResultKind::Calc
-            || self.glyph.as_deref() == Some(CALC_GLYPH)
+        self.kind == LauncherResultKind::Calc || self.glyph.as_deref() == Some(CALC_GLYPH)
     }
 }

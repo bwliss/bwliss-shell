@@ -143,4 +143,3 @@ pub fn paint_visualiser(
         canvas.rect(left, y, span, bar_h, radius, tint_at(index));
     }
 }
-

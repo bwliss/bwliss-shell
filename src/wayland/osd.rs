@@ -19,7 +19,6 @@ fn launcher_osd_restack(active: Option<bool>) -> LauncherOsdRestack {
 }
 
 impl App {
-
     pub(super) fn precreate_osd_surface(&mut self) -> Result<(), String> {
         if self.osd.is_some() {
             return Ok(());
@@ -509,7 +508,14 @@ impl App {
         self.show_osd(OsdModel::new(kind, f32::from(percent), muted));
     }
 
-    pub(super) fn osd_drag_to(&mut self, kind: OsdKind, x: f32, logical_w: f32, logical_h: f32, now: Instant) {
+    pub(super) fn osd_drag_to(
+        &mut self,
+        kind: OsdKind,
+        x: f32,
+        logical_w: f32,
+        logical_h: f32,
+        now: Instant,
+    ) {
         let raw_value = osd_track_value_at(x, logical_w, logical_h, &self.look);
         let value = if kind == OsdKind::KbdBacklight {
             let max = self
@@ -517,7 +523,9 @@ impl App {
                 .as_ref()
                 .map_or(1, |state| state.max.max(1));
             let level = crate::osd::kbd_level_for_percent(raw_value, max);
-            ((f32::from(level) / f32::from(max)) * 100.0).round().min(100.0) as u8
+            ((f32::from(level) / f32::from(max)) * 100.0)
+                .round()
+                .min(100.0) as u8
         } else {
             raw_value
         };
@@ -579,7 +587,9 @@ impl App {
                         .as_ref()
                         .map_or(1, |state| state.max.max(1));
                     let level = crate::osd::kbd_level_for_percent(raw_value, max);
-                    ((f32::from(level) / f32::from(max)) * 100.0).round().min(100.0) as u8
+                    ((f32::from(level) / f32::from(max)) * 100.0)
+                        .round()
+                        .min(100.0) as u8
                 } else {
                     raw_value
                 };
@@ -625,7 +635,9 @@ impl App {
                         .as_ref()
                         .map_or(1, |state| state.max.max(1));
                     let level = crate::osd::kbd_level_for_percent(raw_value, max);
-                    ((f32::from(level) / f32::from(max)) * 100.0).round().min(100.0) as u8
+                    ((f32::from(level) / f32::from(max)) * 100.0)
+                        .round()
+                        .min(100.0) as u8
                 } else {
                     raw_value
                 };
@@ -661,7 +673,13 @@ mod tests {
     #[test]
     fn launcher_mapping_recreates_only_an_active_osd() {
         assert_eq!(launcher_osd_restack(None), LauncherOsdRestack::NoOsd);
-        assert_eq!(launcher_osd_restack(Some(false)), LauncherOsdRestack::DropIdle);
-        assert_eq!(launcher_osd_restack(Some(true)), LauncherOsdRestack::RecreateActive);
+        assert_eq!(
+            launcher_osd_restack(Some(false)),
+            LauncherOsdRestack::DropIdle
+        );
+        assert_eq!(
+            launcher_osd_restack(Some(true)),
+            LauncherOsdRestack::RecreateActive
+        );
     }
 }

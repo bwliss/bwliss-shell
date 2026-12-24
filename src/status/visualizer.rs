@@ -289,8 +289,7 @@ fn visualizer_thread(shared: Arc<VisualizerShared>) {
                 .wake_lock
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            while !shared.stop.load(Ordering::Acquire) && !shared.active.load(Ordering::Acquire)
-            {
+            while !shared.stop.load(Ordering::Acquire) && !shared.active.load(Ordering::Acquire) {
                 let (next, _) = shared
                     .wake_cv
                     .wait_timeout(guard, Duration::from_millis(200))
@@ -392,8 +391,8 @@ fn run_cava(shared: &VisualizerShared) -> bool {
                 if moving {
                     last_motion = Some(Instant::now());
                 }
-                let active = last_motion
-                    .is_some_and(|stamp| stamp.elapsed() < Duration::from_millis(500));
+                let active =
+                    last_motion.is_some_and(|stamp| stamp.elapsed() < Duration::from_millis(500));
                 previous = next.clone();
                 shared.publish(next, active, VisualizerSource::Cava);
                 produced = true;
@@ -477,8 +476,8 @@ fn run_parec(shared: &VisualizerShared) -> bool {
                 if moving {
                     last_motion = Some(Instant::now());
                 }
-                let active = last_motion
-                    .is_some_and(|stamp| stamp.elapsed() < Duration::from_millis(500));
+                let active =
+                    last_motion.is_some_and(|stamp| stamp.elapsed() < Duration::from_millis(500));
                 previous = next.clone();
                 shared.publish(next, active, VisualizerSource::Parec);
                 produced = true;

@@ -16,7 +16,9 @@ use bwliss_shell::look::LookConfig;
 use bwliss_shell::theme::ThemePalette;
 
 use crate::render::paint::Rect;
-use crate::render::{line_height, text_vcenter, with_alpha, BlurClip, FontFamily, Rgba, Scene, TextAnchor};
+use crate::render::{
+    line_height, text_vcenter, with_alpha, BlurClip, FontFamily, Rgba, Scene, TextAnchor,
+};
 
 pub const OVERVIEW_OPEN_MS: f32 = 500.0;
 pub const OVERVIEW_CLOSE_MS: f32 = 280.0;
@@ -36,4 +38,3 @@ pub use layout::*;
 pub use model::*;
 #[allow(unused_imports)]
 pub use ui::*;
-

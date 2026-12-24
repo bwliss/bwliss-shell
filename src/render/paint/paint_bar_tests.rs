@@ -278,7 +278,10 @@ fn bar_compact_glyph_and_preview_follow_mark_tint() {
 #[test]
 fn state_layers_use_m3_tokens_and_matching_content_colours() {
     let palette = Palette::default();
-    assert_eq!(palette.state_hover(), with_alpha(palette.on_surface, STATE_HOVER));
+    assert_eq!(
+        palette.state_hover(),
+        with_alpha(palette.on_surface, STATE_HOVER)
+    );
     assert_eq!(
         palette.state_pressed(),
         with_alpha(palette.on_surface, STATE_PRESSED)
@@ -608,7 +611,11 @@ fn workspace_wheel_focus_moves_lit_pill_under_stationary_hover() {
     motion.sync_with_look(&focused(2), Some(BarHit::Workspace(1)), None, &look);
     assert!(motion.is_animating());
     let started = motion.snapshot();
-    assert_eq!(started.lit_slot, Some(1), "wheel switch pins lit to the focused slot");
+    assert_eq!(
+        started.lit_slot,
+        Some(1),
+        "wheel switch pins lit to the focused slot"
+    );
     assert_eq!(started.grow_slot, Some(1));
 
     for _ in 0..10 {
@@ -616,7 +623,10 @@ fn workspace_wheel_focus_moves_lit_pill_under_stationary_hover() {
         motion.advance(1.0 / 120.0);
     }
     let pill = motion.snapshot().pill.expect("pill missing mid-switch");
-    assert!(pill.x > 1.0, "pill should be stretching toward slot 2: {pill:?}");
+    assert!(
+        pill.x > 1.0,
+        "pill should be stretching toward slot 2: {pill:?}"
+    );
     assert!(
         pill.w > metrics.cell_size,
         "pill should span between slots mid-switch: {pill:?}"
@@ -675,8 +685,8 @@ fn clock_weekday_and_date_keep_their_gap_in_all_formats() {
             continue;
         }
         let advance = clock_day_advance(&look, clock, size);
-        let measured = glint::desktop_widgets::text_width(day, size, 700)
-            + 0.2 * day.chars().count() as f32;
+        let measured =
+            glint::desktop_widgets::text_width(day, size, 700) + 0.2 * day.chars().count() as f32;
         assert!(
             advance >= measured + look.bar_dp(3.0) - 0.01,
             "{day}: advance {advance} leaves less than the 3dp gap over measured width {measured}"
@@ -686,9 +696,7 @@ fn clock_weekday_and_date_keep_their_gap_in_all_formats() {
             "{day}: advance {advance} regressed below the old estimate"
         );
         assert!(
-            (clock_date_width(&look, clock)
-                - (advance + full_text_width(date, size, 0.2))
-                - 0.0)
+            (clock_date_width(&look, clock) - (advance + full_text_width(date, size, 0.2)) - 0.0)
                 .abs()
                 < 0.01,
             "{day} {date}: layout width and paint advance diverge"
@@ -741,7 +749,10 @@ fn media_marquee_title_uses_rounded_bold_face() {
     for copy in copies {
         assert_eq!(copy.family, FontFamily::Display);
         assert_eq!(copy.weight, BAR_MEDIA_TITLE_WEIGHT);
-        assert!(copy.fade_right.is_some(), "marquee copy must fade at the slot edge");
+        assert!(
+            copy.fade_right.is_some(),
+            "marquee copy must fade at the slot edge"
+        );
     }
 }
 
@@ -914,13 +925,22 @@ fn media_styles_use_distinct_bar_faces() {
 
     look.bar.media_style = "disc".into();
     let disc = bar_scene_animated_with_look(&model, &theme, &BarAnim::snap(&model), &look);
-    assert!(disc.rects.iter().any(|rect| matches!(rect.mask, glint::render::RectMask::RingArc { .. })));
+    assert!(disc
+        .rects
+        .iter()
+        .any(|rect| matches!(rect.mask, glint::render::RectMask::RingArc { .. })));
     assert!(!disc.texts.iter().any(|text| text.text == "skip_next"));
 
     look.bar.media_style = "progress".into();
     let progress = bar_scene_animated_with_look(&model, &theme, &BarAnim::snap(&model), &look);
-    assert!(!progress.rects.iter().any(|rect| matches!(rect.mask, glint::render::RectMask::RingArc { .. })));
-    assert!(progress.rects.iter().any(|rect| rect.fill == with_alpha(palette.primary, 0.28)));
+    assert!(!progress
+        .rects
+        .iter()
+        .any(|rect| matches!(rect.mask, glint::render::RectMask::RingArc { .. })));
+    assert!(progress
+        .rects
+        .iter()
+        .any(|rect| rect.fill == with_alpha(palette.primary, 0.28)));
 
     look.bar.media_play_button = false;
     look.bar.media_style = "controls".into();

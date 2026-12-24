@@ -23,11 +23,7 @@ impl Launcher {
     }
 
     pub(super) fn app_row(&self, entry_index: usize) -> LauncherResult {
-        let Some(entry) = self
-            .index
-            .as_ref()
-            .and_then(|index| index.get(entry_index))
-        else {
+        let Some(entry) = self.index.as_ref().and_then(|index| index.get(entry_index)) else {
             return LauncherResult::header("");
         };
         LauncherResult {
@@ -54,12 +50,16 @@ impl Launcher {
             return None;
         }
         let index = self.index.as_ref()?;
-        index.entries.iter().enumerate().find_map(|(entry_index, entry)| {
-            let id = entry.id.to_ascii_lowercase();
-            let base = normalize_desktop_base(&entry.id);
-            (id == wanted || base == wanted || entry.name.to_ascii_lowercase() == wanted)
-                .then_some(entry_index)
-        })
+        index
+            .entries
+            .iter()
+            .enumerate()
+            .find_map(|(entry_index, entry)| {
+                let id = entry.id.to_ascii_lowercase();
+                let base = normalize_desktop_base(&entry.id);
+                (id == wanted || base == wanted || entry.name.to_ascii_lowercase() == wanted)
+                    .then_some(entry_index)
+            })
     }
 
     pub(super) fn window_score(&self, window: &LauncherWindow, q_lower: &str) -> i32 {
@@ -136,13 +136,14 @@ impl Launcher {
                 if words_in(&hay, &q) {
                     return true;
                 }
-                self.entry_for_window_app(&window.app).is_some_and(|entry_index| {
-                    self.index.as_ref().is_some_and(|index| {
-                        index
-                            .get(entry_index)
-                            .is_some_and(|entry| match_score(entry, &q) >= 50)
+                self.entry_for_window_app(&window.app)
+                    .is_some_and(|entry_index| {
+                        self.index.as_ref().is_some_and(|index| {
+                            index
+                                .get(entry_index)
+                                .is_some_and(|entry| match_score(entry, &q) >= 50)
+                        })
                     })
-                })
             })
             .collect();
         if q.is_empty() {
@@ -199,7 +200,11 @@ impl Launcher {
             LauncherResultKind::Action,
             action.name.clone(),
             if nested { String::new() } else { host_name },
-            Some(if nested { "chevron_right" } else { "open_in_new" }),
+            Some(if nested {
+                "chevron_right"
+            } else {
+                "open_in_new"
+            }),
             LauncherAction::AppAction {
                 entry_index,
                 action_id: action.id.clone(),
@@ -213,7 +218,11 @@ impl Launcher {
         row
     }
 
-    pub(super) fn expanded_app_actions(&self, entry_index: usize, limit: usize) -> Vec<LauncherResult> {
+    pub(super) fn expanded_app_actions(
+        &self,
+        entry_index: usize,
+        limit: usize,
+    ) -> Vec<LauncherResult> {
         self.actions
             .get(&entry_index)
             .map(|actions| {
@@ -237,14 +246,10 @@ impl Launcher {
             let mut rows = Vec::new();
             let mut recent_ids: Vec<usize> = Vec::new();
             for key in &self.usage.recent {
-                let Some(entry_index) = visible
-                    .iter()
-                    .copied()
-                    .find(|entry_index| {
-                        self.usage.key_matches(&index.entries[*entry_index], key)
-                            && !self.options.is_hidden(&index.entries[*entry_index])
-                    })
-                else {
+                let Some(entry_index) = visible.iter().copied().find(|entry_index| {
+                    self.usage.key_matches(&index.entries[*entry_index], key)
+                        && !self.options.is_hidden(&index.entries[*entry_index])
+                }) else {
                     continue;
                 };
                 if recent_ids.contains(&entry_index) {
@@ -257,7 +262,11 @@ impl Launcher {
             }
             if !recent_ids.is_empty() {
                 rows.push(LauncherResult::header("Recent"));
-                rows.extend(recent_ids.iter().map(|entry_index| self.app_row(*entry_index)));
+                rows.extend(
+                    recent_ids
+                        .iter()
+                        .map(|entry_index| self.app_row(*entry_index)),
+                );
             }
 
             let mut frequent: Vec<(u32, usize)> = visible
@@ -273,12 +282,19 @@ impl Launcher {
                 })
                 .collect();
             frequent.sort_by(|(left_uses, left_index), (right_uses, right_index)| {
-                right_uses.cmp(left_uses).then_with(|| {
-                    index.entries[*left_index]
-                        .name
-                        .to_lowercase()
-                        .cmp(&index.entries[*right_index].name.to_lowercase())
-                }).then_with(|| index.entries[*left_index].id.cmp(&index.entries[*right_index].id))
+                right_uses
+                    .cmp(left_uses)
+                    .then_with(|| {
+                        index.entries[*left_index]
+                            .name
+                            .to_lowercase()
+                            .cmp(&index.entries[*right_index].name.to_lowercase())
+                    })
+                    .then_with(|| {
+                        index.entries[*left_index]
+                            .id
+                            .cmp(&index.entries[*right_index].id)
+                    })
             });
             if frequent.len() < 2 {
                 frequent.clear();
@@ -346,7 +362,11 @@ impl Launcher {
                             .to_lowercase()
                             .cmp(&index.entries[*right_index].name.to_lowercase())
                     })
-                    .then_with(|| index.entries[*left_index].id.cmp(&index.entries[*right_index].id))
+                    .then_with(|| {
+                        index.entries[*left_index]
+                            .id
+                            .cmp(&index.entries[*right_index].id)
+                    })
             },
         );
         for (tie, (score, _, entry_index)) in scored_apps.into_iter().enumerate() {
@@ -432,9 +452,7 @@ impl Launcher {
                 .iter()
                 .find(|item| item.kind == 1 && item.score >= 90)
                 .and_then(|item| item.app_entry)
-                .filter(|entry_index| {
-                    !self.actions_for_entry(*entry_index).is_empty()
-                })
+                .filter(|entry_index| !self.actions_for_entry(*entry_index).is_empty())
         } else {
             None
         };
@@ -637,11 +655,10 @@ impl Launcher {
     pub(super) fn power_row(&self, power: PowerAction) -> LauncherResult {
         let armed = self.armed_power == Some(power) && power.risky();
         let subtitle = if self.armed_power == Some(power) {
-            power
-                .confirm_label()
-                .map_or_else(|| power.description().to_owned(), |confirm| {
-                    format!("Press Return again to {confirm}")
-                })
+            power.confirm_label().map_or_else(
+                || power.description().to_owned(),
+                |confirm| format!("Press Return again to {confirm}"),
+            )
         } else {
             power.description().to_owned()
         };

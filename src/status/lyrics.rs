@@ -486,8 +486,7 @@ pub fn word_sung_fraction(word: &LyricWord, position_ms: u64) -> f32 {
     if position_ms >= word.end_ms {
         return 1.0;
     }
-    ((position_ms - word.start_ms) as f32 / (word.end_ms - word.start_ms) as f32)
-        .clamp(0.0, 1.0)
+    ((position_ms - word.start_ms) as f32 / (word.end_ms - word.start_ms) as f32).clamp(0.0, 1.0)
 }
 
 pub fn word_long_weight(word: &LyricWord) -> f32 {
@@ -510,7 +509,6 @@ pub fn word_glow_pulse(word: &LyricWord, position_ms: u64) -> f32 {
     }
     (frac * std::f32::consts::PI).sin() * weight
 }
-
 
 fn plain_lyrics(input: &str) -> Lyrics {
     let lines: Vec<LyricLine> = input
@@ -868,9 +866,7 @@ fn scan_vorbis_lyrics(bytes: &[u8]) -> Option<String> {
         let mut end = start;
         while end < bytes.len() {
             let byte = bytes[end];
-            if byte == 0
-                || (byte < 0x20 && !matches!(byte, b'\n' | b'\r' | b'\t'))
-            {
+            if byte == 0 || (byte < 0x20 && !matches!(byte, b'\n' | b'\r' | b'\t')) {
                 break;
             }
             end += 1;
@@ -878,7 +874,9 @@ fn scan_vorbis_lyrics(bytes: &[u8]) -> Option<String> {
         if end <= start {
             continue;
         }
-        let text = String::from_utf8_lossy(&bytes[start..end]).trim().to_owned();
+        let text = String::from_utf8_lossy(&bytes[start..end])
+            .trim()
+            .to_owned();
         if !text.is_empty() && !parse_lrc(&text).lines.is_empty() {
             return Some(text);
         }
@@ -1224,7 +1222,11 @@ pub fn lrclib_get_url(query: &LyricsQuery) -> String {
 /// lyrics as fallback, instrumental reported as an empty ok result.
 pub fn parse_lrclib_response(bytes: &[u8]) -> Option<Lyrics> {
     let root: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    if root.get("instrumental").and_then(serde_json::Value::as_bool) == Some(true) {
+    if root
+        .get("instrumental")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    {
         return Some(Lyrics {
             lines: Vec::new(),
             synced: false,

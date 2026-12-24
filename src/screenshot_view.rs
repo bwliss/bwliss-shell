@@ -9,13 +9,12 @@ use bwliss_shell::screenshot::{
     FrozenImage, OverlayScene, OverlayState, Point, ShotDrawItem, ShotTextAnchor, ShotTextFamily,
 };
 
-use crate::render::{
-    with_alpha, FontFamily, RectItem, Scene, TextAnchor,
-};
+use crate::render::{with_alpha, FontFamily, RectItem, Scene, TextAnchor};
 
 fn cached_image_asset(source: &str) -> Option<Arc<bwliss_shell::icons::IconAsset>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, u64, u64), Arc<bwliss_shell::icons::IconAsset>>>> =
-        OnceLock::new();
+    static CACHE: OnceLock<
+        Mutex<HashMap<(String, u64, u64), Arc<bwliss_shell::icons::IconAsset>>>,
+    > = OnceLock::new();
     let path = std::path::Path::new(source);
     let meta = std::fs::metadata(path).ok()?;
     let modified = meta
@@ -84,7 +83,9 @@ pub fn overlay_scene(overlay: &OverlayScene, state: &OverlayState) -> (Scene, Ba
         matches!(item, ShotDrawItem::Image { source, .. } if source == frozen_source.as_ref())
     });
     let placement = match frozen_index.and_then(|index| overlay.items.get(index)) {
-        Some(ShotDrawItem::Image { x, y, w, h, radius, .. }) => BackdropPlacement {
+        Some(ShotDrawItem::Image {
+            x, y, w, h, radius, ..
+        }) => BackdropPlacement {
             rect: [*x, *y, *w, *h],
             radius: *radius,
         },
@@ -114,13 +115,13 @@ pub fn overlay_scene(overlay: &OverlayScene, state: &OverlayState) -> (Scene, Ba
             continue;
         }
         if state.preview && sel.w > 0.0 && sel.h > 0.0 && frozen_index.is_some_and(|f| index < f) {
-            if let ShotDrawItem::Rect { x, y, w, h, fill, .. } = item {
+            if let ShotDrawItem::Rect {
+                x, y, w, h, fill, ..
+            } = item
+            {
                 let covers_viewport = *x <= 0.0 && *y <= 0.0 && *x + *w >= vw && *y + *h >= vh;
-                let is_shadow = *x == sel.x
-                    && *w == sel.w
-                    && *h == sel.h
-                    && *y > sel.y
-                    && *y < sel.y + sel.h;
+                let is_shadow =
+                    *x == sel.x && *w == sel.w && *h == sel.h && *y > sel.y && *y < sel.y + sel.h;
                 if covers_viewport {
                     let bottom = sel.y + sel.h;
                     let strips = [
@@ -183,7 +184,15 @@ fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
     let mut scene = Scene::new([0.0, 0.0, 0.0, 0.0]);
     for item in items {
         match item {
-            ShotDrawItem::Image { x, y, w, h, source, alpha, radius } => {
+            ShotDrawItem::Image {
+                x,
+                y,
+                w,
+                h,
+                source,
+                alpha,
+                radius,
+            } => {
                 if *w > 0.0 && *h > 0.0 && *alpha > 0.0 {
                     if let Some(asset) = cached_image_asset(source) {
                         scene.image_rounded(*x, *y, *w, *h, *radius, asset, *alpha);
@@ -194,7 +203,15 @@ fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
                     }
                 }
             }
-            ShotDrawItem::Rect { x, y, w, h, radii, fill, border } => {
+            ShotDrawItem::Rect {
+                x,
+                y,
+                w,
+                h,
+                radii,
+                fill,
+                border,
+            } => {
                 if *w <= 0.0 || *h <= 0.0 {
                     continue;
                 }
@@ -212,7 +229,16 @@ fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
                     });
                 }
             }
-            ShotDrawItem::Text { x, y, text, size, weight, color, family, anchor } => {
+            ShotDrawItem::Text {
+                x,
+                y,
+                text,
+                size,
+                weight,
+                color,
+                family,
+                anchor,
+            } => {
                 let family = match family {
                     ShotTextFamily::Sans => FontFamily::Sans,
                     ShotTextFamily::Mono => FontFamily::Mono,
@@ -228,11 +254,28 @@ fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
                         scene.text(*x, *y, text.clone(), *size, *weight, *color, family);
                     }
                     anchor => {
-                        scene.text_anchored(*x, *y, text.clone(), *size, *weight, *color, family, anchor);
+                        scene.text_anchored(
+                            *x,
+                            *y,
+                            text.clone(),
+                            *size,
+                            *weight,
+                            *color,
+                            family,
+                            anchor,
+                        );
                     }
                 }
             }
-            ShotDrawItem::Icon { name, x, y, size, color, alpha, fill } => {
+            ShotDrawItem::Icon {
+                name,
+                x,
+                y,
+                size,
+                color,
+                alpha,
+                fill,
+            } => {
                 // Producers pass the em-box top (centre − size/2); that is
                 // libglint's Icons-family convention too (glyphs are
                 // centred in the em — see render::TextItem), so pass it
@@ -251,8 +294,16 @@ fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
                 );
                 scene.icon_fill(*fill);
             }
-            ShotDrawItem::Polyline { paths, width, color } => {
-                if !shot_card || paths.len() != 1 || paths[0].len() != 49 || !push_smooth_ring(&mut scene, &paths[0], *width, *color) {
+            ShotDrawItem::Polyline {
+                paths,
+                width,
+                color,
+            } => {
+                if !shot_card
+                    || paths.len() != 1
+                    || paths[0].len() != 49
+                    || !push_smooth_ring(&mut scene, &paths[0], *width, *color)
+                {
                     push_polyline(&mut scene, paths, *width, *color);
                 }
             }
@@ -266,7 +317,11 @@ fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
 // dozens of circular stamps.
 fn push_smooth_ring(scene: &mut Scene, path: &[Point], width: f32, color: [f32; 4]) -> bool {
     use bwliss_shell::shapes::{Cubic, ShapeGeometry};
-    if !width.is_finite() || width <= 0.0 || !color.iter().all(|v| v.is_finite()) || path.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+    if !width.is_finite()
+        || width <= 0.0
+        || !color.iter().all(|v| v.is_finite())
+        || path.iter().any(|p| !p.x.is_finite() || !p.y.is_finite())
+    {
         return false;
     }
     let mut left = Vec::with_capacity(path.len());
@@ -277,7 +332,9 @@ fn push_smooth_ring(scene: &mut Scene, path: &[Point], width: f32, color: [f32; 
         let dx = b.x - a.x;
         let dy = b.y - a.y;
         let len = dx.hypot(dy);
-        if len < 0.00001 { return false; }
+        if len < 0.00001 {
+            return false;
+        }
         let (nx, ny) = (-dy / len * width * 0.5, dx / len * width * 0.5);
         left.push([p.x + nx, p.y + ny]);
         right.push([p.x - nx, p.y - ny]);
@@ -288,14 +345,28 @@ fn push_smooth_ring(scene: &mut Scene, path: &[Point], width: f32, color: [f32; 
     let min_y = left.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
     let w = left.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max) - min_x;
     let h = left.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max) - min_y;
-    if w <= 0.0 || h <= 0.0 { return false; }
-    let points: Vec<_> = left.iter().map(|p| [(p[0] - min_x) / w, (p[1] - min_y) / h]).collect();
-    let cubics = (0..points.len()).map(|i| {
-        let a = points[i];
-        let b = points[(i + 1) % points.len()];
-        Cubic::straight_line(a[0], a[1], b[0], b[1])
-    }).collect();
-    scene.shape_outline(min_x, min_y, w, h, Arc::new(ShapeGeometry::new(cubics, [0.5, 0.5])), color);
+    if w <= 0.0 || h <= 0.0 {
+        return false;
+    }
+    let points: Vec<_> = left
+        .iter()
+        .map(|p| [(p[0] - min_x) / w, (p[1] - min_y) / h])
+        .collect();
+    let cubics = (0..points.len())
+        .map(|i| {
+            let a = points[i];
+            let b = points[(i + 1) % points.len()];
+            Cubic::straight_line(a[0], a[1], b[0], b[1])
+        })
+        .collect();
+    scene.shape_outline(
+        min_x,
+        min_y,
+        w,
+        h,
+        Arc::new(ShapeGeometry::new(cubics, [0.5, 0.5])),
+        color,
+    );
     true
 }
 
@@ -303,7 +374,11 @@ fn push_polyline(scene: &mut Scene, paths: &[Vec<Point>], width: f32, color: [f3
     if !color.iter().all(|value| value.is_finite()) || color[3] <= 0.0 {
         return;
     }
-    let width = if width.is_finite() { width.max(0.5) } else { 1.0 };
+    let width = if width.is_finite() {
+        width.max(0.5)
+    } else {
+        1.0
+    };
     let radius = width * 0.5;
     let step = (width * 0.45).max(1.25);
     let mut push_dot = |x: f32, y: f32| {
@@ -357,12 +432,19 @@ mod tests {
 
     #[test]
     fn shot_card_ring_is_a_single_antialiased_outline() {
-        let path: Vec<_> = (0..=48).map(|i| {
-            let angle = std::f32::consts::TAU * 0.8 * i as f32 / 48.0;
-            Point { x: 20.0 + 12.0 * angle.cos(), y: 20.0 + 12.0 * angle.sin() }
-        }).collect();
+        let path: Vec<_> = (0..=48)
+            .map(|i| {
+                let angle = std::f32::consts::TAU * 0.8 * i as f32 / 48.0;
+                Point {
+                    x: 20.0 + 12.0 * angle.cos(),
+                    y: 20.0 + 12.0 * angle.sin(),
+                }
+            })
+            .collect();
         let scene = shot_card_items_scene(&[ShotDrawItem::Polyline {
-            paths: vec![path], width: 3.0, color: [1.0, 1.0, 1.0, 0.85],
+            paths: vec![path],
+            width: 3.0,
+            color: [1.0, 1.0, 1.0, 0.85],
         }]);
         assert_eq!(scene.shapes.len(), 1);
         assert!(scene.rects.is_empty());
@@ -409,12 +491,12 @@ mod tests {
         assert!(scene
             .rects
             .iter()
-            .any(|rect| rect.x <= 0.0
-                && rect.y <= 0.0
-                && rect.w >= 959.5
-                && rect.h >= 599.5));
+            .any(|rect| rect.x <= 0.0 && rect.y <= 0.0 && rect.w >= 959.5 && rect.h >= 599.5));
         assert!(!scene.texts.is_empty());
-        assert!(!scene.texts.iter().all(|text| text.family == FontFamily::Sans));
+        assert!(!scene
+            .texts
+            .iter()
+            .all(|text| text.family == FontFamily::Sans));
         let opaque = FrozenImage::from_rgba(1, 1, vec![10, 20, 30, 255]).unwrap();
         assert!(matches!(frozen_pixels(&opaque), Cow::Borrowed(_)));
     }
@@ -450,8 +532,8 @@ mod tests {
         // still not reach the icon atlas: the target backdrop owns it at
         // capture resolution. (Through the atlas it was capped at 512px
         // and upscaled over the whole screen.)
-        let path = std::env::temp_dir()
-            .join(format!("bwliss-shot-view-test-{}.png", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("bwliss-shot-view-test-{}.png", std::process::id()));
         let pixels = vec![200u8, 120, 40, 255].repeat(64 * 36);
         FrozenImage::from_rgba(64, 36, pixels)
             .unwrap()
