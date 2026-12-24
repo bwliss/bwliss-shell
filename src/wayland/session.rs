@@ -162,6 +162,7 @@ impl App {
         let destroy = self.session_menu.as_ref().is_some_and(|menu| {
             !menu.state.open
                 && menu.state.close_started_ms.is_some()
+                && !menu.state.has_pending()
                 && menu.state.reveal_at(now_ms, &self.look) <= 0.001
         });
         if destroy {
@@ -169,7 +170,10 @@ impl App {
             return;
         }
         if self.session_menu.as_ref().is_some_and(|menu| {
-            menu.state.open || menu.state.close_started_ms.is_some() || menu.state.armed.is_some()
+            menu.state.open
+                || menu.state.close_started_ms.is_some()
+                || menu.state.has_pending()
+                || menu.state.armed.is_some()
         }) {
             self.dirty_session = true;
         }

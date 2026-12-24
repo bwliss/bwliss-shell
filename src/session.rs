@@ -449,6 +449,11 @@ impl SessionState {
         self.open || self.close_started_ms.is_some()
     }
 
+    /// True while a closed menu still has a delayed action waiting to run.
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Opens the menu at `now_ms`, resetting focus, hover and confirmation.
     pub fn open_at(&mut self, mode: SessionMode, now_ms: u64) {
         self.mode = mode;
@@ -1152,7 +1157,7 @@ pub fn build_session_ui(
                 look.dp(115.0),
                 color_alpha(
                     focus_accent,
-                    (if armed_any { 0.22 } else { 0.14 } + 0.04 * breath) * stage_alpha,
+                    (if armed_any { 0.11 } else { 0.06 } + 0.02 * breath) * stage_alpha,
                 ),
             );
             // Soft counter-drift secondary wash on the opposite side.
@@ -1165,7 +1170,7 @@ pub fn build_session_ui(
                 wash_h,
                 wash_h * 0.5,
                 look.dp(120.0),
-                color_alpha(rgba(theme.primary, 1.0), 0.07 * stage_alpha),
+                color_alpha(rgba(theme.primary, 1.0), 0.03 * stage_alpha),
             );
 
             // Heading: the ask while armed, otherwise a greeting.
@@ -1195,9 +1200,9 @@ pub fn build_session_ui(
             );
             if armed_any {
                 scene.text_glow(
-                    color_alpha(rgba(theme.error, 1.0), 0.38 * stage_alpha),
-                    look.dp(14.0),
-                    0.55,
+                    color_alpha(rgba(theme.error, 1.0), 0.18 * stage_alpha),
+                    look.dp(12.0),
+                    0.35,
                 );
             }
 
@@ -1288,11 +1293,11 @@ pub fn build_session_ui(
                 if hot_clamped > 0.01 || arm_t > 0.01 {
                     let aura_color = mix_rgba(accent, rgba(theme.error, 1.0), arm_t);
                     let pulse = if tile.armed && !state.reduced_motion {
-                        1.0 + 0.14 * (time_s * 4.5).sin()
+                        1.0 + 0.10 * (time_s * 4.5).sin()
                     } else {
                         1.0
                     };
-                    let aura_sigma = look.dp(22.0 + 14.0 * arm_t) * pulse;
+                    let aura_sigma = look.dp(20.0 + 10.0 * arm_t) * pulse;
                     scene.soft_shadow_round_rect(
                         x,
                         y,
@@ -1302,7 +1307,7 @@ pub fn build_session_ui(
                         aura_sigma,
                         color_alpha(
                             aura_color,
-                            (0.32 * hot_clamped + 0.24 * arm_t) * tile_alpha,
+                            (0.14 * hot_clamped + 0.12 * arm_t) * tile_alpha,
                         ),
                     );
                 }
@@ -1379,17 +1384,6 @@ pub fn build_session_ui(
                             start,
                             sweep,
                             color_alpha(rgba(theme.error, 1.0), tile_alpha),
-                        );
-                        // Bright leading-edge bead.
-                        let angle = start + sweep;
-                        let ring_r = (ring_size - thickness) * 0.5;
-                        let cx = x + w * 0.5 + angle.cos() * ring_r;
-                        let cy = y + h * 0.5 + angle.sin() * ring_r;
-                        scene.circle(
-                            cx,
-                            cy,
-                            thickness * 0.9,
-                            color_alpha([1.0, 1.0, 1.0, 1.0], 0.95 * tile_alpha),
                         );
                     }
                 }
