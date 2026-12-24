@@ -225,11 +225,10 @@ impl FontDropdownState {
 }
 
 pub struct ConfirmClearClipboardState {
-    pub popup: glint::modal::ModalDialogPopup,
     pub state: glint::modal::ConfirmDialogState,
     pub layout: glint::modal::ConfirmDialogLayout,
     pub closing: bool,
-    pub close_alpha: f32,
+    pub progress: f32,
     pub last_tick: std::time::Instant,
 }
 
@@ -687,6 +686,7 @@ pub struct CoverOpenWithState {
     pub layout: glint::modal::OpenWithLayout,
     pub scroll_target: f32,
     pub progress: f32,
+    pub last_tick: Instant,
     pub closing: bool,
 }
 

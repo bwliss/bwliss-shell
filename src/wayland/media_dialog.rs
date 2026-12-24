@@ -851,7 +851,8 @@ impl App {
                 ui: glint::modal::OpenWithState::default(),
                 layout: glint::modal::OpenWithLayout::default(),
                 scroll_target: 0.0,
-                progress: if self.motion.reduced { 1.0 } else { 0.0 },
+                progress: 0.0,
+                last_tick: Instant::now(),
                 closing: false,
             });
         }
@@ -865,6 +866,7 @@ impl App {
                     dialog.cover_open_with = None;
                 } else {
                     ow.closing = true;
+                    ow.last_tick = Instant::now();
                 }
             }
         }
@@ -1077,14 +1079,23 @@ impl App {
     }
 
     pub(super) fn media_dialog_key(&mut self, event: &KeyEvent) {
-        let Some((page, eq_open, has_ow)) = self
+        let Some((page, eq_open, ow_closing)) = self
             .media_dialog
             .as_ref()
-            .map(|dialog| (dialog.page, dialog.eq_sheet_open, dialog.cover_open_with.is_some()))
+            .map(|dialog| {
+                (
+                    dialog.page,
+                    dialog.eq_sheet_open,
+                    dialog.cover_open_with.as_ref().map(|ow| ow.closing),
+                )
+            })
         else {
             return;
         };
-        if has_ow {
+        if let Some(closing) = ow_closing {
+            if closing {
+                return;
+            }
             let key = match event.keysym {
                 Keysym::Escape => Some(glint::modal::OpenWithKey::Escape),
                 Keysym::Return => Some(glint::modal::OpenWithKey::Enter),
@@ -1333,6 +1344,9 @@ impl App {
             return;
         }
         if let Some(ow) = dialog.cover_open_with.as_ref() {
+            if ow.closing {
+                return;
+            }
             let max_scroll = ow.items.len().saturating_sub(4) as f32;
             if max_scroll > 0.0 {
                 let delta = notches * 0.75;
@@ -1662,11 +1676,10 @@ impl App {
         };
         let now = Instant::now();
         // Centered OpenWith popup (triggered by clicking the album cover) takes priority.
-        if self
-            .media_dialog
-            .as_ref()
-            .is_some_and(|d| d.cover_open_with.as_ref().is_some_and(|ow| !ow.closing))
-        {
+        if let Some(ow) = self.media_dialog.as_ref().and_then(|d| d.cover_open_with.as_ref()) {
+            if ow.closing {
+                return;
+            }
             match kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                     if let Some(dialog) = self.media_dialog.as_mut() {
@@ -2327,15 +2340,15 @@ impl App {
                 dialog.eq_sheet_t = sheet_tgt;
             }
             if let Some(ow) = dialog.cover_open_with.as_mut() {
-                let target_p = if ow.closing { 0.0 } else { 1.0 };
-                let dp = target_p - ow.progress;
-                if dp.abs() > 0.002 {
-                    let rate = if ow.closing { 0.22 } else { 0.18 };
-                    ow.progress += dp * (if self.motion.reduced { 1.0 } else { rate });
-                    eq_animating = true;
-                } else {
-                    ow.progress = target_p;
-                }
+                let dt = glint::modal::modal_dt(
+                    now.saturating_duration_since(ow.last_tick).as_secs_f32(),
+                    self.look.motion_scale,
+                    self.motion.reduced,
+                );
+                ow.last_tick = now;
+                let open = !ow.closing;
+                ow.progress = glint::modal::advance_modal(ow.progress, open, dt);
+                eq_animating |= ow.progress != if open { 1.0 } else { 0.0 };
                 let at = if ow.ui.always { 1.0 } else { 0.0 };
                 if (at - ow.ui.always_t).abs() > 0.005 {
                     ow.ui.always_t += (at - ow.ui.always_t) * (if self.motion.reduced { 1.0 } else { 0.26 });
@@ -2364,7 +2377,7 @@ impl App {
                 } else {
                     ow.ui.hover_t = ht;
                 }
-                if ow.closing && ow.progress <= 0.01 {
+                if ow.closing && ow.progress == 0.0 {
                     dialog.cover_open_with = None;
                 }
             }
@@ -2724,10 +2737,6 @@ impl App {
                     .get(ow.ui.picked)
                     .map(|it| format!("Always use {} for .png", it.name))
                     .unwrap_or_else(|| "Always use it for .png".to_owned());
-                let eased_p = {
-                    let p = ow.progress.clamp(0.0, 1.0);
-                    1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p)
-                };
                 ow.layout = glint::modal::paint_open_with(
                     &mut ow_scene,
                     viewport,
@@ -2738,7 +2747,7 @@ impl App {
                     &ow.ui,
                     &style,
                     eff_theme,
-                    eased_p,
+                    ow.progress,
                 );
                 ow_scene
             })

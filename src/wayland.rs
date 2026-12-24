@@ -139,7 +139,7 @@ use crate::osd::{
 };
 use crate::polkit::{PolkitEvent, PolkitHandle, PolkitSnapshot};
 use crate::polkit_ui::{
-    build_polkit_ui_with_field, polkit_entrance_scene, polkit_shake_duration_ms,
+    build_polkit_ui_with_field, polkit_modal_scene, polkit_shake_duration_ms,
     polkit_shake_offset, PolkitUi, PolkitUiHit,
 };
 #[cfg(test)]
@@ -588,7 +588,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         polkit_details_open: FoldTween::new(false),
         polkit_focus: true,
         polkit_shake_at: None,
-        polkit_opened_at: None,
+        polkit_progress: 0.0,
+        polkit_closing: None,
         polkit_last_frame: None,
         polkit_pressed: None,
         polkit_surface: None,
@@ -1027,7 +1028,8 @@ pub struct App {
     polkit_details_open: FoldTween,
     polkit_focus: bool,
     polkit_shake_at: Option<Instant>,
-    polkit_opened_at: Option<Instant>,
+    polkit_progress: f32,
+    polkit_closing: Option<PolkitSnapshot>,
     /// Last polkit frame instant for advancing FoldTween/animation state.
     polkit_last_frame: Option<Instant>,
     polkit_pressed: Option<PolkitUiHit>,

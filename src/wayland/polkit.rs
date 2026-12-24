@@ -80,7 +80,7 @@ impl App {
                 self.polkit_details_open = FoldTween::new(false);
                 self.polkit_focus = true;
                 self.polkit_shake_at = None;
-                self.polkit_opened_at = Some(now);
+                self.polkit_closing = None;
                 self.polkit_last_frame = None;
                 self.polkit_pressed = None;
                 if self.polkit_surface.is_none() {
@@ -106,23 +106,21 @@ impl App {
             if next.open && next.granted && !prev.granted {
                 eprintln!("Bwliss: polkit authorised");
             }
-            if !next.open {
+            if !next.open && prev.open {
                 self.clear_polkit_input();
+                self.polkit_secret_visible = false;
                 self.polkit_pressed = None;
-                self.destroy_polkit_surface();
-                self.polkit_opened_at = None;
-                self.polkit_last_frame = None;
+                self.polkit_closing = Some(prev);
+                self.polkit_last_frame = Some(now);
                 self.polkit_shake_at = None;
-            } else if let Some(surface) = self.polkit_surface.as_mut() {
-                surface.layer.set_keyboard_interactivity(if next.granted {
+            }
+            if let Some(surface) = self.polkit_surface.as_mut() {
+                surface.layer.set_keyboard_interactivity(if !next.open || next.granted {
                     KeyboardInteractivity::None
                 } else {
                     KeyboardInteractivity::Exclusive
                 });
                 surface.layer.commit();
-                surface.ui = None;
-            }
-            if let Some(surface) = self.polkit_surface.as_mut() {
                 surface.ui = None;
             }
         }
@@ -199,6 +197,8 @@ impl App {
             drop(surface.target.take());
             drop(surface.layer);
         }
+        self.polkit_progress = 0.0;
+        self.polkit_closing = None;
         self.dirty_polkit = false;
         self.polkit_error = None;
         self.polkit_last_frame = None;
@@ -362,7 +362,7 @@ impl App {
         let Some(surface) = self.polkit_surface.as_ref() else {
             return;
         };
-        if !surface.configured {
+        if !surface.configured || !self.polkit_snapshot.open {
             return;
         }
         let (x, y) = (position.0 as f32, position.1 as f32);
@@ -403,10 +403,6 @@ impl App {
                 return;
             }
         };
-        if !open {
-            self.destroy_polkit_surface();
-            return;
-        }
         if !configured {
             return;
         }
@@ -419,6 +415,14 @@ impl App {
                     .clamp(0.0, 0.1)
             });
         self.polkit_last_frame = Some(now);
+        let modal_dt = glint::modal::modal_dt(dt, self.look.motion_scale, self.motion.reduced);
+        self.polkit_progress = glint::modal::advance_modal(self.polkit_progress, open, modal_dt);
+        if !open && self.polkit_progress == 0.0 {
+            self.destroy_polkit_surface();
+            return;
+        }
+        let frame = glint::modal::ModalFrame::new(self.polkit_progress);
+        let modal_active = self.polkit_progress != if open { 1.0 } else { 0.0 };
         self.sync_polkit_details_motion();
         let details_active = self.polkit_details_open.advance(dt);
         let shake_elapsed_ms = self
@@ -436,8 +440,9 @@ impl App {
         let field_active = self
             .polkit_field
             .animating(now_ms, &crate::lockscreen::auth_field_metrics(&self.look));
-        let ui = build_polkit_ui_with_field(
-            &self.polkit_snapshot,
+        let snapshot = self.polkit_closing.as_ref().unwrap_or(&self.polkit_snapshot);
+        let mut ui = build_polkit_ui_with_field(
+            snapshot,
             &self.polkit_field,
             now_ms,
             self.polkit_focus,
@@ -448,20 +453,6 @@ impl App {
             width,
             height,
         );
-        let entrance_ms = self.look.ms(300.0).max(1.0);
-        let elapsed_ms = self
-            .polkit_opened_at
-            .map_or(entrance_ms, |at| {
-                now.saturating_duration_since(at).as_secs_f32() * 1000.0
-            });
-        let progress = if self.motion.reduced {
-            1.0
-        } else {
-            (elapsed_ms / entrance_ms).clamp(0.0, 1.0)
-        };
-        let entrance_active = self.polkit_opened_at.is_some()
-            && !self.motion.reduced
-            && progress < 1.0;
         // Success morph (icon slide + "Authenticated") runs inside the
         // grant-hold window; keep repainting until it settles.
         let success_active = self.polkit_snapshot.granted
@@ -469,7 +460,7 @@ impl App {
                 .polkit_snapshot
                 .granted_at_ms
                 .is_some_and(|at| now_ms.saturating_sub(at) < 700);
-        let scene = polkit_entrance_scene(&ui, progress, &self.look);
+        let scene = polkit_modal_scene(&mut ui, frame);
         if let Some(surface) = self.polkit_surface.as_mut() {
             surface.ui = Some(ui);
         }
@@ -486,7 +477,7 @@ impl App {
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
-                self.dirty_polkit = entrance_active
+                self.dirty_polkit = modal_active
                     || shake_active
                     || details_active
                     || field_active

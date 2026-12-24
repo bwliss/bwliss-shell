@@ -68,6 +68,7 @@ pub enum PolkitUiHit {
 /// Built dialog scene and hit regions.
 pub struct PolkitUi {
     pub scene: Scene,
+    backdrop: Scene,
     hits: Vec<(PolkitHitBox, PolkitUiHit)>,
     card_bounds: PolkitHitBox,
 }
@@ -281,13 +282,6 @@ fn prompt_label(prompt: &str) -> String {
     }
 }
 
-fn back_out(t: f32, overshoot: f32) -> f32 {
-    let c1 = overshoot;
-    let c3 = c1 + 1.0;
-    let u = t - 1.0;
-    1.0 + c3 * u * u * u + c1 * u * u
-}
-
 fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
@@ -438,6 +432,7 @@ fn build_polkit_ui_inner(
     if !snapshot.open {
         return PolkitUi {
             scene,
+            backdrop: Scene::new([0.0; 4]),
             hits,
             card_bounds: empty_card,
         };
@@ -651,8 +646,9 @@ fn build_polkit_ui_inner(
         width: card_w,
         pad,
     };
+    let mut backdrop = Scene::new([0.0; 4]);
     glint::modal::paint_modal_backdrop(
-        &mut scene,
+        &mut backdrop,
         Rect::new(0.0, 0.0, width, height),
         theme,
         &modal_style,
@@ -1096,6 +1092,7 @@ fn build_polkit_ui_inner(
 
     PolkitUi {
         scene,
+        backdrop,
         hits,
         card_bounds,
     }
@@ -1118,26 +1115,17 @@ struct Colors {
     success: Rgba,
 }
 
-/// Scale/blur/fade entrance for an already built dialog.  `progress` runs
-/// from 0 (just appearing) to 1 (settled); the settled scene is returned
-/// unchanged for progress >= 1.
-pub fn polkit_entrance_scene(ui: &PolkitUi, progress: f32, look: &LookConfig) -> Scene {
-    let progress = if progress.is_finite() {
-        progress.clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    if progress >= 1.0 {
-        return ui.scene.clone();
-    }
-    let card = ui.card_bounds;
-    let origin = (card.cx(), card.cy());
-    let scale = 0.9 + 0.1 * back_out(progress, 0.7);
+/// Composes the stationary scrim and moving card, updating the card's hit regions.
+pub fn polkit_modal_scene(ui: &mut PolkitUi, frame: glint::modal::ModalFrame) -> Scene {
+    let card = Rect::new(
+        ui.card_bounds.x, ui.card_bounds.y, ui.card_bounds.w, ui.card_bounds.h,
+    );
     let mut scene = Scene::new([0.0; 4]);
-    scene.append_scaled_transformed(&ui.scene, origin, scale, (0.0, 0.0), progress);
-    let blur = (1.0 - progress) * look.dp(16.0);
-    if blur > 0.25 {
-        scene = scene.blurred(blur);
+    scene.append_transformed(&ui.backdrop, (0.0, 0.0), frame.scrim);
+    frame.paint(&mut scene, &ui.scene, card);
+    for (hit, _) in ui.hits.iter_mut().skip(1) {
+        let rect = frame.rect(Rect::new(hit.x, hit.y, hit.w, hit.h), card);
+        *hit = PolkitHitBox { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
     }
     scene
 }
@@ -1416,24 +1404,21 @@ mod tests {
     }
 
     #[test]
-    fn entrance_scene_scales_and_settles() {
+    fn modal_scene_keeps_scrim_fixed_and_moves_card_hits() {
         let look = LookConfig::default();
         let theme = ThemePalette::default();
         let snap = snapshot();
-        let ui = build_polkit_ui(
+        let mut ui = build_polkit_ui(
             &snap, "pw", true, 0.0, 0.0, false, &theme, &look, 900.0, 700.0,
         );
-        let settled = polkit_entrance_scene(&ui, 1.0, &look);
-        assert_eq!(settled.rects.len(), ui.scene.rects.len());
-        // Just before settling (blur radius under the threshold) the scaled
-        // scene still contains the card content.
-        let nearly = polkit_entrance_scene(&ui, 0.995, &look);
-        assert!(!nearly.texts.is_empty());
-        // At 0.5 the scene is wrapped in the blur layer, so direct items are
-        // intentionally empty; it still produces a valid scene.
-        let _mid = polkit_entrance_scene(&ui, 0.5, &look);
-        let start = polkit_entrance_scene(&ui, 0.0, &look);
-        assert!(start.texts.is_empty());
+        let before = ui.hits[1].0;
+        let mid = polkit_modal_scene(&mut ui, glint::modal::ModalFrame::new(0.4));
+        assert!(!mid.texts.is_empty());
+        assert_eq!(mid.rects[0].w, 900.0);
+        assert_eq!(mid.rects[0].h, 700.0);
+        assert!(ui.hits[1].0.w < before.w);
+        let closed = polkit_modal_scene(&mut ui, glint::modal::ModalFrame::new(0.0));
+        assert!(closed.texts.is_empty() && closed.rects.is_empty());
     }
 
     #[test]

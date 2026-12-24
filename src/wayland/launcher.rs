@@ -598,27 +598,17 @@ impl App {
             let dock_rect = launcher.dock_rect();
             if let Some(confirm) = launcher.confirm_clear_clipboard.as_mut() {
                 let now = Instant::now();
-                let dt = now
-                    .saturating_duration_since(confirm.last_tick)
-                    .as_secs_f32()
-                    .clamp(0.0, 0.05);
+                let dt = glint::modal::modal_dt(
+                    now.saturating_duration_since(confirm.last_tick).as_secs_f32(),
+                    self.look.motion_scale,
+                    self.motion.reduced,
+                );
                 confirm.last_tick = now;
-                let (alpha, scale) = if confirm.closing {
-                    confirm.close_alpha = (confirm.close_alpha - dt * 7.5).clamp(0.0, 1.0);
-                    let a = confirm.close_alpha;
-                    let s = 0.94 + 0.06 * a;
-                    if a <= 0.01 {
-                        drop_modal = true;
-                    } else {
-                        modal_animating = true;
-                    }
-                    (a, s)
-                } else {
-                    modal_animating |= confirm.popup.advance(dt);
-                    let (a, s) = confirm.popup.transform();
-                    confirm.close_alpha = a;
-                    (a, s)
-                };
+                let open = !confirm.closing;
+                confirm.progress = glint::modal::advance_modal(confirm.progress, open, dt);
+                drop_modal = !open && confirm.progress == 0.0;
+                modal_animating = confirm.progress != if open { 1.0 } else { 0.0 };
+                let frame = glint::modal::ModalFrame::new(confirm.progress);
                 if !drop_modal {
                     let layout = launcher_layout_for_model(&model, &self.look);
                     let offset = dock_rect
@@ -643,7 +633,7 @@ impl App {
                         viewport.w,
                         viewport.h,
                         panel_radius,
-                        [0.0, 0.0, 0.0, style.modal.scrim_alpha * alpha],
+                        [0.0, 0.0, 0.0, style.modal.scrim_alpha * frame.scrim],
                     );
                     confirm.layout = glint::modal::paint_confirm_dialog(
                         &mut overlay,
@@ -655,8 +645,7 @@ impl App {
                         &confirm.state,
                         &style,
                         theme,
-                        alpha,
-                        scale,
+                        frame,
                     );
                     modal_scene = Some(overlay);
                 }
@@ -1037,15 +1026,11 @@ impl App {
 
     pub(super) fn open_confirm_clear_clipboard(&mut self) {
         if let Some(launcher) = self.launcher.as_mut() {
-            let mut popup = glint::modal::ModalDialogPopup::default();
-            popup.set_reduced_motion(self.motion.reduced);
-            popup.open();
             launcher.confirm_clear_clipboard = Some(ConfirmClearClipboardState {
-                popup,
                 state: glint::modal::ConfirmDialogState::default(),
                 layout: glint::modal::ConfirmDialogLayout::default(),
                 closing: false,
-                close_alpha: 0.0,
+                progress: 0.0,
                 last_tick: Instant::now(),
             });
             launcher.hover = None;
