@@ -1713,7 +1713,10 @@ impl App {
                         );
                         self.launcher_wheel_accum = remainder;
                         if steps != 0 {
-                            if self.launcher_state.mode() == LauncherMode::Wallpapers {
+                            if matches!(
+                                self.launcher_state.mode(),
+                                LauncherMode::Wallpapers | LauncherMode::Clipboard
+                            ) {
                                 self.launcher_state.step_selection_clamped(steps);
                             } else {
                                 self.launcher_state.move_selection(steps);
