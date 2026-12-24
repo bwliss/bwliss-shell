@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -1021,9 +1021,198 @@ fn mix_rgb(base: Rgb, tint: Rgb, amount: f32) -> Rgb {
     ]
 }
 
-/// Builds a full Material palette around a cover-derived seed, keeping the
-/// current light/dark scheme and contrast roles from the shell theme.
+/// Auto-detects the most fitting `matugen` Material 3 scheme from a cover's
+/// seed colour saturation and chroma. Never selects `scheme-expressive` from
+/// saturation alone because M3 Expressive intentionally rotates the primary
+/// hue away from the seed (e.g. orange → purple, blue → green); call
+/// [`detect_matugen_scheme_for_asset`] when the cover pixels are available.
+pub fn detect_matugen_scheme(seed: [u8; 3]) -> &'static str {
+    let (_hue, sat, _) = hsl_of(seed);
+    let chroma = (f32::from(*seed.iter().max().unwrap())
+        - f32::from(*seed.iter().min().unwrap()))
+        / 255.0;
+    if sat < 0.14 || chroma < 0.14 {
+        "scheme-monochrome"
+    } else if sat < 0.28 || chroma < 0.24 {
+        "scheme-neutral"
+    } else {
+        "scheme-content"
+    }
+}
+
+/// Measures how many distinct chromatic hue bands (out of 12, each 30° wide)
+/// carry meaningful coverage in the cover image. Monochromatic and duotone
+/// covers score 1–3; vibrant multi-color collages/rainbows score 5+.
+pub fn distinct_hue_bands_from_asset(asset: &IconAsset) -> usize {
+    let w = asset.width as usize;
+    let h = asset.height as usize;
+    if w == 0 || h == 0 {
+        return 0;
+    }
+    let step = ((w.max(h) as f32 / 64.0).ceil() as usize).max(1);
+    let mut band_counts = [0.0f32; 12];
+    let mut band_chroma = [0.0f32; 12];
+    let mut total = 0.0f32;
+    let mut y = 0usize;
+    while y < h {
+        let mut x = 0usize;
+        while x < w {
+            let idx = (y * w + x) * 4;
+            let alpha = asset.pixels[idx + 3];
+            if alpha >= 48 {
+                let inv = 255.0 / f32::from(alpha);
+                let r = (f32::from(asset.pixels[idx]) * inv).clamp(0.0, 255.0);
+                let g = (f32::from(asset.pixels[idx + 1]) * inv).clamp(0.0, 255.0);
+                let b = (f32::from(asset.pixels[idx + 2]) * inv).clamp(0.0, 255.0);
+                let rgb = [r.round() as u8, g.round() as u8, b.round() as u8];
+                let chroma = (f32::from(*rgb.iter().max().unwrap())
+                    - f32::from(*rgb.iter().min().unwrap()))
+                    / 255.0;
+                let (hue, sat, lightness) = hsl_of(rgb);
+                total += 1.0;
+                if chroma >= 0.16 && sat >= 0.22 && (0.08..=0.92).contains(&lightness) {
+                    if let Some(hue) = hue {
+                        let band = ((hue * 12.0) as usize) % 12;
+                        band_counts[band] += 1.0;
+                        band_chroma[band] += chroma;
+                    }
+                }
+            }
+            x += step;
+        }
+        y += step;
+    }
+    if total <= 0.0 {
+        return 0;
+    }
+    (0..12)
+        .filter(|&i| {
+            band_counts[i] / total >= 0.035 && (band_chroma[i] / band_counts[i].max(1.0)) >= 0.22
+        })
+        .count()
+}
+
+/// Picks the `matugen` scheme using both seed chroma and actual hue variety
+/// across the cover image. `scheme-expressive` is reserved strictly for covers
+/// with a genuinely wide variety of distinct hues (`>= 5` of 12 hue bands),
+/// keeping single-hue/duotone covers faithful to their real color.
+pub fn detect_matugen_scheme_for_asset(seed: [u8; 3], asset: Option<&IconAsset>) -> &'static str {
+    let base = detect_matugen_scheme(seed);
+    if base != "scheme-content" {
+        return base;
+    }
+    if let Some(asset) = asset {
+        let hue_bands = distinct_hue_bands_from_asset(asset);
+        if hue_bands >= 5 {
+            return "scheme-expressive";
+        }
+    }
+    "scheme-content"
+}
+
+fn parse_hex_rgb(hex: &str) -> Option<Rgb> {
+    let h = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+    if h.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+    Some([r, g, b])
+}
+
+fn matugen_palette_cached(base: &ThemePalette, seed: [u8; 3], scheme: &'static str) -> Option<ThemePalette> {
+    static CACHE: OnceLock<Mutex<HashMap<(Rgb, &'static str, bool), Option<ThemePalette>>>> =
+        OnceLock::new();
+    let is_light = base.is_light();
+    let key = (seed, scheme, is_light);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(&key) {
+            return *hit;
+        }
+    }
+    let hex = format!("#{:02x}{:02x}{:02x}", seed[0], seed[1], seed[2]);
+    let mode = if is_light { "light" } else { "dark" };
+    let output = Command::new("matugen")
+        .args(["color", "hex", &hex, "-t", scheme, "-m", mode, "-j", "hex", "--dry-run"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok();
+    let parsed = output.and_then(|out| {
+        if !out.status.success() {
+            return None;
+        }
+        let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        let colors = val.get("colors")?;
+        let role = |name: &str, fallback: Rgb| -> Rgb {
+            colors
+                .get(name)
+                .and_then(|r| r.get(mode).or_else(|| r.get("default")))
+                .and_then(|c| c.get("color"))
+                .and_then(serde_json::Value::as_str)
+                .and_then(parse_hex_rgb)
+                .unwrap_or(fallback)
+        };
+        let mut p = *base;
+        p.source_color = seed;
+        p.primary = role("primary", p.primary);
+        p.on_primary = role("on_primary", p.on_primary);
+        p.primary_container = role("primary_container", p.primary_container);
+        p.on_primary_container = role("on_primary_container", p.on_primary_container);
+        p.inverse_primary = role("inverse_primary", p.inverse_primary);
+        p.secondary = role("secondary", p.secondary);
+        p.on_secondary = role("on_secondary", p.on_secondary);
+        p.secondary_container = role("secondary_container", p.secondary_container);
+        p.on_secondary_container = role("on_secondary_container", p.on_secondary_container);
+        p.tertiary = role("tertiary", p.tertiary);
+        p.on_tertiary = role("on_tertiary", p.on_tertiary);
+        p.tertiary_container = role("tertiary_container", p.tertiary_container);
+        p.on_tertiary_container = role("on_tertiary_container", p.on_tertiary_container);
+        p.surface_tint = role("surface_tint", p.primary);
+        p.surface = role("surface", p.surface);
+        p.surface_dim = role("surface_dim", p.surface_dim);
+        p.surface_bright = role("surface_bright", p.surface_bright);
+        p.surface_container_lowest = role("surface_container_lowest", p.surface_container_lowest);
+        p.surface_container_low = role("surface_container_low", p.surface_container_low);
+        p.surface_container = role("surface_container", p.surface_container);
+        p.surface_container_high = role("surface_container_high", p.surface_container_high);
+        p.surface_container_highest = role("surface_container_highest", p.surface_container_highest);
+        p.on_surface = role("on_surface", p.on_surface);
+        p.on_surface_variant = role("on_surface_variant", p.on_surface_variant);
+        p.outline = role("outline", p.outline);
+        p.outline_variant = role("outline_variant", p.outline_variant);
+        Some(p)
+    });
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 64 {
+            guard.clear();
+        }
+        guard.insert(key, parsed);
+    }
+    parsed
+}
+
+/// Builds a full Material palette around a cover-derived seed using `matugen`
+/// (with an auto-detected scheme type), falling back to the built-in HSL tonal
+/// generator if `matugen` is unavailable.
 pub fn media_palette(base: &ThemePalette, seed: [u8; 3]) -> ThemePalette {
+    media_palette_for_asset(base, seed, None)
+}
+
+/// Like [`media_palette`], also inspects `asset` hue diversity so
+/// `scheme-expressive` is only chosen for genuinely multi-color covers.
+pub fn media_palette_for_asset(
+    base: &ThemePalette,
+    seed: [u8; 3],
+    asset: Option<&IconAsset>,
+) -> ThemePalette {
+    let scheme = detect_matugen_scheme_for_asset(seed, asset);
+    if let Some(matugen) = matugen_palette_cached(base, seed, scheme) {
+        return matugen;
+    }
     let is_light = base.is_light();
     let (hue, sat, _) = hsl_of(seed);
     // A near-achromatic seed stays neutral: never amplify a faint tint
@@ -1576,6 +1765,33 @@ mod tests {
         let tinted = media_palette(&ThemePalette::default(), [240, 232, 205]);
         assert_eq!(tinted.primary[0], tinted.primary[1]);
         assert_eq!(tinted.primary[1], tinted.primary[2]);
+    }
+
+    #[test]
+    fn expressive_only_triggers_for_wide_hue_variety() {
+        let orange = IconAsset::from_premultiplied_rgba(4, 4, [255, 170, 51, 255].repeat(16)).unwrap();
+        let blue = IconAsset::from_premultiplied_rgba(4, 4, [79, 155, 255, 255].repeat(16)).unwrap();
+        assert_eq!(detect_matugen_scheme_for_asset([255, 170, 51], Some(&orange)), "scheme-content");
+        assert_eq!(detect_matugen_scheme_for_asset([79, 155, 255], Some(&blue)), "scheme-content");
+
+        // 6 distinct saturated hues across the wheel -> expressive unlocked.
+        let mut rainbow_px = Vec::with_capacity(6 * 6 * 4);
+        let hues: [[u8; 4]; 6] = [
+            [255, 40, 40, 255],
+            [255, 180, 30, 255],
+            [230, 240, 30, 255],
+            [40, 220, 90, 255],
+            [40, 140, 255, 255],
+            [200, 60, 255, 255],
+        ];
+        for _row in 0..6 {
+            for col in 0..6 {
+                rainbow_px.extend_from_slice(&hues[col]);
+            }
+        }
+        let rainbow = IconAsset::from_premultiplied_rgba(6, 6, rainbow_px).unwrap();
+        assert!(distinct_hue_bands_from_asset(&rainbow) >= 5);
+        assert_eq!(detect_matugen_scheme_for_asset([255, 40, 40], Some(&rainbow)), "scheme-expressive");
     }
 
     #[test]
