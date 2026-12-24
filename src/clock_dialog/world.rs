@@ -114,7 +114,7 @@ fn saved_card(
     // crowd the curves; insets below (20dp sides, 18dp top, 30dp bottom
     // text line) keep every glyph clear of the arc.
     let card_r = look.rad(20.0);
-    let card_glass = look.glass_alpha.clamp(0.84, 0.96);
+    let card_glass = look.glass_alpha.clamp(0.84, 0.94);
     // City is the LAST segment (Lucid `cityOf`, e.g.
     // `America/Argentina/Buenos_Aires` → "Buenos Aires"); region is the
     // first. Splitting on the first slash showed "Argentina/Bu…" instead.
@@ -296,7 +296,7 @@ pub fn paint_world(
     let gap = look.dp(12.0);
     let cols = 3usize;
     let cw = (vp.w - gap * (cols - 1) as f32) / cols as f32;
-    let card_glass = look.glass_alpha.clamp(0.84, 0.96);
+    let card_glass = look.glass_alpha.clamp(0.84, 0.94);
     let unix_now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);

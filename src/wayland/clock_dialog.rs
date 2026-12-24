@@ -219,6 +219,7 @@ impl App {
             bar_offset,
         );
         let panel_face = ui.panel;
+        let anchor = popup_morph_origin(anchor, panel_face, &self.look);
         let base_scene = ui.scene.clone();
         let sliding_content = ui.sliding_content.clone();
         let under_content = ui.under_content.clone();

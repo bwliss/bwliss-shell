@@ -1155,7 +1155,7 @@ fn paint_level_face(
     };
     let inactive = rgba(
         theme.surface_container_highest,
-        look.glass_alpha.clamp(0.84, 0.96),
+        look.glass_alpha.clamp(0.84, 0.94),
     );
     let handle_w = look
         .dp(4.0 + 2.0 * visual.hover_t - 4.0 * visual.drag_t)
@@ -1352,7 +1352,7 @@ fn paint_segment_face(
                 rail_h * 0.5,
                 rgba(
                     theme.surface_container_highest,
-                    look.glass_alpha.clamp(0.84, 0.96),
+                    look.glass_alpha.clamp(0.84, 0.94),
                 ),
             );
         }
@@ -1375,7 +1375,7 @@ fn paint_toggle_face(
     let badge_y = card.cy() - badge_size * 0.5;
     let badge_off = rgba(
         theme.surface_container_highest,
-        look.glass_alpha.clamp(0.84, 0.96),
+        look.glass_alpha.clamp(0.84, 0.94),
     );
     let badge_on = rgba(theme.primary, 1.0);
     let badge_fill = mix_rgba(badge_off, badge_on, active_t);

@@ -572,8 +572,35 @@ pub fn panel_transition_faced_content(
 /// radius morphing), content stays unscaled and fades in behind a
 /// delay, exit is the emphasized-accel reverse. This is the shared
 /// enter/exit motion for tray, media dialog and clock dialog panels.
+pub(crate) fn popup_morph_origin(
+    anchor: Option<Rect>,
+    panel: Rect,
+    look: &LookConfig,
+) -> Option<Rect> {
+    if !look.bar.popup_mode {
+        return anchor;
+    }
+    let pill = anchor?;
+    let height = if look.bar.popup_notched {
+        1.0
+    } else {
+        pill.h.min(panel.h)
+    };
+    Some(Rect {
+        x: pill.x.clamp(panel.x, panel.right() - 1.0),
+        y: if look.bar.position == "bottom" {
+            panel.bottom() - height
+        } else {
+            panel.y
+        },
+        w: pill.w.min(panel.w),
+        h: height,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PanelRectMorph {
+    pub openness: f32,
     pub rect: Rect,
     pub radius: f32,
     pub content_alpha: f32,
@@ -620,6 +647,7 @@ pub fn panel_rect_morph(
     if reduced {
         let done = closing.is_some();
         return PanelRectMorph {
+            openness: if done { 0.0 } else { 1.0 },
             rect: face,
             radius: face_radius,
             content_alpha: if done { 0.0 } else { 1.0 },
@@ -630,6 +658,7 @@ pub fn panel_rect_morph(
     }
     if closing.is_some() && elapsed_ms >= duration_ms {
         return PanelRectMorph {
+            openness: 0.0,
             rect: face,
             radius: face_radius,
             content_alpha: 0.0,
@@ -640,6 +669,7 @@ pub fn panel_rect_morph(
     }
     if closing.is_none() && elapsed_ms >= morph_ms.max(look.bar_ms(70.0) + look.bar_ms(180.0)) {
         return PanelRectMorph {
+            openness: 1.0,
             rect: face,
             radius: face_radius,
             content_alpha: 1.0,
@@ -662,7 +692,7 @@ pub fn panel_rect_morph(
     } else {
         crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.0).clamp(0.0, 1.0)
     };
-    let start = anchor.unwrap_or(Rect {
+    let start = popup_morph_origin(anchor, face, look).unwrap_or(Rect {
         x: face.cx() - face.w * 0.5,
         y: face.y - look.dp(8.0),
         w: face.w,
@@ -673,7 +703,11 @@ pub fn panel_rect_morph(
     let h = mix(start.h, face.h);
     let rect = Rect {
         x: mix(start.x + start.w, face.x + face.w) - w,
-        y: mix(start.y, face.y),
+        y: if look.bar.position == "bottom" {
+            mix(start.bottom(), face.bottom()) - h
+        } else {
+            mix(start.y, face.y)
+        },
         w,
         h,
     };
@@ -690,6 +724,7 @@ pub fn panel_rect_morph(
         look.dp(16.0) * (1.0 - fraction(elapsed_ms, look.bar_ms(200.0)))
     };
     PanelRectMorph {
+        openness: p,
         rect,
         radius,
         content_alpha,
@@ -727,6 +762,14 @@ pub fn panel_rect_morph_content(
         reduced,
         overshoot,
     );
+    paint_panel_rect_morph(scene, face, morph)
+}
+
+pub(crate) fn paint_panel_rect_morph(
+    scene: Scene,
+    face: Rect,
+    morph: PanelRectMorph,
+) -> (Scene, f32, bool, bool) {
     if morph.done {
         return (Scene::new([0.; 4]), 0.0, false, true);
     }

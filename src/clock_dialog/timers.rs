@@ -35,7 +35,7 @@ pub fn paint_timers(
         h: (vp.h - pomo_h - gap).max(120.0),
     };
     let card_r = look.rad(28.0);
-    let card_glass = look.glass_alpha.clamp(0.84, 0.96);
+    let card_glass = look.glass_alpha.clamp(0.84, 0.94);
 
     scene.round_rect(
         dial_card.x,
@@ -556,7 +556,7 @@ pub fn paint_stopwatch(
         h: vp.h,
     };
     let card_r = look.rad(28.0);
-    let card_glass = look.glass_alpha.clamp(0.84, 0.96);
+    let card_glass = look.glass_alpha.clamp(0.84, 0.94);
     scene.round_rect(
         face.x,
         face.y,

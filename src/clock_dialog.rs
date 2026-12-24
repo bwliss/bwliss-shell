@@ -270,12 +270,16 @@ pub fn build_clock_dialog(
         ),
         (panel, ClockHit::Panel),
     ];
-    scene.outlined_round_rect(
+    scene.outlined_round_rect_radii(
         panel.x,
         panel.y,
         panel.w,
         panel.h,
-        radius,
+        look.bar_panel_radii(
+            radius,
+            (panel.x, panel.right()),
+            anchor.map(|r| (r.x, r.right())),
+        ),
         1.0,
         rgba(theme.surface_container, glass),
         rgba(theme.outline_variant, 0.5),
@@ -499,7 +503,11 @@ pub fn clock_entrance_frame(
     let h = mix(start.h, face.h);
     let morph_rect = Rect {
         x: mix(start.x + start.w, face.x + face.w) - w,
-        y: mix(start.y, face.y),
+        y: if look.bar.position == "bottom" {
+            mix(start.bottom(), face.bottom()) - h
+        } else {
+            mix(start.y, face.y)
+        },
         w,
         h,
     };
@@ -527,13 +535,14 @@ pub fn clock_entrance_frame(
     let mut frame = Scene::new([0.0; 4]);
     if let Some(face_index) = face_index {
         let face_rect = content.rects.remove(face_index);
+        let radii = face_rect.radii.map(|r| mix((start.h * 0.5).min(r), r));
         if let Some((width, ink)) = face_rect.border {
-            frame.outlined_round_rect(
+            frame.outlined_round_rect_radii(
                 morph_rect.x,
                 morph_rect.y,
                 morph_rect.w,
                 morph_rect.h,
-                morph_radius,
+                radii,
                 width,
                 face_rect.fill,
                 ink,
