@@ -1104,7 +1104,7 @@ impl App {
             Ok(child) => {
                 eprintln!("Bwliss: removed clipboard entry {id}");
                 self.launched_children.push(child);
-                self.spawn_launcher_clipboard();
+                self.launcher_state.remove_clipboard_entry(id);
                 self.dirty_launcher = true;
             }
             Err(err) => self.launcher_error(format!("Could not remove clipboard entry: {err}")),

@@ -1777,6 +1777,18 @@ impl Launcher {
             .unwrap_or(0)
     }
 
+    /// Optimistically removes a clipboard entry by id and recomputes results.
+    pub fn remove_clipboard_entry(&mut self, id: &str) -> bool {
+        let before = self.clipboard.len();
+        self.clipboard.retain(|entry| entry.id != id);
+        let removed = self.clipboard.len() != before;
+        if removed && self.mode() == LauncherMode::Clipboard {
+            let selected = self.selected_action();
+            self.recompute_keep(selected);
+        }
+        removed
+    }
+
     /// Delete-key action for the selected clipboard row.
     #[must_use]
     pub fn selected_clipboard_remove(&self) -> Option<LauncherAction> {
