@@ -1906,9 +1906,13 @@ fn nav_scrolls_every_page_through_one_vertical_column() {
             layout.layout_navigation(height, SettingsPage::General, Some(index as f32 * 42.0));
             assert!(layout.nav.iter().any(|(candidate, ..)| *candidate == page));
             for (_, _, _, rect) in &layout.nav {
-                // The first row may sit part-way through the viewport top
-                // while scrolling (by less than one stride).
-                assert!(rect.y >= layout.search.bottom() - 42.0 && rect.bottom() <= height);
+                // Rows may sit part-way through either viewport edge while
+                // scrolling (by less than one stride) so they can gradient-fade.
+                assert!(
+                    rect.y >= layout.search.bottom() - 42.0
+                        && rect.y < height
+                        && rect.bottom() <= height + 42.0
+                );
                 assert_eq!(rect.x, layout.nav[0].3.x);
                 assert!(rect.right() <= layout.rail_w);
             }
@@ -2439,6 +2443,48 @@ fn tray_icons_mode_highlights_menu_open_and_anchors_two_line_tooltip() {
         .expect("tooltip title");
     assert!(hover_scene.texts.iter().any(|text| text.text == "Syncing"));
     assert!((title_text.x - layout.tray_slots[0].cx()).abs() < 2.0);
+}
+
+#[test]
+fn rail_scroll_paints_partial_rows_with_edge_gradient_alpha() {
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::General;
+    model.height = 420.0;
+    model.rail_scroll = Some(100.0);
+    let layout = settings_layout_for(&model, model.height, model.page);
+    let top = layout.search.bottom() + 8.0;
+    let bottom = model.height - 8.0;
+    let (page, expected) = layout
+        .nav
+        .iter()
+        .filter_map(|(page, _, _, rect)| {
+            let cy = rect.cy();
+            if cy < top || cy > bottom {
+                return None;
+            }
+            let alpha = settings_rail_scroll_fade(
+                cy,
+                top,
+                bottom,
+                layout.rail_scroll,
+                layout.rail_scroll_limit,
+                rect.h,
+            );
+            (alpha > 0.02 && alpha < 0.95).then_some((*page, alpha))
+        })
+        .next()
+        .expect("a row in the top/bottom fade zone");
+    let scene = settings_scene(&model);
+    let label = page.rail_label();
+    assert!(
+        scene.texts.iter().any(|text| {
+            text.text == label
+                && text.family == FontFamily::Sans
+                && text.size < 18.0
+                && (text.color[3] - expected).abs() < 0.02
+        }),
+        "rail row {label:?} should paint with gradient alpha {expected}"
+    );
 }
 
 #[test]

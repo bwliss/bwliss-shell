@@ -891,6 +891,33 @@ pub fn settings_expanded(width: f32) -> bool {
     width >= 880.0
 }
 
+/// Vertical edge fade for a rail item at `y`, matching the OpenWith list's
+/// scroll-edge gradient: rows fade in/out over the top and bottom of the rail
+/// viewport, and the edge fade itself eases in only while content exists
+/// beyond that edge so the resting top/bottom rows stay fully opaque.
+pub fn settings_rail_scroll_fade(
+    y: f32,
+    top: f32,
+    bottom: f32,
+    scroll: f32,
+    scroll_limit: f32,
+    row_h: f32,
+) -> f32 {
+    let smooth01 = |t: f32| -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let row_h = row_h.max(1.0);
+    let edge = row_h * 0.65;
+    let ramp = (row_h * 0.55).max(1.0);
+    let top_strength = smooth01(scroll / ramp);
+    let bottom_strength = smooth01((scroll_limit - scroll) / ramp);
+    let top_t = smooth01((y - top) / edge);
+    let bottom_t = smooth01((bottom - y) / edge);
+    (1.0 - top_strength + top_strength * top_t)
+        * (1.0 - bottom_strength + bottom_strength * bottom_t)
+}
+
 /// Whether the rail draws expanded, taking only the user's collapse toggle
 /// (and the 880 px floor) into account. Searching must NOT unfold a
 /// collapsed rail (user requirement, superseding Lucid's
@@ -1280,7 +1307,7 @@ impl SettingsLayout {
         self.nav = positions
             .into_iter()
             .skip(first)
-            .take_while(|(_, _, _, y)| *y - scroll_px + row_h <= bottom + 0.01)
+            .take_while(|(_, _, _, y)| *y - scroll_px < bottom + 0.01)
             .map(|(page, group, icon, y)| {
                 (
                     page,
@@ -2001,13 +2028,17 @@ mod rail_tests {
             "scroll {}",
             layout.rail_scroll
         );
-        // Rows slide continuously: the first visible row sits part-way up.
+        // Rows slide continuously: the first visible row sits part-way up
+        // and a row partially below the viewport is still present for the
+        // edge fade to paint.
         let first = layout.nav.first().expect("nav rows");
         assert!(
             first.3.y < layout.search.bottom() + 8.0 + 42.0,
             "first row y {}",
             first.3.y
         );
+        let last = layout.nav.last().expect("last nav row");
+        assert!(last.3.bottom() <= model.height + 42.0);
         // Clamped past the end.
         model.rail_scroll = Some(1.0e9);
         let layout = settings_layout_for(&model, model.height, model.page);
@@ -2016,6 +2047,33 @@ mod rail_tests {
         let metrics =
             settings_rail_scrollbar_metrics(&layout, model.height).expect("rail scrollbar");
         assert!((metrics.thumb.y - metrics.track.y).abs() < metrics.track.h);
+    }
+
+    #[test]
+    fn rail_scroll_fade_eases_partial_rows_at_both_edges() {
+        let top = 196.0;
+        let bottom = 600.0;
+        let row_h = 38.0;
+        let limit = 200.0;
+        // At the top rest, even a row sitting at the viewport edge is opaque.
+        assert_eq!(
+            settings_rail_scroll_fade(top, top, bottom, 0.0, limit, row_h),
+            1.0
+        );
+        // Mid-scroll, rows fade in across the top edge and out across the bottom.
+        let scroll = 100.0;
+        let at_top = settings_rail_scroll_fade(top, top, bottom, scroll, limit, row_h);
+        let inside = settings_rail_scroll_fade(top + 40.0, top, bottom, scroll, limit, row_h);
+        let at_bottom = settings_rail_scroll_fade(bottom, top, bottom, scroll, limit, row_h);
+        let entering = settings_rail_scroll_fade(top + 10.0, top, bottom, scroll, limit, row_h);
+        assert!(at_top < 0.01 && at_bottom < 0.01);
+        assert!((inside - 1.0).abs() < 1e-4);
+        assert!(entering > at_top && entering < inside);
+        // At the bottom rest, the bottom edge is opaque again.
+        assert_eq!(
+            settings_rail_scroll_fade(bottom, top, bottom, limit, limit, row_h),
+            1.0
+        );
     }
 
     #[test]

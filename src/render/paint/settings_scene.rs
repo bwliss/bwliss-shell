@@ -1762,6 +1762,23 @@ pub fn paint_rail(
         }
     }
 
+    let nav_view_top = layout.search.bottom() + 8.0;
+    let nav_view_bottom = (model.height - 8.0).max(nav_view_top);
+    let nav_row_h = layout
+        .nav
+        .first()
+        .map_or(38.0, |(_, _, _, rect)| rect.h.max(1.0));
+    let rail_fade_at = |y: f32| {
+        settings_rail_scroll_fade(
+            y,
+            nav_view_top,
+            nav_view_bottom,
+            layout.rail_scroll,
+            layout.rail_scroll_limit,
+            nav_row_h,
+        )
+    };
+
     if let Some((_, _, _, rect)) = layout.nav.iter().find(|(page, ..)| *page == model.page) {
         let mut nav = if anim.nav.w > 0.0 && anim.nav.h > 0.0 {
             anim.nav
@@ -1772,51 +1789,79 @@ pub fn paint_rail(
         // past the rail's right edge into the pane, nor past the rail
         // viewport while the rail scrolls.
         nav.w = nav.w.min((layout.rail_w - nav.x).max(0.0));
-        let nav_top = layout.search.bottom() + 8.0;
-        let nav_bottom = (model.height - 8.0).max(nav_top);
-        let pill_y = nav.y.max(nav_top);
-        let pill_bottom = nav.bottom().min(nav_bottom);
+        let pill_y = nav.y.max(nav_view_top);
+        let pill_bottom = nav.bottom().min(nav_view_bottom);
         if nav.w > 0.0 && pill_bottom > pill_y {
             let pill_h = pill_bottom - pill_y;
-            scene.round_rect(
-                nav.x,
-                pill_y,
-                nav.w,
-                pill_h,
-                (nav.h * 0.5).min(pill_h * 0.5),
-                palette.secondary_container,
-            );
+            let pill_radius = (nav.h * 0.5).min(pill_h * 0.5);
+            let top_a = rail_fade_at(pill_y);
+            let mid_a = rail_fade_at(pill_y + pill_h * 0.45);
+            let bottom_a = rail_fade_at(pill_bottom);
+            if top_a < 0.999 || mid_a < 0.999 || bottom_a < 0.999 {
+                scene.vertical_fade_rect(
+                    nav.x,
+                    pill_y,
+                    nav.w,
+                    pill_h,
+                    [pill_radius; 4],
+                    palette.secondary_container,
+                    top_a,
+                    mid_a,
+                    bottom_a,
+                );
+            } else {
+                scene.round_rect(
+                    nav.x,
+                    pill_y,
+                    nav.w,
+                    pill_h,
+                    pill_radius,
+                    palette.secondary_container,
+                );
+            }
         }
     }
 
-    let nav_view_top = layout.search.bottom() + 8.0;
-    let nav_view_bottom = (model.height - 8.0).max(nav_view_top);
     for (page, group, icon, rect) in &layout.nav {
         let hit = SettingsHit::Nav(*page);
         let active = model.page == *page;
         let radius = rect.h * 0.5;
-        // Rows part-way through the viewport (mid rail-scroll tween) are
-        // clamped: wash/ripple clip to the viewport, glyphs only draw
-        // once the row is fully inside.
-        let fully_visible = rect.y >= nav_view_top - 0.5 && rect.bottom() <= nav_view_bottom + 0.5;
+        // Rows slide continuously through the rail viewport. Their visible
+        // slice is gradient-faded at the top and bottom edges (the OpenWith
+        // list treatment), and glyphs fade with the same gradient so nothing
+        // pops in or out at a hard clip line.
         let vis_y = rect.y.max(nav_view_top);
         let vis_bottom = rect.bottom().min(nav_view_bottom);
-        if vis_bottom > vis_y {
-            let vis_h = vis_bottom - vis_y;
-            let vis_radius = radius.min(vis_h * 0.5);
-            let vis_rect = Rect {
-                y: vis_y,
-                h: vis_h,
-                ..*rect
-            };
-            if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
-                scene.round_rect(
-                    vis_rect.x, vis_rect.y, vis_rect.w, vis_rect.h, vis_radius, overlay,
+        if vis_bottom <= vis_y {
+            continue;
+        }
+        let vis_h = vis_bottom - vis_y;
+        let vis_radius = radius.min(vis_h * 0.5);
+        let top_a = rail_fade_at(vis_y);
+        let mid_a = rail_fade_at(vis_y + vis_h * 0.45);
+        let bottom_a = rail_fade_at(vis_bottom);
+        let fade_slice = top_a < 0.999 || mid_a < 0.999 || bottom_a < 0.999;
+        if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
+            if fade_slice {
+                scene.vertical_fade_rect(
+                    rect.x,
+                    vis_y,
+                    rect.w,
+                    vis_h,
+                    [vis_radius; 4],
+                    overlay,
+                    top_a,
+                    mid_a,
+                    bottom_a,
                 );
+            } else {
+                scene.round_rect(rect.x, vis_y, rect.w, vis_h, vis_radius, overlay);
             }
-            if !fully_visible {
-                continue;
-            }
+        }
+        let content_a = rail_fade_at(rect.cy());
+        let fully_visible =
+            rect.y >= nav_view_top - 0.01 && rect.bottom() <= nav_view_bottom + 0.01;
+        if fully_visible && content_a >= 0.999 {
             paint_hit_ripple(
                 scene,
                 anim,
@@ -1826,8 +1871,6 @@ pub fn paint_rail(
                 *rect,
                 [radius; 4],
             );
-        } else {
-            continue;
         }
 
         let hot = is_hot(model, &hit);
@@ -1848,28 +1891,33 @@ pub fn paint_rail(
             .unwrap_or(0);
         let group_start = page_index == 0 || NAV_PAGES[page_index - 1].1 != *group;
         if group_start {
-            if heading_fade > 0.01 {
+            let heading_vis = rail_fade_at(rect.y - 9.0);
+            let heading_alpha = heading_fade * heading_vis;
+            if heading_alpha > 0.01 {
                 scene.text(
                     rect.x + 8.0,
                     text_vcenter(rect.y - 9.0, palette.role_size(TypeRole::LabelSmall)),
                     *group,
                     palette.role_size(TypeRole::LabelSmall),
                     TypeRole::LabelSmall.weight(),
-                    faded(palette.primary, heading_fade),
+                    faded(palette.primary, heading_alpha),
                     FontFamily::Sans,
                 );
             }
-            let rule_fade = settings_rail_rule_fade(rail_t);
-            if rule_fade > 0.01 {
+            let rule_alpha = settings_rail_rule_fade(rail_t) * rail_fade_at(rect.y - 8.0);
+            if rule_alpha > 0.01 {
                 scene.round_rect(
                     (layout.rail_w - 22.0) * 0.5,
                     rect.y - 8.5,
                     22.0,
                     1.5,
                     0.75,
-                    faded(palette.outline, rule_fade),
+                    faded(palette.outline, rule_alpha),
                 );
             }
+        }
+        if content_a <= 0.02 || rect.cy() < nav_view_top || rect.cy() > nav_view_bottom {
+            continue;
         }
         // Icon + label painted by the shared navigation-rail row widget;
         // the animated selection pill above supplies the active fill.
@@ -1877,6 +1925,7 @@ pub fn paint_rail(
         let open_size = if tight { 17.0 } else { 20.0 };
         let folded_size = (rect.h * 0.56).clamp(14.0, 22.0);
         let icon_size = folded_size + (open_size - folded_size) * rail_t;
+        let fade_ink = |ink: Rgba| with_alpha(ink, ink[3] * content_a);
         let style = glint::navigation::NavRailStyle {
             row_h: rect.h,
             radius,
@@ -1885,8 +1934,8 @@ pub fn paint_rail(
             weight: TypeRole::BodyLarge.weight() as f32,
             selected_weight: 600.0,
             selected_fill: [0.0; 4],
-            selected_ink: label_ink,
-            idle_ink: icon_ink,
+            selected_ink: fade_ink(label_ink),
+            idle_ink: fade_ink(icon_ink),
             state_tint: palette.on_surface,
             icon_inset: if tight { 14.0 } else { 22.0 } - icon_size * 0.5,
             icon_gap: 5.0,
