@@ -622,6 +622,7 @@ pub fn build_overview_ui_with_snapshots(
         let clip = BlurClip {
             rect: [card.x, card.y, card.w, card.h],
             radius: card_radius,
+            feather: 0.0,
         };
         Some(content.clipped_rounded(0.0, clip))
     } else {

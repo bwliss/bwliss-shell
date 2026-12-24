@@ -61,7 +61,7 @@ pub fn reveal_progress_at(elapsed_secs: f32, look: &LookConfig) -> (f32, bool) {
 pub const LOADING_MIN_HOLD_MS: f32 = 350.0;
 pub const LOADING_WORD_STAGGER_MS: f32 = 120.0;
 pub const LOADING_WORD_MS: f32 = 380.0;
-pub const LOADING_INDICATOR_STEP_MS: f32 = 650.0;
+pub const LOADING_INDICATOR_STEP_MS: f32 = glint::loading::STEP_MS;
 
 fn clamp01(v: f32) -> f32 {
     v.clamp(0.0, 1.0)

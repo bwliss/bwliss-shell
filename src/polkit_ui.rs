@@ -642,8 +642,22 @@ fn build_polkit_ui_inner(
     let body_x = card_x + pad;
     let body_top = card_y + pad;
 
-    // --- Scrim and card ---------------------------------------------------
-    scene.rect(0.0, 0.0, width, height, rgba(theme.shadow, 0.55));
+    // --- Scrim and card (shared glint modal popup shell) ------------------
+    let modal_style = glint::modal::ModalDialogStyle {
+        radius: look.rad(28.0),
+        glass_alpha: look.glass_alpha.clamp(0.0, 1.0),
+        scrim_alpha: 0.55,
+        elevation: glint::widgets::Elevation::Medium,
+        width: card_w,
+        pad,
+    };
+    glint::modal::paint_modal_backdrop(
+        &mut scene,
+        Rect::new(0.0, 0.0, width, height),
+        theme,
+        &modal_style,
+        1.0,
+    );
     hits.push((
         PolkitHitBox {
             x: 0.0,
@@ -653,13 +667,13 @@ fn build_polkit_ui_inner(
         },
         PolkitUiHit::Cancel,
     ));
-    scene.round_rect(
-        card_x,
-        card_y,
-        card_w,
-        card_h,
-        look.rad(28.0),
-        colors.card,
+    glint::modal::paint_modal_card(
+        &mut scene,
+        Rect::new(card_x, card_y, card_w, card_h),
+        theme,
+        &modal_style,
+        1.0,
+        1.0,
     );
     hits.push((card_bounds, PolkitUiHit::Noop));
 

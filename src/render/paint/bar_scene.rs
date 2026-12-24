@@ -350,7 +350,9 @@ pub fn paint_full_clock(
                             with_alpha(ink, ink[3] * alpha),
                         )
                     }
-                    ClockToken::Seconds | ClockToken::Ampm => (small_size, 700, muted_ink),
+                    ClockToken::SecondsColon | ClockToken::Seconds | ClockToken::Ampm => {
+                        (small_size, 700, muted_ink)
+                    }
                 };
                 let text = clock_token_text(clock, token);
                 // Rounded display face (configured family or bundled Fredoka)
@@ -361,7 +363,10 @@ pub fn paint_full_clock(
                 );
                 // Small tokens share the digits' baseline instead of the
                 // line-box centre, so AM/PM never floats above the time.
-                let token_y = if matches!(token, ClockToken::Seconds | ClockToken::Ampm) {
+                let token_y = if matches!(
+                    token,
+                    ClockToken::SecondsColon | ClockToken::Seconds | ClockToken::Ampm
+                ) {
                     clock_small_token_y(center_y, size, main_size)
                 } else {
                     text_vcenter(center_y, size)

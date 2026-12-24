@@ -8,6 +8,7 @@ pub enum ClockToken {
     Hour,
     Colon,
     Minute,
+    SecondsColon,
     Seconds,
     Ampm,
 }
@@ -23,7 +24,12 @@ pub fn clock_tokens(look: &LookConfig) -> Vec<(ClockToken, f32, f32, f32)> {
         (ClockToken::Minute, main_size, 0.0, 0.2),
     ];
     if look.bar.clock_show_seconds {
-        out.push((ClockToken::Seconds, small_size, look.bar_dp(2.0), 0.2));
+        if look.bar.clock_date_format != "numeric" {
+            out.push((ClockToken::SecondsColon, small_size, 0.0, 0.2));
+            out.push((ClockToken::Seconds, small_size, 0.0, 0.2));
+        } else {
+            out.push((ClockToken::Seconds, small_size, look.bar_dp(2.0), 0.2));
+        }
     }
     if !look.bar.clock_24h {
         out.push((ClockToken::Ampm, small_size, look.bar_dp(4.0), 0.2));
@@ -36,6 +42,7 @@ pub fn clock_token_text(clock: &BarClock, token: ClockToken) -> &str {
         ClockToken::Hour => &clock.hour,
         ClockToken::Colon => ":",
         ClockToken::Minute => &clock.minute,
+        ClockToken::SecondsColon => ":",
         ClockToken::Seconds => &clock.second,
         ClockToken::Ampm => &clock.ampm,
     }
@@ -50,7 +57,7 @@ pub fn clock_time_row_width(look: &LookConfig, clock: &BarClock) -> f32 {
         .map(|(token, _size, pad, tracking)| {
             let size = match token {
                 ClockToken::Hour | ClockToken::Colon | ClockToken::Minute => main_size,
-                ClockToken::Seconds | ClockToken::Ampm => small_size,
+                ClockToken::SecondsColon | ClockToken::Seconds | ClockToken::Ampm => small_size,
             };
             pad + full_text_width(clock_token_text(clock, token), size, tracking)
         })
