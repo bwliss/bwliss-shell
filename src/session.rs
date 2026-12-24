@@ -1201,7 +1201,7 @@ pub fn build_session_ui(
                 );
             }
 
-            // Subtitle / uptime as a clean translucent glass pill badge.
+            // Subtitle / uptime as simple dimmed text.
             let sub = if state.armed.is_some() {
                 "Press again to confirm  ·  Esc to cancel".to_owned()
             } else if state.uptime_secs > 0 {
@@ -1213,54 +1213,23 @@ pub fn build_session_ui(
                 String::new()
             };
             if !sub.is_empty() {
-                let pill_fs = (layout.subheading_size * 0.84).max(11.0);
-                let dot_d = look.dp(6.5);
-                let dot_gap = look.dp(7.0);
-                let pad_x = look.dp(13.0);
-                let pill_h = look.dp(27.0);
-                let text_w = sub.chars().count() as f32 * pill_fs * 0.52;
-                let pill_w = (pad_x * 2.0 + dot_d + dot_gap + text_w).max(look.dp(64.0));
-                let pill_x = layout.subheading_x - pill_w * 0.5;
-                let pill_y = layout.subheading_y - (1.0 - reveal) * look.dp(12.0) + look.dp(2.0);
-                let pill_bg = if armed_any {
-                    color_alpha(rgba(theme.error_container, 1.0), 0.42 * stage_alpha)
+                let sub_color = if armed_any {
+                    color_alpha(
+                        mix_rgba([1.0, 1.0, 1.0, 1.0], rgba(theme.error, 1.0), 0.14),
+                        0.76 * stage_alpha,
+                    )
                 } else {
-                    color_alpha(rgba(theme.surface_container_high, 1.0), 0.52 * stage_alpha)
+                    color_alpha([1.0, 1.0, 1.0, 1.0], 0.62 * stage_alpha)
                 };
-                let pill_border = if armed_any {
-                    color_alpha(rgba(theme.error, 1.0), 0.55 * stage_alpha)
-                } else {
-                    color_alpha(rgba(theme.outline_variant, 1.0), 0.34 * stage_alpha)
-                };
-                scene.outlined_round_rect(
-                    pill_x,
-                    pill_y,
-                    pill_w,
-                    pill_h,
-                    pill_h * 0.5,
-                    1.0,
-                    pill_bg,
-                    pill_border,
-                );
-                let dot_color = if armed_any {
-                    color_alpha(rgba(theme.error, 1.0), (0.75 + 0.25 * breath) * stage_alpha)
-                } else {
-                    color_alpha(focus_accent, 0.90 * stage_alpha)
-                };
-                scene.circle(
-                    pill_x + pad_x + dot_d * 0.5,
-                    pill_y + pill_h * 0.5,
-                    dot_d * 0.5,
-                    dot_color,
-                );
-                scene.text(
-                    pill_x + pad_x + dot_d + dot_gap,
-                    text_vcenter(pill_y + pill_h * 0.5, pill_fs),
+                scene.text_anchored(
+                    layout.subheading_x,
+                    layout.subheading_y - (1.0 - reveal) * look.dp(12.0),
                     sub,
-                    pill_fs,
-                    500,
-                    color_alpha([1.0, 1.0, 1.0, 1.0], 0.86 * stage_alpha),
+                    layout.subheading_size,
+                    450,
+                    sub_color,
                     FontFamily::Sans,
+                    TextAnchor::Center,
                 );
             }
 
