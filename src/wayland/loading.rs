@@ -521,12 +521,19 @@ impl App {
             }
         }
 
-        let (bake_t, bake_done) = self
+        let (bake_t, _bake_done) = self
             .loading
             .as_ref()
             .and_then(|overlay| overlay.bake_started_at)
             .map_or((frame.bake_t, frame.bake_done), |start| {
                 crate::loading::reveal_progress_at(start.elapsed().as_secs_f32(), &self.look)
+            });
+        let (fade, fade_done) = self
+            .loading
+            .as_ref()
+            .and_then(|overlay| overlay.bake_started_at)
+            .map_or((1.0, false), |start| {
+                crate::loading::reveal_fade_at(start.elapsed().as_secs_f32(), &self.look)
             });
 
         let bar_bottom = self.look.bar.position == "bottom";
@@ -586,6 +593,7 @@ impl App {
                         })
                         .collect();
                     let gpu_frame = RevealFrame {
+                        fade,
                         wall: RevealWallFrame {
                             focal_px,
                             z_offset_px: self.look.dp(pose.wall.z_dp),
@@ -625,7 +633,7 @@ impl App {
         };
 
         let presented_black_now = frame.done && !black_presented;
-        let finished = bake_done;
+        let finished = fade_done;
         match outcome {
             Ok(RenderOutcome::Presented) => {
                 if presented_black_now {

@@ -20,6 +20,8 @@ pub const LOADING_BLACK_HOLD_MS: f32 = 90.0;
 /// 3 Expressive springs (damping strictly in `SlowSpatial..=FastSpatial`,
 /// critically damped `SlowEffects` for opacity, focus blur and lift shadow).
 pub const LOADING_BAKE_MS: f32 = 1850.0;
+/// Quick crossfade from the baked reveal into the real desktop.
+pub const LOADING_DESKTOP_FADE_MS: f32 = 166.0;
 /// Simulated spring seconds mapped onto `LOADING_BAKE_MS`.
 const REVEAL_SPRING_SECS: f32 = 1.95;
 /// Damping-ratio steps loosened off every reveal spatial spring (M3
@@ -57,6 +59,17 @@ pub fn reveal_progress_at(elapsed_secs: f32, look: &LookConfig) -> (f32, bool) {
     let t = clamp01(active / dur_secs);
     (t, t >= 1.0)
 }
+/// Evaluates the reveal-overlay opacity and completion for the quick
+/// crossfade into the real desktop after the bake finishes.
+pub fn reveal_fade_at(elapsed_secs: f32, look: &LookConfig) -> (f32, bool) {
+    let hold_secs = (look.ms(LOADING_BLACK_HOLD_MS).max(0.0)) / 1000.0;
+    let bake_secs = (look.ms(LOADING_BAKE_MS).max(1.0)) / 1000.0;
+    let fade_secs = (look.ms(LOADING_DESKTOP_FADE_MS).max(1.0)) / 1000.0;
+    let active = (elapsed_secs - hold_secs).max(0.0);
+    let t = clamp01((active - bake_secs) / fade_secs);
+    (1.0 - smoothstep(t), t >= 1.0)
+}
+
 /// Brief minimum hold after entrance before exit may start once ready.
 pub const LOADING_MIN_HOLD_MS: f32 = 350.0;
 pub const LOADING_WORD_STAGGER_MS: f32 = 120.0;
