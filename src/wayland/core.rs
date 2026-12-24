@@ -102,8 +102,8 @@ impl App {
                 None,
             ),
         };
-        // Lucid folds the rail over durLong (400ms through motionScale).
-        let rail_duration = self.look.ms(400.0) / 1000.0;
+        // Keep the rail responsive without stepping its labels and icons.
+        let rail_duration = self.look.ms(300.0) / 1000.0;
         let page = self.page;
         let compact = self.prefs.compact_bar;
         let logo_color = self.prefs.logo_color;
@@ -119,6 +119,21 @@ impl App {
             self.bar.media_play_pressed,
             &self.look,
         );
+        let critical_unread = self.has_critical_unread_notification();
+        self.motion.bar.sync_notification_badge(
+            self.notify_snapshot.unread_count,
+            critical_unread,
+            self.notify_snapshot.dnd,
+            &self.look,
+            self.motion.reduced,
+        );
+        while let Some(event) = self.eq_worker.poll() {
+            match event {
+                status::equalizer::EqEvent::Status(status) => self.eq_state.status = status,
+                status::equalizer::EqEvent::LoadedState(state) => self.eq_state = state,
+            }
+            self.dirty_media_dialog |= self.media_dialog.is_some();
+        }
         let bar_media = bar_media_from(&self.status);
         self.motion.sync_bar_media(bar_media.as_ref(), &self.look);
         let live_bar_media = self.look.bar.enabled
@@ -180,6 +195,17 @@ impl App {
         }
         if self.settings_is_visible() {
             if let Some(settings) = self.settings.as_mut() {
+                if let Some((current, target)) = settings.font_scroll.as_mut() {
+                    if (*current - *target).abs() > 0.001 {
+                        let next = crate::render::paint::smooth_scroll_step(*current, *target, dt);
+                        *current = if (*target - next).abs() < 0.015 {
+                            *target
+                        } else {
+                            next
+                        };
+                        self.dirty_settings = true;
+                    }
+                }
                 let limit = settings.scroll_limit;
                 settings.scroll_target = settings.scroll_target.clamp(0.0, limit);
                 let target = settings.scroll_target;
@@ -685,20 +711,6 @@ impl App {
             if dialog.page_slides.advance(dt) {
                 self.dirty_media_dialog = true;
             }
-            while let Some(evt) = dialog.eq_worker.poll() {
-                match evt {
-                    status::equalizer::EqEvent::Status(st) => {
-                        dialog.eq_state.status = st;
-                    }
-                    status::equalizer::EqEvent::LoadedState(loaded) => {
-                        dialog.eq_state = loaded;
-                        dialog.eq_display_bands = dialog.eq_state.bands;
-                        dialog.eq_display_preamp = dialog.eq_state.preamp_db;
-                        dialog.eq_enabled_t = if dialog.eq_state.enabled { 1.0 } else { 0.0 };
-                    }
-                }
-                self.dirty_media_dialog = true;
-            }
         }
         if self.media_dialog.is_some()
             && now.duration_since(self.media_dialog_progress_at)
@@ -880,7 +892,12 @@ impl App {
             settings.scroll_target = 0.0;
             settings.scroll_limit = 0.0;
             settings.font_dropdown = None;
+            settings.font_scroll = None;
+            settings.font_thumb_grab = None;
+            settings.open_section = Some(0);
+            settings.colour = None;
             settings.font_focus_key = None;
+            settings.focused_control = None;
             settings.armed_action = None;
             if !visible_in_rail {
                 settings.rail_scroll = None;
@@ -987,7 +1004,9 @@ impl App {
     }
 
     pub(super) fn step_page(&mut self, direction: i32) {
-        let pages = &crate::render::paint::PAGES;
+        // Cycle only the pages the rail lists (hidden Users/Search are
+        // reached from the account card / search field, not stepped to).
+        let pages = &crate::render::paint::NAV_PAGES;
         let index = pages
             .iter()
             .position(|(page, _, _)| *page == self.page)

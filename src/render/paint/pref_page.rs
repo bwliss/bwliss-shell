@@ -3,8 +3,8 @@
 
 use crate::render::icon_vcenter;
 use bwliss_shell::prefs_schema::{
-    gate_open_with, gate_reason_with, glass, system, CurrentValue, PrefChoice, PrefControl,
-    PrefPage, PrefRow,
+    gate_open_with, gate_reason_with, glass, CurrentValue, PrefChoice, PrefControl, PrefPage,
+    PrefRow,
 };
 
 use super::{
@@ -34,6 +34,7 @@ pub struct FontPanelLayout {
     pub total: usize,
     pub visible_rows: usize,
     pub first_visible: usize,
+    pub scroll_rows: f32,
 }
 
 const ROW_PAD: f32 = 22.0;
@@ -89,13 +90,31 @@ impl PrefRowLayout {
     }
 }
 
-fn row_height(control: PrefControl) -> f32 {
+fn choice_columns(options: &[PrefChoice], width: f32) -> usize {
+    let available = (width - ROW_PAD * 2.0).max(1.0);
+    let capacity = (((available + 2.0) / 106.0).floor() as usize).clamp(2, 4);
+    options
+        .len()
+        .max(1)
+        .div_ceil(options.len().max(1).div_ceil(capacity))
+}
+
+fn row_height(control: PrefControl, width: f32) -> f32 {
     match control {
         PrefControl::Toggle { .. } => 72.0,
-        PrefControl::Choice { .. }
-        | PrefControl::FontChoice { .. }
-        | PrefControl::Action { .. } => 120.0,
-        PrefControl::Number { .. } => 144.0,
+        PrefControl::Choice { options, .. } => {
+            112.0
+                + 44.0
+                    * options
+                        .len()
+                        .div_ceil(choice_columns(options, width))
+                        .saturating_sub(1) as f32
+        }
+        PrefControl::FontChoice { .. } | PrefControl::Action { .. } => 112.0,
+        PrefControl::Number {
+            key: "glassAmount", ..
+        } => 144.0,
+        PrefControl::Number { .. } => 112.0,
     }
 }
 
@@ -103,22 +122,25 @@ fn choice_rects(control: PrefControl, row: Rect) -> Vec<(PrefChoice, Rect)> {
     let PrefControl::Choice { options, .. } = control else {
         return Vec::new();
     };
-    let mut x = row.x + ROW_PAD;
-    let y = row.bottom() - 56.0;
+    let columns = choice_columns(options, row.w);
+    let rows = options.len().div_ceil(columns);
+    let start_y = row.bottom() - 48.0 - rows.saturating_sub(1) as f32 * 44.0;
     let mut rects = Vec::with_capacity(options.len());
-    let n = options.len().max(1) as f32;
-    let width = ((row.w - ROW_PAD * 2.0 - (n - 1.0) * 2.0) / n).max(1.);
-    for choice in options {
-        rects.push((
-            *choice,
-            Rect {
-                x,
-                y,
-                w: width,
-                h: 40.0,
-            },
-        ));
-        x += width + 2.0;
+    for (line, choices) in options.chunks(columns).enumerate() {
+        let width = ((row.w - ROW_PAD * 2.0 - (choices.len().saturating_sub(1) as f32) * 2.0)
+            / choices.len() as f32)
+            .max(1.0);
+        for (column, choice) in choices.iter().enumerate() {
+            rects.push((
+                *choice,
+                Rect::new(
+                    row.x + ROW_PAD + column as f32 * (width + 2.0),
+                    start_y + line as f32 * 44.0,
+                    width,
+                    40.0,
+                ),
+            ));
+        }
     }
     rects
 }
@@ -133,24 +155,45 @@ fn control_rect(control: PrefControl, row: Rect) -> Rect {
         },
         PrefControl::Choice { .. } | PrefControl::FontChoice { .. } => Rect {
             x: row.x + ROW_PAD,
-            y: row.bottom() - 56.0,
+            y: row.bottom() - 48.0,
             w: row.w - ROW_PAD * 2.0,
             h: 40.0,
         },
+        // Glass shifts the track up 22px so the level labels fit below it.
+        PrefControl::Number {
+            key: "glassAmount", ..
+        } => Rect {
+            x: row.x + ROW_PAD,
+            y: row.bottom() - 80.0,
+            w: (row.w - ROW_PAD * 2.0).max(1.0),
+            h: 44.0,
+        },
         PrefControl::Number { .. } => Rect {
             x: row.x + ROW_PAD,
-            y: row.bottom() - 58.0,
+            y: row.bottom() - 48.0,
             w: (row.w - ROW_PAD * 2.0).max(1.0),
             h: 44.0,
         },
         // Tonal pill button on the right, like Lucid's M3Button rows.
         PrefControl::Action { .. } => Rect {
             x: row.right() - ROW_PAD - 160.0,
-            y: row.bottom() - 56.0,
+            y: row.bottom() - 48.0,
             w: 160.0,
             h: 40.0,
         },
     }
+}
+
+pub fn folds_sections(page: &PrefPage, model: &SettingsModel) -> bool {
+    model.fold_sections && page.sections.len() >= 4
+}
+
+fn section_label(title: &str) -> String {
+    let mut label = title.to_ascii_lowercase();
+    if let Some(first) = label.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    label
 }
 
 /// Computes row geometry for `page` inside the Configure System pane.
@@ -159,17 +202,34 @@ pub fn layout_page(
     layout: &SettingsLayout,
     model: &SettingsModel,
     start_y: f32,
-) -> Vec<PrefRowLayout> {
+) -> (Vec<PrefRowLayout>, Vec<(usize, Rect)>) {
     let x = layout.content_x;
     let w = layout.content_w;
-    let mut y = start_y + 24.0;
+    let fold = folds_sections(page, model);
+    let mut y = start_y;
     let mut rows = Vec::new();
+    let mut sections = Vec::new();
     for (section_index, section) in page.sections.iter().enumerate() {
-        if section_index > 0 {
-            y += SECTION_GAP;
+        let heading_h = if fold { 46.0 } else { 24.0 };
+        sections.push((
+            section_index,
+            Rect {
+                x,
+                y,
+                w,
+                h: heading_h,
+            },
+        ));
+        y += heading_h;
+        if fold && model.open_section != Some(section_index) {
+            y += ROW_GAP;
+            continue;
+        }
+        if fold {
+            y += ROW_GAP;
         }
         for row in section.rows {
-            let h = row_height(row.control);
+            let h = row_height(row.control, w);
             let rect = Rect { x, y, w, h };
             let enabled = gate_open_with(&model.pref_look, &model.pref_extra, row.gate);
             let disabled_reason = if enabled {
@@ -189,6 +249,7 @@ pub fn layout_page(
             });
             y += h + ROW_GAP;
         }
+        y += if fold { 8.0 } else { SECTION_GAP };
     }
     if let Some(dropdown) = &model.font_dropdown {
         if let Some(row) = rows
@@ -198,7 +259,7 @@ pub fn layout_page(
             row.font_panel = Some(font_panel_layout(model, dropdown, row.control_rect));
         }
     }
-    rows
+    (rows, sections)
 }
 
 /// Panel geometry for the open dropdown: below its trigger when the visible
@@ -268,6 +329,12 @@ fn font_panel_layout(
             first = highlighted + 1 - rows;
         }
     }
+    let scroll_rows = model
+        .font_scroll_rows
+        .unwrap_or(first as f32)
+        .clamp(0.0, max_first as f32);
+    let first = scroll_rows.floor() as usize;
+    let fractional = scroll_rows.fract();
     let scrollbar = total > rows;
     let track = Rect {
         x: list.right() - 12.0,
@@ -281,7 +348,7 @@ fn font_panel_layout(
         let frac = if max_first == 0 {
             0.0
         } else {
-            first as f32 / max_first as f32
+            scroll_rows / max_first as f32
         };
         Rect {
             x: track.x + 2.0,
@@ -301,7 +368,7 @@ fn font_panel_layout(
     let items = indices
         .iter()
         .skip(first)
-        .take(rows)
+        .take(rows + usize::from(fractional > 0.0))
         .enumerate()
         .map(|(offset, &family_index)| {
             let filtered_index = first + offset;
@@ -309,7 +376,7 @@ fn font_panel_layout(
                 dropdown.families[family_index].clone(),
                 Rect {
                     x: list.x,
-                    y: list.y + offset as f32 * FONT_ITEM_H,
+                    y: list.y + (offset as f32 - fractional) * FONT_ITEM_H,
                     w: item_w,
                     h: FONT_ITEM_H,
                 },
@@ -327,6 +394,7 @@ fn font_panel_layout(
         total,
         visible_rows: rows,
         first_visible: first,
+        scroll_rows,
     }
 }
 
@@ -351,7 +419,7 @@ pub fn font_dropdown_hit(layout: &SettingsLayout, x: f32, y: f32) -> Option<Sett
         return Some(SettingsHit::PrefFontScrollbar(row.key));
     }
     for (family, rect, _) in &panel.items {
-        if rect.contains(x, y) {
+        if panel.list.contains(x, y) && rect.contains(x, y) {
             return Some(SettingsHit::PrefFontChoice(row.key, family.clone()));
         }
     }
@@ -376,6 +444,16 @@ pub fn font_scroll_at(layout: &SettingsLayout, key: &str, y: f32) -> Option<usiz
 pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Option<SettingsHit> {
     if let Some(hit) = font_dropdown_hit(layout, x, y) {
         return Some(hit);
+    }
+    if layout
+        .pref_page
+        .is_some_and(|page| folds_sections(page, model))
+    {
+        for &(index, rect) in &layout.pref_sections {
+            if rect.contains(x, y) {
+                return Some(SettingsHit::SectionToggle(index));
+            }
+        }
     }
     if let Some(row_layout) = layout
         .pref_rows
@@ -415,11 +493,6 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
             return Some(hit);
         }
     }
-    for (class, rect) in glass_window_layouts(model, layout) {
-        if rect.contains(x, y) {
-            return Some(SettingsHit::GlassWindow(class));
-        }
-    }
     None
 }
 
@@ -442,7 +515,15 @@ fn row_state_hit(model: &SettingsModel, key: &'static str) -> Option<SettingsHit
     [model.pressed.as_ref(), model.hover.as_ref()]
         .into_iter()
         .flatten()
-        .find(|hit| hit.pref_key() == Some(key))
+        .find(|hit| {
+            hit.pref_key() == Some(key)
+                && !matches!(
+                    hit,
+                    SettingsHit::PrefFontChoice(..)
+                        | SettingsHit::PrefFontScrollbar(..)
+                        | SettingsHit::PrefFontSearch(..)
+                )
+        })
         .cloned()
 }
 
@@ -463,8 +544,12 @@ fn paint_row(
         PrefControl::Number { .. } => 0.0,
     };
     let description = match &row.disabled_reason {
-        Some(reason) => format!("{} — {reason}", meta.description),
-        None => meta.description.to_owned(),
+        Some(reason) => reason.clone(),
+        None => capped_text(
+            meta.description,
+            (rect.w - ROW_PAD * 2.0 - control_w).max(32.0),
+            palette.role_size(TypeRole::BodyMedium),
+        ),
     };
     let title_ink = if row.enabled {
         palette.on_surface
@@ -651,11 +736,16 @@ fn paint_row(
             let value = displayed_value(model, key, row.control)
                 .as_number()
                 .unwrap_or(min);
-            let t = ((value - min) / (max - min)).clamp(0.0, 1.0);
-            let label = if decimals == 0 {
-                format!("{}{}", value.round() as i32, suffix)
-            } else {
-                format!("{:.*}{}", decimals as usize, value, suffix)
+            // Glass is a locked 4-level control, never a raw float: snap to
+            // the level, show its name in the bubble, and label every step
+            // under the track.
+            let glass_level = (key == "glassAmount").then(|| glass::snap_blur(value));
+            let shown = glass_level.unwrap_or(value);
+            let t = ((shown - min) / (max - min)).clamp(0.0, 1.0);
+            let label = match glass_level {
+                Some(level) => glass::level_label(level).to_owned(),
+                None if decimals == 0 => format!("{}{}", value.round() as i32, suffix),
+                None => format!("{:.*}{}", decimals as usize, value, suffix),
             };
             super::settings_slider(
                 scene,
@@ -669,9 +759,49 @@ fn paint_row(
                 &label,
                 row.enabled,
             );
+            if let Some(level) = glass_level {
+                paint_glass_level_labels(scene, palette, track, level, row.enabled);
+            }
         }
         PrefControl::Action { key, label } => {
             let armed = model.armed_action == Some(key);
+            let color = match key {
+                "chooseThemeColor" => model
+                    .pref_extra
+                    .get("themeColour")
+                    .and_then(serde_json::Value::as_str),
+                "chooseOutlineColor" => Some(model.pref_look.bar.outline_color.as_str()),
+                _ => None,
+            };
+            let color = color.and_then(|hex| {
+                let hex = hex.strip_prefix('#')?;
+                if hex.len() != 6 {
+                    return None;
+                }
+                let value = u32::from_str_radix(hex, 16).ok()?;
+                Some(glint::render::hex(
+                    value,
+                    if row.enabled { 1.0 } else { 0.4 },
+                ))
+            });
+            if let Some(color) = color {
+                let swatch = Rect::new(
+                    row.control_rect.x - 40.0,
+                    row.control_rect.cy() - 14.0,
+                    28.0,
+                    28.0,
+                );
+                scene.outlined_round_rect(
+                    swatch.x,
+                    swatch.y,
+                    swatch.w,
+                    swatch.h,
+                    9.0,
+                    1.0,
+                    color,
+                    with_alpha(palette.on_surface, 0.18),
+                );
+            }
             let rect = row.control_rect;
             let hit = SettingsHit::PrefAction(key);
             let to_rgb = |c: Rgba| -> [u8; 3] {
@@ -987,28 +1117,75 @@ pub fn paint_body(
     let Some(page) = layout.pref_page else {
         return;
     };
-    let mut row_index = 0usize;
-    for (_, section) in page.sections.iter().enumerate() {
-        let heading_y = if let Some(first) = layout.pref_rows.get(row_index) {
-            first.rect.y - 24.0
-        } else if let Some(first_row) = layout.pref_rows.first() {
-            first_row.rect.y - 24.0
+    let folded = folds_sections(page, model);
+    let mut rows = layout.pref_rows.iter();
+    for &(index, rect) in &layout.pref_sections {
+        let section = &page.sections[index];
+        let open = !folded || model.open_section == Some(index);
+        let label = section_label(section.title);
+        if folded {
+            let hit = SettingsHit::SectionToggle(index);
+            let fill = if open {
+                palette.container_highest
+            } else {
+                palette.container_high
+            };
+            scene.round_rect(rect.x, rect.y, rect.w, rect.h, 13.0, fill);
+            if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
+                scene.round_rect(rect.x, rect.y, rect.w, rect.h, 13.0, overlay);
+            }
+            paint_hit_ripple(
+                scene,
+                anim,
+                palette,
+                &hit,
+                RippleSurface::Content,
+                rect,
+                [13.0; 4],
+            );
+            scene.text(
+                rect.x + 18.0,
+                text_vcenter(rect.cy(), 15.0),
+                &label,
+                15.0,
+                600,
+                palette.on_surface,
+                FontFamily::Sans,
+            );
+            scene.text_anchored(
+                rect.right() - 23.0,
+                icon_vcenter(rect.cy(), 20.0),
+                if open { "expand_less" } else { "expand_more" },
+                20.0,
+                400,
+                if open {
+                    palette.primary
+                } else {
+                    palette.on_surface_variant
+                },
+                FontFamily::Icons,
+                TextAnchor::Center,
+            );
         } else {
-            layout.pane.y + 108.0
-        };
-        scene.text(
-            layout.content_x + ROW_PAD,
-            heading_y,
-            section.title,
-            13.5,
-            600,
-            palette.primary,
-            FontFamily::Sans,
-        );
-        for (i, meta) in section.rows.iter().enumerate() {
-            if let Some(row) = layout.pref_rows.get(row_index) {
-                let top = if i == 0 { 26. } else { 6. };
-                let bottom = if i + 1 == section.rows.len() { 26. } else { 6. };
+            scene.text(
+                rect.x + ROW_PAD,
+                text_vcenter(rect.cy(), 14.0),
+                &label,
+                14.0,
+                600,
+                palette.primary,
+                FontFamily::Sans,
+            );
+        }
+        if open {
+            for (i, meta) in section.rows.iter().enumerate() {
+                let Some(row) = rows.next() else { break };
+                let top = if i == 0 { 16.0 } else { 6.0 };
+                let bottom = if i + 1 == section.rows.len() {
+                    16.0
+                } else {
+                    6.0
+                };
                 paint_row(
                     scene,
                     palette,
@@ -1019,7 +1196,6 @@ pub fn paint_body(
                     [top, top, bottom, bottom],
                 );
             }
-            row_index += 1;
         }
     }
     paint_page_extras(scene, palette, model, layout, anim);
@@ -1036,142 +1212,80 @@ pub fn paint(
     paint_font_dropdown(scene, palette, model, layout, anim);
 }
 
-fn glass_summary_rows(model: &SettingsModel) -> Vec<(String, String)> {
-    let look = &model.pref_look;
-    let pct = |value: f32| format!("{}%", (value.clamp(0.0, 1.0) * 100.0).round() as i32);
-    let extra_num = |key: &str| {
-        model
-            .pref_extra
-            .get(key)
-            .and_then(serde_json::Value::as_f64)
-            .map(|value| value as f32)
-    };
-    let files = if look.files_glass_override {
-        look.files_glass_opacity
-    } else {
-        glass::shell_opacity(look.blur)
-    };
-    let kitty = extra_num("kittyOpacity").unwrap_or_else(|| glass::kitty_opacity(look.blur));
-    let apps = extra_num("glassAppOpacity").unwrap_or_else(|| glass::app_follow(look.blur));
-    vec![
-        (
-            "Shared Glass".to_owned(),
-            format!(
-                "{} shell · {} kitty · {} app windows · {} Files",
-                pct(glass::shell_opacity(look.blur)),
-                pct(kitty),
-                pct(apps),
-                pct(files),
-            ),
-        ),
-        (
-            "KitWM frost & legibility".to_owned(),
-            glass::legibility_summary().to_owned(),
-        ),
-    ]
-}
-
-fn cards_height(rows: &[(String, String)], width: f32) -> f32 {
-    if rows.is_empty() {
-        return 0.0;
+/// Low / Medium / Heavy / Full labels under the glass track, one at each
+/// locked step's handle centre (the 4px-wide handle geometry the slider
+/// hit-test uses). The active level reads in the accent ink.
+fn paint_glass_level_labels(
+    scene: &mut Scene,
+    palette: &Palette,
+    track: Rect,
+    level: f32,
+    enabled: bool,
+) {
+    let y = track.bottom() + 13.0;
+    for (index, (label, _)) in glass::LEVELS.iter().enumerate() {
+        let fraction = index as f32 / (glass::LEVELS.len() - 1) as f32;
+        let mut x = track.x + 2.0 + (track.w - 4.0).max(0.0) * fraction;
+        x = x.clamp(track.x + 18.0, (track.right() - 26.0).max(track.x + 18.0));
+        let active = enabled && (level - glass::LEVELS[index].1).abs() < 0.001;
+        let ink = if active {
+            palette.primary
+        } else if enabled {
+            palette.on_surface_variant
+        } else {
+            with_alpha(palette.on_surface_variant, 0.55)
+        };
+        scene.text_anchored(
+            x,
+            text_vcenter(y, 11.5),
+            *label,
+            11.5,
+            if active { 600 } else { 500 },
+            ink,
+            FontFamily::Sans,
+            TextAnchor::Center,
+        );
     }
-    let text_width = (width - 44.0).max(40.0);
-    rows.iter()
-        .map(|(_, desc)| super::row_height_for(desc, text_width) + 3.0)
-        .sum::<f32>()
-        - 3.0
 }
 
-fn glass_summary_bottom(model: &SettingsModel, layout: &SettingsLayout) -> f32 {
-    let last_bottom = layout
+/// The merged Appearance page hosts the glass row, so glass extras key off
+/// the row's presence rather than a dedicated page slug.
+fn page_has_glass(layout: &SettingsLayout) -> bool {
+    layout.pref_rows.iter().any(|row| row.key == "glassAmount")
+}
+
+/// Bottom of the last pref row (where page extras hang below).
+fn pref_rows_bottom(layout: &SettingsLayout) -> f32 {
+    layout
         .pref_rows
         .iter()
         .map(|row| row.rect.bottom())
-        .fold(layout.pane.y + 108.0, f32::max);
-    let summary = glass_summary_rows(model);
-    last_bottom + 26.0 + 22.0 + cards_height(&summary, layout.content_w)
+        .fold(layout.pane.y + 108.0, f32::max)
 }
 
-/// Explicit Glass reset actions: shared Glass reset and Files revert.
+/// Explicit Glass reset action: the single shell-side Glass level.
 pub fn glass_action_layouts(
     model: &SettingsModel,
     layout: &SettingsLayout,
 ) -> Vec<(SettingsHit, Rect, &'static str)> {
-    let Some(page) = layout.pref_page else {
+    let Some(_page) = layout.pref_page else {
         return Vec::new();
     };
-    if page.slug != "glass" {
+    if model.fold_sections || !page_has_glass(layout) {
         return Vec::new();
     }
-    let y = glass_summary_bottom(model, layout) + 12.0;
-    let gap = 8.0;
-    let w = ((layout.content_w - 44.0 - gap) * 0.5).max(100.0);
-    vec![
-        (
-            SettingsHit::ResetPref("glassAmount"),
-            Rect {
-                x: layout.content_x + 22.0,
-                y,
-                w,
-                h: 34.0,
-            },
-            "Reset Glass",
-        ),
-        (
-            SettingsHit::ResetPref("filesGlassOverride"),
-            Rect {
-                x: layout.content_x + 22.0 + w + gap,
-                y,
-                w,
-                h: 34.0,
-            },
-            "Files follow Glass",
-        ),
-    ]
-}
-
-fn glass_windows_top(model: &SettingsModel, layout: &SettingsLayout) -> f32 {
-    glass_summary_bottom(model, layout) + 12.0 + 34.0 + 26.0
-}
-
-/// Clickable open-window classes offered under the Glass catalogue.
-pub fn glass_window_layouts(model: &SettingsModel, layout: &SettingsLayout) -> Vec<(String, Rect)> {
-    let Some(page) = layout.pref_page else {
-        return Vec::new();
-    };
-    if page.slug != "glass" {
-        return Vec::new();
-    }
-    let classes = system::open_window_classes();
-    if classes.is_empty() {
-        return Vec::new();
-    }
-    let classes: Vec<String> = classes
-        .into_iter()
-        .filter(|class| !model.pref_extra.contains_key(&format!("glassApp.@{class}")))
-        .take(8)
-        .collect();
-    if classes.is_empty() {
-        return Vec::new();
-    }
-    let y = glass_windows_top(model, layout) + 22.0;
-    let gap = 8.0;
-    let width = ((layout.content_w - 44.0 - gap) * 0.5).max(80.0);
-    let mut out = Vec::new();
-    for (index, class) in classes.into_iter().enumerate() {
-        let col = index % 2;
-        let row = index / 2;
-        out.push((
-            class.clone(),
-            Rect {
-                x: layout.content_x + 22.0 + col as f32 * (width + gap),
-                y: y + row as f32 * 42.0,
-                w: width,
-                h: 34.0,
-            },
-        ));
-    }
-    out
+    let y = pref_rows_bottom(layout) + 26.0 + 12.0;
+    let w = (layout.content_w - 44.0).max(100.0);
+    vec![(
+        SettingsHit::ResetPref("glassAmount"),
+        Rect {
+            x: layout.content_x + 22.0,
+            y,
+            w,
+            h: 34.0,
+        },
+        "Reset Glass",
+    )]
 }
 
 fn paint_page_extras(
@@ -1181,34 +1295,14 @@ fn paint_page_extras(
     layout: &SettingsLayout,
     anim: &SettingsAnim,
 ) {
-    let Some(page) = layout.pref_page else {
+    let Some(_page) = layout.pref_page else {
         return;
     };
-    let last_bottom = layout
-        .pref_rows
-        .iter()
-        .map(|row| row.rect.bottom())
-        .fold(layout.pane.y + 108.0, f32::max);
-    let mut y = last_bottom + 26.0;
-    if page.slug == "glass" {
-        let rows = glass_summary_rows(model);
-        scene.text(
-            layout.content_x + 22.0,
-            y,
-            "GLASS SUMMARY",
-            13.5,
-            600,
-            palette.primary,
-            FontFamily::Sans,
-        );
-        super::paint_card_rows(
-            scene,
-            palette,
-            layout.content_x,
-            y + 22.0,
-            layout.content_w,
-            &rows,
-        );
+    // No summary cards trail declarative pages any more: the glass
+    // level reads in its own row (bubble + tick labels), and machine
+    // info dumps duplicated what the controls already say. The one
+    // surviving extra is the explicit Reset Glass action.
+    if page_has_glass(layout) {
         for (hit, rect, label) in glass_action_layouts(model, layout) {
             scene.outlined_round_rect(
                 rect.x,
@@ -1243,68 +1337,5 @@ fn paint_page_extras(
                 TextAnchor::Center,
             );
         }
-        y = glass_windows_top(model, layout);
-        let windows = glass_window_layouts(model, layout);
-        scene.text(
-            layout.content_x + 22.0,
-            y,
-            "OPEN WINDOWS",
-            13.5,
-            600,
-            palette.primary,
-            FontFamily::Sans,
-        );
-        if windows.is_empty() {
-            scene.paragraph(
-                layout.content_x + 22.0,
-                y + 22.0,
-                "No open window classes reported yet. Open a window and it appears here so it can be added to the Glass catalogue.",
-                13.0,
-                400,
-                palette.on_surface_variant,
-                (layout.content_w - 44.0).max(40.0),
-            );
-        } else {
-            for (class, rect) in &windows {
-                scene.round_rect(rect.x, rect.y, rect.w, rect.h, 17.0, palette.container_high);
-                scene.text_anchored(
-                    rect.x + 16.0,
-                    text_vcenter(rect.cy(), 13.0),
-                    &format!("Add @{class}"),
-                    13.0,
-                    500,
-                    palette.on_surface,
-                    FontFamily::Sans,
-                    TextAnchor::Start,
-                );
-            }
-        }
-        y +=
-            22.0 + if windows.is_empty() {
-                42.0
-            } else {
-                (windows.len().div_ceil(2) as f32) * 42.0
-            } + 26.0;
     }
-    let cards = system::info_cards(page.slug);
-    if cards.is_empty() {
-        return;
-    }
-    scene.text(
-        layout.content_x + 22.0,
-        y,
-        "THIS MACHINE",
-        13.5,
-        600,
-        palette.primary,
-        FontFamily::Sans,
-    );
-    super::paint_card_rows(
-        scene,
-        palette,
-        layout.content_x,
-        y + 22.0,
-        layout.content_w,
-        &cards,
-    );
 }

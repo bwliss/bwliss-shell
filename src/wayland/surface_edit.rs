@@ -8,6 +8,7 @@ use crate::render::paint::{
     bar_module_notch_outline_geometry, dock_notch_flares, dock_notch_outline_geometry,
     full_bar_layout_animated, module_radii, BarZone, FullModuleKey,
 };
+pub(super) use sheet::SettingsColour;
 
 #[derive(Default)]
 pub(super) struct SurfaceEdit {

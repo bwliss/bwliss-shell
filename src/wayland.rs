@@ -221,6 +221,7 @@ const FONT_PREFERENCE_KEYS: &[&str] = &[
     "envMonoFontSize",
     "envApplyGtk",
     "envApplyQt",
+    "envThemeMode",
 ];
 
 /// Run envtool's font apply for the resolved settings through the
@@ -236,10 +237,12 @@ fn spawn_env_font_apply(look: &LookConfig, extra: &serde_json::Map<String, serde
     let queue = QUEUE.get_or_init(|| {
         env_fonts::FontApplyQueue::spawn(|job| {
             let _ = env_fonts::apply_font_settings_real(&job.settings, job.scopes, &job.home);
+            let _ = env_fonts::apply_theme_settings_real(&job.theme, job.scopes, &job.home);
         })
     });
     queue.submit(
         env_fonts::resolved_settings(look, extra),
+        env_fonts::resolved_theme_settings(extra, &home),
         env_fonts::scopes_for(look, extra),
         home,
     );
@@ -373,7 +376,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         .map_err(|err| err.to_string())?;
 
     let now = Instant::now();
-    let punched_theme = theme.with_accent_punch(look.accent_punch);
+    let punched_theme = theme
+        .with_accent_punch(look.accent_punch)
+        .with_surface_tint_and_darkness(look.surface_tint, look.surface_darkness);
     let motion = MotionState::new(
         prefs.compact_bar,
         &punched_theme,
@@ -487,6 +492,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         wallpaper_thumb_worker: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         wallpaper_thumb_seen: 0,
         status_service,
+        eq_worker: status::equalizer::EqWorker::spawn(),
+        eq_state: status::equalizer::EqState::default(),
         status: SystemStatus::default(),
         status_log: None,
         tray,
@@ -901,6 +908,8 @@ pub struct App {
     wallpaper_thumb_worker: std::sync::Arc<std::sync::atomic::AtomicBool>,
     wallpaper_thumb_seen: usize,
     status_service: StatusService,
+    eq_worker: status::equalizer::EqWorker,
+    eq_state: status::equalizer::EqState,
     status: SystemStatus,
     status_log: Option<String>,
     tray: TrayService,

@@ -192,6 +192,7 @@ impl Palette {
             ]
         };
         ThemePalette {
+            primary: to_rgb(self.primary),
             surface_container_high: to_rgb(self.container_high),
             outline_variant: to_rgb(self.outline_variant),
             on_surface: to_rgb(self.on_surface),

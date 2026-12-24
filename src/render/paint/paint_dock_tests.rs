@@ -142,7 +142,7 @@ fn dock_live_layout_matches_lucid_geometry_and_notch_shell() {
     assert_eq!(look.dock_pitch(), 56.0);
     assert_eq!(look.dock_mag_width(), 94.5);
     assert_eq!(look.dock_shell_height(), 59.0);
-    assert!((look.glass_alpha - 0.32).abs() < 1e-6);
+    assert!((look.glass_alpha - 0.235).abs() < 1e-6);
 
     let entries = many_dock_entries();
     let layout = dock_layout_look(1280.0, DOCK_SURFACE_HEIGHT, &entries, &look);
@@ -711,7 +711,7 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
     // Theme.bg glass shell at .32 alpha, notch top radii only.
     let shell = &scene.rects[0];
     assert_eq!(shell.fill, palette.container);
-    assert!((shell.fill[3] - 0.32).abs() < 1e-6);
+    assert!((shell.fill[3] - 0.235).abs() < 1e-6);
     assert!((shell.fill[0] - 0x21 as f32 / 255.0).abs() < 1e-6);
     assert_eq!(shell.radii, [14.0, 14.0, 0.0, 0.0]);
     assert_eq!(shell.border, None, "outline width 0 draws no border");
@@ -903,7 +903,7 @@ fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
     let bar_scene = bar_scene_animated_with_look(&bar, &theme, &BarAnim::snap(&bar), &look);
     let pill = &bar_scene.rects[0];
     assert_eq!(pill.fill, palette.container);
-    assert!((pill.fill[3] - 0.32).abs() < 1e-6);
+    assert!((pill.fill[3] - 0.235).abs() < 1e-6);
     assert_eq!(
         [pill.fill[0], pill.fill[1], pill.fill[2]],
         rgba(theme.surface_container, 1.0)[..3]
@@ -945,23 +945,24 @@ fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
         launcher_scene_animated_with_look(&launcher, &theme, &LauncherAnim::snap(&launcher), &look);
     let panel = &launcher_scene.rects[0];
     assert_eq!(panel.fill, palette.container);
-    assert!((panel.fill[3] - 0.32).abs() < 1e-6);
+    assert!((panel.fill[3] - 0.235).abs() < 1e-6);
     // Search field uses withBlur(surfaceHigh) and stays text-readable.
     let search_fill = palette.with_blur(palette.container_high);
     assert!(launcher_scene
         .rects
         .iter()
-        .any(|rect| rect.fill == search_fill && (rect.fill[3] - 0.32).abs() < 1e-6));
+        .any(|rect| rect.fill == search_fill && (rect.fill[3] - 0.235).abs() < 1e-6));
 
     let mut settings = SettingsModel::new("adapter".to_owned());
     let settings_scene =
         settings_scene_animated_with_look(&settings, &theme, &SettingsAnim::snap(&settings), &look);
-    // Clear is transparent so the glass pane (0.32 below) actually
-    // frosts — an opaque clear forced Configure System opaque.
+    // The Settings underlay keeps a readable opacity even at Full glass.
     assert_eq!(settings_scene.clear, [0.0; 4]);
     let pane = &settings_scene.rects[0];
-    assert_eq!(pane.fill, palette.container_low);
-    assert!((pane.fill[3] - 0.32).abs() < 1e-6);
+    assert_eq!(
+        pane.fill,
+        with_alpha(palette.container_low, 0.76 + 0.18 * look.glass_alpha)
+    );
     // Setting rows are withBlur(bgTile); the preview card / about hero are
     // opaque bgTile.
     settings.page = SettingsPage::General;
@@ -969,7 +970,7 @@ fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
         settings_scene_animated_with_look(&settings, &theme, &SettingsAnim::snap(&settings), &look);
     assert!(general.rects.iter().any(|rect| rect.fill
         == palette.with_blur(palette.container_high)
-        && (rect.fill[3] - 0.32).abs() < 1e-6));
+        && (rect.fill[3] - 0.235).abs() < 1e-6));
     settings.page = SettingsPage::About;
     let about =
         settings_scene_animated_with_look(&settings, &theme, &SettingsAnim::snap(&settings), &look);

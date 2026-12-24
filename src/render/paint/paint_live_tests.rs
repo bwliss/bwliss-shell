@@ -20,7 +20,7 @@ fn full_bar_live_geometry_matches_lucid_formulas() {
     assert!(look.bar.has_system_item("level"));
     assert_eq!(look.bar_ms(500.0), 759.0);
     assert_eq!(look.bar_ms(300.0), 456.0);
-    assert!((look.glass_alpha - 0.32).abs() < 1e-6);
+    assert!((look.glass_alpha - 0.235).abs() < 1e-6);
 
     let metrics = bar_surface_metrics(&look, false);
     assert_eq!(metrics.strip_height, 31.0);
@@ -493,14 +493,14 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     let palette = Palette::from_theme_with_glass(&theme, look.glass_alpha);
     let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
 
-    // Full-width glass strip at the very top (y=0..31), alpha .32.
+    // Full-width glass strip at the very top (y=0..31), alpha .235.
     let strip = &scene.rects[0];
     assert_eq!(
         (strip.x, strip.y, strip.w, strip.h),
         (0.0, 0.0, 1920.0, 31.0)
     );
     assert_eq!(strip.fill, palette.container);
-    assert!((strip.fill[3] - 0.32).abs() < 1e-6);
+    assert!((strip.fill[3] - 0.235).abs() < 1e-6);
 
     // Flares hang 15px below the strip at the screen corners.
     let flare_items: Vec<_> = scene
@@ -516,7 +516,7 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     assert!(flare_items.iter().all(|s| s.fill == palette.container));
 
     // Occupied runs: slot 1 alone, slots 3-4 joined as one capsule.
-    let run_color = with_alpha(palette.container_highest, 0.32);
+    let run_color = palette.with_blur(palette.container_highest);
     let runs: Vec<_> = scene.rects.iter().filter(|r| r.fill == run_color).collect();
     assert_eq!(runs.len(), 2);
     assert!(runs.iter().any(|r| (r.x - 48.0).abs() < 1e-4
@@ -1524,9 +1524,10 @@ fn full_bar_media_art_uses_rounded_image() {
 #[test]
 fn dock_preference_page_lays_out_and_routes_controls() {
     let mut model = SettingsModel::new(String::new());
-    model.page = SettingsPage::Dock;
-    let layout = with_pref_layout(settings_layout(model.width, 1250.0, model.page), &model);
-    assert_eq!(layout.pref_page.map(|page| page.slug), Some("dock"));
+    model.page = SettingsPage::Bar;
+    model.height = 8000.0;
+    let layout = with_pref_layout(settings_layout(model.width, 8000.0, model.page), &model);
+    assert_eq!(layout.pref_page.map(|page| page.slug), Some("bar-layout"));
     let row = |key: &str| {
         layout
             .pref_rows
@@ -1534,7 +1535,7 @@ fn dock_preference_page_lays_out_and_routes_controls() {
             .find(|row| row.key == key)
             .unwrap_or_else(|| panic!("missing pref row {key}"))
     };
-    let hit_at = |x: f32, y: f32| settings_hit_scrolled(&model, x, y, 1250.0, 0.0);
+    let hit_at = |x: f32, y: f32| settings_hit_scrolled(&model, x, y, 8000.0, 0.0);
 
     let dock = row("dockEnabled");
     assert_eq!(
@@ -1568,7 +1569,7 @@ fn dock_preference_page_lays_out_and_routes_controls() {
         .any(|text| text.text == "Magnify on hover"));
 
     model.pref_look.dock.magnify = false;
-    let off_layout = with_pref_layout(settings_layout(model.width, 1250.0, model.page), &model);
+    let off_layout = with_pref_layout(settings_layout(model.width, 8000.0, model.page), &model);
     assert!(
         !off_layout
             .pref_rows
@@ -1578,7 +1579,7 @@ fn dock_preference_page_lays_out_and_routes_controls() {
             .enabled
     );
     model.pref_look.dock.magnify = true;
-    let on_layout = with_pref_layout(settings_layout(model.width, 1250.0, model.page), &model);
+    let on_layout = with_pref_layout(settings_layout(model.width, 8000.0, model.page), &model);
     assert!(
         on_layout
             .pref_rows
@@ -1597,8 +1598,8 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         .map(|s| s.to_string())
         .collect();
     let mut model = SettingsModel::new(String::new());
-    model.page = SettingsPage::Environment;
-    model.height = 1600.0;
+    model.page = SettingsPage::Appearance;
+    model.height = 8000.0;
     // A saved value naming a font that is not installed.
     model.pref_look.font_family = "Fira Code".to_owned();
     let families = font_families_with_current(&installed, "Fira Code");
@@ -1606,7 +1607,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
 
     // Closed: the trigger shows the saved name verbatim and is clickable.
     let layout = with_pref_layout(
-        settings_layout_for(&model, 1600.0, SettingsPage::Environment),
+        settings_layout_for(&model, 8000.0, SettingsPage::Appearance),
         &model,
     );
     let row = layout
@@ -1620,7 +1621,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
             &model,
             row.control_rect.cx(),
             row.control_rect.cy(),
-            1600.0,
+            8000.0,
             0.0
         ),
         Some(SettingsHit::PrefFontTrigger("fontFamily"))
@@ -1643,7 +1644,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         families: std::sync::Arc::new(families.clone()),
     });
     let layout = with_pref_layout(
-        settings_layout_for(&model, 1600.0, SettingsPage::Environment),
+        settings_layout_for(&model, 8000.0, SettingsPage::Appearance),
         &model,
     );
     let row = layout
@@ -1664,14 +1665,14 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         .find(|(name, _, _)| name == "Geist")
         .unwrap();
     assert_eq!(
-        settings_hit_scrolled(&model, geist.1.cx(), geist.1.cy(), 1600.0, 0.0),
+        settings_hit_scrolled(&model, geist.1.cx(), geist.1.cy(), 8000.0, 0.0),
         Some(SettingsHit::PrefFontChoice(
             "fontFamily",
             "Geist".to_owned()
         ))
     );
     assert_eq!(
-        settings_hit_scrolled(&model, panel.search.cx(), panel.search.cy(), 1600.0, 0.0),
+        settings_hit_scrolled(&model, panel.search.cx(), panel.search.cy(), 8000.0, 0.0),
         Some(SettingsHit::PrefFontSearch("fontFamily"))
     );
     // A point on a row beneath the open panel is swallowed, not routed
@@ -1686,7 +1687,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
             &model,
             covered.rect.x + 10.0,
             covered.rect.y + 10.0,
-            1600.0,
+            8000.0,
             0.0
         ),
         None
@@ -1712,7 +1713,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         families: std::sync::Arc::new(families.clone()),
     });
     let layout = with_pref_layout(
-        settings_layout_for(&model, 1600.0, SettingsPage::Environment),
+        settings_layout_for(&model, 8000.0, SettingsPage::Appearance),
         &model,
     );
     let panel = layout
@@ -1738,10 +1739,10 @@ fn environment_reread_action_hits_and_arms() {
     // Lucid THIS MACHINE: "Re-read from the system" button. First
     // click arms (label becomes Confirm), second click runs.
     let mut model = SettingsModel::new(String::new());
-    model.page = SettingsPage::Environment;
-    model.height = 2600.0;
+    model.page = SettingsPage::Appearance;
+    model.height = 8000.0;
     let layout = with_pref_layout(
-        settings_layout_for(&model, 2600.0, SettingsPage::Environment),
+        settings_layout_for(&model, 8000.0, SettingsPage::Appearance),
         &model,
     );
     let row = layout
@@ -1755,7 +1756,7 @@ fn environment_reread_action_hits_and_arms() {
             &model,
             row.control_rect.cx(),
             row.control_rect.cy(),
-            2600.0,
+            8000.0,
             0.0
         ),
         Some(SettingsHit::PrefAction("envReRead"))
@@ -1775,7 +1776,7 @@ fn environment_reread_action_hits_and_arms() {
 fn environment_font_dropdown_flips_above_trigger_near_pane_bottom() {
     let installed: Vec<String> = (0..12).map(|index| format!("Font {index:02}")).collect();
     let mut model = SettingsModel::new(String::new());
-    model.page = SettingsPage::Environment;
+    model.page = SettingsPage::Appearance;
     model.height = 520.0;
     model.font_dropdown = Some(FontDropdownModel {
         key: "envMonoFont",
@@ -1787,7 +1788,7 @@ fn environment_font_dropdown_flips_above_trigger_near_pane_bottom() {
         families: std::sync::Arc::new(installed),
     });
     let layout = with_pref_layout(
-        settings_layout_for(&model, 1600.0, SettingsPage::Environment),
+        settings_layout_for(&model, 1600.0, SettingsPage::Appearance),
         &model,
     );
     let row = layout
@@ -1827,7 +1828,7 @@ fn declarative_settings_pages_render_their_controls() {
     for (page, expected) in [
         (SettingsPage::Appearance, "Interface size"),
         (SettingsPage::Bar, "Bar style"),
-        (SettingsPage::Dock, "Magnify on hover"),
+        (SettingsPage::Bar, "Magnify on hover"),
         (SettingsPage::Launcher, "Content size"),
     ] {
         model.page = page;
@@ -1844,7 +1845,16 @@ fn declarative_settings_pages_render_their_controls() {
 #[test]
 fn every_settings_page_has_slug_title_blurb_and_renderable_scene() {
     let mut model = SettingsModel::new("adapter".to_owned());
-    for page in SettingsPage::ALL {
+    // Displayable pages: rail hosts plus the hidden Users/Search.
+    // Folded variants are aliases onto hosts (checked below), so their
+    // slugs intentionally do not round-trip to themselves.
+    let displayable: Vec<SettingsPage> = NAV_PAGES
+        .iter()
+        .map(|(page, _, _)| *page)
+        .chain([SettingsPage::Users, SettingsPage::Search])
+        .collect();
+    for page in &displayable {
+        let page = *page;
         assert_eq!(SettingsPage::from_slug(page.slug()), page, "{page:?}");
         assert!(!page.title().is_empty() && !page.blurb().is_empty());
         assert!(
@@ -1861,6 +1871,28 @@ fn every_settings_page_has_slug_title_blurb_and_renderable_scene() {
         let scene = settings_scene(&model);
         assert!(!scene.texts.is_empty(), "{page:?} has no text");
     }
+    // Folded variants resolve to their hosts and stay in the registry
+    // for icons/groups.
+    for (folded, host) in [
+        (SettingsPage::Compositor, SettingsPage::Appearance),
+        (SettingsPage::Glass, SettingsPage::Appearance),
+        (SettingsPage::Theme, SettingsPage::Appearance),
+        (SettingsPage::Colours, SettingsPage::Appearance),
+        (SettingsPage::Palettes, SettingsPage::Appearance),
+        (SettingsPage::Environment, SettingsPage::Appearance),
+        (SettingsPage::Dock, SettingsPage::Bar),
+        (SettingsPage::Titlebar, SettingsPage::Windows),
+        (SettingsPage::ContextMenus, SettingsPage::Windows),
+        (SettingsPage::Genie, SettingsPage::Windows),
+        (SettingsPage::Workspaces, SettingsPage::Windows),
+        (SettingsPage::Bluetooth, SettingsPage::Network),
+        (SettingsPage::KdeConnect, SettingsPage::Network),
+        (SettingsPage::Idle, SettingsPage::Power),
+        (SettingsPage::Lock, SettingsPage::Power),
+    ] {
+        assert_eq!(SettingsPage::from_slug(folded.slug()), host, "{folded:?}");
+        assert!(PAGES.iter().any(|(entry, _, _)| *entry == folded));
+    }
 }
 
 #[test]
@@ -1868,7 +1900,7 @@ fn nav_scrolls_every_page_through_one_vertical_column() {
     for (width, height) in [(1180.0, 800.0), (1180.0, 520.0), (720.0, 520.0)] {
         let mut layout = settings_layout(width, height, SettingsPage::General);
         assert!(layout.rail_scroll_limit > 0.0);
-        for (index, (page, ..)) in PAGES.into_iter().enumerate() {
+        for (index, (page, ..)) in NAV_PAGES.into_iter().enumerate() {
             // `rail_scroll` is a pixel offset (the event loop tweens it);
             // scrolling one 42px stride per page brings each page's row
             // into the viewport top.
@@ -1882,24 +1914,71 @@ fn nav_scrolls_every_page_through_one_vertical_column() {
                 assert!(rect.right() <= layout.rail_w);
             }
         }
-        for group in ["Account", "Appearance", "Desktop", "Devices", "System"] {
+        for group in ["Appearance", "Shell", "Windows", "Devices", "System"] {
             assert!(
-                PAGES.iter().any(|(_, g, _)| *g == group),
+                NAV_PAGES.iter().any(|(_, g, _)| *g == group),
                 "missing group {group}"
             );
         }
     }
     assert_eq!(SettingsPage::from_slug("displays"), SettingsPage::Monitors);
     assert_eq!(SettingsPage::from_slug("sound"), SettingsPage::Audio);
-    assert_eq!(SettingsPage::from_slug("phone"), SettingsPage::KdeConnect);
+    assert_eq!(SettingsPage::from_slug("phone"), SettingsPage::Network);
     assert_eq!(
         SettingsPage::from_slug("contextmenus"),
-        SettingsPage::ContextMenus
+        SettingsPage::Windows
     );
     assert_eq!(SettingsPage::from_slug("bar-layout"), SettingsPage::Bar);
     assert_eq!(
         SettingsPage::from_slug("unknown-page"),
-        SettingsPage::General
+        SettingsPage::Appearance
+    );
+}
+
+#[test]
+fn rail_hides_users_and_search_and_labels_stay_short() {
+    // Hidden pages keep panes/headers/slugs but no rail row: Users is
+    // reached from the account card, Search from the rail search field.
+    for hidden in [SettingsPage::Users, SettingsPage::Search] {
+        assert!(
+            !NAV_PAGES.iter().any(|(page, ..)| *page == hidden),
+            "{hidden:?} should not be listed in the rail"
+        );
+        assert!(
+            PAGES.iter().any(|(page, ..)| *page == hidden),
+            "{hidden:?} missing from the page registry"
+        );
+        assert_eq!(SettingsPage::from_slug(hidden.slug()), hidden);
+    }
+    // Short rail labels; full titles are kept for headers.
+    assert_eq!(SettingsPage::Theme.rail_label(), "Theme");
+    assert_eq!(SettingsPage::Theme.title(), "Theme and Appearance");
+    assert_eq!(SettingsPage::Capture.rail_label(), "Screenshots");
+    assert_eq!(SettingsPage::Bluetooth.rail_label(), "Bluetooth");
+    assert_eq!(SettingsPage::Workspaces.rail_label(), "Workspaces");
+    assert_eq!(SettingsPage::Monitors.rail_label(), "Displays");
+    assert_eq!(SettingsPage::DateTime.rail_label(), "Date & Time");
+    assert_eq!(SettingsPage::Theme.group(), "Appearance");
+    assert_eq!(SettingsPage::Search.group(), "");
+
+    // The rail already shows the group. The header only needs the page title.
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::Theme;
+    let scene = settings_scene(&model);
+    assert!(!scene.texts.iter().any(|text| text.text == "APPEARANCE"));
+    assert!(
+        scene
+            .texts
+            .iter()
+            .any(|text| text.text == "Theme and Appearance"),
+        "full page title missing from the header"
+    );
+    assert!(
+        !scene
+            .texts
+            .iter()
+            .any(|text| text.text.contains("Colour schemes, wallpapers")),
+        "blurb subtitle should no longer be painted under the title"
     );
 }
 
@@ -1954,7 +2033,7 @@ fn sidebar_collapse_search_and_reset_hits_work() {
 fn rail_fold_layout_interpolates_geometry_and_hits() {
     let mut model = SettingsModel::new("adapter".to_owned());
     model.rail_t = Some(0.5);
-    let layout = settings_layout_for(&model, 800.0, SettingsPage::General);
+    let layout = settings_layout_for(&model, 800.0, SettingsPage::Appearance);
     assert!((layout.rail_t - 0.5).abs() < 1e-6);
     assert!((layout.rail_w - 178.0).abs() < 1e-4);
     assert!((layout.pane.x - 178.0).abs() < 1e-4);
@@ -1985,12 +2064,12 @@ fn rail_fold_layout_interpolates_geometry_and_hits() {
     let general = layout
         .nav
         .iter()
-        .find(|(page, ..)| *page == SettingsPage::General)
+        .find(|(page, ..)| *page == SettingsPage::Appearance)
         .map(|(_, _, _, rect)| *rect)
-        .expect("General row missing mid-fold");
+        .expect("Appearance row missing mid-fold");
     assert_eq!(
         settings_hit(&model, general.cx(), general.cy()),
-        Some(SettingsHit::Nav(SettingsPage::General))
+        Some(SettingsHit::Nav(SettingsPage::Appearance))
     );
 
     // Below 880 wide the three-line button is disabled, as in Lucid.
@@ -2059,7 +2138,7 @@ fn rail_fold_scene_fades_labels_by_threshold() {
     assert!(!scene
         .texts
         .iter()
-        .any(|text| text.text == "General" && (text.size - 14.0).abs() < 0.01));
+        .any(|text| text.text == "Appearance" && (text.size - 14.0).abs() < 0.01));
     assert!(scene.texts.iter().any(|text| text.text == "menu"));
     // Folded group headings shrink to Lucid's small rule.
     assert!(scene
@@ -2074,20 +2153,22 @@ fn rail_fold_scene_fades_labels_by_threshold() {
         .iter()
         .find(|text| text.text == "Bwliss")
         .expect("wordmark missing at rail_t 0.75");
-    // (0.75 - 0.55) / 0.45 = 0.444…
+    // Heading fade is smoothstep over [0.45, 0.95]:
+    // x = (0.75 - 0.45) / 0.5 = 0.6 -> 0.6² · (3 - 1.2) = 0.648
     assert!(
-        (wordmark.color[3] - 0.4444).abs() < 0.02,
+        (wordmark.color[3] - 0.648).abs() < 0.02,
         "wordmark alpha {}",
         wordmark.color[3]
     );
     let label = scene
         .texts
         .iter()
-        .find(|text| text.text == "General" && (text.size - 14.0).abs() < 0.01)
+        .find(|text| text.text == "Appearance" && (text.size - 14.0).abs() < 0.01)
         .expect("nav label missing at rail_t 0.75");
-    // (0.75 - 0.5) / 0.5 = 0.5
+    // Label fade is smoothstep over [0.30, 0.85]:
+    // x = (0.75 - 0.30) / 0.55 ≈ 0.818 -> ≈ 0.913
     assert!(
-        (label.color[3] - 0.5).abs() < 0.02,
+        (label.color[3] - 0.913).abs() < 0.02,
         "nav label alpha {}",
         label.color[3]
     );
@@ -2108,7 +2189,7 @@ fn search_page_filters_settings_and_routes_to_matching_controls() {
     assert_eq!(
         settings_hit(&model, accent.rect.cx(), accent.rect.cy()),
         Some(SettingsHit::SearchResult(
-            SettingsPage::Colours,
+            SettingsPage::Appearance,
             "accentPunch"
         ))
     );
@@ -2130,71 +2211,67 @@ fn search_page_filters_settings_and_routes_to_matching_controls() {
         .any(|text| text.text.contains("Nothing matches")));
     model.search_query.clear();
     let idle = settings_scene(&model);
-    assert!(idle
+    // Empty query: no instructional subtitle paragraph — the field's
+    // placeholder carries the prompt instead.
+    assert!(!idle
         .texts
         .iter()
         .any(|text| text.text.contains("Type a setting")));
+    assert!(idle
+        .texts
+        .iter()
+        .any(|text| text.text.contains("Search settings")));
 }
 
 #[test]
 fn glass_page_has_summary_catalog_disabled_reason_and_extra_controls() {
     let mut model = SettingsModel::new("adapter".to_owned());
-    model.page = SettingsPage::Glass;
-    model.height = 1600.0;
-    model
-        .pref_extra
-        .insert("glassApp.kitty".to_owned(), serde_json::Value::Bool(true));
-    model.pref_extra.insert(
-        "glassOpacity.kitty".to_owned(),
-        serde_json::Value::from(0.45),
-    );
-    let layout = with_pref_layout(settings_layout_for(&model, 1600.0, model.page), &model);
-    let row = |key: &str| {
-        layout
-            .pref_rows
-            .iter()
-            .find(|row| row.key == key)
-            .unwrap_or_else(|| panic!("missing glass row {key}"))
-    };
-    assert!(row("glassOpacity.kitty").enabled);
-    assert_eq!(
-        settings_hit(
-            &model,
-            row("glassApp.kitty").rect.cx(),
-            row("glassApp.kitty").rect.cy()
-        ),
-        Some(SettingsHit::PrefToggle("glassApp.kitty"))
-    );
+    model.page = SettingsPage::Appearance;
+    model.height = 8000.0;
+    let layout = with_pref_layout(settings_layout_for(&model, 8000.0, model.page), &model);
+    // Shell-side Glass lives on the merged Appearance page as one locked
+    // slider row among the colour rows.
+    let row = layout
+        .pref_rows
+        .iter()
+        .find(|row| row.key == "glassAmount")
+        .expect("glass row on appearance page");
+    assert!(row.enabled);
     assert!(matches!(
         settings_hit(
             &model,
-            row("glassOpacity.kitty").control_rect.cx(),
-            row("glassOpacity.kitty").control_rect.cy()
+            row.control_rect.cx(),
+            row.control_rect.cy()
         ),
-        Some(SettingsHit::PrefValue("glassOpacity.kitty", _))
+        Some(SettingsHit::PrefValue("glassAmount", value))
+            if [0.15, 0.40, 0.65, 0.90].iter().any(|level| (level - value).abs() < 1e-6)
     ));
     let scene = settings_scene(&model);
-    assert!(scene.texts.iter().any(|text| text.text == "GLASS SUMMARY"));
-    assert!(scene
+    // The four locked levels are labelled under the track, never as floats.
+    for label in ["Low", "Medium", "Heavy", "Full"] {
+        assert!(
+            scene.texts.iter().any(|text| text.text == label),
+            "missing glass tick label {label}"
+        );
+    }
+    assert!(!scene
         .texts
         .iter()
-        .any(|text| text.text.contains("KitWM frosts the backdrop")));
-    assert!(scene.texts.iter().any(|text| text
-        .text
-        .contains("Turn on Files uses its own opacity first")));
-    assert!(scene.texts.iter().any(|text| text.text.contains("0.45")));
+        .any(|text| text.text.contains("0.15 · Medium")));
     // Resetting the page is exposed through the header button.
     let base = settings_layout_for(&model, 800.0, model.page);
     assert_eq!(
         settings_hit(&model, base.reset.cx(), base.reset.cy()),
-        Some(SettingsHit::ResetPage(SettingsPage::Glass))
+        Some(SettingsHit::ResetPage(SettingsPage::Appearance))
     );
 }
 
 #[test]
 fn scrolling_collapses_the_header_and_helpers_focus_and_ease() {
     let mut model = SettingsModel::new("adapter".to_owned());
-    model.page = SettingsPage::Glass;
+    model.page = SettingsPage::Appearance;
+    // The merged Appearance page is long; shrink the viewport so it scrolls.
+    model.height = 400.0;
     let palette = ThemePalette::default();
     let anim = SettingsAnim::snap(&model);
     let (scene, _, limit) =
@@ -2203,12 +2280,12 @@ fn scrolling_collapses_the_header_and_helpers_focus_and_ease() {
     assert!(scene
         .texts
         .iter()
-        .any(|text| text.text == "Glass" && text.weight == 700 && text.size > 18.0));
+        .any(|text| text.text == "Appearance" && text.weight == 700 && text.size > 18.0));
     // Sticky header also carries the section's Material icon.
     assert!(scene
         .texts
         .iter()
-        .any(|text| text.text == "blur_on" && text.family == FontFamily::Icons));
+        .any(|text| text.text == "palette" && text.family == FontFamily::Icons));
 
     assert_eq!(settings_header_collapse(0.0), 0.0);
     assert_eq!(settings_header_collapse(100.0), 1.0);
@@ -2218,19 +2295,17 @@ fn scrolling_collapses_the_header_and_helpers_focus_and_ease() {
     }
     assert!((value - 240.0).abs() < 1.0);
 
-    model.page = SettingsPage::Glass;
-    model
-        .pref_extra
-        .insert("glassApp.kitty".to_owned(), serde_json::Value::Bool(true));
+    model.page = SettingsPage::Appearance;
+    model.height = SETTINGS_DEFAULT_H as f32;
     let layout = with_pref_layout(settings_layout_for(&model, 1200.0, model.page), &model);
     let order = settings_focus_order(&model, &layout);
     assert!(order.contains(&SettingsHit::ToggleRail));
     assert!(order.contains(&SettingsHit::SearchFocus));
-    assert!(order.contains(&SettingsHit::ResetPage(SettingsPage::Glass)));
+    assert!(order.contains(&SettingsHit::ResetPage(SettingsPage::Appearance)));
     assert!(order.contains(&SettingsHit::Nav(SettingsPage::Users)));
     assert!(order
         .iter()
-        .any(|hit| matches!(hit, SettingsHit::PrefToggle("glassApp.kitty"))));
+        .any(|hit| matches!(hit, SettingsHit::PrefValue("glassAmount", _))));
     let next = focus_neighbor(&order, Some(&SettingsHit::ToggleRail), 1);
     assert_eq!(next, Some(SettingsHit::SearchFocus));
     let prev = focus_neighbor(&order, order.first(), -1);
@@ -2239,44 +2314,69 @@ fn scrolling_collapses_the_header_and_helpers_focus_and_ease() {
 }
 
 #[test]
+fn only_the_open_settings_section_exposes_controls() {
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::Appearance;
+    model.height = 8000.0;
+    model.fold_sections = true;
+    let layout = with_pref_layout(
+        settings_layout_for(&model, model.height, model.page),
+        &model,
+    );
+    assert!(layout.pref_sections.len() > 5);
+    assert!(layout.pref_rows.iter().any(|row| row.key == "themeId"));
+    assert!(!layout.pref_rows.iter().any(|row| row.key == "glassAmount"));
+    let (index, rect) = layout.pref_sections[3];
+    assert_eq!(
+        settings_hit(&model, rect.cx(), rect.cy()),
+        Some(SettingsHit::SectionToggle(index))
+    );
+    model.open_section = Some(index);
+    let layout = with_pref_layout(
+        settings_layout_for(&model, model.height, model.page),
+        &model,
+    );
+    assert!(!layout.pref_rows.iter().any(|row| row.key == "themeId"));
+    assert!(layout.pref_rows.iter().any(|row| row.key == "glassAmount"));
+}
+
+#[test]
 fn glass_actions_and_search_reveal_are_reachable() {
     let mut model = SettingsModel::new("adapter".to_owned());
-    model.page = SettingsPage::Glass;
+    model.page = SettingsPage::Appearance;
     model.height = 8000.0;
     let layout = with_pref_layout(settings_layout_for(&model, 8000.0, model.page), &model);
     let actions = pref_page::glass_action_layouts(&model, &layout);
+    assert_eq!(actions.len(), 1);
     assert!(actions
         .iter()
         .any(|(hit, ..)| *hit == SettingsHit::ResetPref("glassAmount")));
-    assert!(actions
-        .iter()
-        .any(|(hit, ..)| *hit == SettingsHit::ResetPref("filesGlassOverride")));
     let (_, rect, _) = actions
         .iter()
-        .find(|(hit, ..)| *hit == SettingsHit::ResetPref("filesGlassOverride"))
+        .find(|(hit, ..)| *hit == SettingsHit::ResetPref("glassAmount"))
         .unwrap();
     assert_eq!(
         settings_hit(&model, rect.cx(), rect.cy()),
-        Some(SettingsHit::ResetPref("filesGlassOverride"))
+        Some(SettingsHit::ResetPref("glassAmount"))
     );
     let scene = settings_scene(&model);
     assert!(scene.texts.iter().any(|text| text.text == "Reset Glass"));
-    assert!(scene
+    assert!(!scene
         .texts
         .iter()
-        .any(|text| text.text == "Files follow Glass"));
+        .any(|text| text.text.contains("Files follow Glass")));
 
     let mut small = SettingsModel::new("adapter".to_owned());
-    let scroll = settings_reveal_scroll(&small, SettingsPage::Colours, "surfaceTint")
+    let scroll = settings_reveal_scroll(&small, SettingsPage::Appearance, "surfaceTint")
         .expect("accent row scroll target");
     assert!(scroll > 0.0);
     assert_eq!(
-        settings_reveal_scroll(&small, SettingsPage::Colours, ""),
+        settings_reveal_scroll(&small, SettingsPage::Appearance, ""),
         Some(0.0)
     );
-    assert!(settings_reveal_scroll(&small, SettingsPage::Colours, "missing").is_none());
+    assert!(settings_reveal_scroll(&small, SettingsPage::Appearance, "missing").is_none());
     small.search_query = "accent".to_owned();
-    assert!(settings_reveal_scroll(&small, SettingsPage::Colours, "accentPunch").is_some());
+    assert!(settings_reveal_scroll(&small, SettingsPage::Appearance, "accentPunch").is_some());
 }
 
 #[test]

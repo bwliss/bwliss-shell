@@ -767,6 +767,237 @@ pub fn apply_font_settings_real(
     })
 }
 
+/// envtool's `colorScheme` (the Environment page's "Light or dark"):
+/// the theme preference offered to GTK and Qt applications. `auto`
+/// follows the shell's own mode, as Lucid's `setColorMode` pinning
+/// `envColorScheme` to the picked mode does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvScheme {
+    Auto,
+    Dark,
+    Light,
+}
+
+impl EnvScheme {
+    pub fn resolve(extra: &Map<String, Value>) -> Self {
+        match extra.get("envThemeMode").and_then(Value::as_str) {
+            Some("dark") => EnvScheme::Dark,
+            Some("light") => EnvScheme::Light,
+            _ => EnvScheme::Auto,
+        }
+    }
+
+    /// Whether applications should be in dark mode. `auto` follows the
+    /// shell: the `current_mode` cache file the lucid scripts maintain
+    /// when following the wallpaper, else the saved `colorMode`, else
+    /// dark.
+    pub fn effective_dark(self, extra: &Map<String, Value>, home: &Path) -> bool {
+        match self {
+            EnvScheme::Dark => true,
+            EnvScheme::Light => false,
+            EnvScheme::Auto => {
+                let file_mode = read_file_string(&home.join(".cache/current_mode"))
+                    .map(|text| text.trim().to_owned());
+                let pref_mode = extra.get("colorMode").and_then(Value::as_str);
+                let follow = extra.get("autoColorMode").and_then(Value::as_bool) == Some(true);
+                let mode = if follow {
+                    file_mode.as_deref().or(pref_mode)
+                } else {
+                    pref_mode.or(file_mode.as_deref())
+                };
+                mode != Some("light")
+            }
+        }
+    }
+}
+
+/// The resolved theme-mode settings for one apply: the effective
+/// dark/light, plus the installed GTK/icon theme variants matching it
+/// (envtool/Env.qml's `variantOf` swap), when the adopted theme has one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EnvThemeSettings {
+    pub dark: bool,
+    pub gtk_theme: Option<String>,
+    pub icon_theme: Option<String>,
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// Env.qml's `variantOf`: the name of the opposite-mode variant of
+/// `name` (`adw-gtk3-dark` -> `adw-gtk3-light`, or the bare stem
+/// `adw-gtk3` when that is the light build), but only when `exists`
+/// confirms it is installed — setting a theme the machine has never
+/// had must never happen.
+fn theme_variant(name: &str, dark: bool, exists: &dyn Fn(&str) -> bool) -> Option<String> {
+    if !name.is_ascii() || name.is_empty() {
+        return None;
+    }
+    let (from, to) = if dark {
+        ("light", "dark")
+    } else {
+        ("dark", "light")
+    };
+    let lower = name.to_ascii_lowercase();
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(pos) = lower.rfind(from) {
+        if pos + from.len() == lower.len() {
+            let sep_len = if pos > 0 && matches!(name.as_bytes()[pos - 1], b'-' | b'_' | b' ') {
+                1
+            } else {
+                0
+            };
+            let stem_end = pos - sep_len;
+            let matched = &name[pos..];
+            let word = if matched.chars().all(|c| c.is_ascii_uppercase()) {
+                to.to_ascii_uppercase()
+            } else if matched.starts_with(|c: char| c.is_ascii_uppercase()) {
+                capitalize(to)
+            } else {
+                to.to_owned()
+            };
+            candidates.push(format!(
+                "{}{}{}",
+                &name[..stem_end],
+                &name[stem_end..pos],
+                word
+            ));
+            candidates.push(name[..stem_end].to_owned());
+        }
+    }
+    if candidates.is_empty() {
+        candidates.push(format!("{name}-{to}"));
+        candidates.push(format!("{name}_{}", capitalize(to)));
+        candidates.push(format!("{name}-{}", capitalize(to)));
+    }
+    candidates
+        .into_iter()
+        .find(|candidate| candidate != name && !candidate.is_empty() && exists(candidate))
+}
+
+fn gtk_theme_exists(home: &Path, name: &str) -> bool {
+    [
+        home.join(".themes"),
+        home.join(".local/share/themes"),
+        PathBuf::from("/usr/share/themes"),
+    ]
+    .iter()
+    .any(|dir| dir.join(name).is_dir())
+}
+
+fn icon_theme_exists(home: &Path, name: &str) -> bool {
+    [
+        home.join(".icons"),
+        home.join(".local/share/icons"),
+        PathBuf::from("/usr/share/icons"),
+    ]
+    .iter()
+    .any(|dir| dir.join(name).join("index.theme").is_file())
+}
+
+/// Resolve the theme-mode settings from preferences: the effective
+/// scheme, and the installed opposite-mode variants of the adopted
+/// GTK/icon themes (envtool's probe lists, checked on disk).
+pub fn resolved_theme_settings(extra: &Map<String, Value>, home: &Path) -> EnvThemeSettings {
+    let dark = EnvScheme::resolve(extra).effective_dark(extra, home);
+    let saved = |key: &str| {
+        extra
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    EnvThemeSettings {
+        dark,
+        gtk_theme: saved("envGtkTheme")
+            .and_then(|name| theme_variant(&name, dark, &|c| gtk_theme_exists(home, c))),
+        icon_theme: saved("envIconTheme")
+            .and_then(|name| theme_variant(&name, dark, &|c| icon_theme_exists(home, c))),
+    }
+}
+
+/// envtool's scheme writes: `color-scheme` (prefer-dark/prefer-light)
+/// on the live gsettings channel and `gtk-application-prefer-dark-theme`
+/// in the GTK 3/4 settings (GTK scope), plus the resolved theme-name
+/// variants when installed, with envtool's gtk-theme bounce so GTK
+/// clients repaint. Returns the touched target names.
+pub fn apply_theme_settings(
+    settings: &EnvThemeSettings,
+    scopes: FontApplyScopes,
+    home: &Path,
+    set_gsettings: &mut dyn FnMut(&str, &str),
+) -> Vec<&'static str> {
+    let mut touched: Vec<&'static str> = Vec::new();
+
+    set_gsettings(
+        "color-scheme",
+        if settings.dark {
+            "prefer-dark"
+        } else {
+            "prefer-light"
+        },
+    );
+    touched.push("gsettings");
+    if let Some(icons) = &settings.icon_theme {
+        set_gsettings("icon-theme", icons);
+    }
+
+    if scopes.gtk {
+        if let Some(gtk) = &settings.gtk_theme {
+            set_gsettings("gtk-theme", gtk);
+        }
+        let mut pairs: Vec<(&str, String)> = vec![(
+            "gtk-application-prefer-dark-theme",
+            if settings.dark { "1" } else { "0" }.to_owned(),
+        )];
+        if let Some(gtk) = &settings.gtk_theme {
+            pairs.push(("gtk-theme-name", gtk.clone()));
+        }
+        if let Some(icons) = &settings.icon_theme {
+            pairs.push(("gtk-icon-theme-name", icons.clone()));
+        }
+        let pairs: Vec<(&str, &str)> = pairs
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        for (path, name) in [
+            (gtk3_settings_path(home), "gtk3"),
+            (gtk4_settings_path(home), "gtk4"),
+        ] {
+            if ini_set_file(&path, "Settings", &pairs) {
+                touched.push(name);
+            }
+        }
+        // GTK clients only repaint when the theme name changes, so
+        // nudge it off and back, as envtool does.
+        if let Some(gtk) = &settings.gtk_theme {
+            set_gsettings("gtk-theme", "");
+            set_gsettings("gtk-theme", gtk);
+        }
+    }
+
+    touched.sort();
+    touched.dedup();
+    touched
+}
+
+/// [`apply_theme_settings`] with the real `gsettings` command.
+pub fn apply_theme_settings_real(
+    settings: &EnvThemeSettings,
+    scopes: FontApplyScopes,
+    home: &Path,
+) -> Vec<&'static str> {
+    apply_theme_settings(settings, scopes, home, &mut |key, value| {
+        let _ = gsettings_set(key, value);
+    })
+}
+
 /// One queued font apply, stamped with the generation its submitter
 /// assigned. A job whose generation is no longer the latest submitted is
 /// stale and must not run.
@@ -774,6 +1005,7 @@ pub fn apply_font_settings_real(
 pub struct FontApplyJob {
     pub generation: u64,
     pub settings: EnvFontSettings,
+    pub theme: EnvThemeSettings,
     pub scopes: FontApplyScopes,
     pub home: PathBuf,
 }
@@ -833,12 +1065,19 @@ impl FontApplyQueue {
     /// Queue one apply of the given snapshot. Snapshots must be submitted
     /// in the order they were resolved from preferences; the queue then
     /// guarantees the last one submitted is the last one applied.
-    pub fn submit(&self, settings: EnvFontSettings, scopes: FontApplyScopes, home: PathBuf) {
+    pub fn submit(
+        &self,
+        settings: EnvFontSettings,
+        theme: EnvThemeSettings,
+        scopes: FontApplyScopes,
+        home: PathBuf,
+    ) {
         use std::sync::atomic::Ordering;
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = self.sender.send(FontApplyJob {
             generation,
             settings,
+            theme,
             scopes,
             home,
         });
@@ -1206,6 +1445,177 @@ mod tests {
     }
 
     #[test]
+    fn theme_variant_matches_envql_candidate_rules() {
+        let installed =
+            |names: &'static [&'static str]| move |candidate: &str| names.contains(&candidate);
+        // adw-gtk3-dark's light build is the bare stem.
+        assert_eq!(
+            theme_variant("adw-gtk3-dark", false, &installed(&["adw-gtk3"])).as_deref(),
+            Some("adw-gtk3")
+        );
+        assert_eq!(
+            theme_variant("adw-gtk3-dark", false, &installed(&["adw-gtk3-light"])).as_deref(),
+            Some("adw-gtk3-light")
+        );
+        // Case of the matched word maps to the replacement word.
+        assert_eq!(
+            theme_variant("FairyWren_Dark", false, &installed(&["FairyWren_Light"])).as_deref(),
+            Some("FairyWren_Light")
+        );
+        // No suffix: bare, underscore-capitalised and hyphen-capitalised.
+        assert_eq!(
+            theme_variant("Adwaita", true, &installed(&["Adwaita_Dark"])).as_deref(),
+            Some("Adwaita_Dark")
+        );
+        assert_eq!(
+            theme_variant("Adwaita", true, &installed(&["Adwaita-dark"])).as_deref(),
+            Some("Adwaita-dark")
+        );
+        // Nothing installed, empty and non-ASCII names never resolve.
+        assert_eq!(theme_variant("Adwaita", true, &installed(&[])), None);
+        assert_eq!(theme_variant("", true, &installed(&["-dark"])), None);
+        assert_eq!(
+            theme_variant("Thème", true, &installed(&["Thème-dark"])),
+            None
+        );
+    }
+
+    #[test]
+    fn theme_apply_writes_scheme_and_variants_like_envtool() {
+        let home = temp_home("theme-apply");
+        fs::create_dir_all(home.join(".config/gtk-3.0")).unwrap();
+        fs::write(
+            home.join(".config/gtk-3.0/settings.ini"),
+            "[Settings]\ngtk-theme-name=adw-gtk3-dark\ngtk-application-prefer-dark-theme=1\n",
+        )
+        .unwrap();
+
+        let resolved = EnvThemeSettings {
+            dark: false,
+            gtk_theme: Some("adw-gtk3".to_owned()),
+            icon_theme: Some("MacTahoe-light".to_owned()),
+        };
+        let mut calls: Vec<(String, String)> = Vec::new();
+        let touched = apply_theme_settings(
+            &resolved,
+            FontApplyScopes {
+                gtk: true,
+                qt: true,
+            },
+            &home,
+            &mut |key, value| calls.push((key.to_owned(), value.to_owned())),
+        );
+        assert!(touched.contains(&"gsettings"), "{touched:?}");
+        assert!(touched.contains(&"gtk3"), "{touched:?}");
+        assert!(touched.contains(&"gtk4"), "{touched:?}");
+        // Live channel first, theme bounce last.
+        assert_eq!(
+            calls[0],
+            ("color-scheme".to_owned(), "prefer-light".to_owned())
+        );
+        assert_eq!(
+            calls[1],
+            ("icon-theme".to_owned(), "MacTahoe-light".to_owned())
+        );
+        assert_eq!(
+            calls[calls.len() - 2],
+            ("gtk-theme".to_owned(), String::new())
+        );
+        assert_eq!(
+            calls[calls.len() - 1],
+            ("gtk-theme".to_owned(), "adw-gtk3".to_owned())
+        );
+        let gtk3 = fs::read_to_string(home.join(".config/gtk-3.0/settings.ini")).unwrap();
+        assert!(gtk3.contains("gtk-theme-name=adw-gtk3"), "{gtk3}");
+        assert!(
+            gtk3.contains("gtk-application-prefer-dark-theme=0"),
+            "{gtk3}"
+        );
+        assert!(
+            gtk3.contains("gtk-icon-theme-name=MacTahoe-light"),
+            "{gtk3}"
+        );
+
+        // GTK scope off: only the live gsettings channel is written.
+        let mut calls: Vec<(String, String)> = Vec::new();
+        apply_theme_settings(
+            &resolved,
+            FontApplyScopes {
+                gtk: false,
+                qt: true,
+            },
+            &home,
+            &mut |key, value| calls.push((key.to_owned(), value.to_owned())),
+        );
+        assert!(calls.iter().all(|(key, _)| key != "gtk-theme"), "{calls:?}");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn theme_resolution_follows_scheme_and_shell_mode() {
+        let home = temp_home("theme-resolve");
+        // Installed variants: adw-gtk3 (light stem) + adw-gtk3-dark.
+        fs::create_dir_all(home.join(".themes/adw-gtk3")).unwrap();
+        fs::create_dir_all(home.join(".themes/adw-gtk3-dark")).unwrap();
+        // Synthetic icon name so the real /usr/share/icons cannot make
+        // the resolution nondeterministic.
+        fs::create_dir_all(home.join(".local/share/icons/BwlissTestIcon-dark")).unwrap();
+        fs::write(
+            home.join(".local/share/icons/BwlissTestIcon-dark/index.theme"),
+            "[Icon Theme]\n",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".local/share/icons/BwlissTestIcon")).unwrap();
+        fs::write(
+            home.join(".local/share/icons/BwlissTestIcon/index.theme"),
+            "[Icon Theme]\n",
+        )
+        .unwrap();
+
+        let mut extra = Map::new();
+        extra.insert(
+            "envGtkTheme".to_owned(),
+            Value::String("adw-gtk3-dark".to_owned()),
+        );
+        extra.insert(
+            "envIconTheme".to_owned(),
+            Value::String("BwlissTestIcon-dark".to_owned()),
+        );
+
+        // Explicit light: variants resolve to the light builds.
+        extra.insert("envThemeMode".to_owned(), Value::String("light".to_owned()));
+        let resolved = resolved_theme_settings(&extra, &home);
+        assert!(!resolved.dark);
+        assert_eq!(resolved.gtk_theme.as_deref(), Some("adw-gtk3"));
+        assert_eq!(resolved.icon_theme.as_deref(), Some("BwlissTestIcon"));
+
+        // Auto follows the saved shell mode.
+        extra.insert("envThemeMode".to_owned(), Value::String("auto".to_owned()));
+        extra.insert("colorMode".to_owned(), Value::String("dark".to_owned()));
+        let resolved = resolved_theme_settings(&extra, &home);
+        assert!(resolved.dark);
+        assert_eq!(resolved.gtk_theme, None);
+        assert_eq!(resolved.icon_theme, None);
+
+        // Auto + follow-the-wallpaper: current_mode file wins.
+        extra.insert("autoColorMode".to_owned(), Value::Bool(true));
+        fs::create_dir_all(home.join(".cache")).unwrap();
+        fs::write(home.join(".cache/current_mode"), "light").unwrap();
+        let resolved = resolved_theme_settings(&extra, &home);
+        assert!(!resolved.dark);
+        assert_eq!(resolved.gtk_theme.as_deref(), Some("adw-gtk3"));
+
+        // No adopted themes saved: names stay untouched, and with no
+        // shell mode anywhere the default is dark.
+        let _ = fs::remove_file(home.join(".cache/current_mode"));
+        let bare = resolved_theme_settings(&Map::new(), &home);
+        assert!(bare.dark);
+        assert_eq!(bare.gtk_theme, None);
+        assert_eq!(bare.icon_theme, None);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn apply_scopes_and_empty_roles_match_envtool() {
         let home = temp_home("scopes");
         fs::create_dir_all(home.join(".config/qt6ct")).unwrap();
@@ -1298,6 +1708,7 @@ mod tests {
         let submit = |family: &str| {
             queue.submit(
                 settings(family, 11.0, "Doc", 11.0, "Mono", 10.0),
+                EnvThemeSettings::default(),
                 scopes,
                 PathBuf::from("/home/test"),
             )

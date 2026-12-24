@@ -447,31 +447,6 @@ impl App {
         ])
     }
 
-    pub(in crate::wayland) fn open_outline_picker_from_settings(&mut self) {
-        if !self.surface_edit_active() {
-            self.execute_desktop_action("editMode");
-        }
-        if !self.surface_edit_active() {
-            return;
-        }
-        let kind = if self.page.slug() == "dock" {
-            "dock"
-        } else {
-            "bar"
-        };
-        self.close_surface_sheet();
-        self.open_surface_edit_options(kind);
-        self.surface_edit.sheet.return_to_settings = true;
-        // The colour row lives on Appearance; slide there (settled) so
-        // the popup anchors to the real row on the next paint.
-        self.surface_edit.sheet.switch_tab(Tab::Style);
-        self.surface_edit
-            .sheet
-            .tab_slides
-            .snap_to(tab_index(Tab::Style));
-        self.activate_surface_control(Action::OpenColor);
-    }
-
     pub(super) fn outline_preview(&self) -> Option<[u8; 3]> {
         let sheet = &self.surface_edit.sheet;
         if !sheet.open {
@@ -2728,5 +2703,316 @@ impl Form<'_> {
             }
             self.interactive(r, action);
         }
+    }
+}
+
+/// The shared colour editor hosted by the Settings window.
+pub(in crate::wayland) struct SettingsColour {
+    editor: ColorEditor,
+    card: Rect,
+    hits: Vec<(Rect, Action)>,
+    pressed: Option<Action>,
+    hover: Option<Action>,
+    copied: bool,
+}
+
+impl App {
+    pub(in crate::wayland) fn open_settings_colour(&mut self, outline: bool) {
+        self.close_font_dropdown(false);
+        let value = if outline {
+            Some(self.look.bar.outline_color.as_str())
+        } else {
+            self.prefs
+                .extra
+                .get("themeColour")
+                .and_then(serde_json::Value::as_str)
+        };
+        let rgb = value
+            .and_then(parse_hex)
+            .unwrap_or(self.motion.theme().primary);
+        if let Some(settings) = self.settings.as_mut() {
+            settings.colour = Some(SettingsColour {
+                editor: ColorEditor::new(rgb, outline),
+                card: Rect::new(0.0, 0.0, 0.0, 0.0),
+                hits: Vec::new(),
+                pressed: None,
+                hover: None,
+                copied: false,
+            });
+        }
+        self.dirty_settings = true;
+    }
+
+    pub(in crate::wayland) fn settings_colour_scene(&mut self, w: f32, h: f32) -> Scene {
+        let mut scene = Scene::new([0.0; 4]);
+        let Some(picker) = self
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.colour.as_mut())
+        else {
+            return scene;
+        };
+        let theme = self.motion.theme();
+        let mut look = self.look.clone();
+        let s = ((h - 24.0) / 600.0).clamp(0.6, 1.0);
+        look.ui_scale = s;
+        let dp = |value| look.dp(value);
+        let card_w = dp(416.0).min(w - 24.0);
+        let card_h = dp(580.0);
+        let card = Rect::new((w - card_w) * 0.5, (h - card_h) * 0.5, card_w, card_h);
+        picker.card = card;
+        picker.hits.clear();
+        scene.round_rect(0.0, 0.0, w, h, 0.0, ink(theme.scrim, 0.55));
+        chip(
+            &mut scene,
+            card,
+            dp(25.0),
+            ink(theme.surface_container, 1.0),
+        );
+        label(
+            &mut scene,
+            card.x + dp(16.0),
+            card.y + dp(25.0),
+            if picker.editor.outline {
+                "Outline colour"
+            } else {
+                "My colour"
+            },
+            dp(19.0),
+            650,
+            ink(theme.on_surface, 1.0),
+            card.w - dp(72.0),
+        );
+        let close = Rect::new(
+            card.right() - dp(44.0),
+            card.y + dp(8.0),
+            dp(36.0),
+            dp(36.0),
+        );
+        if picker.hover.as_ref() == Some(&Action::Close) {
+            chip(
+                &mut scene,
+                close,
+                close.h * 0.5,
+                ink(theme.surface_container_highest, 1.0),
+            );
+        }
+        glyph(
+            &mut scene,
+            close,
+            "close",
+            dp(19.0),
+            ink(theme.on_surface_variant, 1.0),
+        );
+        picker.hits.push((close, Action::Close));
+        let viewport = Rect::new(card.x, card.y + dp(46.0), card.w, card.h - dp(46.0));
+        Form {
+            scene: &mut scene,
+            theme,
+            look: &look,
+            prefs: &self.prefs.extra,
+            alpha: 1.0,
+            x: card.x + dp(16.0),
+            y: viewport.y,
+            width: card.w - dp(32.0),
+            viewport,
+            hit: &mut picker.hits,
+            hover: picker.hover.as_ref(),
+            pressed: picker.pressed.as_ref(),
+            slider: None,
+            switches: &mut HashMap::new(),
+            press_radii: &HashMap::new(),
+            pill_rects: &mut HashMap::new(),
+            dropdown_chevron: None,
+            dropdown_open_key: None,
+            group: None,
+        }
+        .color(&picker.editor, picker.copied);
+        scene
+    }
+
+    pub(in crate::wayland) fn settings_colour_pointer(
+        &mut self,
+        kind: &PointerEventKind,
+        position: (f64, f64),
+    ) -> bool {
+        let Some(picker) = self
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.colour.as_mut())
+        else {
+            return false;
+        };
+        let (x, y) = (position.0 as f32, position.1 as f32);
+        let hit = picker
+            .hits
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(x, y))
+            .map(|(_, action)| action.clone());
+        let mut activate = None;
+        match kind {
+            PointerEventKind::Press {
+                button: BTN_LEFT, ..
+            } => {
+                picker.pressed =
+                    hit.or_else(|| (!picker.card.contains(x, y)).then_some(Action::Close));
+            }
+            PointerEventKind::Release {
+                button: BTN_LEFT, ..
+            } => {
+                let pressed = picker.pressed.take();
+                activate = pressed.filter(|action| {
+                    hit.as_ref() == Some(action)
+                        || (*action == Action::Close && !picker.card.contains(x, y))
+                });
+            }
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => picker.hover = hit,
+            PointerEventKind::Leave { .. } => picker.hover = None,
+            _ => {}
+        }
+        if let Some(action @ (Action::ColorPlane | Action::ColorHue)) = picker.pressed.as_ref() {
+            if picker.editor.commit_field() {
+                if let Some((r, _)) = picker
+                    .hits
+                    .iter()
+                    .find(|(_, candidate)| candidate == action)
+                {
+                    let fx = ((x - r.x) / r.w).clamp(0.0, 1.0);
+                    if *action == Action::ColorHue {
+                        picker.editor.hsl[0] = 359.99 * fx;
+                    } else {
+                        picker.editor.hsl[1] = fx;
+                        picker.editor.hsl[2] = (1.0 - (y - r.y) / r.h).clamp(0.0, 1.0);
+                    }
+                    picker.copied = false;
+                }
+            }
+        }
+        if let Some(action) = activate {
+            self.activate_settings_colour(action);
+        }
+        self.dirty_settings = true;
+        true
+    }
+
+    fn activate_settings_colour(&mut self, action: Action) {
+        let Some(settings) = self.settings.as_mut() else {
+            return;
+        };
+        let Some(picker) = settings.colour.as_mut() else {
+            return;
+        };
+        if action == Action::Close {
+            settings.colour = None;
+            return;
+        }
+        let editor = &mut picker.editor;
+        match action {
+            Action::ColorMode(format) if editor.commit_field() => editor.format = format,
+            Action::ColorField(index) if editor.commit_field() => editor.focus_field(index),
+            Action::Swatch(rgb) => {
+                editor.hsl = rgb_to_hsl(rgb);
+                editor.field = None;
+                editor.error = false;
+                picker.copied = false;
+            }
+            Action::Copy if editor.commit_field() => {
+                let value = hex(editor.rgb());
+                picker.copied = true;
+                self.clipboard_copy_text(&value);
+            }
+            Action::Apply if editor.commit_field() => {
+                let value = hex(editor.rgb());
+                let outline = editor.outline;
+                settings.colour = None;
+                if outline {
+                    let mut prefs = self.prefs.clone();
+                    prefs.extra.insert("barOutlineColor".into(), value.into());
+                    prefs.extra.insert("barOutlineMode".into(), "custom".into());
+                    if self.look.bar.outline_width <= 0.0 {
+                        prefs.extra.insert("barOutlineWidth".into(), 1.0.into());
+                    }
+                    self.save_preferences_direct(prefs);
+                } else {
+                    self.save_look_preference("themeColour", value.into());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::wayland) fn settings_colour_key(&mut self, event: &KeyEvent) -> bool {
+        use crate::widget_layer::DesktopKey;
+        let Some(picker) = self
+            .settings
+            .as_ref()
+            .filter(|s| s.visible)
+            .and_then(|s| s.colour.as_ref())
+        else {
+            return false;
+        };
+        if event.keysym == Keysym::Escape {
+            self.activate_settings_colour(Action::Close);
+        } else if matches!(event.keysym, Keysym::Return | Keysym::KP_Enter) {
+            self.activate_settings_colour(Action::Apply);
+        } else {
+            let ctrl = self.ctrl_pressed;
+            let shift = self.shift_pressed;
+            let key = match event.keysym {
+                Keysym::Tab | Keysym::ISO_Left_Tab => Some(DesktopKey::Tab { back: shift }),
+                Keysym::BackSpace => Some(DesktopKey::Backspace),
+                Keysym::Delete => Some(DesktopKey::Delete),
+                Keysym::Home if shift => Some(DesktopKey::HomeShift),
+                Keysym::End if shift => Some(DesktopKey::EndShift),
+                Keysym::Home => Some(DesktopKey::Home),
+                Keysym::End => Some(DesktopKey::End),
+                Keysym::Left if shift => Some(DesktopKey::LeftShift),
+                Keysym::Right if shift => Some(DesktopKey::RightShift),
+                Keysym::Left => Some(DesktopKey::Left),
+                Keysym::Right => Some(DesktopKey::Right),
+                _ => {
+                    match crate::wayland::text_input::text_input_key(event, ctrl, self.alt_pressed)
+                    {
+                        Some(glint::text_input::TextInputKey::Insert(text)) => {
+                            text.chars().next().and_then(|ch| {
+                                if ctrl {
+                                    match ch.to_ascii_lowercase() {
+                                        'a' => Some(DesktopKey::CtrlA),
+                                        'c' => Some(DesktopKey::CtrlC),
+                                        'v' => Some(DesktopKey::CtrlV),
+                                        'x' => Some(DesktopKey::CtrlX),
+                                        'z' if shift => Some(DesktopKey::CtrlY),
+                                        'z' => Some(DesktopKey::CtrlZ),
+                                        _ => None,
+                                    }
+                                } else {
+                                    Some(DesktopKey::Char(ch))
+                                }
+                            })
+                        }
+                        _ => None,
+                    }
+                }
+            };
+            if let Some(key) = key {
+                let focus = picker.editor.field.is_none();
+                let paste = if key == DesktopKey::CtrlV {
+                    self.clipboard_read_text()
+                } else {
+                    None
+                };
+                if let Some(picker) = self.settings.as_mut().and_then(|s| s.colour.as_mut()) {
+                    if focus {
+                        picker.editor.focus_field(0);
+                    }
+                    if let Some(Some(copy)) = picker.editor.edit_key(key, paste.as_deref()) {
+                        self.clipboard_copy_text(&copy);
+                    }
+                }
+            }
+        }
+        self.dirty_settings = true;
+        true
     }
 }

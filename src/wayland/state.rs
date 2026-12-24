@@ -84,13 +84,25 @@ pub struct SettingsState {
     pub last_field_click: Option<(SettingsTextField, Instant)>,
     pub presented_page: Option<SettingsPage>,
     pub font_dropdown: Option<FontDropdownState>,
+    pub open_section: Option<usize>,
+    pub(super) colour: Option<super::surface_edit::SettingsColour>,
     pub font_focus_key: Option<&'static str>,
+    pub focused_control: Option<SettingsHit>,
+    /// Current and target list positions in fractional rows.
+    pub font_scroll: Option<(f32, f32)>,
+    pub font_pointer_navigation: bool,
+    pub font_thumb_grab: Option<f32>,
     /// Momentary action button armed for confirmation: first click arms
     /// (key + time), second click runs. Cleared by any other activation,
     /// page change, or the arm timeout in `tick`.
     pub armed_action: Option<(&'static str, Instant)>,
     /// In-progress horizontal drag on the wallpaper picker strip.
     pub wallpaper_drag: Option<WallpaperStripDrag>,
+    /// In-progress drag on the wallpaper strip's bottom scrollbar:
+    /// pointer x at press and the scroll offset it started from, so
+    /// the thumb follows the pointer by delta (grab point preserved)
+    /// instead of re-centring under the pointer and jumping.
+    pub wallpaper_sb_drag: Option<WallpaperScrollbarDrag>,
 }
 
 /// Click-and-drag state for the wallpaper picker strip: a press that
@@ -100,6 +112,14 @@ pub struct WallpaperStripDrag {
     pub start_x: f32,
     pub start_scroll: f32,
     pub moved: bool,
+}
+
+/// Press origin for a wallpaper-strip scrollbar drag (see
+/// `SettingsState::wallpaper_sb_drag`).
+#[derive(Clone, Copy, Debug)]
+pub struct WallpaperScrollbarDrag {
+    pub start_x: f32,
+    pub start_scroll: f32,
 }
 
 /// Input state for an open font dropdown. `families` is the snapshot taken
@@ -125,7 +145,6 @@ pub struct FontDropdownState {
     pub filter_anchor: usize,
     pub highlighted: usize,
     pub first_visible: usize,
-    pub scroll_accum: f32,
 }
 
 impl FontDropdownState {
@@ -160,44 +179,6 @@ impl FontDropdownState {
             .saturating_sub(crate::render::paint::FONT_VISIBLE_ROWS / 2);
         let total = matches.len();
         self.ensure_highlight_visible(total);
-    }
-
-    /// Move the highlight to `family` in the filtered list (mouse hover over
-    /// an item). Returns false when the family is not in the current matches,
-    /// leaving the highlight untouched. The painted window always contains
-    /// the highlight, so scrolling the list must move the highlight too.
-    pub fn highlight_family(&mut self, family: &str) -> bool {
-        let query = self.filter.trim().to_lowercase();
-        let mut index = 0usize;
-        for candidate in self.families.iter() {
-            if !query.is_empty() && !candidate.to_lowercase().contains(&query) {
-                continue;
-            }
-            if candidate == family {
-                self.highlighted = index;
-                let total = self.matches().len();
-                self.ensure_highlight_visible(total);
-                return true;
-            }
-            index += 1;
-        }
-        false
-    }
-
-    /// Wheel step over the list: move the highlight by `step` rows (the
-    /// painted window follows it), clamped to the matches. Returns the
-    /// number of rows actually moved, so the caller can consume exactly
-    /// that much wheel accumulation and not wind up at either end.
-    pub fn scroll_highlight_by(&mut self, step: i32) -> i32 {
-        let total = self.matches().len();
-        if total == 0 || step == 0 {
-            return 0;
-        }
-        let before = self.highlighted.min(total - 1) as i32;
-        let after = (before + step).clamp(0, total as i32 - 1);
-        self.highlighted = after as usize;
-        self.ensure_highlight_visible(total);
-        after - before
     }
 
     /// Scrollbar position: show the window starting at `first` (clamped to
@@ -498,6 +479,9 @@ impl DockVisualiserSurface {
 
 pub struct WidgetSurface {
     pub lifted: bool,
+    pub lift_target: bool,
+    pub keyboard_focused: bool,
+    pub keyboard_mode: KeyboardInteractivity,
     pub above: bool,
     /// A 1px margin nudge is in flight to make the compositor issue a
     /// configure (and re-evaluate keyboard focus) when this surface lifts.
@@ -521,9 +505,11 @@ pub struct NotificationSurface {
     pub scale: f64,
     pub configured: bool,
     pub ui: Option<NotificationsUi>,
-    pub entry: Option<(bool, Instant)>,
+    pub shade_motion: crate::notify_ui::ShadeMotion,
+    pub row_targets: HashMap<crate::notify_ui::NotifyRow, f32>,
+    pub popup_rects: Vec<(u32, crate::notify_ui::HitBox)>,
+    pub ui_stale: bool,
     pub closing_at: Option<Instant>,
-    pub closing_shade: bool,
     pub keyboard_exclusive: bool,
     pub input_settled: bool,
     pub state: NotifyUiState,
@@ -644,8 +630,6 @@ pub struct MediaDialogSurface {
     pub eq_sheet_open: bool,
     pub eq_sheet_t: f32,
     /// EasyEffects 10-band equalizer worker and live UI animation state.
-    pub eq_worker: status::equalizer::EqWorker,
-    pub eq_state: status::equalizer::EqState,
     pub eq_display_bands: [f32; status::equalizer::EQ_BANDS],
     pub eq_display_preamp: f32,
     pub eq_band_hover_t: [f32; status::equalizer::EQ_BANDS],
@@ -1507,24 +1491,7 @@ mod font_dropdown_tests {
             filter_anchor: 0,
             highlighted,
             first_visible,
-            scroll_accum: 0.0,
         }
-    }
-
-    #[test]
-    fn wheel_step_moves_highlight_and_reports_rows_moved() {
-        let mut state = dropdown(0, 0);
-        assert_eq!(state.scroll_highlight_by(1), 1);
-        assert_eq!(state.highlighted, 1);
-
-        let mut at_end = dropdown(19, 14);
-        assert_eq!(at_end.scroll_highlight_by(3), 0);
-        assert_eq!(at_end.highlighted, 19);
-
-        let mut backwards = dropdown(2, 0);
-        assert_eq!(backwards.scroll_highlight_by(-5), -2);
-        assert_eq!(backwards.highlighted, 0);
-        assert_eq!(backwards.first_visible, 0);
     }
 
     #[test]
@@ -1549,16 +1516,5 @@ mod font_dropdown_tests {
         empty.families = std::sync::Arc::new(Vec::new());
         empty.scroll_to_first(3, 6, 0);
         assert_eq!((empty.highlighted, empty.first_visible), (0, 0));
-    }
-
-    #[test]
-    fn hover_highlights_family_in_filtered_list() {
-        let mut state = dropdown(0, 0);
-        state.filter = "font 1".to_owned();
-        assert!(state.highlight_family("Font 12"));
-        // Filtered matches are Font 10..=19; Font 12 is third.
-        assert_eq!(state.highlighted, 2);
-        assert!(!state.highlight_family("Geist"));
-        assert_eq!(state.highlighted, 2);
     }
 }

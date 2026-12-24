@@ -39,8 +39,10 @@ else
   bad "settings-show surface state equals closed baseline"
 fi
 case "$PAGE" in
-  kit|kitwm|hyprland) presented_page=compositor ;;
-  general|appearance|glass|bar|dock|launcher|compositor|notifications|about|environment) presented_page=$PAGE ;;
+  kit|kitwm|hyprland|glass|compositor|environment|theme|colours|palettes) presented_page=appearance ;;
+  dock|bar-layout) presented_page=bar ;;
+  wallpaper|wallpapers) presented_page=general ;;
+  general|appearance|bar|launcher|notifications|about|widgets|windows|keybinds|input|displays|sound|network|startup|datetime|storage|power) presented_page=$PAGE ;;
   *) presented_page=general ;;
 esac
 settings_page_log="Bwliss: Configure System page presented: $presented_page"
@@ -104,7 +106,7 @@ PY
     return 1
   }
 
-  font_env_log="Bwliss: Configure System page presented: environment"
+  font_env_log="Bwliss: Configure System page presented: appearance"
   font_env_before=$(grep -c -F "$font_env_log" "$OUT/shell.log" 2>/dev/null || true)
   timeout 15 env -i "${CLIENT_ENV[@]}" "$CTL_BIN" settings show environment \
     >"$OUT/ctl-font-show.out" 2>"$OUT/ctl-font-show.err" || true

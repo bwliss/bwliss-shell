@@ -178,7 +178,14 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
         // Transparent clear: glass comes from the pane fill below, so
         // the compositor frosts behind Configure System.
         assert_eq!(scene.clear, [0.0; 4]);
-        assert_eq!(scene.rects[0].fill, palette.container_low);
+        let glass_palette = Palette::from_theme_with_glass(&theme, model.pref_look.glass_alpha);
+        assert_eq!(
+            scene.rects[0].fill,
+            with_alpha(
+                glass_palette.container_low,
+                0.76 + 0.18 * model.pref_look.glass_alpha
+            )
+        );
         assert!(!scene.texts.is_empty());
     }
     model.page = SettingsPage::General;
@@ -230,11 +237,12 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
     };
     let scene = launcher_scene_with_palette(&launcher, &theme);
     assert_eq!(scene.clear, [0.0; 4]);
-    assert_eq!(scene.rects[0].fill, palette.container);
+    let launcher_glass = Palette::from_theme_with_glass(&theme, LookConfig::default().glass_alpha);
+    assert_eq!(scene.rects[0].fill, launcher_glass.container);
     assert!(scene
         .rects
         .iter()
-        .any(|rect| rect.fill == palette.container_high));
+        .any(|rect| rect.fill == launcher_glass.with_blur(launcher_glass.container_high)));
     assert!(
         scene
             .texts
@@ -288,7 +296,7 @@ fn state_layers_use_m3_tokens_and_matching_content_colours() {
     );
 
     let mut model = SettingsModel::new("adapter".to_owned());
-    model.page = SettingsPage::General;
+    model.page = SettingsPage::Appearance;
     let layout = settings_layout(model.width, model.height, model.page);
     let wallpaper = layout.wallpaper.unwrap();
     model.hover = Some(SettingsHit::WallpaperNext);
@@ -302,10 +310,10 @@ fn state_layers_use_m3_tokens_and_matching_content_colours() {
     let active_nav = layout
         .nav
         .iter()
-        .find(|(page, ..)| *page == SettingsPage::General)
+        .find(|(page, ..)| *page == SettingsPage::Appearance)
         .unwrap()
         .3;
-    model.hover = Some(SettingsHit::Nav(SettingsPage::General));
+    model.hover = Some(SettingsHit::Nav(SettingsPage::Appearance));
     let scene = settings_scene(&model);
     assert!(scene.rects.iter().any(|item| {
         (item.x - active_nav.x).abs() < 1e-4

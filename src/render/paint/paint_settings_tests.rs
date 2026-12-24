@@ -22,13 +22,29 @@ fn settings_geometry_matches_reference() {
 }
 
 #[test]
-fn page_slugs_round_trip_and_fall_back_to_general() {
+fn page_slugs_round_trip_and_fold_to_hosts() {
     assert_eq!(SettingsPage::from_slug("bar"), SettingsPage::Bar);
     assert_eq!(SettingsPage::from_slug("about"), SettingsPage::About);
+    // Folded pages keep their slugs as aliases onto their hosts.
     assert_eq!(SettingsPage::from_slug("general"), SettingsPage::General);
+    assert_eq!(SettingsPage::from_slug("glass"), SettingsPage::Appearance);
+    assert_eq!(
+        SettingsPage::from_slug("environment"),
+        SettingsPage::Appearance
+    );
+    assert_eq!(SettingsPage::from_slug("dock"), SettingsPage::Bar);
+    assert_eq!(
+        SettingsPage::from_slug("contextmenus"),
+        SettingsPage::Windows
+    );
+    assert_eq!(SettingsPage::from_slug("idle"), SettingsPage::Power);
     assert_eq!(
         SettingsPage::from_slug("notifications"),
         SettingsPage::Notifications
+    );
+    assert_eq!(
+        SettingsPage::from_slug("unknown-page"),
+        SettingsPage::Appearance
     );
 }
 
@@ -72,24 +88,15 @@ fn wallpaper_section_fits_general_page_at_configured_sizes() {
         let layout = settings_layout(width, height, SettingsPage::General);
         let logo = layout.logo_card.expect("general logo card missing");
         let wallpaper = layout.wallpaper.expect("general wallpaper section missing");
-        let shell = layout.shell.expect("general shell section missing");
         let pane = layout.pane;
         assert!(wallpaper.card.x >= pane.x && wallpaper.card.right() <= pane.right());
+        // Full-width stacked card (the old SHELL side column is gone).
+        assert_eq!(wallpaper.card.w, layout.content_w, "{width}x{height}");
+        assert_eq!(wallpaper.card.x, layout.content_x, "{width}x{height}");
         assert!(
             wallpaper.card.y >= logo.bottom(),
             "wallpaper overlaps logo at {width}x{height}"
         );
-        // With the picker strip the card is taller: at short pane heights
-        // the compact column extends below the pane and the page scrolls
-        // (hit testing is scroll-aware), so vertical fit is only asserted
-        // in the stacked layout.
-        if !shell.compact {
-            assert!(wallpaper.card.bottom() <= pane.bottom(), "{width}x{height}");
-            assert!(
-                wallpaper.error_y + 16.0 <= pane.bottom(),
-                "error line clips at {width}x{height}"
-            );
-        }
         assert!(wallpaper.prev.w >= 84.0 && wallpaper.next.w >= 84.0);
         assert!(wallpaper.prev.right() < wallpaper.next.x);
         assert_eq!(wallpaper.prev.y, wallpaper.next.y);
@@ -99,34 +106,6 @@ fn wallpaper_section_fits_general_page_at_configured_sizes() {
             wallpaper.prev.x >= wallpaper.card.x && wallpaper.prev.y >= wallpaper.card.y,
             "buttons escape the card at {width}x{height}"
         );
-        if shell.compact {
-            assert!(
-                shell.x > wallpaper.card.right(),
-                "compact shell column overlaps wallpaper at {width}x{height}"
-            );
-            let model = SettingsModel::new("NVIDIA GeForce GTX 1650 Ti (DiscreteGpu)".to_owned());
-            let rows = shell_rows_for(&model, true);
-            let text_width = (shell.width - 44.0).max(40.0);
-            let rows_h: f32 = rows
-                .iter()
-                .map(|(_, description)| compact_row_height_for(description, text_width) + 3.0)
-                .sum::<f32>()
-                - 3.0;
-            assert!(
-                shell.rows_top + rows_h <= pane.bottom(),
-                "compact shell overflows at {width}x{height}: {} > {}",
-                shell.rows_top + rows_h,
-                pane.bottom()
-            );
-        } else {
-            assert!(!shell.compact);
-            assert_eq!(shell.x, layout.content_x);
-            assert_eq!(shell.width, layout.content_w);
-            assert!(
-                shell.heading_y >= wallpaper.card.bottom() + WALLPAPER_ERROR_SPACE,
-                "stacked shell crowds the wallpaper error line"
-            );
-        }
     }
 }
 
@@ -233,6 +212,130 @@ fn wallpaper_strip_hit_testing_paint_and_scroll() {
         scene.rects.iter().any(|r| r.border.is_some()),
         "selected tile must wear an outline ring"
     );
+}
+
+#[test]
+fn wallpaper_content_layout_is_the_painted_strip_at_every_window_height() {
+    // Regression: drag/wheel geometry used to build the strip layout at
+    // the *window* height while painting used the content height
+    // (max(h, 900)). Tile height depends on that height, so at e.g.
+    // 1180x700 the drag track/limit did not match the painted thumb —
+    // grabbing it jumped the strip most of the way to the end. The
+    // strip is also full-width stacked at every height now (no shell
+    // column beside it), which this asserts directly below.
+    for (w, h) in [
+        (1180.0, 800.0),
+        (1180.0, 700.0),
+        (1000.0, 750.0),
+        (1400.0, 800.0),
+    ] {
+        let mut model = SettingsModel::new("adapter".to_owned());
+        model.page = SettingsPage::General;
+        model.width = w;
+        model.height = h;
+        model.wallpaper_candidates = (0..36)
+            .map(|i| std::path::PathBuf::from(format!("/tmp/w{i}.png")))
+            .collect();
+        let painted = with_pref_layout(
+            settings_layout_for(&model, h.max(900.0), model.page),
+            &model,
+        );
+        let geometry = wallpaper_content_layout(&model, h.max(900.0));
+        assert_eq!(
+            geometry
+                .wallpaper
+                .as_ref()
+                .map(|wp| (wp.card, wp.strip, wp.scrollbar)),
+            painted
+                .wallpaper
+                .as_ref()
+                .map(|wp| (wp.card, wp.strip, wp.scrollbar)),
+            "strip geometry diverges from paint at {w}x{h}"
+        );
+        let wp = geometry.wallpaper.as_ref().unwrap();
+        assert!(
+            (wp.strip.x - (wp.card.x + WALLPAPER_STRIP_INSET_X)).abs() < 1e-4
+                && (wp.strip.w - (wp.card.w - WALLPAPER_STRIP_INSET_X * 2.0)).abs() < 1e-4,
+            "strip not full-width at {w}x{h}: strip {:?} card {:?}",
+            wp.strip,
+            wp.card
+        );
+    }
+}
+
+#[test]
+fn wallpaper_scrollbar_hit_pad_grabs_near_thumb_without_stealing_neighbours() {
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::General;
+    model.wallpaper_candidates = (0..6)
+        .map(|i| std::path::PathBuf::from(format!("/tmp/w{i}.png")))
+        .collect();
+    let content_height = model.height.max(900.0);
+    let layout = wallpaper_content_layout(&model, content_height);
+    let wallpaper = layout.wallpaper.as_ref().unwrap();
+    let sb = wallpaper.scrollbar;
+    let hit = |x: f32, y: f32| settings_hit_scrolled(&model, x, y, content_height, 0.0);
+    // On the track itself.
+    assert_eq!(hit(sb.cx(), sb.cy()), Some(SettingsHit::WallpaperScrollbar));
+    // A few px above/below the thin painted thumb still grab it (the
+    // reported "cursor far from the bar" miss), inside the layout gaps.
+    assert_eq!(
+        hit(sb.cx(), sb.y - 3.0),
+        Some(SettingsHit::WallpaperScrollbar)
+    );
+    assert_eq!(
+        hit(sb.cx(), sb.bottom() + 7.0),
+        Some(SettingsHit::WallpaperScrollbar)
+    );
+    // Neighbours keep their hits: tiles above, buttons below.
+    let tile = wallpaper_tile_rect(wallpaper.strip, 0, 0.0);
+    assert_eq!(
+        hit(tile.cx(), tile.cy()),
+        Some(SettingsHit::WallpaperTile(0))
+    );
+    assert_eq!(
+        hit(wallpaper.prev.cx(), wallpaper.prev.cy()),
+        Some(SettingsHit::WallpaperPrev)
+    );
+    assert_eq!(
+        hit(wallpaper.next.cx(), wallpaper.next.cy()),
+        Some(SettingsHit::WallpaperNext)
+    );
+}
+
+#[test]
+fn wallpaper_scrollbar_drag_preserves_the_grab_point() {
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::General;
+    model.wallpaper_candidates = (0..36)
+        .map(|i| std::path::PathBuf::from(format!("/tmp/w{i}.png")))
+        .collect();
+    let content_height = model.height.max(900.0);
+    let layout = wallpaper_content_layout(&model, content_height);
+    let metrics =
+        settings_wallpaper_scrollbar_metrics(&model, &layout, 1200.0).expect("scrollbar metrics");
+    let limit = wallpaper_scroll_limit(36, layout.wallpaper.as_ref().unwrap().strip.w);
+    let drag = |dx: f32| {
+        wallpaper_scrollbar_drag_offset(1200.0, dx, metrics.track.w, metrics.thumb.w, limit)
+    };
+    // Pressing the thumb and not moving must not jump the strip
+    // (re-centring the thumb on the pointer used to jump it).
+    assert!(
+        (drag(0.0) - 1200.0).abs() < 1e-3,
+        "grab jumped to {}",
+        drag(0.0)
+    );
+    // Full travel in either direction reaches exactly the ends.
+    let travel = metrics.track.w - metrics.thumb.w;
+    assert!(
+        (drag(travel) - limit).abs() < 1e-3,
+        "end {} vs limit {limit}",
+        drag(travel)
+    );
+    assert_eq!(drag(-travel), 0.0);
+    // Delta scales linearly with pointer travel, clamped at the ends.
+    let mid = drag(travel * 0.1);
+    assert!((mid - (1200.0 + limit * 0.1)).abs() < 1e-3, "mid {mid}");
 }
 
 #[test]
@@ -394,37 +497,7 @@ fn long_adapter_and_error_fit_general_page_at_small_sizes() {
         let layout = settings_layout(width, height, SettingsPage::General);
         let pane = layout.pane;
         let wallpaper = layout.wallpaper.unwrap();
-        let shell = layout.shell.unwrap();
-        // In the compact column at short heights the card bottom (and its
-        // inline error line) sits below the pane fold; the page scrolls to
-        // it, so vertical fit is only asserted when stacked.
-        if !shell.compact {
-            assert!(wallpaper.error_y + 16.0 <= pane.bottom());
-            assert!(
-                wallpaper.error_y + wallpaper.error_max_lines as f32 * WALLPAPER_ERROR_LINE_H
-                    <= pane.bottom() + 1.0
-            );
-        }
         assert!(wallpaper.error_max_lines >= 1);
-        if shell.compact {
-            let rows = shell_rows_for(&model, true);
-            let text_width = (shell.width - 44.0).max(40.0);
-            let rows_h: f32 = rows
-                .iter()
-                .map(|(_, desc)| compact_row_height_for(desc, text_width) + 3.0)
-                .sum::<f32>()
-                - 3.0;
-            assert!(
-                shell.rows_top + rows_h <= pane.bottom(),
-                "long adapter overflows at {width}x{height}: {} > {}",
-                shell.rows_top + rows_h,
-                pane.bottom()
-            );
-            assert!(rows.iter().all(|(_, desc)| {
-                estimate_wrapped_lines(desc, COMPACT_SHELL_TEXT_WIDTH, 13.5) <= 2
-            }));
-            assert!(shell.x > wallpaper.card.right());
-        }
         let scene = settings_scene_with_palette(&model, &ThemePalette::default());
         let error_item = scene
             .texts
@@ -441,13 +514,6 @@ fn long_adapter_and_error_fit_general_page_at_small_sizes() {
             );
         } else {
             assert!(error_item.max_width.is_some_and(|limit| limit <= inner_w));
-        }
-        if !shell.compact {
-            let rows = shell_rows_for(&model, false);
-            let text_width = (shell.width - 44.0).max(40.0);
-            assert!(rows
-                .iter()
-                .all(|(_, desc)| { estimate_wrapped_lines(desc, text_width, 13.5) <= 3 }));
         }
         for text in &scene.texts {
             if text.anchor != TextAnchor::Start {
@@ -475,12 +541,12 @@ fn long_adapter_and_error_fit_general_page_at_small_sizes() {
 fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
     let mut motion = SettingsMotion::new(false);
     let mut model = SettingsModel::new("adapter".to_owned());
-    let general_layout = settings_layout(model.width, model.height, SettingsPage::General);
+    let general_layout = settings_layout(model.width, model.height, SettingsPage::Appearance);
     let about_layout = settings_layout(model.width, model.height, SettingsPage::About);
     let general_nav = general_layout
         .nav
         .iter()
-        .find(|(page, ..)| *page == SettingsPage::General)
+        .find(|(page, ..)| *page == SettingsPage::Appearance)
         .unwrap()
         .3;
     let about_nav = about_layout
@@ -492,7 +558,7 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
     motion.sync(
         model.width,
         model.height,
-        SettingsPage::General,
+        SettingsPage::Appearance,
         None,
         None,
         false,
@@ -501,7 +567,7 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
     assert!(!motion.is_animating());
     assert_eq!(motion.snapshot().nav, general_nav);
 
-    motion.change_page(SettingsPage::General, SettingsPage::About);
+    motion.change_page(SettingsPage::Appearance, SettingsPage::About);
     let started = motion.snapshot();
     assert_eq!(started.page_alpha, 0.0);
     assert!(started.page_offset > 0.0);
@@ -555,7 +621,7 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
     assert!((settled.nav.y - about_nav.y).abs() < 0.3);
 
     // Backward navigation enters from the left.
-    motion.change_page(SettingsPage::About, SettingsPage::General);
+    motion.change_page(SettingsPage::About, SettingsPage::Appearance);
     assert!(motion.snapshot().page_offset < 0.0);
     for _ in 0..1200 {
         if !motion.is_animating() {
@@ -640,51 +706,51 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
 }
 
 #[test]
-fn settings_nav_pill_animates_on_scrolled_rail_to_desktop_page() {
+fn settings_nav_pill_animates_on_scrolled_rail_to_last_page() {
     let mut motion = SettingsMotion::new(false);
     let mut model = SettingsModel::new("adapter".to_owned());
     motion.sync(
         model.width,
         model.height,
-        SettingsPage::General,
+        SettingsPage::Appearance,
         None,
         None,
         false,
         model.logo_color,
     );
     assert!(!motion.is_animating());
-    let general_nav = motion.snapshot().nav;
+    let appearance_nav = motion.snapshot().nav;
 
-    // The scroll offset that brings the Desktop group into the rail/centres
-    // Dock there. Once the user has scrolled, rail_scroll stays Some.
-    let auto = settings_layout(model.width, model.height, SettingsPage::Dock);
+    // The scroll offset that brings the Shell group into the rail/centres
+    // About there. Once the user has scrolled, rail_scroll stays Some.
+    let auto = settings_layout(model.width, model.height, SettingsPage::About);
     let scroll = auto.rail_scroll;
     assert!(
         scroll > 0.0,
-        "Dock should need rail scrolling at this height"
+        "About should need rail scrolling at this height"
     );
     let mut scrolled =
-        settings_layout_with_rail_t(model.width, model.height, SettingsPage::Dock, 1.0);
-    scrolled.layout_navigation(model.height, SettingsPage::Dock, Some(scroll));
-    let dock_nav = *scrolled
+        settings_layout_with_rail_t(model.width, model.height, SettingsPage::About, 1.0);
+    scrolled.layout_navigation(model.height, SettingsPage::About, Some(scroll));
+    let about_nav = *scrolled
         .nav
         .iter()
-        .find(|(page, ..)| *page == SettingsPage::Dock)
+        .find(|(page, ..)| *page == SettingsPage::About)
         .map(|(.., rect)| rect)
-        .expect("Dock missing from scrolled rail slice");
+        .expect("About missing from scrolled rail slice");
     assert!(
         scrolled
             .nav
             .iter()
-            .all(|(page, ..)| *page != SettingsPage::General),
-        "General should be scrolled out of the slice at this offset"
+            .all(|(page, ..)| *page != SettingsPage::Appearance),
+        "Appearance should be scrolled out of the slice at this offset"
     );
 
-    motion.change_page(SettingsPage::General, SettingsPage::Dock);
+    motion.change_page(SettingsPage::Appearance, SettingsPage::About);
     motion.sync_with_rail_scroll(
         model.width,
         model.height,
-        SettingsPage::Dock,
+        SettingsPage::About,
         None,
         None,
         false,
@@ -695,22 +761,22 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_desktop_page() {
         !motion.nav_y.is_settled(),
         "nav pill springs must move on a scrolled rail"
     );
-    assert_eq!(motion.snapshot().nav.y, general_nav.y);
+    assert_eq!(motion.snapshot().nav.y, appearance_nav.y);
 
     for _ in 0..8 {
         motion.advance(1.0 / 120.0);
     }
     let mid = motion.snapshot();
     assert!(
-        mid.nav.y > general_nav.y && mid.nav.y < dock_nav.y,
+        mid.nav.y > appearance_nav.y && mid.nav.y < about_nav.y,
         "nav pill should be travelling: {} -> {} -> {}",
-        general_nav.y,
+        appearance_nav.y,
         mid.nav.y,
-        dock_nav.y
+        about_nav.y
     );
 
     // Paint must use the animated pill even though rail_scroll is Some.
-    model.page = SettingsPage::Dock;
+    model.page = SettingsPage::About;
     model.rail_scroll = Some(scroll);
     let pill_color = Palette::from_theme(&ThemePalette::default()).secondary_container;
     let scene = settings_scene_animated(&model, &ThemePalette::default(), &mid);
@@ -735,10 +801,10 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_desktop_page() {
     }
     let settled = motion.snapshot();
     assert!(
-        (settled.nav.y - dock_nav.y).abs() < 0.3,
-        "nav pill should settle on the scrolled Dock row: {} vs {}",
+        (settled.nav.y - about_nav.y).abs() < 0.3,
+        "nav pill should settle on the scrolled About row: {} vs {}",
         settled.nav.y,
-        dock_nav.y
+        about_nav.y
     );
 
     // A page outside the scrolled slice holds the springs instead of
@@ -746,7 +812,7 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_desktop_page() {
     motion.sync_with_rail_scroll(
         model.width,
         model.height,
-        SettingsPage::General,
+        SettingsPage::Appearance,
         None,
         None,
         false,
@@ -758,49 +824,17 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_desktop_page() {
 }
 
 #[test]
-fn settings_scene_fills_pane_gutters_and_corner_spandrels() {
+fn settings_glass_has_one_continuous_base_without_corner_cutouts() {
     let model = SettingsModel::new("adapter".to_owned());
     let anim = SettingsAnim::snap(&model);
     let theme = ThemePalette::default();
     let look = LookConfig::default();
-    let layout = settings_layout_for(&model, model.height, model.page);
     let (base, _, _, _, _) = settings_scene_layers(&model, &theme, &anim, &look, false, 0.0);
-    let expected = Palette::from_theme_with_look(&theme, &look).container_low;
-    let has_rect = |x: f32, y: f32, w: f32, h: f32| {
-        base.rects.iter().any(|r| {
-            (r.x - x).abs() < 0.5
-                && (r.y - y).abs() < 0.5
-                && (r.w - w).abs() < 0.5
-                && (r.h - h).abs() < 0.5
-                && (r.fill[3] - expected[3]).abs() < 0.01
-        })
-    };
-    assert!(has_rect(0.0, 0.0, layout.pane.x, model.height));
-    assert!(has_rect(
-        layout.pane.x,
-        0.0,
-        model.width - layout.pane.x,
-        layout.pane.y
-    ));
-    assert!(has_rect(
-        layout.pane.right(),
-        layout.pane.y,
-        model.width - layout.pane.right(),
-        layout.pane.h
-    ));
-    assert!(has_rect(
-        layout.pane.x,
-        layout.pane.bottom(),
-        model.width - layout.pane.x,
-        model.height - layout.pane.bottom()
-    ));
-    // Corner spandrels used to be painted as rounded shape fills, but their
-    // anti-aliased edges left dark square outlines at every pane corner.
-    // The gutters now meet the rounded pane outline cleanly with no dark
-    // corner braces on the transparent base layer.
-    let r = PANE_RADIUS.min(layout.pane.w.min(layout.pane.h) * 0.5);
-    assert!(!base
-        .shapes
-        .iter()
-        .any(|s| (s.w - r).abs() < 0.5 && (s.h - r).abs() < 0.5));
+    let background = base.rects.first().expect("window background");
+    assert_eq!(
+        (background.x, background.y, background.w, background.h),
+        (0.0, 0.0, model.width, model.height)
+    );
+    assert_eq!(background.radii, [0.0; 4]);
+    assert_eq!(background.fill[3], 0.76 + 0.18 * look.glass_alpha);
 }

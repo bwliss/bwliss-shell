@@ -17,7 +17,7 @@ const POPUP_MARGIN: f32 = 24.0;
 
 impl App {
     /// Window-space popup geometry for the open font dropdown.
-    fn settings_popup_geometry(&self) -> Option<(FontPanelLayout, Rect, bool)> {
+    pub(super) fn settings_popup_geometry(&self) -> Option<(FontPanelLayout, Rect, bool)> {
         let settings = self.settings.as_ref()?;
         if !settings.visible || settings.font_dropdown.is_none() {
             return None;
@@ -185,7 +185,10 @@ impl App {
             self.settings_popup = Some(popup);
             return;
         };
-        let theme = self.theme.with_accent_punch(self.look.accent_punch);
+        let theme = self
+            .theme
+            .with_accent_punch(self.look.accent_punch)
+            .with_surface_tint_and_darkness(self.look.surface_tint, self.look.surface_darkness);
         let glass = self.look.glass_alpha.clamp(0.0, 1.0);
         let mut scene = Scene::new([0.0; 4]);
         // Build a glint ComboBox view from the live Bwliss font-dropdown
@@ -211,10 +214,7 @@ impl App {
             w: rect.w,
             h: rect.h,
         };
-        let origin = (
-            panel.panel.x - POPUP_MARGIN,
-            panel.panel.y - self.settings.as_ref().map_or(0.0, |s| s.scroll) - POPUP_MARGIN,
-        );
+        let origin = (panel.panel.x - POPUP_MARGIN, panel.panel.y - POPUP_MARGIN);
         let card = Rect::new(POPUP_MARGIN, POPUP_MARGIN, panel.panel.w, panel.panel.h);
         let layout = glint::dropdown::ComboBoxPopupLayout {
             card,
@@ -261,8 +261,26 @@ impl App {
             font_size: 13.5,
             search_size: 13.0,
         };
-        combo.paint_popup(
+        let settings = self.settings.as_ref();
+        let scrolling = settings
+            .and_then(|state| state.font_scroll)
+            .is_some_and(|(current, target)| (current - target).abs() > 0.001);
+        let highlight = if settings.is_some_and(|state| state.font_pointer_navigation) {
+            match settings.and_then(|state| state.hover.as_ref()) {
+                Some(SettingsHit::PrefFontChoice(_, family)) if !scrolling => panel
+                    .items
+                    .iter()
+                    .find(|(name, _, _)| name == family)
+                    .map(|(_, _, index)| *index),
+                _ => None,
+            }
+        } else {
+            Some(dropdown.highlighted)
+        };
+        let mut rows = Scene::new([0.0; 4]);
+        combo.paint_popup_layers(
             &mut scene,
+            Some(&mut rows),
             &layout,
             (0.0, 0.0),
             1.0,
@@ -272,6 +290,8 @@ impl App {
             glass,
             &style,
             model.caret_visible,
+            highlight,
+            self.motion.settings.font_sb.progress(),
         );
         if popup.target.is_none() {
             let scale = self
@@ -311,7 +331,7 @@ impl App {
                     target.scale,
                 );
             }
-            match self.renderer.render(target, &scene) {
+            match self.renderer.render_layers(target, &[&scene, &rows]) {
                 Ok(RenderOutcome::Presented) => popup.dirty = false,
                 Ok(RenderOutcome::Deferred) => {}
                 Err(err) => eprintln!("Bwliss: settings popup render: {err}"),

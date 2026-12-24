@@ -1,4 +1,9 @@
-//! Configure System — KitWM compositor page.
+//! Configure System — KitWM compositor page head: hero card and the
+//! KitWM/Hyprland segment toggle. The declarative Compositor rows
+//! (effects, backdrop blur) are painted below this head by the
+//! settings scene on the KitWM tab; the Hyprland tab shows the
+//! compatibility notes instead. This paint must end at the segments
+//! so the rows below never overlap it.
 // SPDX-License-Identifier: LicenseRef-Unknown
 
 use super::{
@@ -46,7 +51,11 @@ pub fn paint(
     scene.paragraph(
         x + 96.0,
         top + 54.0,
-        "The compositor Bwliss runs on — window rules, tags, layer shell and live blur. Hyprland-style IPC keeps the familiar dispatch names.",
+        if model.hyprland_tab {
+            "KitWM speaks Hyprland-style IPC and dispatch names. Hyprland config files and plugins are not read — settings here apply to KitWM."
+        } else {
+            "The compositor Bwliss runs on — window rules, tags, layer shell and live blur. Changes below apply immediately."
+        },
         palette.role_size(TypeRole::BodyMedium),
         TypeRole::BodyMedium.weight(),
         palette.on_surface_variant,
@@ -149,13 +158,15 @@ pub fn paint(
         );
     }
 
-    let mut cursor_y = segments_top + 36.0 + 28.0;
+    // KitWM tab: nothing below the segments — the declarative
+    // Compositor rows (effects, backdrop blur) paint from there.
+    // Hyprland tab: compatibility notes take that place instead.
     if model.hyprland_tab {
-        cursor_y = paint_section(
+        let _ = paint_section(
             scene,
             palette,
             x,
-            cursor_y,
+            segments_top + 36.0 + 28.0,
             w,
             "HYPRLAND STYLE",
             &[
@@ -165,7 +176,7 @@ pub fn paint(
                 ),
                 (
                     "Keybinds".to_owned(),
-                    "KitWM keybinds drive the session and the launcher follows the same verbs. Hyprland plugin settings do not apply here.".to_owned(),
+                    "KitWM keybinds drive the session; the Keybinds page owns the tap-Super launcher binding. Hyprland plugin settings do not apply here.".to_owned(),
                 ),
                 (
                     "Compatibility".to_owned(),
@@ -173,45 +184,5 @@ pub fn paint(
                 ),
             ],
         );
-    } else {
-        cursor_y = paint_section(
-            scene,
-            palette,
-            x,
-            cursor_y,
-            w,
-            "TITLEBARS",
-            &[
-                (
-                    "Window titlebars".to_owned(),
-                    "KitWM owns window decorations. Lucid's traffic-light titlebar settings live here; Bwliss does not draw titlebars yet, so KitWM decorations stay in charge.".to_owned(),
-                ),
-                (
-                    "Glass & blur".to_owned(),
-                    "Bar, dock, launcher and widgets share KitWM's live layer blur region with Lucid's 1 - blur * 0.85 glass alpha.".to_owned(),
-                ),
-            ],
-        );
-        let shown = if model.workspaces_shown > 0 {
-            format!("{} shown on this display", model.workspaces_shown)
-        } else {
-            "Shown on this display".to_owned()
-        };
-        cursor_y = paint_section(
-            scene,
-            palette,
-            x,
-            cursor_y + 26.0,
-            w,
-            "SESSION",
-            &[
-                ("Workspaces".to_owned(), shown),
-                (
-                    "Renderer".to_owned(),
-                    format!("Hardware Vulkan — {}", model.adapter),
-                ),
-            ],
-        );
     }
-    let _ = cursor_y;
 }

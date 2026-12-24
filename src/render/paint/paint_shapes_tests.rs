@@ -5,22 +5,13 @@ use super::*;
 
 #[test]
 fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
-    let palette = Palette::default();
     let mut model = SettingsModel::new("adapter".to_owned());
-    model.page = SettingsPage::General;
+    // Scene glass follows the model's (snapped, locked-level) look.
+    let palette =
+        Palette::from_theme_with_glass(&ThemePalette::default(), model.pref_look.glass_alpha);
+    model.page = SettingsPage::Appearance;
     let layout = settings_layout(model.width, model.height, model.page);
     let scene = settings_scene(&model);
-    let pane_rect = scene
-        .rects
-        .iter()
-        .find(|rect| {
-            (rect.x - layout.pane.x).abs() < 1e-4
-                && (rect.y - layout.pane.y).abs() < 1e-4
-                && (rect.w - layout.pane.w).abs() < 1e-4
-                && (rect.h - layout.pane.h).abs() < 1e-4
-        })
-        .expect("pane surface missing");
-    assert_eq!(pane_rect.radii, [PANE_RADIUS; 4]);
     let card = layout.logo_card.unwrap();
     let card_rect = scene
         .rects
@@ -29,7 +20,7 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
             (rect.x - card.x).abs() < 1e-4
                 && (rect.y - card.y).abs() < 1e-4
                 && (rect.w - card.w).abs() < 1e-4
-                && rect.fill == palette.container_high
+                && rect.fill == palette.with_blur(palette.container_high)
         })
         .expect("logo card missing");
     assert_eq!(card_rect.radii, [SHAPE_L_INC; 4]);
@@ -65,13 +56,13 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
     let header = scene
         .texts
         .iter()
-        .find(|text| text.text == "General" && (text.size - header_size).abs() < 1e-4)
+        .find(|text| text.text == "Appearance" && (text.size - header_size).abs() < 1e-4)
         .unwrap();
     assert_eq!(header.weight, TypeRole::HeadlineMedium.weight());
     let active_nav = scene
         .texts
         .iter()
-        .find(|text| text.text == "General" && (text.size - 14.0).abs() < 1e-4)
+        .find(|text| text.text == "Appearance" && (text.size - 14.0).abs() < 1e-4)
         .unwrap();
     assert_eq!(active_nav.color, palette.secondary);
 
@@ -85,7 +76,7 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
         .unwrap();
     assert_eq!(hero.weight, TypeRole::DisplayMedium.weight());
 
-    model.page = SettingsPage::General;
+    model.page = SettingsPage::Appearance;
     model.keyboard_focus = true;
     let focused = settings_scene(&model);
     let wallpaper = layout.wallpaper.unwrap();

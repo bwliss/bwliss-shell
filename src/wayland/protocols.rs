@@ -1359,6 +1359,9 @@ impl KeyboardHandler for App {
         _raw: &[u32],
         _keysyms: &[Keysym],
     ) {
+        if let Some(widgets) = self.widget_surface.as_mut() {
+            widgets.keyboard_focused = surface == widgets.layer.wl_surface();
+        }
         let focused = self
             .settings
             .as_ref()
@@ -1390,6 +1393,11 @@ impl KeyboardHandler for App {
     ) {
         // Pointer leave may report a different surface; only clear the modal
         // that actually owned the focus and never clear unrelated state.
+        if let Some(widgets) = self.widget_surface.as_mut() {
+            if _surface == widgets.layer.wl_surface() {
+                widgets.keyboard_focused = false;
+            }
+        }
         let leaving_settings = self
             .settings
             .as_ref()
@@ -1528,6 +1536,10 @@ impl KeyboardHandler for App {
                     || input.panel_up()
                     || input.edit_active()
                     || !input.edit_state().selection.is_empty()
+                    || self
+                        .widget_surface
+                        .as_ref()
+                        .is_some_and(|s| s.keyboard_focused)
             }))
             && self.widget_key(&event)
         {
@@ -1545,6 +1557,9 @@ impl KeyboardHandler for App {
         if !self.settings_is_visible() {
             return;
         }
+        if self.settings_colour_key(&event) {
+            return;
+        }
         if self.font_dropdown_open_key().is_some() {
             self.font_dropdown_key(&event);
             return;
@@ -1555,6 +1570,9 @@ impl KeyboardHandler for App {
                 .as_ref()
                 .is_some_and(|settings| settings.search_focus);
         if editing_search && self.settings_search_key(&event) {
+            return;
+        }
+        if self.settings_control_key(&event) {
             return;
         }
         match event.keysym {
@@ -1633,6 +1651,9 @@ impl KeyboardHandler for App {
         }
         if self.font_dropdown_open_key().is_some() {
             self.font_dropdown_key(&event);
+            return;
+        }
+        if self.settings_colour_key(&event) {
             return;
         }
         if self.settings_is_visible()

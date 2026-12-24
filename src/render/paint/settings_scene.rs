@@ -193,7 +193,9 @@ pub fn snap_spring(spring: &mut Spring, value: f32) {
 }
 
 pub fn settings_page_index(page: SettingsPage) -> usize {
-    PAGES
+    // Rail order drives the page-transition direction. Hidden pages
+    // (Users/Search) have no rail row, so they fall back to the top.
+    NAV_PAGES
         .iter()
         .position(|(entry, _, _)| *entry == page)
         .unwrap_or(0)
@@ -399,7 +401,17 @@ impl SettingsMotion {
         if let Some((_, _, _, rect)) = layout.nav.iter().find(|(candidate, ..)| *candidate == page)
         {
             let rect = *rect;
-            if self.nav_initialized {
+            if self.nav_initialized && self.rail.is_animating() {
+                // Mid-fold the target row itself is moving every frame;
+                // springing after it only lags and overshoots (the pill
+                // then needs clamping at the rail edge). Glue the pill
+                // to the row while the fold runs; springs resume once
+                // the rail settles.
+                snap_spring(&mut self.nav_x, rect.x);
+                snap_spring(&mut self.nav_y, rect.y);
+                snap_spring(&mut self.nav_w, rect.w);
+                snap_spring(&mut self.nav_h, rect.h);
+            } else if self.nav_initialized {
                 self.nav_x.retarget(rect.x);
                 self.nav_y.retarget(rect.y);
                 self.nav_w.retarget(rect.w);
@@ -823,52 +835,6 @@ pub fn settings_scene_scrolled(
     (base, content_height, scroll_limit)
 }
 
-/// Layered Configure System scene for the live surface: base chrome
-/// (pane, rail, header buttons), the scrolling page content scissor-clipped
-/// to the pane so it can never overflow under the sticky header or past
-/// the pane edges, and an overlay carrying the gradient fade, collapsed
-/// sticky bar and scrollbars above the content.
-#[allow(clippy::too_many_arguments)]
-#[allow(dead_code)]
-fn pane_corner_spandrel(corner: usize) -> Arc<ShapeGeometry> {
-    static TL: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
-    static TR: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
-    static BR: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
-    static BL: OnceLock<Arc<ShapeGeometry>> = OnceLock::new();
-    let k = 0.552_284_8_f32;
-    let slot = match corner {
-        0 => &TL,
-        1 => &TR,
-        2 => &BR,
-        _ => &BL,
-    };
-    Arc::clone(slot.get_or_init(|| {
-        let cubics = match corner {
-            0 => vec![
-                Cubic::straight_line(0.0, 0.0, 1.0, 0.0),
-                Cubic::from_points([1.0, 0.0], [1.0 - k, 0.0], [0.0, 1.0 - k], [0.0, 1.0]),
-                Cubic::straight_line(0.0, 1.0, 0.0, 0.0),
-            ],
-            1 => vec![
-                Cubic::straight_line(1.0, 0.0, 1.0, 1.0),
-                Cubic::from_points([1.0, 1.0], [1.0, 1.0 - k], [k, 0.0], [0.0, 0.0]),
-                Cubic::straight_line(0.0, 0.0, 1.0, 0.0),
-            ],
-            2 => vec![
-                Cubic::straight_line(1.0, 1.0, 0.0, 1.0),
-                Cubic::from_points([0.0, 1.0], [k, 1.0], [1.0, k], [1.0, 0.0]),
-                Cubic::straight_line(1.0, 0.0, 1.0, 1.0),
-            ],
-            _ => vec![
-                Cubic::straight_line(0.0, 1.0, 0.0, 0.0),
-                Cubic::from_points([0.0, 0.0], [0.0, k], [1.0 - k, 1.0], [1.0, 1.0]),
-                Cubic::straight_line(1.0, 1.0, 0.0, 1.0),
-            ],
-        };
-        Arc::new(ShapeGeometry::new(cubics, [0.5, 0.5]))
-    }))
-}
-
 pub fn settings_scene_layers(
     model: &SettingsModel,
     palette: &ThemePalette,
@@ -884,65 +850,20 @@ pub fn settings_scene_layers(
     let mut scene = Scene::new([0.0; 4]);
     let layout = settings_layout_for(model, model.height, model.page);
 
-    // Fill the rail, outer gutters, and concave corner spandrels around the
-    // rounded pane without overlapping inside `layout.pane` (so glass alpha
-    // never double-blends).
+    let glass = with_alpha(palette.container_low, 0.76 + 0.18 * palette.glass_alpha);
+    scene.round_rect(0.0, 0.0, model.width, model.height, 0.0, glass);
     scene.round_rect(
-        0.0,
-        0.0,
-        layout.pane.x,
-        model.height,
-        0.0,
-        palette.container_low,
-    );
-    let right_w = (model.width - layout.pane.right()).max(0.0);
-    let top_h = layout.pane.y.max(0.0);
-    let bottom_h = (model.height - layout.pane.bottom()).max(0.0);
-    let pane_span_w = (model.width - layout.pane.x).max(0.0);
-    if top_h > 0.0 && pane_span_w > 0.0 {
-        scene.round_rect(
-            layout.pane.x,
-            0.0,
-            pane_span_w,
-            top_h,
-            0.0,
-            palette.container_low,
-        );
-    }
-    if right_w > 0.0 {
-        scene.round_rect(
-            layout.pane.right(),
-            layout.pane.y,
-            right_w,
-            layout.pane.h,
-            0.0,
-            palette.container_low,
-        );
-    }
-    if bottom_h > 0.0 && pane_span_w > 0.0 {
-        scene.round_rect(
-            layout.pane.x,
-            layout.pane.bottom(),
-            pane_span_w,
-            bottom_h,
-            0.0,
-            palette.container_low,
-        );
-    }
-    scene.outlined_round_rect(
         layout.pane.x,
         layout.pane.y,
-        layout.pane.w,
-        layout.pane.h,
-        PANE_RADIUS,
         1.0,
-        palette.container_low,
-        with_alpha(palette.on_surface, 0.05),
+        layout.pane.h,
+        0.0,
+        with_alpha(palette.on_surface, 0.09),
     );
 
     paint_rail(&mut scene, &palette, model, &layout, anim);
 
-    // Page title, blurb and body share one slide + fade transition while the
+    // Page title and body share one slide + fade transition while the
     // rail and close control stay fixed.
     let mut content = Scene::new(hex(0x000000, 0.0));
     let content_height = if allow_scroll {
@@ -961,13 +882,35 @@ pub fn settings_scene_layers(
     let layout = &content_layout;
     paint_header_text(&mut content, &palette, model, &layout);
     match model.page {
-        SettingsPage::General => paint_general_page(&mut content, &palette, model, &layout, anim),
+        SettingsPage::General | SettingsPage::Appearance => {
+            // Merged page: bespoke logo/wallpaper block on top (the old
+            // General content), declarative sections below it.
+            paint_general_page(&mut content, &palette, model, &layout, anim);
+            if allow_scroll {
+                pref_page::paint_body(&mut content, &palette, model, layout, anim);
+            } else {
+                pref_page::paint(&mut content, &palette, model, layout, anim);
+            }
+        }
         SettingsPage::Bar => {
             paint_bar_page(&mut content, &palette, model, &layout, anim);
-            pref_page::paint(&mut content, &palette, model, layout, anim);
+            if allow_scroll {
+                pref_page::paint_body(&mut content, &palette, model, layout, anim);
+            } else {
+                pref_page::paint(&mut content, &palette, model, layout, anim);
+            }
         }
         SettingsPage::Compositor => {
-            compositor_settings::paint(&mut content, &palette, model, &layout, anim)
+            compositor_settings::paint(&mut content, &palette, model, &layout, anim);
+            // Declarative rows below the hero/segments on the KitWM tab;
+            // the Hyprland tab paints info text in that space instead.
+            if !model.hyprland_tab {
+                if allow_scroll {
+                    pref_page::paint_body(&mut content, &palette, model, layout, anim);
+                } else {
+                    pref_page::paint(&mut content, &palette, model, layout, anim);
+                }
+            }
         }
         SettingsPage::Notifications => {
             notification_settings::paint(&mut content, &palette, model, layout, anim)
@@ -1117,6 +1060,29 @@ pub fn settings_scene_layers(
     // Header action buttons live in the overlay layer so scrolled page
     // cards/text can never cover them; they stay fixed over the sticky bar.
     paint_header_close(&mut overlay, &palette, model, &base_layout, anim);
+    if model.keyboard_focus {
+        if let Some((mut rect, fixed)) = model
+            .focused_control
+            .as_ref()
+            .and_then(|hit| settings_hit_rect(model, hit, content_height, 0.0))
+        {
+            if !fixed {
+                rect.y -= scroll;
+            }
+            if rect.y >= viewport.y && rect.bottom() <= viewport.bottom() {
+                overlay.outlined_round_rect(
+                    rect.x + 1.0,
+                    rect.y + 1.0,
+                    (rect.w - 2.0).max(1.0),
+                    (rect.h - 2.0).max(1.0),
+                    12.0,
+                    1.5,
+                    [0.0; 4],
+                    palette.primary,
+                );
+            }
+        }
+    }
     paint_text_menu(&mut overlay, &palette, model, anim, &tip_theme);
 
     (scene, clipped, overlay, content_height, scroll_limit)
@@ -1251,15 +1217,8 @@ pub fn paint_search_page(
         &colors,
     );
     if query.is_empty() {
-        scene.paragraph(
-            layout.content_x + 4.0,
-            field.bottom() + 22.0,
-            "Type a setting, feature or application name. Results cover every page and open straight to the matching control.",
-            palette.role_size(TypeRole::BodyMedium),
-            TypeRole::BodyMedium.weight(),
-            palette.on_surface_variant,
-            (layout.content_w - 8.0).max(40.0),
-        );
+        // No instructional subtitle: the field's own placeholder says
+        // what to type, and results appear as soon as there is a query.
         return;
     }
     let rows = search_result_layouts(model, layout, model.height);
@@ -1373,6 +1332,9 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
     order.push(SettingsHit::SearchFocus);
     order.push(SettingsHit::ResetPage(model.page));
     order.push(SettingsHit::Close);
+    // The account card is the way into Users (no rail row for it), so it
+    // keeps its tab stop here ahead of the rail destinations.
+    order.push(SettingsHit::Nav(SettingsPage::Users));
     for (page, .., _) in &layout.nav {
         order.push(SettingsHit::Nav(*page));
     }
@@ -1390,8 +1352,22 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
     for (hyprland, _) in &layout.compositor_segments {
         order.push(SettingsHit::CompositorKind(*hyprland));
     }
+    // Compositor rows are hidden on the Hyprland tab (see the dispatch
+    // in settings_scene_layers); keep them out of the tab order too.
+    let pref_rows_hidden = model.page == SettingsPage::Compositor && model.hyprland_tab;
+    if layout
+        .pref_page
+        .is_some_and(|page| pref_page::folds_sections(page, model))
+    {
+        order.extend(
+            layout
+                .pref_sections
+                .iter()
+                .map(|(index, _)| SettingsHit::SectionToggle(*index)),
+        );
+    }
     for row in &layout.pref_rows {
-        if !row.enabled {
+        if !row.enabled || pref_rows_hidden {
             continue;
         }
         match row.control {
@@ -1560,20 +1536,11 @@ pub fn paint_rail(
         scene.mark(mark_x, 27.0, 24.0, model.mark_tint, heading_fade);
         scene.text(
             mark_x + 35.0,
-            text_vcenter(33.0, 19.0),
+            text_vcenter(39.0, 19.0),
             "Bwliss",
             palette.role_size(TypeRole::TitleLarge),
             TypeRole::TitleLarge.weight(),
             faded(palette.on_surface, heading_fade),
-            FontFamily::Sans,
-        );
-        scene.text(
-            mark_x + 35.0,
-            text_vcenter(54.0, 12.0),
-            "Configure System",
-            palette.role_size(TypeRole::BodySmall),
-            TypeRole::BodySmall.weight(),
-            faded(palette.on_surface_variant, heading_fade),
             FontFamily::Sans,
         );
     }
@@ -1889,11 +1856,11 @@ pub fn paint_rail(
 
         // Group heading: printed while unfolded, a short rule once folded
         // (Lucid's heading item shrinks to the rule).
-        let page_index = PAGES
+        let page_index = NAV_PAGES
             .iter()
             .position(|(candidate, ..)| candidate == page)
             .unwrap_or(0);
-        let group_start = page_index == 0 || PAGES[page_index - 1].1 != *group;
+        let group_start = page_index == 0 || NAV_PAGES[page_index - 1].1 != *group;
         if group_start {
             if heading_fade > 0.01 {
                 scene.text(
@@ -1939,7 +1906,7 @@ pub fn paint_rail(
             icon_gap: 5.0,
         };
         let item = glint::navigation::NavItem {
-            label: page.title(),
+            label: page.rail_label(),
             icon,
             badge: None,
             selected: active,
@@ -1961,27 +1928,14 @@ pub fn paint_header_text(
     layout: &SettingsLayout,
 ) {
     let title_size = palette.role_size(TypeRole::HeadlineMedium);
-    let blurb_size = palette.role_size(TypeRole::BodyMedium);
-    let style = glint::navigation::AppBarStyle {
+    scene.text(
+        layout.content_x,
+        text_vcenter(layout.pane.y + 60.0, title_size),
+        &capped_text(model.page.title(), layout.content_w, title_size),
         title_size,
-        title_weight: TypeRole::HeadlineMedium.weight(),
-        subtitle_size: blurb_size,
-        subtitle_weight: TypeRole::BodyMedium.weight(),
-        title_ink: palette.on_surface,
-        subtitle_ink: palette.on_surface_variant,
-    };
-    glint::navigation::paint_app_bar_title(
-        scene,
-        Rect::new(
-            layout.content_x,
-            layout.pane.y + 22.0,
-            layout.content_w,
-            72.0,
-        ),
-        None,
-        model.page.title(),
-        model.page.blurb(),
-        &style,
+        TypeRole::HeadlineMedium.weight(),
+        palette.on_surface,
+        FontFamily::Sans,
     );
 }
 
@@ -2346,96 +2300,6 @@ pub fn paint_section(
     );
     let rows_top = y + 20.0 + 12.0;
     paint_card_rows(scene, palette, x, rows_top, width, rows)
-}
-
-pub fn shell_rows_for(model: &SettingsModel, compact: bool) -> Vec<(String, String)> {
-    let renderer = if compact {
-        let line = format!("Vulkan — {} · wgpu", model.adapter);
-        fit_text_lines(&line, COMPACT_SHELL_TEXT_WIDTH, 13.5, 2)
-    } else {
-        let line = format!("Hardware Vulkan — {} · wgpu", model.adapter);
-        fit_text_lines(&line, STACKED_SHELL_TEXT_WIDTH, 13.5, 3)
-    };
-    vec![
-        ("Renderer".to_owned(), renderer),
-        (
-            "Session".to_owned(),
-            "KitWM · native Wayland · Bwliss 0.1.0 pilot".to_owned(),
-        ),
-    ]
-}
-
-pub fn paint_general_shell(
-    scene: &mut Scene,
-    palette: &Palette,
-    model: &SettingsModel,
-    shell: &GeneralShellLayout,
-) {
-    let rows = shell_rows_for(model, shell.compact);
-    if !shell.compact {
-        paint_section(
-            scene,
-            palette,
-            shell.x,
-            shell.heading_y,
-            shell.width,
-            "SHELL",
-            &rows,
-        );
-        return;
-    }
-
-    scene.text(
-        shell.x + 22.0,
-        shell.heading_y,
-        "SHELL",
-        13.5,
-        600,
-        palette.primary,
-        FontFamily::Sans,
-    );
-    let text_width = (shell.width - 44.0).max(40.0);
-    let count = rows.len();
-    let mut cursor_y = shell.rows_top;
-    for (index, (title, description)) in rows.iter().enumerate() {
-        let height = compact_row_height_for(description, text_width);
-        let radii = if count == 1 {
-            [SHAPE_L_INC; 4]
-        } else if index == 0 {
-            [SHAPE_L_INC, SHAPE_L_INC, SHAPE_S, SHAPE_S]
-        } else if index + 1 == count {
-            [SHAPE_S, SHAPE_S, SHAPE_L_INC, SHAPE_L_INC]
-        } else {
-            [SHAPE_S; 4]
-        };
-        scene.round_rect_radii(
-            shell.x,
-            cursor_y,
-            shell.width,
-            height,
-            radii,
-            palette.with_blur(palette.container_high),
-        );
-        scene.text(
-            shell.x + 22.0,
-            cursor_y + 12.0,
-            title.clone(),
-            15.0,
-            600,
-            palette.on_surface,
-            FontFamily::Sans,
-        );
-        scene.paragraph(
-            shell.x + 22.0,
-            cursor_y + 32.0,
-            description.clone(),
-            13.5,
-            400,
-            palette.on_surface_variant,
-            text_width,
-        );
-        cursor_y += height + 3.0;
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2922,9 +2786,6 @@ pub fn paint_general_page(
 
     if let Some(wallpaper) = &layout.wallpaper {
         paint_wallpaper_section(scene, palette, model, anim, wallpaper);
-    }
-    if let Some(shell) = &layout.shell {
-        paint_general_shell(scene, palette, model, shell);
     }
 }
 

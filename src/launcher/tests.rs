@@ -629,7 +629,7 @@ fn settings_search_routes_pages_and_controls() {
     assert!(launcher
         .results
         .iter()
-        .any(|row| row.action == Some(LauncherAction::OpenSettingsPage("bluetooth".to_owned()))));
+        .any(|row| row.action == Some(LauncherAction::OpenSettingsPage("network".to_owned()))));
 
     let mut options = launcher.options.clone();
     options.settings_results = false;

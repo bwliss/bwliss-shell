@@ -40,7 +40,7 @@ if grep -q "Bwliss: Files presented $FILES_EXPECTED entries" "$OUT/files.log" &&
 import json, os, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 prefs = json.loads(path.read_text()) if path.exists() else {}
-prefs.update(filesGlassOverride=True, filesGlassOpacity=0.2)
+prefs.update(glassAmount=0.9)
 temp = path.with_suffix(".fixture")
 temp.write_text(json.dumps(prefs))
 os.replace(temp, path)

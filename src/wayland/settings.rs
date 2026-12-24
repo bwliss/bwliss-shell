@@ -3,6 +3,161 @@
 
 use super::*;
 
+type PaletteJob = Box<dyn FnOnce() + Send>;
+
+fn queue_palette_job(job: PaletteJob) {
+    use std::sync::{mpsc, OnceLock};
+    static WORKER: OnceLock<mpsc::Sender<PaletteJob>> = OnceLock::new();
+    let worker = WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<PaletteJob>();
+        let _ = thread::Builder::new()
+            .name("bwliss-palette".to_owned())
+            .spawn(move || {
+                while let Ok(mut job) = rx.recv() {
+                    while let Ok(newer) = rx.try_recv() {
+                        job = newer;
+                    }
+                    job();
+                }
+            });
+        tx
+    });
+    if worker.send(job).is_err() {
+        eprintln!("Bwliss: palette worker is unavailable");
+    }
+}
+
+fn apply_wallpaper_palette(
+    cache: &std::path::Path,
+    lucid: &std::path::Path,
+    requested_mode: &str,
+    scheme: &str,
+    contrast: f64,
+    source_image: &str,
+    source_index: i64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let wallpaper = fs::read_to_string(cache.join("current_wallpaper"))?;
+    let wallpaper = wallpaper.trim_end();
+    if !std::path::Path::new(wallpaper).is_file() {
+        return Err("current wallpaper is missing".into());
+    }
+    let mode = if requested_mode == "auto" {
+        ProcessCommand::new(lucid.join("wallpaper-mode.sh"))
+            .arg(wallpaper)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .filter(|mode| matches!(mode.as_str(), "light" | "dark"))
+            .unwrap_or_else(|| {
+                let previous = fs::read_to_string(cache.join("current_mode")).unwrap_or_default();
+                if previous.trim() == "light" {
+                    "light".to_owned()
+                } else {
+                    "dark".to_owned()
+                }
+            })
+    } else {
+        requested_mode.to_owned()
+    };
+    let index = if source_image == wallpaper {
+        source_index.clamp(0, 3)
+    } else {
+        0
+    };
+    let generate = |index: i64| {
+        ProcessCommand::new("matugen")
+            .args(["image", wallpaper, "-m", &mode, "-t", scheme, "--contrast"])
+            .arg(contrast.to_string())
+            .arg("--source-color-index")
+            .arg(index.to_string())
+            .args(["--dry-run", "--json", "hex", "-q"])
+            .stdin(Stdio::null())
+            .output()
+    };
+    let mut result = generate(index)?;
+    if !result.status.success() && index != 0 {
+        result = generate(0)?;
+    }
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr)
+            .trim()
+            .to_owned()
+            .into());
+    }
+    let mut data: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+    data.as_object_mut()
+        .ok_or("Matugen output was not an object")?
+        .insert("image".to_owned(), wallpaper.into());
+    let file = tempfile::NamedTempFile::new_in(cache)?;
+    serde_json::to_writer(file.as_file(), &data)?;
+    fs::write(cache.join("current_mode"), &mode)?;
+    let status = ProcessCommand::new(lucid.join("render-templates.sh"))
+        .arg(file.path())
+        .args([&mode, "matugen"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()?;
+    // Exit 2 means the generator applied but one or more application templates failed.
+    if !status.success() {
+        return Err(format!("template rendering returned {status}").into());
+    }
+    for script in ["sync-sddm.sh", "sync-starship.sh"] {
+        let _ = ProcessCommand::new(lucid.join(script))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    Ok(())
+}
+
+/// `#rrggbb` seed colour -> (hue degrees, saturation %) snapped to the My
+/// colour sliders' 5-unit steps, for seeding the editor on first use.
+/// Achromatic or malformed input yields `None` (editor defaults stand).
+fn hex_to_hue_sat(hex: &str) -> Option<(f64, f64)> {
+    let hex = hex.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let parse = |s: &str| u8::from_str_radix(s, 16).ok();
+    let rgb = [parse(&hex[0..2])?, parse(&hex[2..4])?, parse(&hex[4..6])?];
+    let (hue, sat, _) = glint::desktop_widgets::hsl_of(rgb);
+    let hue = hue? * 360.0;
+    let snap = |v: f32| f64::from((v / 5.0).round() * 5.0);
+    Some((
+        snap(hue).rem_euclid(360.0),
+        snap(sat * 100.0).clamp(0.0, 100.0),
+    ))
+}
+
+#[cfg(test)]
+mod colour_editor_tests {
+    use super::hex_to_hue_sat;
+
+    #[test]
+    fn seeds_editor_sliders_from_stored_seed_colour() {
+        // Lucid's default purple and the machine's stored green seed both
+        // land on the sliders' 5-unit grid, in range.
+        for hex in ["#6750a4", "#1e8e3e", "#ff0000"] {
+            let (hue, saturation) = hex_to_hue_sat(hex).expect("chromatic seed");
+            assert!((0.0..360.0).contains(&hue), "{hex} hue {hue}");
+            assert!(
+                (0.0..=100.0).contains(&saturation),
+                "{hex} sat {saturation}"
+            );
+            assert_eq!(hue % 5.0, 0.0);
+            assert_eq!(saturation % 5.0, 0.0);
+        }
+        let (hue, _) = hex_to_hue_sat("#ff0000").unwrap();
+        assert_eq!(hue, 0.0);
+        // Achromatic and malformed seeds leave the editor defaults alone.
+        assert_eq!(hex_to_hue_sat("#808080"), None);
+        assert_eq!(hex_to_hue_sat("green"), None);
+        assert_eq!(hex_to_hue_sat("#12345"), None);
+    }
+}
+
 impl App {
     /// Whether KitWM currently draws compositor titlebars (which already
     /// provide the window close button). KitWM publishes this flag live in
@@ -46,6 +201,28 @@ impl App {
             }
         }
 
+        if let Some(key) = page.and_then(|slug| match slug {
+            "glass" | "compositor" | "kit" | "kitwm" | "hyprland" => Some("glassAmount"),
+            "environment" | "env" => Some("fontFamily"),
+            "dock" => Some("dockEnabled"),
+            "titlebar" | "titlebars" => Some("titlebarEnabled"),
+            "lock" | "lockscreen" => Some("lockMedia"),
+            "colours" | "colors" => Some("matugenScheme"),
+            _ => None,
+        }) {
+            self.open_settings_section_for(key);
+            if let Some(model) = self.settings_model_for(None, None, String::new()) {
+                if let Some(scroll) =
+                    crate::render::paint::settings_reveal_scroll(&model, self.page, key)
+                {
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.scroll = scroll;
+                        settings.scroll_target = scroll;
+                    }
+                }
+            }
+        }
+
         let mut start_enter = false;
         if let Some(settings) = self.settings.as_mut() {
             if !settings.visible {
@@ -83,6 +260,36 @@ impl App {
                     udata: (),
                 },
             );
+        }
+    }
+
+    fn settings_section_y(&self, index: usize) -> Option<f32> {
+        let model = self.settings_model_for(None, None, String::new())?;
+        let layout = crate::render::paint::with_pref_layout(
+            crate::render::paint::settings_layout_for(&model, model.height.max(900.0), model.page),
+            &model,
+        );
+        layout
+            .pref_sections
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, rect)| rect.y)
+    }
+
+    fn open_settings_section_for(&mut self, key: &str) {
+        let Some(model) = self.settings_model_for(None, None, String::new()) else {
+            return;
+        };
+        let layout = crate::render::paint::settings_layout_for(&model, model.height, model.page);
+        let Some(index) = layout.pref_page.and_then(|page| {
+            page.sections
+                .iter()
+                .position(|section| section.rows.iter().any(|row| row.control.key() == key))
+        }) else {
+            return;
+        };
+        if let Some(settings) = self.settings.as_mut() {
+            settings.open_section = Some(index);
         }
     }
 
@@ -134,7 +341,14 @@ impl App {
             scroll_target: 0.0,
             scroll_limit: 0.0,
             content_height: SETTINGS_DEFAULT_H as f32,
-            hyprland_tab: false,
+            // The KitWM/Hyprland head choice persists like the rail
+            // fold; it is view state, so it lives outside the page rows.
+            hyprland_tab: self
+                .prefs
+                .extra
+                .get("compositorHyprlandTab")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
             search_query: String::new(),
             search_cursor: 0,
             search_anchor: 0,
@@ -154,9 +368,16 @@ impl App {
                 .unwrap_or(false),
             presented_page: None,
             font_dropdown: None,
+            open_section: Some(0),
+            colour: None,
             font_focus_key: None,
+            focused_control: None,
+            font_scroll: None,
+            font_pointer_navigation: false,
+            font_thumb_grab: None,
             armed_action: None,
             wallpaper_drag: None,
+            wallpaper_sb_drag: None,
         });
         // First open starts at the saved fold state, with no fold animation.
         let collapsed = self
@@ -227,6 +448,9 @@ impl App {
     }
 
     pub(super) fn close_settings(&mut self) {
+        if let Some(settings) = self.settings.as_mut() {
+            settings.colour = None;
+        }
         self.settings_popup = None;
         if let Some(mut settings) = self.settings.take() {
             if settings.visible {
@@ -303,6 +527,9 @@ impl App {
             scroll_limit: settings.scroll_limit,
             search_focus: settings.search_focus,
             caret_visible: self.caret_blink.visible(),
+            font_scroll_rows: settings.font_scroll.map(|(current, _)| current),
+            fold_sections: true,
+            open_section: settings.open_section,
             font_dropdown: settings.font_dropdown.as_ref().map(|dropdown| {
                 crate::render::paint::FontDropdownModel {
                     key: dropdown.key,
@@ -315,6 +542,7 @@ impl App {
                 }
             }),
             font_focus_key: settings.font_focus_key,
+            focused_control: settings.focused_control.clone(),
             armed_action: settings.armed_action.map(|(key, _)| key),
             user_display: self.user_display.clone(),
             user_subtitle: self.user_subtitle.clone(),
@@ -330,11 +558,6 @@ impl App {
         }
         let model = self.settings_model_for(None, settings.pressed.clone(), String::new())?;
         settings_hit_scrolled(&model, x, y, settings.content_height, settings.scroll)
-    }
-
-    /// Font preference keys in page order, for Tab cycling on Environment.
-    pub(super) fn font_dropdown_keys() -> [&'static str; 4] {
-        ["fontFamily", "envAppFont", "envDocumentFont", "envMonoFont"]
     }
 
     pub(super) fn font_dropdown_open_key(&self) -> Option<&'static str> {
@@ -357,10 +580,10 @@ impl App {
         let current =
             bwliss_shell::prefs_schema::current_choice_with(&self.look, &self.prefs.extra, key)
                 .unwrap_or_default();
-        let families = std::sync::Arc::new(bwliss_shell::prefs_schema::font_families_with_current(
-            &bwliss_shell::prefs_schema::installed_font_families(),
-            &current,
-        ));
+        // Key-aware list: the titlebar row also offers KitWM's bundled
+        // faces, which need not be installed as system fonts.
+        let families =
+            std::sync::Arc::new(bwliss_shell::prefs_schema::font_families_for(key, &current));
         let highlighted =
             bwliss_shell::prefs_schema::font_family_index(&families, &current).unwrap_or(0);
         let mut dropdown = FontDropdownState {
@@ -371,11 +594,14 @@ impl App {
             filter_anchor: 0,
             highlighted,
             first_visible: highlighted.saturating_sub(crate::render::paint::FONT_VISIBLE_ROWS / 2),
-            scroll_accum: 0.0,
         };
         let total = dropdown.families.len();
         dropdown.ensure_highlight_visible(total);
         if let Some(settings) = self.settings.as_mut() {
+            settings.scroll_target = settings.scroll;
+            settings.font_scroll = None;
+            settings.font_pointer_navigation = false;
+            settings.font_thumb_grab = None;
             settings.font_dropdown = Some(dropdown);
             settings.font_filter_history = glint::text_input::TextEditHistory::default();
             settings.font_focus_key = Some(key);
@@ -388,6 +614,8 @@ impl App {
     pub(super) fn close_font_dropdown(&mut self, keep_focus: bool) {
         if let Some(settings) = self.settings.as_mut() {
             let was_open = settings.font_dropdown.take().is_some();
+            settings.font_scroll = None;
+            settings.font_thumb_grab = None;
             if !keep_focus {
                 settings.font_focus_key = None;
             }
@@ -425,9 +653,23 @@ impl App {
     }
 
     /// Horizontal strip scroll limit + metrics for the current model.
+    /// Built from the painted content layout (`wallpaper_content_layout`
+    /// at the rendered content height), never the window-height layout:
+    /// tile height and the stacked/columns choice depend on the height
+    /// fed in, so a window-height layout gives a different strip/track
+    /// than the one painted — drags then jump to the wrong offset.
     fn wallpaper_strip_geometry(&self) -> Option<(crate::render::paint::SettingsLayout, f32, f32)> {
         let model = self.settings_model_for(None, None, String::new())?;
-        let layout = crate::render::paint::settings_layout_for(&model, model.height, model.page);
+        let content_height = self
+            .settings
+            .as_ref()
+            .map_or(0.0, |settings| settings.content_height);
+        let content_height = if content_height > 0.0 {
+            content_height
+        } else {
+            model.height.max(900.0)
+        };
+        let layout = crate::render::paint::wallpaper_content_layout(&model, content_height);
         let wallpaper = layout.wallpaper.as_ref()?;
         let limit = crate::render::paint::wallpaper_scroll_limit(
             model.wallpaper_candidates.len(),
@@ -436,21 +678,69 @@ impl App {
         Some((layout, limit, model.wallpaper_scroll))
     }
 
-    /// Sets the wallpaper strip scroll offset (spring target; snaps under
-    /// reduced motion), marking the surface dirty on change.
-    fn set_wallpaper_scroll(&mut self, next: f32) {
+    /// Sets the wallpaper strip scroll offset, marking the surface dirty
+    /// on change. `direct` (active drags) snaps the spring so tiles and
+    /// thumb stay glued to the pointer 1:1 instead of trailing it;
+    /// wheel steps keep the spring ease. Always snaps under reduced
+    /// motion.
+    fn set_wallpaper_scroll(&mut self, next: f32, direct: bool) {
         let spring = &mut self.motion.settings.wallpaper_scroll;
         if (spring.target() - next).abs() > 0.05 || (spring.value - next).abs() > 0.05 {
             spring.retarget(next);
-            if self.motion.reduced {
+            if direct || self.motion.reduced {
                 spring.snap();
             }
             self.dirty_settings = true;
         }
     }
 
-    /// Jump/drag the wallpaper strip bottom scrollbar to window `x`.
-    pub(super) fn wallpaper_scrollbar_to(&mut self, x: f32) {
+    /// Press on the wallpaper strip's bottom scrollbar track: on the
+    /// thumb, grab in place (no jump); on the bare track, jump so the
+    /// thumb centres on the pointer. Records the drag origin either
+    /// way, so subsequent motion follows by delta from the grab point.
+    pub(super) fn wallpaper_scrollbar_press(&mut self, x: f32) {
+        let Some((layout, limit, scroll)) = self.wallpaper_strip_geometry() else {
+            return;
+        };
+        let Some(model) = self.settings_model_for(None, None, String::new()) else {
+            return;
+        };
+        // Grab detection against the painted (animated-value) thumb:
+        // what the user sees under the pointer is what they grab, and
+        // a thumb grab then freezes the strip exactly there.
+        let Some(metrics) =
+            crate::render::paint::settings_wallpaper_scrollbar_metrics(&model, &layout, scroll)
+        else {
+            return;
+        };
+        let start_scroll = if metrics.thumb.x <= x && x <= metrics.thumb.right() {
+            scroll
+        } else {
+            glint::widgets::scrollbar_offset_at_h(metrics, x, limit)
+        };
+        if let Some(settings) = self.settings.as_mut() {
+            settings.wallpaper_sb_drag = Some(WallpaperScrollbarDrag {
+                start_x: x,
+                start_scroll,
+            });
+        }
+        self.set_wallpaper_scroll(start_scroll, true);
+    }
+
+    /// Drag the wallpaper strip's bottom scrollbar thumb to window `x`:
+    /// pointer delta from the grab point, scaled to content travel, so
+    /// the thumb stays under the pointer exactly as grabbed.
+    pub(super) fn wallpaper_scrollbar_drag_to(&mut self, x: f32) {
+        let Some(drag) = self
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.wallpaper_sb_drag)
+        else {
+            // No recorded press (e.g. motion after a state reset):
+            // establish one from this point, no jump beyond it.
+            self.wallpaper_scrollbar_press(x);
+            return;
+        };
         let Some((layout, limit, scroll)) = self.wallpaper_strip_geometry() else {
             return;
         };
@@ -462,8 +752,14 @@ impl App {
         else {
             return;
         };
-        let next = glint::widgets::scrollbar_offset_at_h(metrics, x, limit);
-        self.set_wallpaper_scroll(next);
+        let next = crate::render::paint::wallpaper_scrollbar_drag_offset(
+            drag.start_scroll,
+            x - drag.start_x,
+            metrics.track.w,
+            metrics.thumb.w,
+            limit,
+        );
+        self.set_wallpaper_scroll(next, true);
     }
 
     /// Drag-follow for the picker strip: 1:1 offset from the press point,
@@ -488,7 +784,7 @@ impl App {
                 }
             }
         }
-        self.set_wallpaper_scroll(next);
+        self.set_wallpaper_scroll(next, true);
     }
 
     pub(super) fn rail_scrollbar_to(&mut self, y: f32) {
@@ -790,41 +1086,31 @@ impl App {
         self.dirty_settings = true;
     }
 
-    pub(super) fn font_scrollbar_to(&mut self, y: f32, key: &'static str) {
-        let window = self
-            .settings_model_for(None, None, String::new())
-            .and_then(|model| {
-                let content_height = self
-                    .settings
-                    .as_ref()
-                    .map(|settings| settings.content_height)
-                    .unwrap_or(model.height);
-                let scroll = self
-                    .settings
-                    .as_ref()
-                    .map(|settings| settings.scroll)
-                    .unwrap_or(0.0);
-                crate::render::paint::font_dropdown_window_at_point(
-                    &model,
-                    y,
-                    content_height,
-                    scroll,
-                    key,
-                )
-            });
-        let Some((first, visible_rows, total)) = window else {
+    fn font_scrollbar_to(&mut self, y: f32, begin: bool) {
+        let Some((panel, _, _)) = self.settings_popup_geometry() else {
             return;
         };
-        if let Some(settings) = self.settings.as_mut() {
-            if let Some(dropdown) = settings.font_dropdown.as_mut() {
-                let before = (dropdown.first_visible, dropdown.highlighted);
-                dropdown.scroll_accum = 0.0;
-                dropdown.scroll_to_first(first, visible_rows, total);
-                if (dropdown.first_visible, dropdown.highlighted) != before {
-                    self.dirty_settings = true;
-                }
-            }
+        let Some(settings) = self.settings.as_mut() else {
+            return;
+        };
+        let y = y + settings.scroll;
+        if begin {
+            settings.font_thumb_grab =
+                Some(if (panel.thumb.y..=panel.thumb.bottom()).contains(&y) {
+                    y - panel.thumb.y
+                } else {
+                    panel.thumb.h * 0.5
+                });
         }
+        let Some(grab) = settings.font_thumb_grab else {
+            return;
+        };
+        let travel = (panel.track.h - panel.thumb.h).max(1.0);
+        let fraction = ((y - panel.track.y - grab) / travel).clamp(0.0, 1.0);
+        let first = fraction * panel.total.saturating_sub(panel.visible_rows) as f32;
+        settings.font_scroll = Some((first, first));
+        settings.font_pointer_navigation = true;
+        self.dirty_settings = true;
     }
 
     pub(super) fn choose_font_family(&mut self, key: &'static str, family: String) {
@@ -853,6 +1139,19 @@ impl App {
                 return;
             }
             self.close_text_menu();
+        }
+        let geometry = self.settings_popup_geometry();
+        if let Some(settings) = self.settings.as_mut() {
+            if settings.font_scroll.take().is_some() {
+                if let (Some(dropdown), Some((panel, _, _))) =
+                    (settings.font_dropdown.as_mut(), geometry)
+                {
+                    dropdown.scroll_to_first(panel.first_visible, panel.visible_rows, panel.total);
+                }
+            }
+            settings.font_pointer_navigation = false;
+            settings.hover = None;
+            self.dirty_settings = true;
         }
         let page_rows = crate::render::paint::FONT_VISIBLE_ROWS as i32;
         match event.keysym {
@@ -973,68 +1272,84 @@ impl App {
         }
     }
 
-    /// Tab on the Environment page cycles keyboard focus through the font
-    /// triggers (Enter then opens the dropdown); past the last trigger it
-    /// falls back to the usual page cycling.
     pub(super) fn settings_tab(&mut self, direction: i32) {
-        if self.page != SettingsPage::Environment {
-            self.step_page(direction);
+        use crate::render::paint as ui;
+        let Some(model) = self.settings_model_for(None, None, String::new()) else {
             return;
-        }
-        // Cycle only through triggers whose row is currently enabled
-        // (Application font is gated off while fonts are synced).
-        let keys: Vec<&'static str> = Self::font_dropdown_keys()
-            .into_iter()
-            .filter(|key| {
-                bwliss_shell::prefs_schema::gate_open_with(
-                    &self.look,
-                    &self.prefs.extra,
-                    bwliss_shell::prefs_schema::pref_gate_for_key(key),
-                )
-            })
-            .collect();
-        if keys.is_empty() {
-            self.step_page(if direction < 0 { -1 } else { 1 });
+        };
+        let Some(settings) = self.settings.as_mut() else {
             return;
+        };
+        let height = settings.content_height.max(model.height);
+        let layout =
+            ui::with_pref_layout(ui::settings_layout_for(&model, height, model.page), &model);
+        let order = ui::settings_focus_order(&model, &layout);
+        let next = ui::focus_neighbor(&order, settings.focused_control.as_ref(), direction);
+        if let Some((rect, false)) = next
+            .as_ref()
+            .and_then(|hit| ui::settings_hit_rect(&model, hit, height, 0.0))
+        {
+            let top = settings.scroll + layout.pane.y + 58.0;
+            let bottom = settings.scroll + model.height - 20.0;
+            let next = if rect.y < top {
+                rect.y - layout.pane.y - 58.0
+            } else if rect.bottom() > bottom {
+                rect.bottom() - model.height + 20.0
+            } else {
+                settings.scroll
+            };
+            settings.scroll = next.clamp(0.0, settings.scroll_limit);
+            settings.scroll_target = settings.scroll;
         }
-        let current = self
+        settings.font_focus_key = match next {
+            Some(SettingsHit::PrefFontTrigger(key)) => Some(key),
+            _ => None,
+        };
+        settings.search_focus = false;
+        settings.focused_control = next;
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn settings_control_key(&mut self, event: &KeyEvent) -> bool {
+        let Some(hit) = self
             .settings
             .as_ref()
-            .and_then(|settings| settings.font_focus_key);
-        let step = if direction < 0 { -1 } else { 1 };
-        let index = current.and_then(|key| keys.iter().position(|candidate| candidate == &key));
-        let next = match index {
-            None => {
-                if step > 0 {
-                    Some(keys[0])
-                } else {
-                    Some(*keys.last().unwrap())
-                }
-            }
-            Some(index) => {
-                let next = index as i32 + step;
-                if next < 0 || next as usize >= keys.len() {
-                    None
-                } else {
-                    Some(keys[next as usize])
-                }
-            }
+            .and_then(|state| state.focused_control.clone())
+        else {
+            return false;
         };
-        match next {
-            Some(key) => {
-                if let Some(settings) = self.settings.as_mut() {
-                    settings.font_focus_key = Some(key);
-                    settings.search_focus = false;
-                }
-                self.dirty_settings = true;
-            }
-            None => {
-                if let Some(settings) = self.settings.as_mut() {
-                    settings.font_focus_key = None;
-                }
-                self.step_page(step);
-            }
+        if let SettingsHit::PrefValue(key, _) = hit {
+            let direction = match event.keysym {
+                Keysym::Left | Keysym::Down => -1.0,
+                Keysym::Right | Keysym::Up => 1.0,
+                _ => return false,
+            };
+            let Some(bwliss_shell::prefs_schema::PrefControl::Number { min, max, step, .. }) =
+                bwliss_shell::prefs_schema::PAGES
+                    .iter()
+                    .flat_map(|page| page.sections.iter())
+                    .flat_map(|section| section.rows.iter())
+                    .map(|row| row.control)
+                    .find(|control| control.key() == key)
+            else {
+                return false;
+            };
+            let current =
+                bwliss_shell::prefs_schema::current_number_with(&self.look, &self.prefs.extra, key)
+                    .unwrap_or(min);
+            self.activate_settings_hit(SettingsHit::PrefValue(
+                key,
+                (current + direction * step).clamp(min, max),
+            ));
+        } else if matches!(
+            event.keysym,
+            Keysym::Return | Keysym::KP_Enter | Keysym::space
+        ) {
+            self.activate_settings_hit(hit);
+        } else {
+            return false;
         }
+        true
     }
 
     /// Adopt the machine's current font settings into preferences
@@ -1070,6 +1385,12 @@ impl App {
         // Even when nothing was cleared (already at defaults with no
         // envAdopted), an explicit re-read still adopts.
         self.adopt_env_fonts_now();
+        // Adoption itself writes nothing back, but the reset must not
+        // leave the environment scheme stale: envThemeMode just
+        // cleared to its auto default, so re-apply the resolved
+        // settings (auto follows the shell mode) and the adopted
+        // fonts, exactly as a fresh adopted startup does.
+        spawn_env_font_apply(&self.look, &self.prefs.extra);
     }
 
     pub(super) fn save_preferences_direct(&mut self, prefs: Preferences) {
@@ -1223,6 +1544,23 @@ impl App {
                     self.save_look_preference(key, encoded);
                 }
             }
+            SettingsHit::PrefChoice("colorMode", mode) => {
+                let mut prefs = self.prefs.clone();
+                prefs.extra.insert("colorMode".into(), mode.into());
+                prefs.extra.insert("autoColorMode".into(), false.into());
+                self.save_preferences_direct(prefs);
+                self.apply_saved_preference_effect("colorMode", &mode.into());
+            }
+            SettingsHit::PrefChoice("barPanelPlacement", choice) => {
+                let mut prefs = self.prefs.clone();
+                prefs
+                    .extra
+                    .insert("barPopupMode".into(), (choice != "inline").into());
+                prefs
+                    .extra
+                    .insert("barPopupNotched".into(), (choice == "notched").into());
+                self.save_preferences_direct(prefs);
+            }
             SettingsHit::PrefChoice(key, choice) => {
                 if key == "dockHideMode" {
                     let (auto_hide, dynamic_hide) = match choice {
@@ -1293,9 +1631,8 @@ impl App {
             SettingsHit::PrefFontChoice(key, family) => {
                 self.choose_font_family(key, family);
             }
-            SettingsHit::PrefAction("chooseOutlineColor") => {
-                self.open_outline_picker_from_settings()
-            }
+            SettingsHit::PrefAction("chooseOutlineColor") => self.open_settings_colour(true),
+            SettingsHit::PrefAction("chooseThemeColor") => self.open_settings_colour(false),
             SettingsHit::PrefAction(key) => {
                 if action_confirmed {
                     // Lucid's confirm dialog resolving to its action:
@@ -1316,6 +1653,10 @@ impl App {
                 if let Some(settings) = self.settings.as_mut() {
                     settings.hyprland_tab = hyprland;
                 }
+                self.save_look_preference(
+                    "compositorHyprlandTab",
+                    serde_json::Value::Bool(hyprland),
+                );
                 self.dirty_settings = true;
             }
             SettingsHit::ToggleRail => {
@@ -1346,6 +1687,7 @@ impl App {
             }
             SettingsHit::SearchResult(page, key) => {
                 self.change_page(page);
+                self.open_settings_section_for(key);
                 if let Some(model) = self.settings_model_for(None, None, String::new()) {
                     if let Some(scroll) =
                         crate::render::paint::settings_reveal_scroll(&model, page, key)
@@ -1358,8 +1700,47 @@ impl App {
                 }
                 self.dirty_settings = true;
             }
+            SettingsHit::SectionToggle(index) => {
+                let old_y = self.settings_section_y(index);
+                self.close_font_dropdown(false);
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.open_section = if settings.open_section == Some(index) {
+                        None
+                    } else {
+                        Some(index)
+                    };
+                }
+                if let (Some(old_y), Some(new_y)) = (old_y, self.settings_section_y(index)) {
+                    if let Some(settings) = self.settings.as_mut() {
+                        let scroll = (settings.scroll + new_y - old_y).max(0.0);
+                        settings.scroll = scroll;
+                        settings.scroll_target = scroll;
+                    }
+                }
+                self.dirty_settings = true;
+            }
             SettingsHit::ResetPage(page) => {
-                if page.slug() == "environment" {
+                if page == SettingsPage::Appearance {
+                    // Merged page reset: clears every folded section's
+                    // keys (incl. the environment rows and envAdopted),
+                    // re-runs palette generation on the restored
+                    // defaults, then adopts the machine's fonts afresh
+                    // like the old Environment reset/re-read.
+                    self.close_font_dropdown(false);
+                    let mut prefs = self.prefs.clone();
+                    if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, "appearance")
+                    {
+                        self.save_preferences_direct(prefs);
+                    }
+                    self.spawn_palette_regeneration("themeId");
+                    self.adopt_env_fonts_now();
+                    spawn_env_font_apply(&self.look, &self.prefs.extra);
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.scroll = 0.0;
+                        settings.scroll_target = 0.0;
+                    }
+                    self.dirty_settings = true;
+                } else if page.slug() == "environment" {
                     // The Environment reset clears envAdopted (Lucid's
                     // re-read): adopt the machine's fonts afresh, writing
                     // nothing back out.
@@ -1373,7 +1754,16 @@ impl App {
                     self.close_font_dropdown(false);
                     let mut prefs = self.prefs.clone();
                     if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, page.slug()) {
+                        // Resetting a palette page clears its keys without
+                        // reaching apply_saved_preference_effect; re-run
+                        // the generator so the live palette matches the
+                        // restored defaults (spawn reads post-reset prefs).
+                        let palette_page =
+                            matches!(page.slug(), "theme" | "colours" | "palettes" | "appearance");
                         self.save_preferences_direct(prefs);
+                        if palette_page {
+                            self.spawn_palette_regeneration("themeId");
+                        }
                         if let Some(settings) = self.settings.as_mut() {
                             settings.scroll = 0.0;
                             settings.scroll_target = 0.0;
@@ -1385,16 +1775,26 @@ impl App {
             SettingsHit::ResetPref(key) => {
                 let mut prefs = self.prefs.clone();
                 if bwliss_shell::prefs_schema::reset_preference(&mut prefs, key) {
+                    let palette_key = matches!(
+                        key,
+                        "matugenScheme"
+                            | "matugenContrast"
+                            | "matugenSourceImage"
+                            | "matugenSourceIndex"
+                            | "themeColour"
+                            | "colorMode"
+                            | "autoColorMode"
+                            | "themeId"
+                            | "palettePreset"
+                            | "paletteHue"
+                            | "paletteSaturation"
+                    );
                     self.save_preferences_direct(prefs);
+                    if palette_key {
+                        self.spawn_palette_regeneration(key);
+                    }
                     self.dirty_settings = true;
                 }
-            }
-            SettingsHit::GlassWindow(class) => {
-                let mut prefs = self.prefs.clone();
-                prefs
-                    .extra
-                    .insert(format!("glassApp.@{class}"), serde_json::Value::Bool(true));
-                self.save_preferences_direct(prefs);
             }
             SettingsHit::PaneScrollbar | SettingsHit::RailScrollbar => {}
             SettingsHit::TextMenuItem(index) => self.activate_text_menu_item(index),
@@ -1445,7 +1845,10 @@ impl App {
         let Some(home) = env_fonts::home_dir() else {
             return;
         };
-        let palette = self.theme.with_accent_punch(self.look.accent_punch);
+        let palette = self
+            .theme
+            .with_accent_punch(self.look.accent_punch)
+            .with_surface_tint_and_darkness(self.look.surface_tint, self.look.surface_darkness);
         match configure_system::kit_apply::apply_compositor_preferences(
             &home,
             &self.prefs.extra,
@@ -1498,8 +1901,11 @@ impl App {
             return false;
         }
         self.theme = palette;
-        self.motion
-            .start_theme(palette.with_accent_punch(self.look.accent_punch));
+        self.motion.start_theme(
+            palette
+                .with_accent_punch(self.look.accent_punch)
+                .with_surface_tint_and_darkness(self.look.surface_tint, self.look.surface_darkness),
+        );
         self.invalidate_notify_ui();
         self.dirty_bar = true;
         if self.settings_is_visible() {
@@ -1586,7 +1992,8 @@ impl App {
             | "envMonoFont"
             | "envMonoFontSize"
             | "envApplyGtk"
-            | "envApplyQt" => {
+            | "envApplyQt"
+            | "envThemeMode" => {
                 spawn_env_font_apply(&self.look, &self.prefs.extra);
                 // Syncing turns the Application font row off; drop its
                 // keyboard focus so the invisible ring cannot strand it.
@@ -1597,20 +2004,6 @@ impl App {
                         }
                     }
                 }
-            }
-            "kittyOpacity" | "glassAmount" => {
-                let opacity = if key == "kittyOpacity" {
-                    value.as_f64().unwrap_or_else(|| {
-                        f64::from(bwliss_shell::prefs_schema::glass::kitty_opacity(
-                            self.look.blur,
-                        ))
-                    })
-                } else {
-                    f64::from(bwliss_shell::prefs_schema::glass::kitty_opacity(
-                        self.look.blur,
-                    ))
-                };
-                self.apply_kitty_glass(opacity.clamp(0.0, 1.0) as f32);
             }
             "audioVolume" => {
                 if let Some(volume) = value.as_f64().filter(|v| v.is_finite()) {
@@ -1628,9 +2021,30 @@ impl App {
                 }
             }
             "matugenScheme" | "matugenContrast" | "matugenSourceImage" | "matugenSourceIndex"
-            | "themeColour" | "colorMode" | "themeId" | "palettePreset" | "paletteHue"
-            | "paletteSaturation" => {
+            | "themeColour" | "colorMode" | "autoColorMode" | "themeId" | "palettePreset"
+            | "paletteHue" | "paletteSaturation" => {
+                // One canonical colour source: mirror the legacy preset key,
+                // and rebuild the custom seed from the editor sliders before
+                // regenerating so either switch (to My colour or back to
+                // Matugen) and every slider move take effect.
+                if key == "themeId" {
+                    if let Some(id) = value.as_str() {
+                        self.mirror_colour_source(id);
+                    }
+                } else if key == "palettePreset" {
+                    if let Some(id) = value.as_str() {
+                        let theme_id = bwliss_shell::prefs_schema::theme_id_for_palette_preset(id);
+                        self.mirror_colour_source(theme_id);
+                    }
+                } else if matches!(key, "paletteHue" | "paletteSaturation") {
+                    self.sync_theme_colour_from_hsl();
+                }
                 self.spawn_palette_regeneration(key);
+                // envThemeMode=auto follows the shell mode: re-apply
+                // the environment scheme with the new effective mode.
+                if matches!(key, "colorMode" | "autoColorMode") {
+                    spawn_env_font_apply(&self.look, &self.prefs.extra);
+                }
             }
             _ if key.starts_with("shot")
                 || key.starts_with("record")
@@ -1648,60 +2062,78 @@ impl App {
         }
     }
 
-    pub(super) fn apply_kitty_glass(&self, opacity: f32) {
-        let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) else {
-            return;
-        };
-        let dir = PathBuf::from(home).join(".config/kitty");
-        let kitty_conf = dir.join("kitty.conf");
-        if !kitty_conf.is_file() {
-            return;
-        }
-        let generated = dir.join("lucid-glass.conf");
-        let content = format!(
-            "# generated by lucid settings\ndynamic_background_opacity yes\nbackground_opacity {:.2}\n",
-            opacity.clamp(0.0, 1.0)
+    /// Keeps the colour-source keys in step: `themeId` is canonical (the
+    /// merged Appearance page has one source row), `palettePreset` is its
+    /// legacy mirror. Switching to My colour also seeds the hue/saturation
+    /// sliders from the stored `themeColour` once, so the editor opens on
+    /// the colour that is actually in use. Direct writes only — no
+    /// re-entrant preference effects.
+    fn mirror_colour_source(&mut self, theme_id: &str) {
+        let mut prefs = self.prefs.clone();
+        prefs.extra.insert(
+            "themeId".to_owned(),
+            serde_json::Value::String(theme_id.to_owned()),
         );
-        let already = fs::read_to_string(&generated).unwrap_or_default() == content;
-        if !already {
-            if let Err(err) = fs::write(&generated, content) {
-                eprintln!("Bwliss: could not write kitty glass config: {err}");
-                return;
-            }
-        }
-        // Link the generated file once, mirroring Lucid: back up kitty.conf
-        // first, and respect a manual removal afterwards (the backup stands
-        // in as the already-done mark).
-        let current = fs::read_to_string(&kitty_conf).unwrap_or_default();
-        if !current.contains("lucid-glass.conf") {
-            let backup = dir.join("kitty.conf.pre-lucid-glass");
-            if !backup.exists() {
-                let _ = fs::copy(&kitty_conf, &backup);
-                let mut next = current;
-                if !next.ends_with('\n') {
-                    next.push('\n');
+        prefs.extra.insert(
+            "palettePreset".to_owned(),
+            serde_json::Value::String(
+                bwliss_shell::prefs_schema::palette_preset_for_theme_id(theme_id).to_owned(),
+            ),
+        );
+        if theme_id == "custom" && !prefs.extra.contains_key("paletteHue") {
+            if let Some(hex) = prefs
+                .extra
+                .get("themeColour")
+                .and_then(serde_json::Value::as_str)
+            {
+                if let Some((hue, sat)) = hex_to_hue_sat(hex) {
+                    prefs
+                        .extra
+                        .insert("paletteHue".to_owned(), serde_json::json!(hue));
+                    prefs
+                        .extra
+                        .insert("paletteSaturation".to_owned(), serde_json::json!(sat));
                 }
-                next.push_str("\n# added by Lucid \u{2014} opacity follows the Glass slider\ninclude ./lucid-glass.conf\n");
-                let _ = fs::write(&kitty_conf, next);
             }
         }
-        if !already {
-            let _ = thread::Builder::new()
-                .name("bwliss-kitty-reload".to_owned())
-                .spawn(|| {
-                    let _ = ProcessCommand::new("pkill")
-                        .args(["-USR1", "-x", "kitty"])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                });
+        if let Err(err) = prefs.save() {
+            eprintln!("Bwliss: could not save colour source mirror: {err}");
+            return;
         }
+        self.prefs = prefs;
+        self.refresh_prefs_after_save();
     }
 
-    /// Re-runs Lucid's colour generator after a palette/theme preference
-    /// changes, mirroring `ColoursPage.qml`'s debounced `set-mode.sh` call.
-    fn spawn_palette_regeneration(&self, key: &str) {
+    /// The legacy My colour controls: derive the one-colour seed (`themeColour`,
+    /// the value Lucid's colour theme actually builds from) from the
+    /// hue/saturation sliders, so moving them visibly rebuilds the palette
+    /// instead of regenerating with a stale stored colour.
+    fn sync_theme_colour_from_hsl(&mut self) {
+        let number = |name: &str, default: f64| -> f64 {
+            self.prefs
+                .extra
+                .get(name)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(default)
+        };
+        let hue = number("paletteHue", 250.0).clamp(0.0, 360.0);
+        let sat = number("paletteSaturation", 60.0).clamp(0.0, 100.0);
+        let [r, g, b] =
+            glint::desktop_widgets::rgb_of_hsl((hue / 360.0) as f32, (sat / 100.0) as f32, 0.5);
+        let hex = format!("#{r:02x}{g:02x}{b:02x}");
+        let mut prefs = self.prefs.clone();
+        prefs
+            .extra
+            .insert("themeColour".to_owned(), serde_json::Value::String(hex));
+        if let Err(err) = prefs.save() {
+            eprintln!("Bwliss: could not save custom colour seed: {err}");
+            return;
+        }
+        self.prefs = prefs;
+        self.refresh_prefs_after_save();
+    }
+
+    fn spawn_palette_regeneration(&self, _key: &str) {
         let Some(home) = env_fonts::home_dir() else {
             return;
         };
@@ -1719,58 +2151,151 @@ impl App {
                 .and_then(serde_json::Value::as_f64)
                 .unwrap_or(default)
         };
-        let mode = match text("colorMode", "dark").as_str() {
-            "light" => "light",
-            "auto" => "auto",
-            _ => "dark",
-        }
-        .to_owned();
+        let follow_wallpaper = extra
+            .get("autoColorMode")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+        let mode = if follow_wallpaper {
+            "auto".to_owned()
+        } else {
+            match text("colorMode", "dark").as_str() {
+                "light" => "light",
+                "auto" => "auto",
+                _ => "dark",
+            }
+            .to_owned()
+        };
         let scheme = text("matugenScheme", "scheme-tonal-spot");
         let contrast = number("matugenContrast", 0.0);
         let source_image = text("matugenSourceImage", "");
         let source_index = number("matugenSourceIndex", 0.0).round() as i64;
         let theme_colour = text("themeColour", "#6750A4");
-        let theme_change = if key == "themeId" {
-            Some(text("themeId", "matugen"))
-        } else if key == "palettePreset" {
-            Some(text("palettePreset", "matugen"))
-        } else {
-            None
+        // Every request carries the full source so coalescing can discard an
+        // older source switch without losing it.
+        let theme_id = text("themeId", "matugen");
+        queue_palette_job(Box::new(move || {
+            let lucid = home.join(".config/lucid");
+            let target = match theme_id.as_str() {
+                "matugen" => "matugen",
+                "pywal" => "pywal",
+                "custom" | "your-colour" => "colour",
+                other
+                    if matches!(
+                        other,
+                        "catppuccin-mocha" | "gruvbox" | "nord" | "tokyo-night"
+                    ) =>
+                {
+                    other
+                }
+                _ => return,
+            };
+            let cache = home.join(".cache");
+            let set_mode = lucid.join("set-mode.sh");
+            if !set_mode.is_file() {
+                eprintln!("Bwliss: palette regeneration needs {}", set_mode.display());
+                return;
+            }
+            if let Err(err) = fs::create_dir_all(&cache)
+                .and_then(|()| fs::write(cache.join("current_theme"), target))
+            {
+                eprintln!("Bwliss: could not set colour source: {err}");
+                return;
+            }
+            Self::mirror_lucid_palette_prefs(
+                &home,
+                &scheme,
+                contrast,
+                &source_image,
+                source_index,
+                &theme_colour,
+                &mode,
+            );
+            let renderer = lucid.join("render-templates.sh");
+            if target == "matugen" && renderer.is_file() {
+                // Lucid's wallpaper dedup key is only (theme, mode, file,
+                // mtime). It survives a visit to My colour and ignores
+                // Matugen scheme/contrast edits, so invoke the generator
+                // directly for an explicit Settings change.
+                if let Err(err) = apply_wallpaper_palette(
+                    &cache,
+                    &lucid,
+                    &mode,
+                    &scheme,
+                    contrast,
+                    &source_image,
+                    source_index,
+                ) {
+                    eprintln!("Bwliss: Matugen could not apply: {err}");
+                }
+                return;
+            }
+            match ProcessCommand::new(set_mode)
+                .arg(&mode)
+                .env("LUCID_MATUGEN_SCHEME", &scheme)
+                .env("LUCID_MATUGEN_CONTRAST", contrast.to_string())
+                .env("LUCID_MATUGEN_SOURCE_IMAGE", &source_image)
+                .env("LUCID_MATUGEN_SOURCE_INDEX", source_index.to_string())
+                .env("LUCID_THEME_COLOUR", &theme_colour)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .status()
+            {
+                Ok(status) if status.success() => {}
+                Ok(status) => eprintln!("Bwliss: {target} palette regeneration failed ({status})"),
+                Err(err) => eprintln!("Bwliss: could not start palette regeneration: {err}"),
+            }
+        }));
+    }
+
+    /// Keeps the matugen keys in Lucid's prefs file — which the lucid
+    /// scripts read whenever a wallpaper change regenerates colours
+    /// without Bwliss passing them in the environment — in step with
+    /// Bwliss's own preferences. Only touches the file when it already
+    /// exists and preserves every other key.
+    fn mirror_lucid_palette_prefs(
+        home: &Path,
+        scheme: &str,
+        contrast: f64,
+        source_image: &str,
+        source_index: i64,
+        theme_colour: &str,
+        mode: &str,
+    ) {
+        let path = home.join(".config/quickshell/lucidprefs/prefs.json");
+        let Ok(meta) = fs::metadata(&path) else {
+            return;
         };
-        let _ = thread::Builder::new()
-            .name("bwliss-palette-regen".to_owned())
-            .spawn(move || {
-                let lucid = home.join(".config/lucid");
-                if let Some(id) = theme_change {
-                    let target = if id == "your-colour" {
-                        "colour"
-                    } else if lucid.join("themes").join(&id).is_dir() {
-                        id.as_str()
-                    } else {
-                        ""
-                    };
-                    if !target.is_empty() {
-                        let cache = home.join(".cache");
-                        let _ = fs::create_dir_all(&cache);
-                        let _ = fs::write(cache.join("current_theme"), target);
-                    }
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return;
+        };
+        let Some(object) = value.as_object_mut() else {
+            return;
+        };
+        object.insert("matugenScheme".to_owned(), scheme.into());
+        object.insert("matugenContrast".to_owned(), serde_json::json!(contrast));
+        object.insert("matugenSourceImage".to_owned(), source_image.into());
+        object.insert(
+            "matugenSourceIndex".to_owned(),
+            serde_json::json!(source_index),
+        );
+        object.insert("themeColour".to_owned(), theme_colour.into());
+        object.insert("colorMode".to_owned(), mode.into());
+        if let Ok(next) = serde_json::to_string_pretty(&value) {
+            if next != text {
+                if let Err(err) = fs::write(&path, next) {
+                    eprintln!(
+                        "Bwliss: could not mirror palette prefs to {}: {err}",
+                        path.display()
+                    );
                 }
-                let script = lucid.join("set-mode.sh");
-                if !script.is_file() {
-                    return;
-                }
-                let _ = ProcessCommand::new(script)
-                    .arg(&mode)
-                    .env("LUCID_MATUGEN_SCHEME", &scheme)
-                    .env("LUCID_MATUGEN_CONTRAST", contrast.to_string())
-                    .env("LUCID_MATUGEN_SOURCE_IMAGE", &source_image)
-                    .env("LUCID_MATUGEN_SOURCE_INDEX", source_index.to_string())
-                    .env("LUCID_THEME_COLOUR", &theme_colour)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            });
+            }
+        }
     }
 
     pub(super) fn save_notification_setting(
@@ -1853,7 +2378,10 @@ impl App {
         let animated_corner = self.look.corner_scale;
         self.look = next_look;
         self.look.corner_scale = animated_corner;
-        let punched = self.theme.with_accent_punch(self.look.accent_punch);
+        let punched = self
+            .theme
+            .with_accent_punch(self.look.accent_punch)
+            .with_surface_tint_and_darkness(self.look.surface_tint, self.look.surface_darkness);
         if punched != self.motion.theme_to {
             self.motion.start_theme(punched);
         }
@@ -2232,6 +2760,7 @@ impl App {
             .map_or(0.0, |settings| settings.scroll);
         let (base, content, chrome, content_height, scroll_limit) =
             settings_scene_layers(&model, self.motion.theme(), &anim, &self.look, true, scroll);
+        let colour = self.settings_colour_scene(model.width, model.height);
         let outcome = self.settings.as_mut().and_then(|settings| {
             settings.content_height = content_height;
             settings.scroll_limit = scroll_limit;
@@ -2239,7 +2768,7 @@ impl App {
             settings.scroll_target = settings.scroll_target.clamp(0.0, scroll_limit);
             settings.target.as_mut().map(|target| {
                 self.renderer
-                    .render_layers(target, &[&base, &content, &chrome])
+                    .render_layers(target, &[&base, &content, &chrome, &colour])
             })
         });
         match outcome {
@@ -2440,6 +2969,9 @@ impl App {
     }
 
     pub(super) fn settings_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
+        if self.settings_colour_pointer(kind, position) {
+            return;
+        }
         let (x, y) = (position.0 as f32, position.1 as f32);
         match kind {
             PointerEventKind::Axis {
@@ -2474,30 +3006,18 @@ impl App {
                         Some(SettingsHit::PrefFontChoice(..) | SettingsHit::PrefFontScrollbar(..))
                     );
                     if over_list {
-                        if let Some(settings) = self.settings.as_mut() {
-                            if let Some(dropdown) = settings.font_dropdown.as_mut() {
-                                // Three rows per notch, accumulated in
-                                // the dropdown's pixel accumulator.
-                                dropdown.scroll_accum +=
-                                    notches_v * crate::render::paint::FONT_ITEM_H * 3.0;
-                                let step = (dropdown.scroll_accum
-                                    / crate::render::paint::FONT_ITEM_H)
-                                    .trunc() as i32;
-                                if step != 0 {
-                                    // Move the highlight by whole rows; the
-                                    // painted window follows it. Scrolling
-                                    // only `first_visible` would snap back
-                                    // in paint, which keeps the highlight
-                                    // visible. Consume the step even at
-                                    // either end so the accumulator does
-                                    // not wind up against the boundary.
-                                    let moved = dropdown.scroll_highlight_by(step);
-                                    dropdown.scroll_accum -=
-                                        step as f32 * crate::render::paint::FONT_ITEM_H;
-                                    if moved != 0 {
-                                        self.dirty_settings = true;
-                                    }
-                                }
+                        if let Some((panel, _, _)) = self.settings_popup_geometry() {
+                            if let Some(settings) = self.settings.as_mut() {
+                                let (current, base) = settings
+                                    .font_scroll
+                                    .unwrap_or((panel.scroll_rows, panel.scroll_rows));
+                                let limit = panel.total.saturating_sub(panel.visible_rows) as f32;
+                                let next = (base + notches_v * 1.65).clamp(0.0, limit);
+                                settings.font_scroll =
+                                    Some((if self.motion.reduced { next } else { current }, next));
+                                settings.font_pointer_navigation = true;
+                                settings.hover = None;
+                                self.dirty_settings = true;
                             }
                         }
                     }
@@ -2529,9 +3049,9 @@ impl App {
                         } else {
                             notches_v
                         };
-                        let strip_delta = glint::scroll::scroll_px(effective, strip_w);
+                        let strip_delta = effective * (strip_w * 0.06).clamp(24.0, 60.0);
                         let next = (base + strip_delta).clamp(0.0, limit);
-                        self.set_wallpaper_scroll(next);
+                        self.set_wallpaper_scroll(next, false);
                     }
                     return;
                 }
@@ -2577,8 +3097,8 @@ impl App {
                     .as_ref()
                     .and_then(|settings| settings.pressed.clone());
                 match active_scrollbar {
-                    Some(SettingsHit::PrefFontScrollbar(key)) => {
-                        self.font_scrollbar_to(y, key);
+                    Some(SettingsHit::PrefFontScrollbar(_)) => {
+                        self.font_scrollbar_to(y, false);
                         return;
                     }
                     Some(SettingsHit::PaneScrollbar) => {
@@ -2590,7 +3110,7 @@ impl App {
                         return;
                     }
                     Some(SettingsHit::WallpaperScrollbar) => {
-                        self.wallpaper_scrollbar_to(x);
+                        self.wallpaper_scrollbar_drag_to(x);
                         return;
                     }
                     Some(SettingsHit::WallpaperTile(_)) => {
@@ -2663,15 +3183,8 @@ impl App {
                 if let Some(settings) = self.settings.as_mut() {
                     settings.pointer_pos = Some((x, y));
                     if settings.hover != hit {
-                        // Hovering a new item moves the keyboard highlight
-                        // to it, so mouse and keyboard state (and Enter)
-                        // agree on which row is active.
-                        if let Some(SettingsHit::PrefFontChoice(_, family)) = &hit {
-                            if let Some(dropdown) = settings.font_dropdown.as_mut() {
-                                if dropdown.highlight_family(family) {
-                                    self.dirty_settings = true;
-                                }
-                            }
+                        if settings.font_dropdown.is_some() {
+                            settings.font_pointer_navigation = true;
                         }
                         settings.hover = hit;
                         self.dirty_settings = true;
@@ -2682,6 +3195,7 @@ impl App {
                 if let Some(settings) = self.settings.as_mut() {
                     settings.pointer_pos = None;
                     settings.wallpaper_drag = None;
+                    settings.wallpaper_sb_drag = None;
                     let changed =
                         settings.hover.take().is_some() | settings.pressed.take().is_some();
                     if changed {
@@ -2796,15 +3310,17 @@ impl App {
                     }
                 }
                 // A press on a scrollbar track jumps the view to that
-                // position immediately; subsequent motion drags it.
-                if let Some(SettingsHit::PrefFontScrollbar(key)) = &hit {
-                    self.font_scrollbar_to(y, *key);
+                // position if it lands outside the thumb; on the thumb
+                // it grabs in place. Subsequent motion drags by delta
+                // from the grab point.
+                if let Some(SettingsHit::PrefFontScrollbar(_)) = &hit {
+                    self.font_scrollbar_to(y, true);
                 } else if matches!(hit, Some(SettingsHit::PaneScrollbar)) {
                     self.pane_scrollbar_to(y);
                 } else if matches!(hit, Some(SettingsHit::RailScrollbar)) {
                     self.rail_scrollbar_to(y);
                 } else if matches!(hit, Some(SettingsHit::WallpaperScrollbar)) {
-                    self.wallpaper_scrollbar_to(x);
+                    self.wallpaper_scrollbar_press(x);
                 } else if matches!(hit, Some(SettingsHit::WallpaperTile(_))) {
                     if let Some(settings) = self.settings.as_mut() {
                         settings.wallpaper_drag = Some(WallpaperStripDrag {
@@ -2834,6 +3350,10 @@ impl App {
                     .as_mut()
                     .and_then(|settings| settings.wallpaper_drag.take())
                     .is_some_and(|drag| drag.moved);
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.font_thumb_grab = None;
+                    settings.wallpaper_sb_drag = None;
+                }
                 if let Some(settings) = self.settings.as_mut() {
                     settings.hover = hit.clone();
                     self.dirty_settings = true;

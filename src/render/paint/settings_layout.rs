@@ -122,23 +122,26 @@ impl SettingsPage {
     }
 
     pub fn from_slug(slug: &str) -> Self {
+        // Folded pages (Glass, Theme, Colours, Palettes, Environment,
+        // Dock, Titlebar, ContextMenus, Genie, Workspaces, Bluetooth,
+        // Phone, Idle, Lock, General) have no rail entry of their own:
+        // their old slugs land on their host page, whose sections now
+        // carry their controls. Search hits use host slugs already.
         match slug {
-            "appearance" => Self::Appearance,
-            "glass" => Self::Glass,
-            "theme" | "wallpaper" | "wallpapers" => Self::Theme,
-            "colours" | "colors" | "color" | "colour" => Self::Colours,
-            "palettes" | "palette" => Self::Palettes,
-            "environment" | "env" => Self::Environment,
-            "bar" | "bar-layout" => Self::Bar,
-            "dock" => Self::Dock,
+            "appearance" | "glass" | "environment" | "env" => Self::Appearance,
+            "theme" => Self::Appearance,
+            "general" | "wallpaper" | "wallpapers" => Self::General,
+            "colours" | "colors" | "color" | "colour" => Self::Appearance,
+            "palettes" | "palette" => Self::Appearance,
+            "bar" | "bar-layout" | "dock" => Self::Bar,
             "launcher" => Self::Launcher,
             "widgets" => Self::Widgets,
             "windows" | "window" => Self::Windows,
-            "compositor" | "kit" | "kitwm" | "hyprland" => Self::Compositor,
-            "titlebar" | "titlebars" => Self::Titlebar,
-            "contextmenus" | "contextmenu" | "context-menu" | "context-menus" => Self::ContextMenus,
-            "genie" => Self::Genie,
-            "workspaces" | "workspace" => Self::Workspaces,
+            "compositor" | "kit" | "kitwm" | "hyprland" => Self::Appearance,
+            "titlebar" | "titlebars" => Self::Windows,
+            "contextmenus" | "contextmenu" | "context-menu" | "context-menus" => Self::Windows,
+            "genie" => Self::Windows,
+            "workspaces" | "workspace" => Self::Windows,
             "capture" | "screenshots" | "screenshot" => Self::Capture,
             "keybinds" | "keybinds-page" => Self::Keybinds,
             "input" => Self::Input,
@@ -146,32 +149,31 @@ impl SettingsPage {
             "users" | "accounts" | "account" => Self::Users,
             "sound" | "audio" => Self::Audio,
             "network" | "wifi" | "wi-fi" => Self::Network,
-            "bluetooth" | "bt" => Self::Bluetooth,
-            "kdeconnect" | "kde-connect" | "phone" => Self::KdeConnect,
+            "bluetooth" | "bt" => Self::Network,
+            "kdeconnect" | "kde-connect" | "phone" => Self::Network,
             "startup" | "autostart" => Self::Startup,
             "notifications" | "notification" => Self::Notifications,
-            "idle" | "sleep" => Self::Idle,
+            "idle" | "sleep" => Self::Power,
             "datetime" | "date-time" | "date" | "time" | "clock" => Self::DateTime,
             "storage" | "disks" => Self::Storage,
             "power" | "battery" => Self::Power,
-            "lock" | "lockscreen" | "lock-screen" => Self::Lock,
+            "lock" | "lockscreen" | "lock-screen" => Self::Power,
             "search" => Self::Search,
             "about" => Self::About,
-            "general" => Self::General,
-            _ => Self::General,
+            _ => Self::Appearance,
         }
     }
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::General => "General",
+            Self::General => "Wallpaper",
             Self::Appearance => "Appearance",
             Self::Glass => "Glass",
             Self::Theme => "Theme and Appearance",
             Self::Colours => "Colours",
             Self::Palettes => "Palettes",
             Self::Environment => "Environment",
-            Self::Bar => "Bar",
+            Self::Bar => "Bar & Dock",
             Self::Dock => "Dock",
             Self::Launcher => "Launcher",
             Self::Widgets => "Widgets",
@@ -187,7 +189,7 @@ impl SettingsPage {
             Self::Monitors => "Displays",
             Self::Users => "Users and Accounts",
             Self::Audio => "Sound",
-            Self::Network => "Network",
+            Self::Network => "Network & Phone",
             Self::Bluetooth => "Bluetooth and Devices",
             Self::KdeConnect => "Phone",
             Self::Startup => "Startup",
@@ -195,27 +197,30 @@ impl SettingsPage {
             Self::Idle => "Idle and Sleep",
             Self::DateTime => "Date and Time",
             Self::Storage => "Storage",
-            Self::Power => "Power",
+            Self::Power => "Power & Lock",
             Self::Lock => "Lockscreen",
             Self::Search => "Search",
             Self::About => "About",
         }
     }
 
+    /// One-line page summary, kept as data (search/tests) but no longer
+    /// painted under the page title: the header is title-only, with the
+    /// group eyebrow carrying hierarchy instead of a subtitle sentence.
     pub fn blurb(self) -> &'static str {
         match self {
             Self::General => "How Bwliss looks and behaves on this desktop.",
-            Self::Appearance => "Global size, shape and motion for Bwliss.",
+            Self::Appearance => "Wallpaper, colour, glass, size and motion for Bwliss.",
             Self::Glass => "One level for the desktop, with a separate setting for Files.",
             Self::Theme => "Colour schemes, wallpapers and themes you import.",
             Self::Colours => "How Matugen and Your colour build a palette, and which applications follow it.",
             Self::Palettes => "A gallery of colour schemes, and themes from a repo or a file.",
             Self::Environment => "Cursors, icons, fonts and application themes across GTK, Qt and the compositor.",
-            Self::Bar => "The status bar, its modules and how they open.",
+            Self::Bar => "The status bar and dock, their modules and how they open.",
             Self::Dock => "The floating dock, its magnification and how icons appear.",
             Self::Launcher => "The Spotlight launcher panel, its modes and results.",
             Self::Widgets => "Cards you place on the desktop and arrange yourself.",
-            Self::Windows => "How KitWM draws your windows, tiles them and hands them the focus.",
+            Self::Windows => "How windows are drawn, decorated, animated and tiled, and how KitWM hands them the focus.",
             Self::Compositor => "KitWM, titlebars and Hyprland-style session behaviour.",
             Self::Titlebar => "The header above every window: controls, app icon, title, layout and per-window rules.",
             Self::ContextMenus => "Wine's right-click menus drawn with Material surfaces, type and hover pills.",
@@ -227,7 +232,7 @@ impl SettingsPage {
             Self::Monitors => "Every screen this machine has: resolution, scale, arrangement and refresh rate.",
             Self::Users => "Who may sign in to this machine, what they are called and what they are allowed to do.",
             Self::Audio => "Which speakers play and which microphone listens, what each application uses, and how loud.",
-            Self::Network => "Wi-Fi, wired, VPN and how this machine gets its address.",
+            Self::Network => "Wi-Fi, wired, Bluetooth, your phone and how this machine gets its address.",
             Self::Bluetooth => "The radio, what it is paired with, and the phone you connect to it.",
             Self::KdeConnect => "Your phone on this machine over KDE Connect: files, notifications, clipboard and a remote.",
             Self::Startup => "Apps opened when you log in, system autostart and environment variables.",
@@ -235,7 +240,7 @@ impl SettingsPage {
             Self::Idle => "What happens when you walk away: dimming, locking, screen off and suspend.",
             Self::DateTime => "Where you are, the clock, and its timers.",
             Self::Storage => "What fills your drives, what could go, and the drives themselves.",
-            Self::Power => "Battery, performance profile and what this machine does when you stop using it.",
+            Self::Power => "Battery, profile, idle stages and the lock screen.",
             Self::Lock => "The lock screen, what it shows and how unlocking is protected.",
             Self::Search => "Find any setting across every page.",
             Self::About => "Version and credits for this Bwliss pilot.",
@@ -243,28 +248,31 @@ impl SettingsPage {
     }
 }
 
-/// Rail order and grouping mirror Lucid's settings pages.
+/// Every settings page, in rail order (hidden pages first/last; see
+/// [`NAV_PAGES`]). This is the registry: icons, header group eyebrow and
+/// slug/title coverage look pages up here.
 pub const PAGES: [(SettingsPage, &str, &str); 35] = [
     (SettingsPage::Users, "Account", "account_circle"),
     (SettingsPage::General, "Appearance", "tune"),
-    (SettingsPage::Appearance, "Appearance", "palette"),
-    (SettingsPage::Glass, "Appearance", "blur_on"),
     (SettingsPage::Theme, "Appearance", "wallpaper"),
     (SettingsPage::Colours, "Appearance", "format_color_fill"),
     (SettingsPage::Palettes, "Appearance", "colors"),
+    (SettingsPage::Glass, "Appearance", "blur_on"),
+    (SettingsPage::Appearance, "Appearance", "palette"),
     (SettingsPage::Environment, "Appearance", "format_paint"),
-    (SettingsPage::Bar, "Desktop", "toolbar"),
-    (SettingsPage::Dock, "Desktop", "dock_to_bottom"),
-    (SettingsPage::Launcher, "Desktop", "search"),
-    (SettingsPage::Widgets, "Desktop", "widgets"),
-    (SettingsPage::Windows, "Desktop", "select_window"),
-    (SettingsPage::Compositor, "Desktop", "computer"),
-    (SettingsPage::Titlebar, "Desktop", "top_panel_open"),
-    (SettingsPage::ContextMenus, "Desktop", "menu"),
-    (SettingsPage::Genie, "Desktop", "wand_stars"),
-    (SettingsPage::Workspaces, "Desktop", "workspaces"),
-    (SettingsPage::Capture, "Desktop", "screenshot_region"),
-    (SettingsPage::Keybinds, "Desktop", "keyboard"),
+    (SettingsPage::Bar, "Shell", "toolbar"),
+    (SettingsPage::Dock, "Shell", "dock_to_bottom"),
+    (SettingsPage::Launcher, "Shell", "search"),
+    (SettingsPage::Widgets, "Shell", "widgets"),
+    (SettingsPage::Notifications, "Shell", "notifications"),
+    (SettingsPage::Capture, "Shell", "screenshot_region"),
+    (SettingsPage::Windows, "Windows", "select_window"),
+    (SettingsPage::Compositor, "Windows", "computer"),
+    (SettingsPage::Titlebar, "Windows", "top_panel_open"),
+    (SettingsPage::Genie, "Windows", "wand_stars"),
+    (SettingsPage::ContextMenus, "Windows", "menu"),
+    (SettingsPage::Workspaces, "Windows", "workspaces"),
+    (SettingsPage::Keybinds, "Windows", "keyboard"),
     (SettingsPage::Input, "Devices", "mouse"),
     (SettingsPage::Monitors, "Devices", "desktop_windows"),
     (SettingsPage::Audio, "Devices", "volume_up"),
@@ -272,23 +280,111 @@ pub const PAGES: [(SettingsPage, &str, &str); 35] = [
     (SettingsPage::Bluetooth, "Devices", "bluetooth"),
     (SettingsPage::KdeConnect, "Devices", "smartphone"),
     (SettingsPage::Startup, "System", "start"),
-    (SettingsPage::Notifications, "System", "notifications"),
-    (SettingsPage::Idle, "System", "bedtime"),
     (SettingsPage::DateTime, "System", "schedule"),
     (SettingsPage::Storage, "System", "hard_drive"),
     (SettingsPage::Power, "System", "power_settings_new"),
+    (SettingsPage::Idle, "System", "bedtime"),
     (SettingsPage::Lock, "System", "lock"),
-    (SettingsPage::Search, "System", "search"),
+    (SettingsPage::About, "System", "info"),
+    (SettingsPage::Search, "", "search"),
+];
+
+/// What the rail actually lists, in display order.
+///
+/// Groups are balanced by task (the look of the system, the shell's own
+/// surfaces, windows and the compositor, attached hardware, then the
+/// machine itself) instead of one long "Desktop" run. Two pages are
+/// deliberately absent, Lucid-style: a hidden page still gets a pane and
+/// a header, it just has no rail entry because something else on screen
+/// already leads to it — Users is reached from the account card above
+/// the search field, Search from typing in that field. Folded pages
+/// (Glass, Theme, Colours, Palettes, Environment into Appearance; Dock
+/// into Bar & Dock; Titlebar/Context Menus/Genie/Workspaces into
+/// Windows; Bluetooth/Phone into Network; Idle/Lock into Power & Lock)
+/// likewise have no entry: their sections live on their host page and
+/// their old slugs resolve to the host in [`SettingsPage::from_slug`].
+pub const NAV_PAGES: [(SettingsPage, &str, &str); 18] = [
+    (SettingsPage::Appearance, "Appearance", "palette"),
+    (SettingsPage::General, "Appearance", "wallpaper"),
+    (SettingsPage::Bar, "Shell", "toolbar"),
+    (SettingsPage::Launcher, "Shell", "search"),
+    (SettingsPage::Widgets, "Shell", "widgets"),
+    (SettingsPage::Notifications, "Shell", "notifications"),
+    (SettingsPage::Capture, "Shell", "screenshot_region"),
+    (SettingsPage::Windows, "Windows", "select_window"),
+    (SettingsPage::Keybinds, "Windows", "keyboard"),
+    (SettingsPage::Input, "Devices", "mouse"),
+    (SettingsPage::Monitors, "Devices", "desktop_windows"),
+    (SettingsPage::Audio, "Devices", "volume_up"),
+    (SettingsPage::Network, "Devices", "wifi"),
+    (SettingsPage::Startup, "System", "start"),
+    (SettingsPage::DateTime, "System", "schedule"),
+    (SettingsPage::Storage, "System", "hard_drive"),
+    (SettingsPage::Power, "System", "power_settings_new"),
     (SettingsPage::About, "System", "info"),
 ];
 
 impl SettingsPage {
     /// Material Symbols icon for this page (rail + sticky header).
     pub fn icon(self) -> &'static str {
-        PAGES
+        NAV_PAGES
             .iter()
+            .chain(PAGES.iter())
             .find(|(page, _, _)| *page == self)
             .map_or("settings", |(_, _, icon)| icon)
+    }
+
+    /// Short rail label. Page titles stay full-length for headers
+    /// ("Theme and Appearance"); the rail only has room for the short
+    /// form, so rows scan instead of truncating.
+    pub fn rail_label(self) -> &'static str {
+        match self {
+            Self::General => "Wallpaper",
+            Self::Appearance => "Appearance",
+            Self::Glass => "Glass",
+            Self::Theme => "Theme",
+            Self::Colours => "Colours",
+            Self::Palettes => "Palettes",
+            Self::Environment => "Environment",
+            Self::Bar => "Bar & Dock",
+            Self::Dock => "Dock",
+            Self::Launcher => "Launcher",
+            Self::Widgets => "Widgets",
+            Self::Windows => "Windows",
+            Self::Compositor => "Compositor",
+            Self::Titlebar => "Titlebars",
+            Self::ContextMenus => "Context Menus",
+            Self::Genie => "Genie",
+            Self::Workspaces => "Workspaces",
+            Self::Capture => "Screenshots",
+            Self::Keybinds => "Keybinds",
+            Self::Input => "Input",
+            Self::Monitors => "Displays",
+            Self::Users => "Account",
+            Self::Audio => "Sound",
+            Self::Network => "Network",
+            Self::Bluetooth => "Bluetooth",
+            Self::KdeConnect => "Phone",
+            Self::Startup => "Startup",
+            Self::Notifications => "Notifications",
+            Self::Idle => "Idle",
+            Self::DateTime => "Date & Time",
+            Self::Storage => "Storage",
+            Self::Power => "Power & Lock",
+            Self::Lock => "Lockscreen",
+            Self::Search => "Search",
+            Self::About => "About",
+        }
+    }
+
+    /// Rail/header group this page belongs to ("" for Search, which
+    /// belongs to no group). Drives the header eyebrow.
+    pub fn group(self) -> &'static str {
+        NAV_PAGES
+            .iter()
+            .chain(PAGES.iter())
+            .find(|(page, _, _)| *page == self)
+            .map_or("", |(_, group, _)| group)
     }
 }
 
@@ -319,6 +415,13 @@ pub const WALLPAPER_TILE_GAP: f32 = 10.0;
 pub const WALLPAPER_TILE_RADIUS: f32 = 8.0;
 pub const WALLPAPER_STRIP_GAP: f32 = 10.0;
 pub const WALLPAPER_SCROLLBAR_H: f32 = 14.0;
+/// Hit-only padding above/below the wallpaper scrollbar track: the
+/// painted thumb is only 4–8px thick inside the 14px track, so aiming
+/// a few px off the visible bar must still grab it. Sizes stay inside
+/// the layout gaps around the track (6px above, to the tiles; 10px
+/// below, to the Prev/Next buttons), so no neighbour loses hits.
+pub const WALLPAPER_SCROLLBAR_HIT_PAD_BEFORE: f32 = 4.0;
+pub const WALLPAPER_SCROLLBAR_HIT_PAD_AFTER: f32 = 8.0;
 /// Horizontal inset of the picker strip/scrollbar from the card edges:
 /// the card padding plus a comfort margin, so the tile grid always sits
 /// visibly inside the card instead of running edge-to-edge.
@@ -364,8 +467,6 @@ fn wallpaper_fixed_card_h(inner_w: f32) -> f32 {
         + WALLPAPER_BUTTON_H
         + 14.0
 }
-pub const COMPACT_SHELL_TEXT_WIDTH: f32 = 214.0;
-pub const STACKED_SHELL_TEXT_WIDTH: f32 = 508.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SettingsHit {
@@ -401,12 +502,13 @@ pub enum SettingsHit {
     SearchFocus,
     /// Open a search result's page, optionally revealing a control key.
     SearchResult(SettingsPage, &'static str),
+    /// Jump to section `index` of the current page (jump-chip strip on
+    /// long merged pages).
+    SectionToggle(usize),
     /// Reset every setting shown on this page to its shipped default.
     ResetPage(SettingsPage),
     /// Reset one preference key to its shipped default.
     ResetPref(&'static str),
-    /// Add an open window class to the Glass catalogue.
-    GlassWindow(String),
     /// Drag the Configure System content pane's vertical scrollbar.
     PaneScrollbar,
     /// Drag the navigation rail's vertical scrollbar.
@@ -571,7 +673,14 @@ pub fn settings_hit_rect(
                     .find(|(choice, _)| choice.value == *value)
                     .map(|(_, rect)| (*rect, false))
             }),
-        SettingsHit::PrefAction(key) | SettingsHit::PrefFontTrigger(key) => layout
+        SettingsHit::PrefToggle(key) => layout
+            .pref_rows
+            .iter()
+            .find(|row| row.key == *key)
+            .map(|row| (row.rect, false)),
+        SettingsHit::PrefValue(key, _)
+        | SettingsHit::PrefAction(key)
+        | SettingsHit::PrefFontTrigger(key) => layout
             .pref_rows
             .iter()
             .find(|row| row.key == *key)
@@ -600,14 +709,15 @@ pub fn settings_hit_rect(
                 .find(|row| row.page == *page && row.key == *key)
                 .map(|row| (row.rect, false))
         }
+        SettingsHit::SectionToggle(index) => layout
+            .pref_sections
+            .iter()
+            .find(|(candidate, _)| candidate == index)
+            .map(|(_, rect)| (*rect, false)),
         SettingsHit::ResetPref(key) => pref_page::glass_action_layouts(model, &layout)
             .iter()
             .find(|(candidate, _, _)| matches!(candidate, SettingsHit::ResetPref(k) if k == key))
             .map(|(_, rect, _)| (*rect, false)),
-        SettingsHit::GlassWindow(class) => pref_page::glass_window_layouts(model, &layout)
-            .iter()
-            .find(|(name, _)| name == class)
-            .map(|(_, rect)| (*rect, false)),
         _ => None,
     }
 }
@@ -710,9 +820,13 @@ pub struct SettingsModel {
     pub caret_visible: bool,
     /// The font dropdown currently open on this page, if any.
     pub font_dropdown: Option<FontDropdownModel>,
+    pub font_scroll_rows: Option<f32>,
+    pub fold_sections: bool,
+    pub open_section: Option<usize>,
     /// Font trigger holding keyboard focus (Tab on the Environment page),
     /// drawn with a focus ring; `Enter` opens its dropdown.
     pub font_focus_key: Option<&'static str>,
+    pub focused_control: Option<SettingsHit>,
     /// Momentary action button currently armed for confirmation (first
     /// click arms, second click runs), mirroring Lucid's confirm step.
     pub armed_action: Option<&'static str>,
@@ -766,7 +880,11 @@ impl SettingsModel {
             search_focus: false,
             caret_visible: true,
             font_dropdown: None,
+            font_scroll_rows: None,
+            fold_sections: false,
+            open_section: Some(0),
             font_focus_key: None,
+            focused_control: None,
             armed_action: None,
             user_display: String::new(),
             user_subtitle: String::new(),
@@ -808,21 +926,32 @@ pub fn settings_rail_width_t(rail_t: f32) -> f32 {
     RAIL_NARROW + (RAIL_WIDE - RAIL_NARROW) * t
 }
 
-/// Lucid rail label fade: labels appear over the second half of the fold.
+/// Smoothstep over `[edge0, edge1]`: 0 below, 1 above, eased at both ends
+/// so fold fades start and settle without a derivative jump.
+fn settings_rail_smoothstep(rail_t: f32, edge0: f32, edge1: f32) -> f32 {
+    let t = ((rail_t.clamp(0.0, 1.0) - edge0) / (edge1 - edge0).max(1e-4)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Rail label fade: labels ease in over the middle-to-late fold and are
+/// settled before the rail finishes opening. The shared nav-row widget
+/// also slides icons with this fade, so starting at 0.30 (rather than
+/// 0.50) keeps icons leaving their folded centre in step with the width
+/// instead of jumping late.
 pub fn settings_rail_label_fade(rail_t: f32) -> f32 {
-    ((rail_t.clamp(0.0, 1.0) - 0.5) / 0.5).clamp(0.0, 1.0)
+    settings_rail_smoothstep(rail_t, 0.30, 0.85)
 }
 
-/// Lucid heading/wordmark fade: group names and the wordmark arrive a little
-/// later than the row labels.
+/// Heading/wordmark fade: group names and the wordmark arrive a little
+/// later than the row labels, likewise eased at both ends.
 pub fn settings_rail_heading_fade(rail_t: f32) -> f32 {
-    ((rail_t.clamp(0.0, 1.0) - 0.55) / 0.45).clamp(0.0, 1.0)
+    settings_rail_smoothstep(rail_t, 0.45, 0.95)
 }
 
-/// Lucid collapsed group rule fade: the small rule under a folded group
-/// heading is gone by 40% of the unfold.
+/// Collapsed group rule fade: the small rule under a folded group
+/// heading is gone by 35% of the unfold.
 pub fn settings_rail_rule_fade(rail_t: f32) -> f32 {
-    (1.0 - rail_t.clamp(0.0, 1.0) * 2.5).clamp(0.0, 1.0)
+    1.0 - settings_rail_smoothstep(rail_t, 0.0, 0.35)
 }
 
 pub fn settings_rail_width(width: f32) -> f32 {
@@ -849,15 +978,6 @@ pub struct WallpaperLayout {
 }
 
 #[derive(Clone, Debug)]
-pub struct GeneralShellLayout {
-    pub x: f32,
-    pub heading_y: f32,
-    pub rows_top: f32,
-    pub width: f32,
-    pub compact: bool,
-}
-
-#[derive(Clone, Debug)]
 pub struct SettingsLayout {
     pub expanded: bool,
     /// Fold progress this layout was built at (0 collapsed .. 1 expanded).
@@ -880,10 +1000,10 @@ pub struct SettingsLayout {
     pub logo_card: Option<Rect>,
     pub logo_chips: Vec<(LogoColor, Rect)>,
     pub wallpaper: Option<WallpaperLayout>,
-    pub shell: Option<GeneralShellLayout>,
     pub compositor_segments: Vec<(bool, Rect)>,
     pub pref_page: Option<&'static bwliss_shell::prefs_schema::PrefPage>,
     pub pref_rows: Vec<PrefRowLayout>,
+    pub pref_sections: Vec<(usize, Rect)>,
 }
 
 pub fn logo_section_geometry(
@@ -1068,60 +1188,19 @@ pub fn general_section_layout(
     content_x: f32,
     content_w: f32,
     logo_card: Rect,
-) -> (WallpaperLayout, GeneralShellLayout) {
-    // Reserve room for two rows wrapped to the maximum three lines used by
-    // shell_rows_for in the stacked layout.
-    let stacked_shell_min_h = 20.0 + 12.0 + (32.0 + 20.0 + 2.0 + 3.0 * 18.0) * 2.0 + 3.0;
-    let stacked_heading_y = logo_card.bottom() + 16.0;
-    // The strip tiles shrink (down to a slim 36px row) before the stacked
-    // layout gives way to columns, so the picker stays usable at short
-    // window heights; the pane still scrolls when even that cannot fit.
-    let stacked_inner_w = (content_w - WALLPAPER_CARD_PAD_X * 2.0).max(40.0);
-    let stacked_tile_h = (pane.bottom()
-        - 8.0
-        - WALLPAPER_ERROR_SPACE
-        - stacked_shell_min_h
-        - stacked_heading_y
-        - wallpaper_fixed_card_h(stacked_inner_w))
-    .clamp(32.0, WALLPAPER_TILE_H);
-    let mut stacked_wallpaper =
-        wallpaper_section_layout(content_x, stacked_heading_y, content_w, stacked_tile_h);
-    stacked_wallpaper.error_max_lines = WALLPAPER_ERROR_MAX_LINES;
-    let stacked_shell_heading_y = stacked_wallpaper.card.bottom() + WALLPAPER_ERROR_SPACE;
-    // Small overflow is fine: the pane scrolls, and stacked full-width
-    // tiles beat a cramped column at large window sizes.
-    if stacked_shell_heading_y + stacked_shell_min_h <= pane.bottom() - 8.0 + 24.0 {
-        return (
-            stacked_wallpaper,
-            GeneralShellLayout {
-                x: content_x,
-                heading_y: stacked_shell_heading_y,
-                rows_top: stacked_shell_heading_y + 20.0 + 12.0,
-                width: content_w,
-                compact: false,
-            },
-        );
-    }
-
-    let columns_gap = 16.0;
-    let top = logo_card.bottom() + 14.0;
-    let col_w = ((content_w - columns_gap) * 0.5).max(120.0);
-    let col_inner_w = (col_w - WALLPAPER_CARD_PAD_X * 2.0).max(40.0);
-    let col_tile_h =
-        (pane.bottom() - WALLPAPER_ERROR_SPACE - top - wallpaper_fixed_card_h(col_inner_w))
+) -> WallpaperLayout {
+    let heading_y = logo_card.bottom() + 16.0;
+    // Full-width stacked strip (no shell column beside it): tiles
+    // shrink (down to a slim 32px row) at short window heights so the
+    // picker stays usable; the pane still scrolls when even that
+    // cannot fit.
+    let inner_w = (content_w - WALLPAPER_CARD_PAD_X * 2.0).max(40.0);
+    let tile_h =
+        (pane.bottom() - 8.0 - WALLPAPER_ERROR_SPACE - heading_y - wallpaper_fixed_card_h(inner_w))
             .clamp(32.0, WALLPAPER_TILE_H);
-    let mut wallpaper = wallpaper_section_layout(content_x, top, col_w, col_tile_h);
-    let error_room = (pane.bottom() - wallpaper.error_y).max(0.0);
-    wallpaper.error_max_lines = ((error_room / WALLPAPER_ERROR_LINE_H).floor() as usize)
-        .clamp(1, WALLPAPER_ERROR_MAX_LINES);
-    let shell = GeneralShellLayout {
-        x: content_x + col_w + columns_gap,
-        heading_y: top,
-        rows_top: top + 20.0 + 12.0,
-        width: (content_x + content_w - (content_x + col_w + columns_gap)).max(120.0),
-        compact: true,
-    };
-    (wallpaper, shell)
+    let mut wallpaper = wallpaper_section_layout(content_x, heading_y, content_w, tile_h);
+    wallpaper.error_max_lines = WALLPAPER_ERROR_MAX_LINES;
+    wallpaper
 }
 
 pub fn settings_layout(width: f32, height: f32, page: SettingsPage) -> SettingsLayout {
@@ -1172,10 +1251,10 @@ impl SettingsLayout {
         let heading_h = 15.0 + 3.0 * self.rail_t;
         let margin = 16.0 - 4.0 * self.rail_t;
 
-        let mut positions = Vec::with_capacity(PAGES.len());
+        let mut positions = Vec::with_capacity(NAV_PAGES.len());
         let mut cursor = top;
-        for (index, (page, group, icon)) in PAGES.iter().copied().enumerate() {
-            let group_start = index == 0 || PAGES[index - 1].1 != group;
+        for (index, (page, group, icon)) in NAV_PAGES.iter().copied().enumerate() {
+            let group_start = index == 0 || NAV_PAGES[index - 1].1 != group;
             if group_start {
                 cursor += heading_h;
             }
@@ -1187,7 +1266,9 @@ impl SettingsLayout {
             .map(|(_, _, _, y)| y + row_h)
             .unwrap_or(top);
         let max_scroll = (total_bottom - bottom).max(0.0);
-        let selected = PAGES
+        // Hidden pages (Users/Search) have no rail row to centre: the
+        // account card / search field already shows where you are.
+        let selected = NAV_PAGES
             .iter()
             .position(|(candidate, ..)| *candidate == page)
             .unwrap_or(0);
@@ -1207,7 +1288,7 @@ impl SettingsLayout {
         let first = positions
             .iter()
             .position(|(_, _, _, y)| *y + row_h > top + scroll_px - 0.01)
-            .unwrap_or(PAGES.len().saturating_sub(1));
+            .unwrap_or(NAV_PAGES.len().saturating_sub(1));
         self.rail_scroll_limit = max_scroll;
         self.rail_scroll = scroll_px;
         self.nav = positions
@@ -1229,7 +1310,7 @@ impl SettingsLayout {
             })
             .collect();
         if self.nav.is_empty() {
-            if let Some((page, group, icon, y)) = PAGES
+            if let Some((page, group, icon, y)) = NAV_PAGES
                 .iter()
                 .copied()
                 .enumerate()
@@ -1353,19 +1434,23 @@ pub fn settings_layout_with_rail_t(
         (None, None, None)
     };
 
-    let (logo_card, logo_chips) = if page == SettingsPage::General {
-        let (card, chips) = logo_section_geometry(pane.y, content_x, content_w);
-        (Some(card), chips)
-    } else {
-        (None, Vec::new())
-    };
+    // The bespoke logo/wallpaper block hosts on General (legacy) and on
+    // the merged Appearance page that absorbed General's content.
+    let (logo_card, logo_chips) =
+        if matches!(page, SettingsPage::General | SettingsPage::Appearance) {
+            let (card, chips) = logo_section_geometry(pane.y, content_x, content_w);
+            (Some(card), chips)
+        } else {
+            (None, Vec::new())
+        };
 
-    let (wallpaper, shell) = match logo_card {
-        Some(card) if page == SettingsPage::General => {
-            let (wallpaper, shell) = general_section_layout(pane, content_x, content_w, card);
-            (Some(wallpaper), Some(shell))
+    // Full-width stacked wallpaper card (no shell column beside it:
+    // Renderer/Session duplicated the About page).
+    let wallpaper = match logo_card {
+        Some(card) if matches!(page, SettingsPage::General | SettingsPage::Appearance) => {
+            Some(general_section_layout(pane, content_x, content_w, card))
         }
-        _ => (None, None),
+        _ => None,
     };
 
     let compositor_segments = if page == SettingsPage::Compositor {
@@ -1417,10 +1502,10 @@ pub fn settings_layout_with_rail_t(
         logo_card,
         logo_chips,
         wallpaper,
-        shell,
         compositor_segments,
         pref_page,
         pref_rows: Vec::new(),
+        pref_sections: Vec::new(),
     };
     layout.layout_navigation(height, page, None);
     layout
@@ -1429,11 +1514,7 @@ pub fn settings_layout_with_rail_t(
 pub fn pref_page_for(page: SettingsPage) -> Option<&'static bwliss_shell::prefs_schema::PrefPage> {
     if matches!(
         page,
-        SettingsPage::General
-            | SettingsPage::Compositor
-            | SettingsPage::Notifications
-            | SettingsPage::About
-            | SettingsPage::Search
+        SettingsPage::Notifications | SettingsPage::About | SettingsPage::Search
     ) {
         return None;
     }
@@ -1448,15 +1529,37 @@ pub fn pref_page_for(page: SettingsPage) -> Option<&'static bwliss_shell::prefs_
 }
 
 pub fn with_pref_layout(mut layout: SettingsLayout, model: &SettingsModel) -> SettingsLayout {
+    if model.fold_sections && model.page == SettingsPage::Appearance {
+        layout.logo_card = None;
+        layout.logo_chips.clear();
+        layout.wallpaper = None;
+    }
     if let Some(page) = layout.pref_page {
-        let start_y = if model.page == SettingsPage::Bar {
+        let start_y = if model.page == SettingsPage::Compositor {
+            // Below the hero + KitWM/Hyprland segment toggle, mirroring
+            // the Bar page's compact-row offset pattern.
+            layout
+                .compositor_segments
+                .last()
+                .map_or(layout.pane.y + 108.0, |(_, rect)| rect.bottom() + 28.0)
+        } else if model.page == SettingsPage::Bar {
             layout
                 .compact_row
                 .map_or(layout.pane.y + 108.0, |row| row.bottom() + 32.0)
+        } else if matches!(model.page, SettingsPage::General | SettingsPage::Appearance) {
+            // Below the bespoke logo/wallpaper block (and its inline
+            // error room), mirroring the Bar/Compositor offsets.
+            layout
+                .wallpaper
+                .as_ref()
+                .map_or(layout.pane.y + 108.0, |w| {
+                    w.card.bottom() + WALLPAPER_ERROR_SPACE + 24.0
+                })
         } else {
             layout.pane.y + 108.0
         };
-        layout.pref_rows = pref_page::layout_page(page, &layout, model, start_y);
+        (layout.pref_rows, layout.pref_sections) =
+            pref_page::layout_page(page, &layout, model, start_y);
     }
     layout
 }
@@ -1639,6 +1742,39 @@ pub fn settings_rail_scrollbar_metrics(
     glint::widgets::scrollbar_metrics(track, viewport_h, content_h, layout.rail_scroll, 28.0)
 }
 
+/// Full content layout built exactly as painted (content-height based,
+/// pref rows applied) — the single geometry source for wallpaper strip
+/// drag/wheel/scrollbar handling. Building it at the *window* height
+/// instead diverges from the painted strip: tile height and the
+/// stacked-vs-columns choice both depend on the height passed in, so
+/// the drag track/limit would not match the thumb under the pointer.
+pub fn wallpaper_content_layout(model: &SettingsModel, content_height: f32) -> SettingsLayout {
+    with_pref_layout(
+        settings_layout_for(model, content_height, model.page),
+        model,
+    )
+}
+
+/// Scroll offset for a wallpaper scrollbar-thumb drag that preserves
+/// the grab point: the offset at press plus the pointer travel scaled
+/// by content-per-track-pixel. A press with no travel never moves the
+/// strip (unlike re-centring the thumb on the pointer, which jumps by
+/// up to half the thumb's travel).
+pub fn wallpaper_scrollbar_drag_offset(
+    start_scroll: f32,
+    dx: f32,
+    track_w: f32,
+    thumb_w: f32,
+    limit: f32,
+) -> f32 {
+    let limit = limit.max(0.0);
+    let travel = (track_w - thumb_w).max(0.0);
+    if travel <= 0.0 || limit <= 0.0 {
+        return start_scroll.clamp(0.0, limit);
+    }
+    (start_scroll + dx * limit / travel).clamp(0.0, limit)
+}
+
 /// Bottom scrollbar geometry for the wallpaper picker strip.
 pub fn settings_wallpaper_scrollbar_metrics(
     model: &SettingsModel,
@@ -1777,7 +1913,18 @@ pub fn settings_hit_scrolled(
         }
     }
     if let Some(wallpaper) = &layout.wallpaper {
-        if wallpaper.scrollbar.contains(x, y)
+        // Hit pad around the thin painted thumb (see
+        // WALLPAPER_SCROLLBAR_HIT_PAD_*): aiming a few px off the
+        // visible bar still grabs it.
+        let scrollbar_hit = Rect {
+            x: wallpaper.scrollbar.x,
+            y: wallpaper.scrollbar.y - WALLPAPER_SCROLLBAR_HIT_PAD_BEFORE,
+            w: wallpaper.scrollbar.w,
+            h: wallpaper.scrollbar.h
+                + WALLPAPER_SCROLLBAR_HIT_PAD_BEFORE
+                + WALLPAPER_SCROLLBAR_HIT_PAD_AFTER,
+        };
+        if scrollbar_hit.contains(x, y)
             && wallpaper_strip_content_width(model.wallpaper_candidates.len()) > wallpaper.strip.w
         {
             return Some(SettingsHit::WallpaperScrollbar);
@@ -1803,7 +1950,11 @@ pub fn settings_hit_scrolled(
             return Some(SettingsHit::CompositorKind(*hyprland));
         }
     }
-    if layout.pref_page.is_some() {
+    // On the Compositor page's Hyprland tab the declarative rows are not
+    // painted (that tab shows info text in the same space), so they must
+    // not take hits either.
+    if layout.pref_page.is_some() && !(model.page == SettingsPage::Compositor && model.hyprland_tab)
+    {
         return pref_page::hit(model, &layout, x, y);
     }
     None
@@ -2005,7 +2156,7 @@ mod font_window_tests {
     fn scrollbar_window_maps_track_ends_to_first_and_last_windows() {
         let families: Vec<String> = (0..12).map(|index| format!("Font {index:02}")).collect();
         let mut model = SettingsModel::new(String::new());
-        model.page = SettingsPage::Environment;
+        model.page = SettingsPage::Appearance;
         // Short pane: the mono-font panel flips above its trigger and
         // shows fewer than the nominal rows.
         model.height = 520.0;
@@ -2019,7 +2170,7 @@ mod font_window_tests {
             families: std::sync::Arc::new(families),
         });
         let layout = with_pref_layout(
-            settings_layout_for(&model, 1600.0, SettingsPage::Environment),
+            settings_layout_for(&model, 1600.0, SettingsPage::Appearance),
             &model,
         );
         let panel = layout

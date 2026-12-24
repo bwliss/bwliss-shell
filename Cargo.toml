@@ -37,4 +37,5 @@ wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 wayland-scanner = "0.31.11"
 wgpu = { version = "27.0.1", default-features = false, features = ["vulkan", "wgsl", "std"] }
 systematics = { path = "../libsystematics" }
+tempfile = "3"
 zbus = "=5.19.0"
