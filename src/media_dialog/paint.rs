@@ -713,35 +713,167 @@ pub fn paint_progress(
 
     if length > 0 {
         let raw_progress = (position as f32 / length as f32).clamp(0.0, 1.0);
+        let seek_anim = extras
+            .anim
+            .as_ref()
+            .filter(|anim| anim.seek_progress_ready);
         let progress = eff_fraction.unwrap_or_else(|| {
-            extras
-                .anim
-                .as_ref()
-                .filter(|anim| anim.seek_progress_ready)
-                .map_or(raw_progress, |anim| anim.seek_progress)
+            seek_anim.map_or(raw_progress, |anim| anim.seek_progress)
         });
+        // Glide the displayed timestamp in lockstep with the waveform handle
+        // whenever a seek/restart tween is running.
+        let disp_position = if model.track_transition.is_some() {
+            eff_position
+        } else if seek_anim.is_some_and(|anim| anim.is_seeking()) {
+            (progress * length as f32).round().clamp(0.0, length as f32) as u64
+        } else {
+            eff_position
+        };
+        let wave_hover_t = extras.anim.as_ref().map_or_else(
+            || {
+                if model.hover == Some(MediaDialogAction::Seek) {
+                    1.0
+                } else {
+                    0.0
+                }
+            },
+            |anim| anim.wave_hover_t,
+        );
+        let wave_drag_t = extras
+            .anim
+            .as_ref()
+            .map_or(0.0, |anim| anim.wave_drag_t);
+        let white: Rgba = [1.0, 1.0, 1.0, 1.0];
+        let active_color = lerp_color(accent, white, wave_drag_t * 0.24);
+        let handle_color = lerp_color(accent, white, wave_drag_t * 0.62);
+        let handle_w = look.dp(4.0 + 1.5 * wave_hover_t + 0.5 * wave_drag_t);
+        let handle_h = look.dp(model.handle_h + 5.0 * wave_hover_t + 2.5 * wave_drag_t);
+
+        // Soft hover halo behind the entire waveform row so hovering feels
+        // tactile and hints that the waveform is interactive (scrub / dbl-click EQ).
+        if wave_hover_t > 0.01 {
+            let pad_x = look.dp(6.0);
+            let pad_y = look.dp(8.0);
+            let halo_rect = Rect {
+                x: track.x - pad_x,
+                y: track.cy() - pad_y,
+                w: track.w + pad_x * 2.0,
+                h: pad_y * 2.0,
+            };
+            scene.round_rect(
+                halo_rect.x,
+                halo_rect.y,
+                halo_rect.w,
+                halo_rect.h,
+                halo_rect.h * 0.5,
+                rgba(theme.on_surface, 0.045 * wave_hover_t + 0.03 * wave_drag_t),
+            );
+        }
+
         let slider = Slider {
             track,
-            handle_w: look.dp(4.0),
-            handle_h: look.dp(model.handle_h),
-            gap: look.dp(6.0),
-            active: accent,
-            inactive,
+            handle_w,
+            handle_h,
+            gap: look.dp(6.0 + 1.0 * wave_hover_t),
+            active: active_color,
+            inactive: lerp_color(
+                inactive,
+                rgba(theme.on_surface_variant, 0.42),
+                wave_hover_t * 0.35,
+            ),
         };
+        let handle_cx = slider.center(progress);
+        let handle_x = handle_cx - handle_w * 0.5;
+        let handle_y = track.cy() - handle_h * 0.5;
+
+        // Analytic Gaussian bloom behind the active handle on hover/drag.
+        if wave_hover_t > 0.01 || wave_drag_t > 0.01 {
+            let glow_alpha = (0.28 * wave_hover_t + 0.42 * wave_drag_t).clamp(0.0, 0.85);
+            let glow_sigma = look.dp(5.0 + 5.0 * wave_drag_t).max(2.0);
+            let glow_tint = lerp_color(accent, white, wave_drag_t * 0.55);
+            scene.soft_shadow_round_rect(
+                handle_x - look.dp(1.0),
+                handle_y - look.dp(1.0),
+                handle_w + look.dp(2.0),
+                handle_h + look.dp(2.0),
+                (handle_w + look.dp(2.0)) * 0.5,
+                glow_sigma,
+                color_alpha(glow_tint, glow_alpha),
+            );
+        }
+
         slider.paint(
             scene,
             progress,
             Some(WaveSpec {
                 phase: model.wave_phase,
-                amplitude: look.dp(model.wave_amp),
+                amplitude: look.dp(model.wave_amp * (1.0 + 0.16 * wave_hover_t)),
                 wavelength: look.dp(26.0),
                 stop: Some((look.dp(4.0), 0.55)),
             }),
         );
+        // Repaint the handle pill with the hover/drag white blend for crisp bloom.
+        if wave_drag_t > 0.01 {
+            scene.round_rect(
+                handle_x,
+                handle_y,
+                handle_w,
+                handle_h,
+                handle_w * 0.5,
+                handle_color,
+            );
+        }
+
+        // Hover preview timestamp pill above the cursor.
+        if wave_hover_t > 0.04 {
+            let hover_x = extras.wave_hover_x.unwrap_or(handle_cx);
+            let hover_frac =
+                crate::render::slider::fraction_at(track, handle_w, hover_x).clamp(0.0, 1.0);
+            let hover_ms = (hover_frac as f64 * length as f64).round() as u64;
+            let pill_size = look.fs(10.5).max(9.0);
+            let label = if wave_drag_t > 0.3 {
+                format_time_ms(disp_position)
+            } else {
+                format_time_ms(hover_ms)
+            };
+            let pill_pad_x = look.dp(8.0);
+            let pill_h = look.dp(19.0).max(line_height(pill_size) + look.dp(4.0));
+            let text_w = text_width_weighted(&label, pill_size, 600);
+            let pill_w = pill_pad_x * 2.0 + text_w;
+            let pill_cx = hover_x.clamp(track.x + pill_w * 0.5, track.right() - pill_w * 0.5);
+            let pill_x = pill_cx - pill_w * 0.5;
+            let pill_y = track.cy() - handle_h * 0.5 - pill_h - look.dp(5.0);
+            let bg = color_alpha(rgba(theme.surface_container_highest, 0.96), wave_hover_t);
+            let border = color_alpha(rgba(theme.primary, 0.45), wave_hover_t);
+            scene.outlined_round_rect(
+                pill_x,
+                pill_y,
+                pill_w,
+                pill_h,
+                pill_h * 0.5,
+                look.dp(1.0).max(0.75),
+                bg,
+                border,
+            );
+            scene.text_anchored(
+                pill_x + pill_w * 0.5,
+                text_vcenter(pill_y + pill_h * 0.5, pill_size),
+                label,
+                pill_size,
+                600,
+                color_alpha(rgba(theme.on_surface, 0.96), wave_hover_t),
+                FontFamily::Sans,
+                TextAnchor::Center,
+            );
+            if let Some(last) = scene.texts.last_mut() {
+                last.tabular = true;
+            }
+        }
+
         scene.text(
             track.x,
             layout.time_y,
-            format_time_ms(eff_position),
+            format_time_ms(disp_position),
             time_size,
             500,
             time_color,
@@ -762,7 +894,7 @@ pub fn paint_progress(
         );
         let len_color = lerp_color(time_color, rgba(theme.on_surface, 1.0), len_hover_t);
         let len_label = if extras.show_remaining {
-            format!("-{}", format_time_ms(eff_length.saturating_sub(eff_position)))
+            format!("-{}", format_time_ms(eff_length.saturating_sub(disp_position)))
         } else {
             format_time_ms(eff_length)
         };
@@ -948,7 +1080,7 @@ pub fn media_dialog_backdrop_wrap_transformed(
         ),
         None => ([p.x, p.y, p.w, p.h], layout.radius),
     };
-    content.blurred_clipped(look.dp(28.0), crate::render::BlurClip { rect, radius })
+    content.blurred_clipped(look.dp(28.0), crate::render::BlurClip { rect, radius, feather: 0.0 })
 }
 
 /// Wraps (possibly enter/exit-transformed) backdrop content as the
@@ -1064,6 +1196,9 @@ pub fn media_dialog_page_scene(
         MediaDialogPage::Queue => {
             media_dialog_queue_scene(model, theme, look, extras, include_panel)
         }
+        MediaDialogPage::Equalizer => {
+            media_dialog_equalizer_scene(model, theme, look, extras, include_panel)
+        }
     }
 }
 
@@ -1087,7 +1222,7 @@ pub fn media_dialog_scene_with_slide(
     }
     let layout = media_dialog_layout(model, look);
     let mut panel = Scene::new([0.0; 4]);
-    paint_dialog_panel(&mut panel, &layout, theme, look, if model.panel_style_backdrop { 0.0 } else { 1.0 });
+    paint_dialog_panel(&mut panel, &layout, theme, look, if model.panel_style_backdrop && model.art.is_some() { 0.0 } else { 1.0 });
     let mut content = Scene::new([0.0; 4]);
     // The slide view supplies the panel-width page stride and visible page
     // offsets; the layered content scene is clipped 1px inside the panel
@@ -1289,7 +1424,7 @@ pub fn media_dialog_player_scene(
     let layout = media_dialog_layout(model, look);
     let mut scene = Scene::new([0.0; 4]);
     if include_panel {
-        paint_dialog_panel(&mut scene, &layout, theme, look, if model.panel_style_backdrop { 0.0 } else { 1.0 });
+        paint_dialog_panel(&mut scene, &layout, theme, look, if model.panel_style_backdrop && model.art.is_some() { 0.0 } else { 1.0 });
     }
 
     paint_cover(&mut scene, &layout, model, theme, look, extras);
@@ -1447,7 +1582,8 @@ pub fn media_dialog_player_scene(
         paint_volume_slider(
             &mut scene,
             layout.volume_slider,
-            vol,
+            anim.filter(|a| a.volume_display_ready)
+                .map_or(vol, |a| a.volume_display as f64),
             vol_hot_t,
             vol_press_t,
             vol_able,
@@ -1863,8 +1999,30 @@ pub fn media_dialog_player_scene(
             }
         }
     }
-    // Lucid viz strip: centered dotted line at rest, rounded bars with sound.
+    // Lucid viz strip: centered dotted line at rest, rounded bars with sound,
+    // plus a smooth hover highlight hinting that double-click opens the EQ.
     if let Some(strip) = layout.viz_strip.filter(|_| look.bar.audio_meters) {
+        let viz_h = extras.viz_hover_t.clamp(0.0, 1.0);
+        if viz_h > 0.01 {
+            let pad_x = look.dp(6.0);
+            let pad_y = look.dp(3.0);
+            let halo = Rect {
+                x: strip.x - pad_x,
+                y: strip.y - pad_y,
+                w: strip.w + pad_x * 2.0,
+                h: strip.h + pad_y * 2.0,
+            };
+            scene.outlined_round_rect(
+                halo.x,
+                halo.y,
+                halo.w,
+                halo.h,
+                halo.h * 0.5,
+                look.dp(0.9).max(0.75),
+                rgba(theme.primary, 0.08 * viz_h),
+                rgba(theme.primary, 0.24 * viz_h),
+            );
+        }
         let bar_w = look.dp(5.0).max(2.0);
         let max_count = ((strip.w / (bar_w * 2.0)).floor() as usize).clamp(8, 36);
         let levels = extras
@@ -1885,13 +2043,52 @@ pub fn media_dialog_player_scene(
             } else {
                 0.0
             };
+            let base_alpha = 0.30 + 0.70 * (level * 2.0).min(1.0);
+            let boosted_alpha = (base_alpha + 0.22 * viz_h).clamp(0.0, 1.0);
             scene.round_rect(
                 bar.x,
                 bar.y,
                 bar.w,
                 bar.h,
                 bar.w * 0.5,
-                rgba(theme.primary, 0.3 + 0.7 * (level * 2.0).min(1.0)),
+                lerp_color(rgba(theme.primary, boosted_alpha), [1.0, 1.0, 1.0, boosted_alpha], viz_h * 0.22),
+            );
+        }
+        if viz_h > 0.04 {
+            let badge_h = look.dp(17.0);
+            let badge_size = look.fs(9.5).max(8.5);
+            let label = "EQ";
+            let badge_w = look.dp(18.0) + text_width_weighted(label, badge_size, 700) + look.dp(6.0);
+            let bx = strip.cx() - badge_w * 0.5;
+            let by = strip.cy() - badge_h * 0.5;
+            scene.outlined_round_rect(
+                bx,
+                by,
+                badge_w,
+                badge_h,
+                badge_h * 0.5,
+                look.dp(0.9).max(0.75),
+                color_alpha(rgba(theme.surface_container_highest, 0.94), viz_h),
+                color_alpha(rgba(theme.primary, 0.50), viz_h),
+            );
+            scene.text_anchored(
+                bx + look.dp(10.0),
+                icon_vcenter(by + badge_h * 0.5, look.dp(11.0)),
+                "equalizer",
+                look.dp(11.0),
+                500,
+                color_alpha(rgba(theme.primary, 1.0), viz_h),
+                FontFamily::Icons,
+                TextAnchor::Center,
+            );
+            scene.text(
+                bx + look.dp(17.0),
+                text_vcenter(by + badge_h * 0.5, badge_size),
+                label,
+                badge_size,
+                700,
+                color_alpha(rgba(theme.on_surface, 0.96), viz_h),
+                FontFamily::Sans,
             );
         }
     }
@@ -2066,27 +2263,759 @@ fn paint_media_word(
         end_ms: wb.end_ms,
         space_after: true,
     };
+    const MIN_GLOW_MS: u64 = 600;
+    const MAX_GLOW_MS: u64 = 1200;
+    let duration_ms = wb.end_ms.saturating_sub(wb.start_ms);
+    let long_w = if duration_ms < MIN_GLOW_MS {
+        0.0
+    } else {
+        ((duration_ms - MIN_GLOW_MS) as f32 / (MAX_GLOW_MS - MIN_GLOW_MS) as f32).clamp(0.0, 1.0)
+    };
     let frac = word_sung_fraction(&word, pos);
-    let pulse = word_glow_pulse(&word, pos);
+    let is_wave = long_w > 0.01 && frac > 0.0 && frac < 1.0;
+    let wave_amp = (2.0 + 4.0 * long_w) * (size / 22.0).max(0.75);
+    let pin = long_w > 0.01;
     if frac <= 0.0 {
         scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, unsung, FontFamily::Sans);
-    } else if frac >= 1.0 {
-        scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, bright, FontFamily::Sans);
-    } else {
-        scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, unsung, FontFamily::Sans);
-        let sung_w = (width * frac).max(0.25);
-        let feather = (width * 0.16).clamp(0.75, 2.5);
-        let start = (sung_w - feather).max(0.0);
-        scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, bright, FontFamily::Sans);
-        if let Some(item) = scene.texts.last_mut() {
-            if sung_w < width - 0.25 {
-                item.fade_right = Some((start, sung_w.max(start + 0.25)));
-            }
+        if pin {
+            scene.pin_last_text_subpixel();
         }
+        return;
+    }
+    if frac >= 1.0 {
+        scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, bright, FontFamily::Sans);
+        if pin {
+            scene.pin_last_text_subpixel();
+        }
+        return;
+    }
+    scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, unsung, FontFamily::Sans);
+    if is_wave {
+        scene.text_glyph_wave(frac, wave_amp, 0.0);
+    } else if pin {
+        scene.pin_last_text_subpixel();
+    }
+    let sung_w = (width * frac).max(0.25);
+    let feather = (width * 0.16).clamp(0.75, 2.5);
+    let start = (sung_w - feather).max(0.0);
+    scene.text(x, top, &wb.text, size, LYRICS_WEIGHT, bright, FontFamily::Sans);
+    if let Some(item) = scene.texts.last_mut() {
+        if sung_w < width - 0.25 {
+            item.fade_right = Some((start, sung_w.max(start + 0.25)));
+        }
+    }
+    if is_wave {
+        scene.text_glow(glow_color, glow_radius, 1.4);
+        scene.text_glyph_wave(frac, wave_amp, long_w);
+    } else {
+        let pulse = word_glow_pulse(&word, pos);
         if pulse > 0.01 {
             scene.text_glow(glow_color, glow_radius, (pulse * 2.0).clamp(0.0, 4.0));
         }
     }
+}
+
+/// Monotone cubic Hermite interpolation (Fritsch–Carlson): produces silky
+/// C¹ curves through every band node with zero overshoot on flat plateaus.
+fn monotone_cubic_samples(points: &[(f32, f32)], steps_per_seg: usize) -> Vec<(f32, f32)> {
+    let n = points.len();
+    if n < 2 {
+        return points.to_vec();
+    }
+    let mut dx = Vec::with_capacity(n - 1);
+    let mut dy = Vec::with_capacity(n - 1);
+    let mut m = Vec::with_capacity(n - 1);
+    for i in 0..n - 1 {
+        let dxi = (points[i + 1].0 - points[i].0).max(1e-4);
+        let dyi = points[i + 1].1 - points[i].1;
+        dx.push(dxi);
+        dy.push(dyi);
+        m.push(dyi / dxi);
+    }
+    let mut t = vec![0.0f32; n];
+    t[0] = 0.0;
+    t[n - 1] = 0.0;
+    for i in 1..n - 1 {
+        if m[i - 1] * m[i] <= 0.0 {
+            t[i] = 0.0;
+        } else {
+            let w1 = 2.0 * dx[i] + dx[i - 1];
+            let w2 = dx[i] + 2.0 * dx[i - 1];
+            t[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i]);
+        }
+    }
+    let mut out = Vec::with_capacity((n - 1) * steps_per_seg + 1);
+    for i in 0..n - 1 {
+        let x0 = points[i].0;
+        let y0 = points[i].1;
+        let y1 = points[i + 1].1;
+        let h = dx[i];
+        let m0 = t[i];
+        let m1 = t[i + 1];
+        for s in 0..steps_per_seg {
+            let u = s as f32 / steps_per_seg as f32;
+            let u2 = u * u;
+            let u3 = u2 * u;
+            let h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
+            let h10 = u3 - 2.0 * u2 + u;
+            let h01 = -2.0 * u3 + 3.0 * u2;
+            let h11 = u3 - u2;
+            let x = x0 + u * h;
+            let y = h00 * y0 + h10 * h * m0 + h01 * y1 + h11 * h * m1;
+            out.push((x, y));
+        }
+    }
+    out.push(points[n - 1]);
+    out
+}
+
+fn normalized_shape_from_poly(points: &[(f32, f32)]) -> Option<(f32, f32, f32, f32, glint::shapes::ShapeGeometry)> {
+    if points.len() < 3 || !points.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
+        return None;
+    }
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for &(x, y) in points {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let w = max_x - min_x;
+    let h = max_y - min_y;
+    if !(w.is_finite() && h.is_finite()) || w <= 0.01 || h <= 0.01 {
+        return None;
+    }
+    let mut cubics = Vec::with_capacity(points.len());
+    let mut sum = [0.0f32; 2];
+    for (idx, &(x, y)) in points.iter().enumerate() {
+        let a = ((x - min_x) / w, (y - min_y) / h);
+        let (bx, by) = points[(idx + 1) % points.len()];
+        let b = ((bx - min_x) / w, (by - min_y) / h);
+        sum[0] += a.0;
+        sum[1] += a.1;
+        if (a.0 - b.0).abs() > 1e-6 || (a.1 - b.1).abs() > 1e-6 {
+            cubics.push(glint::shapes::Cubic::straight_line(a.0, a.1, b.0, b.1));
+        }
+    }
+    if cubics.is_empty() {
+        return None;
+    }
+    let inv = 1.0 / points.len() as f32;
+    Some((
+        min_x,
+        min_y,
+        w,
+        h,
+        glint::shapes::ShapeGeometry {
+            cubics,
+            center: [sum[0] * inv, sum[1] * inv],
+        },
+    ))
+}
+
+fn stroked_curve_ribbon(samples: &[(f32, f32)], half_thickness: f32) -> Option<(f32, f32, f32, f32, glint::shapes::ShapeGeometry)> {
+    if samples.len() < 2 || half_thickness <= 0.05 {
+        return None;
+    }
+    let mut upper = Vec::with_capacity(samples.len());
+    let mut lower = Vec::with_capacity(samples.len());
+    for i in 0..samples.len() {
+        let prev = samples[i.saturating_sub(1)];
+        let next = samples[(i + 1).min(samples.len() - 1)];
+        let dx = next.0 - prev.0;
+        let dy = next.1 - prev.1;
+        let len = (dx * dx + dy * dy).sqrt().max(1e-4);
+        let nx = -dy / len * half_thickness;
+        let ny = dx / len * half_thickness;
+        upper.push((samples[i].0 + nx, samples[i].1 + ny));
+        lower.push((samples[i].0 - nx, samples[i].1 - ny));
+    }
+    let mut poly = upper;
+    poly.extend(lower.into_iter().rev());
+    normalized_shape_from_poly(&poly)
+}
+
+fn format_db(db: f32) -> String {
+    let rounded = (db * 2.0).round() * 0.5;
+    if rounded.abs() < 0.05 {
+        "0.0".to_owned()
+    } else if rounded > 0.0 {
+        format!("+{rounded:.1}")
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
+pub fn media_dialog_equalizer_scene(
+    model: &MediaDialogModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    extras: &MediaDialogExtras,
+    include_panel: bool,
+) -> Scene {
+    let layout = media_dialog_layout(model, look);
+    let eq_layout = eq_view_layout(&layout, look);
+    let mut scene = Scene::new([0.0; 4]);
+    let white: Rgba = [1.0, 1.0, 1.0, 1.0];
+    let accent = rgba(theme.primary, 1.0);
+    let enabled_t = extras.eq_enabled_t.clamp(0.0, 1.0);
+    let active_dim = 0.44 + 0.56 * enabled_t;
+    let intro = extras.eq_intro_t.clamp(0.0, 1.0);
+    let eff_accent = lerp_color(rgba(theme.on_surface_variant, 0.72), accent, enabled_t);
+
+    // Material 3 Expressive bottom sheet container (top corners 28dp).
+    let sheet = eq_layout.sheet;
+    let top_r = look.rad(28.0).min(layout.radius.max(20.0));
+    let bot_r = layout.radius;
+    if include_panel {
+        scene.outlined_round_rect_radii(
+            sheet.x,
+            sheet.y,
+            sheet.w,
+            sheet.h,
+            [top_r, top_r, bot_r, bot_r],
+            look.dp(1.0).max(0.75),
+            rgba(theme.surface_container_high, 0.985),
+            rgba(theme.outline_variant, 0.42),
+        );
+    }
+
+    // Centered M3 drag handle pill.
+    let dh = eq_layout.drag_handle;
+    scene.round_rect(
+        dh.x,
+        dh.y,
+        dh.w,
+        dh.h,
+        dh.h * 0.5,
+        rgba(theme.on_surface_variant, 0.42),
+    );
+
+    // Header: "← Go back" breadcrumb on left + status dot + tune + reset + M3 Expressive switch.
+    let bb = eq_layout.back_btn;
+    let bb_hover = extras.hover_extra == Some(MediaDialogExtraAction::Back);
+    let bb_press = extras.pressed_extra == Some(MediaDialogExtraAction::Back);
+    let bb_r = bb.h * 0.5;
+    if bb_hover || bb_press {
+        scene.round_rect(
+            bb.x,
+            bb.y,
+            bb.w,
+            bb.h,
+            bb_r,
+            rgba(theme.on_surface, if bb_press { 0.14 } else { 0.08 }),
+        );
+    } else {
+        scene.round_rect(bb.x, bb.y, bb.w, bb.h, bb_r, rgba(theme.secondary_container, 0.48));
+    }
+    scene.text_anchored(
+        bb.x + look.dp(13.0),
+        icon_vcenter(bb.cy(), look.dp(15.5)),
+        "arrow_back",
+        look.dp(15.5),
+        500,
+        rgba(theme.on_secondary_container, 0.96),
+        FontFamily::Icons,
+        TextAnchor::Center,
+    );
+    let bb_size = look.fs(12.5).max(10.5);
+    scene.text(
+        bb.x + look.dp(24.0),
+        text_vcenter(bb.cy(), bb_size),
+        "Go back",
+        bb_size,
+        620,
+        rgba(theme.on_secondary_container, 0.96),
+        FontFamily::Sans,
+    );
+
+    // Header utility icon buttons: open full EasyEffects UI & Reset to Flat.
+    for (rect, icon, action) in [
+        (
+            eq_layout.open_ee_btn,
+            "tune",
+            MediaDialogExtraAction::EqOpenEasyEffects,
+        ),
+        (eq_layout.reset_btn, "restart_alt", MediaDialogExtraAction::EqReset),
+    ] {
+        let hovered = extras.hover_extra == Some(action);
+        let pressed = extras.pressed_extra == Some(action);
+        draw_icon_button_animated(
+            &mut scene,
+            rect,
+            icon,
+            look.dp(15.5).max(13.0),
+            rgba(theme.on_surface_variant, if hovered { 1.0 } else { 0.85 }),
+            look,
+            if hovered { 1.0 } else { 0.0 },
+            if pressed { 1.0 } else { 0.0 },
+            if pressed { 0.5 } else { 0.0 },
+            if pressed { 0.90 } else { 1.0 },
+            0.0,
+            0.0,
+            None,
+        );
+    }
+
+    // Compact M3 Expressive Switch — thumb stays strictly inside the track
+    // with a soft state-layer halo on hover instead of bulging past the edge.
+    let sw = eq_layout.power_switch;
+    let sw_hover = extras.hover_extra == Some(MediaDialogExtraAction::EqToggleEnabled);
+    let sw_press = extras.pressed_extra == Some(MediaDialogExtraAction::EqToggleEnabled);
+    let sw_track = lerp_color(
+        rgba(theme.surface_container_highest, 1.0),
+        accent,
+        enabled_t,
+    );
+    let sw_border = lerp_color(rgba(theme.outline, 0.85), accent, enabled_t);
+    scene.outlined_round_rect(
+        sw.x,
+        sw.y,
+        sw.w,
+        sw.h,
+        sw.h * 0.5,
+        look.dp(1.5).max(1.2),
+        sw_track,
+        sw_border,
+    );
+    if sw_hover || sw_press {
+        scene.round_rect(
+            sw.x,
+            sw.y,
+            sw.w,
+            sw.h,
+            sw.h * 0.5,
+            rgba(
+                if enabled_t > 0.5 {
+                    theme.on_primary
+                } else {
+                    theme.on_surface
+                },
+                if sw_press { 0.14 } else { 0.08 },
+            ),
+        );
+    }
+    let inset = look.dp(3.0).max(2.5);
+    let thumb_r_off = (sw.h * 0.27).min(sw.h * 0.5 - inset);
+    let thumb_r_on = (sw.h * 0.37).min(sw.h * 0.5 - inset);
+    let thumb_r = thumb_r_off + (thumb_r_on - thumb_r_off) * enabled_t;
+    let thumb_min_x = sw.x + sw.h * 0.5;
+    let thumb_max_x = sw.right() - sw.h * 0.5;
+    let thumb_cx = thumb_min_x + (thumb_max_x - thumb_min_x) * enabled_t;
+    let thumb_color = lerp_color(rgba(theme.outline, 1.0), rgba(theme.on_primary, 1.0), enabled_t);
+    scene.circle(thumb_cx, sw.cy(), thumb_r, thumb_color);
+    let sw_icon_sz = (thumb_r * 1.25).max(8.5);
+    scene.text_anchored(
+        thumb_cx,
+        icon_vcenter(sw.cy(), sw_icon_sz),
+        if enabled_t > 0.5 { "check" } else { "close" },
+        sw_icon_sz,
+        600,
+        if enabled_t > 0.5 {
+            accent
+        } else {
+            rgba(theme.surface_container_highest, 1.0)
+        },
+        FontFamily::Icons,
+        TextAnchor::Center,
+    );
+
+    // Main EQ curve & faders M3 tonal card.
+    let card = eq_layout.curve_card;
+    let card_r = look.rad(22.0);
+    scene.outlined_round_rect(
+        card.x,
+        card.y,
+        card.w,
+        card.h,
+        card_r,
+        look.dp(1.0).max(0.75),
+        rgba(theme.surface_container, 0.92),
+        rgba(theme.outline_variant, 0.28),
+    );
+
+    // Horizontal dB gridlines (+12, +6, 0, -6, -12) with emphasized 0 dB center.
+    let grid_left = eq_layout.fader_area.x - look.dp(2.0);
+    let grid_right = eq_layout.fader_area.right() + look.dp(2.0);
+    let zero_y = eq_y_for_db(eq_layout.fader_area, 0.0);
+    for db in [-12.0f32, -6.0, 0.0, 6.0, 12.0] {
+        let gy = eq_y_for_db(eq_layout.fader_area, db);
+        let is_zero = db.abs() < 0.1;
+        let line_h = if is_zero { look.dp(1.25).max(1.0) } else { look.dp(0.75).max(0.6) };
+        let line_col = if is_zero {
+            color_alpha(eff_accent, 0.34 * active_dim)
+        } else {
+            rgba(theme.outline_variant, 0.20)
+        };
+        scene.round_rect(grid_left, gy - line_h * 0.5, grid_right - grid_left, line_h, line_h * 0.5, line_col);
+    }
+
+    // Smooth monotone cubic Hermite response curve (zero overshoot, high
+    // tessellation + concentric Gaussian-feathered AA ribbon stack for crisp,
+    // stair-step-free diagonals).
+    let mut nodes: Vec<(f32, f32)> = Vec::with_capacity(status::equalizer::EQ_BANDS + 2);
+    let first_y = eq_y_for_db(eq_layout.fader_area, extras.eq_display_bands[0] * intro);
+    nodes.push((grid_left, first_y));
+    for i in 0..status::equalizer::EQ_BANDS {
+        let tr = eq_layout.band_tracks[i];
+        let val = extras.eq_display_bands[i] * intro;
+        nodes.push((tr.cx(), eq_y_for_db(tr, val)));
+    }
+    let last_y = eq_y_for_db(
+        eq_layout.fader_area,
+        extras.eq_display_bands[status::equalizer::EQ_BANDS - 1] * intro,
+    );
+    nodes.push((grid_right, last_y));
+    let samples = monotone_cubic_samples(&nodes, 20);
+
+    if samples.len() >= 2 {
+        let mut area_poly = samples.clone();
+        area_poly.push((grid_right, zero_y));
+        area_poly.push((grid_left, zero_y));
+        if let Some((bx, by, bw, bh, geo)) = normalized_shape_from_poly(&area_poly) {
+            scene.shape_outline(
+                bx,
+                by,
+                bw,
+                bh,
+                Arc::new(geo),
+                color_alpha(eff_accent, 0.13 * active_dim),
+            );
+        }
+        let any_drag = extras
+            .eq_band_drag_t
+            .iter()
+            .copied()
+            .fold(0.0f32, f32::max);
+        let bloom_col = lerp_color(eff_accent, white, any_drag * 0.25);
+        let core_col = lerp_color(eff_accent, white, 0.18 + 0.26 * any_drag);
+        for (half_w, col, alpha) in [
+            (look.dp(3.8 + 1.2 * any_drag), bloom_col, 0.08 + 0.06 * any_drag),
+            (look.dp(2.3 + 0.6 * any_drag), bloom_col, 0.14 + 0.08 * any_drag),
+            (look.dp(1.55), core_col, 0.34),
+            (look.dp(0.95), core_col, 0.94),
+        ] {
+            if let Some((bx, by, bw, bh, geo)) = stroked_curve_ribbon(&samples, half_w) {
+                scene.shape_outline(
+                    bx,
+                    by,
+                    bw,
+                    bh,
+                    Arc::new(geo),
+                    color_alpha(col, alpha * active_dim),
+                );
+            }
+        }
+    }
+
+    // 10 Material 3 Expressive vertical sliders: thick capsule track, center-zero
+    // active fill with clean handle gap, horizontal rounded-bar handle that grows,
+    // blooms, and eases cleanly from accent to bright white when dragging.
+    let lbl_size = look.fs(9.5).max(8.5);
+    let mut readout: Option<(f32, f32, String, f32)> = None;
+    for i in 0..status::equalizer::EQ_BANDS {
+        let tr = eq_layout.band_tracks[i];
+        let val = extras.eq_display_bands[i] * intro;
+        let hover_t = extras.eq_band_hover_t[i].clamp(0.0, 1.0);
+        let drag_t = extras.eq_band_drag_t[i].clamp(0.0, 1.0);
+        let focus_t = hover_t.max(drag_t);
+        let thumb_y = eq_y_for_db(tr, val);
+        let tr_zero = eq_y_for_db(tr, 0.0);
+
+        let handle_h = look.dp(5.0 + 1.0 * hover_t + 1.2 * drag_t);
+        let handle_w = look.dp(15.5 + 3.0 * hover_t + 3.5 * drag_t);
+        let gap = look.dp(3.5);
+        let tw = tr.w + look.dp(1.5 * hover_t);
+        let tx = tr.cx() - tw * 0.5;
+        let track_r = tw * 0.5;
+
+        // Inactive track split cleanly above and below the handle gap.
+        let top_end = (thumb_y - handle_h * 0.5 - gap).min(tr.bottom());
+        if top_end - tr.y > 2.0 {
+            scene.round_rect(
+                tx,
+                tr.y,
+                tw,
+                top_end - tr.y,
+                track_r,
+                rgba(theme.surface_container_highest, 0.90),
+            );
+        }
+        let bot_start = (thumb_y + handle_h * 0.5 + gap).max(tr.y);
+        if tr.bottom() - bot_start > 2.0 {
+            scene.round_rect(
+                tx,
+                bot_start,
+                tw,
+                tr.bottom() - bot_start,
+                track_r,
+                rgba(theme.surface_container_highest, 0.90),
+            );
+        }
+
+        // Active capsule growing from 0 dB centerline (stops neatly at the handle gap).
+        let fill_top = thumb_y.min(tr_zero);
+        let fill_bot = thumb_y.max(tr_zero);
+        let (active_top, active_bot) = if thumb_y < tr_zero {
+            ((fill_top + handle_h * 0.5 + gap).min(tr_zero), tr_zero)
+        } else {
+            (tr_zero, (fill_bot - handle_h * 0.5 - gap).max(tr_zero))
+        };
+        if active_bot - active_top > 1.5 {
+            let fill_color = color_alpha(
+                lerp_color(eff_accent, white, 0.42 * drag_t + 0.08 * hover_t),
+                active_dim,
+            );
+            if focus_t > 0.05 {
+                scene.soft_shadow_round_rect(
+                    tx,
+                    active_top,
+                    tw,
+                    active_bot - active_top,
+                    track_r,
+                    look.dp(3.5 + 3.5 * drag_t),
+                    color_alpha(
+                        lerp_color(eff_accent, white, 0.4 * drag_t),
+                        (0.20 * hover_t + 0.35 * drag_t) * active_dim,
+                    ),
+                );
+            }
+            scene.round_rect(tx, active_top, tw, active_bot - active_top, track_r, fill_color);
+        }
+
+        // M3 Expressive horizontal pill handle with Gaussian glow & white-on-drag bloom.
+        let hx = tr.cx() - handle_w * 0.5;
+        let hy = thumb_y - handle_h * 0.5;
+        let hr = handle_h * 0.5;
+        let glow_alpha = ((0.18 + 0.26 * hover_t + 0.56 * drag_t) * active_dim).clamp(0.0, 0.92);
+        let glow_sigma = look.dp(3.5 + 3.0 * hover_t + 6.0 * drag_t).max(2.0);
+        let glow_col = lerp_color(eff_accent, white, 0.72 * drag_t);
+        scene.soft_shadow_round_rect(
+            hx,
+            hy,
+            handle_w,
+            handle_h,
+            hr,
+            glow_sigma,
+            color_alpha(glow_col, glow_alpha),
+        );
+        let handle_col = color_alpha(
+            lerp_color(eff_accent, white, 0.16 * hover_t + 0.84 * drag_t),
+            active_dim,
+        );
+        scene.round_rect(hx, hy, handle_w, handle_h, hr, handle_col);
+
+        // Frequency label underneath.
+        let lbl_col = lerp_color(
+            rgba(theme.on_surface_variant, 0.82),
+            lerp_color(accent, white, drag_t * 0.75),
+            focus_t,
+        );
+        scene.text_anchored(
+            tr.cx(),
+            eq_layout.label_y + lbl_size * 0.5,
+            status::equalizer::BAND_LABELS[i],
+            lbl_size,
+            if focus_t > 0.3 { 700 } else { 580 },
+            lbl_col,
+            FontFamily::Sans,
+            TextAnchor::Center,
+        );
+
+        if focus_t > 0.08 {
+            let candidate = (
+                tr.cx(),
+                hy - look.dp(6.0),
+                format_db(extras.eq.bands[i]),
+                focus_t,
+            );
+            if drag_t > 0.01 || readout.is_none() {
+                readout = Some(candidate);
+            }
+        }
+    }
+
+    // Floating dB pill above the active/dragged band.
+    if let Some((rx, ry_bot, text, alpha)) = readout {
+        let p_size = look.fs(10.0).max(8.5);
+        let p_h = look.dp(18.0).max(line_height(p_size) + look.dp(3.0));
+        let p_w = text_width_weighted(&text, p_size, 700) + look.dp(12.0);
+        let px = (rx - p_w * 0.5).clamp(card.x + look.dp(4.0), card.right() - p_w - look.dp(4.0));
+        let py = (ry_bot - p_h).max(card.y + look.dp(3.0));
+        scene.outlined_round_rect(
+            px,
+            py,
+            p_w,
+            p_h,
+            p_h * 0.5,
+            look.dp(1.0).max(0.75),
+            color_alpha(rgba(theme.surface_container_highest, 0.98), alpha),
+            color_alpha(accent, 0.55 * alpha),
+        );
+        scene.text_anchored(
+            px + p_w * 0.5,
+            text_vcenter(py + p_h * 0.5, p_size),
+            text,
+            p_size,
+            700,
+            color_alpha(rgba(theme.on_surface, 0.98), alpha),
+            FontFamily::Sans,
+            TextAnchor::Center,
+        );
+        if let Some(last) = scene.texts.last_mut() {
+            last.tabular = true;
+        }
+    }
+
+    // 2×4 M3 Expressive Preset Pills grid (matching Serpantinum).
+    let chip_size = look.fs(11.0).max(9.5);
+    let active_preset = extras.eq.matched_preset_name();
+    for (i, preset) in status::equalizer::BUILTIN_PRESETS.iter().enumerate() {
+        let r = eq_layout.preset_rects[i];
+        let is_active = active_preset == preset.name;
+        let is_hover = extras.hover_extra == Some(MediaDialogExtraAction::EqPreset(i));
+        let is_press = extras.pressed_extra == Some(MediaDialogExtraAction::EqPreset(i));
+        let rad = if is_press { look.rad(8.0) } else { r.h * 0.5 };
+        if is_active {
+            scene.soft_shadow_round_rect(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                rad,
+                look.dp(4.0),
+                color_alpha(eff_accent, 0.24 * active_dim),
+            );
+            scene.round_rect(r.x, r.y, r.w, r.h, rad, eff_accent);
+        } else {
+            let bg = if is_press {
+                rgba(theme.secondary_container, 0.96)
+            } else if is_hover {
+                rgba(theme.secondary_container, 0.85)
+            } else {
+                rgba(theme.surface_container_highest, 0.72)
+            };
+            scene.round_rect(r.x, r.y, r.w, r.h, rad, bg);
+        }
+        let text_col = if is_active {
+            rgba(theme.on_primary, 0.98)
+        } else if is_hover || is_press {
+            rgba(theme.on_secondary_container, 0.98)
+        } else {
+            rgba(theme.on_surface_variant, 0.92)
+        };
+        scene.text_anchored(
+            r.cx(),
+            text_vcenter(r.cy(), chip_size),
+            preset.name,
+            chip_size,
+            if is_active { 700 } else { 580 },
+            text_col,
+            FontFamily::Sans,
+            TextAnchor::Center,
+        );
+    }
+
+    // M3 Expressive Preamp horizontal slider with vertical pill handle & gap.
+    let pr = eq_layout.preamp_row;
+    let pt = eq_layout.preamp_track;
+    let p_hover = extras.eq_preamp_hover_t.clamp(0.0, 1.0);
+    let p_drag = extras.eq_preamp_drag_t.clamp(0.0, 1.0);
+    let p_lbl_size = look.fs(11.0).max(9.5);
+    scene.text(
+        pr.x + look.dp(2.0),
+        text_vcenter(pr.cy(), p_lbl_size),
+        "Preamp",
+        p_lbl_size,
+        600,
+        rgba(theme.on_surface_variant, 0.90),
+        FontFamily::Sans,
+    );
+    let th = pt.h + look.dp(1.0 * p_hover);
+    let ty = pt.cy() - th * 0.5;
+    let p_frac = ((extras.eq_display_preamp - status::equalizer::EQ_MIN_DB)
+        / (status::equalizer::EQ_MAX_DB - status::equalizer::EQ_MIN_DB))
+        .clamp(0.0, 1.0);
+    let p_mid_x = pt.cx();
+    let p_thumb_x = pt.x + pt.w * p_frac;
+    let p_hw = look.dp(4.5 + 1.0 * p_hover + 1.0 * p_drag);
+    let p_hh = look.dp(16.0 + 3.0 * p_hover + 2.5 * p_drag);
+    let p_gap = look.dp(3.5);
+    let left_end = (p_thumb_x - p_hw * 0.5 - p_gap).max(pt.x);
+    if left_end - pt.x > 2.0 {
+        scene.round_rect(
+            pt.x,
+            ty,
+            left_end - pt.x,
+            th,
+            th * 0.5,
+            rgba(theme.surface_container_highest, 0.92),
+        );
+    }
+    let right_start = (p_thumb_x + p_hw * 0.5 + p_gap).min(pt.right());
+    if pt.right() - right_start > 2.0 {
+        scene.round_rect(
+            right_start,
+            ty,
+            pt.right() - right_start,
+            th,
+            th * 0.5,
+            rgba(theme.surface_container_highest, 0.92),
+        );
+    }
+    let (fl, fr) = if p_thumb_x < p_mid_x {
+        ((p_thumb_x + p_hw * 0.5 + p_gap).min(p_mid_x), p_mid_x)
+    } else {
+        (p_mid_x, (p_thumb_x - p_hw * 0.5 - p_gap).max(p_mid_x))
+    };
+    if fr - fl > 1.5 {
+        scene.round_rect(
+            fl,
+            ty,
+            fr - fl,
+            th,
+            th * 0.5,
+            color_alpha(lerp_color(eff_accent, white, 0.45 * p_drag), active_dim),
+        );
+    }
+    scene.soft_shadow_round_rect(
+        p_thumb_x - p_hw * 0.5,
+        pt.cy() - p_hh * 0.5,
+        p_hw,
+        p_hh,
+        p_hw * 0.5,
+        look.dp(3.5 + 3.0 * p_hover + 5.5 * p_drag),
+        color_alpha(
+            lerp_color(eff_accent, white, 0.72 * p_drag),
+            (0.20 + 0.24 * p_hover + 0.52 * p_drag) * active_dim,
+        ),
+    );
+    scene.round_rect(
+        p_thumb_x - p_hw * 0.5,
+        pt.cy() - p_hh * 0.5,
+        p_hw,
+        p_hh,
+        p_hw * 0.5,
+        color_alpha(lerp_color(eff_accent, white, 0.16 * p_hover + 0.84 * p_drag), active_dim),
+    );
+    scene.text_anchored(
+        pr.right() - look.dp(2.0),
+        text_vcenter(pr.cy(), p_lbl_size),
+        format!("{} dB", format_db(extras.eq.preamp_db)),
+        p_lbl_size,
+        640,
+        lerp_color(rgba(theme.on_surface_variant, 0.92), white, p_drag * 0.8),
+        FontFamily::Sans,
+        TextAnchor::End,
+    );
+    if let Some(last) = scene.texts.last_mut() {
+        last.tabular = true;
+    }
+
+    scene
 }
 
 pub fn media_dialog_lyrics_scene(
@@ -2099,7 +3028,7 @@ pub fn media_dialog_lyrics_scene(
     let layout = media_dialog_layout(model, look);
     let mut scene = Scene::new([0.0; 4]);
     if include_panel {
-        paint_dialog_panel(&mut scene, &layout, theme, look, if model.panel_style_backdrop { 0.0 } else { 1.0 });
+        paint_dialog_panel(&mut scene, &layout, theme, look, if model.panel_style_backdrop && model.art.is_some() { 0.0 } else { 1.0 });
     }
     let (title, artist, _) = display_fields(model.media.as_ref());
     let header = if artist.is_empty() {
@@ -2110,7 +3039,31 @@ pub fn media_dialog_lyrics_scene(
     paint_page_header(&mut scene, &layout, theme, look, &header, extras);
     let body = page_body_rect(&layout, look);
     let Some(state) = extras.lyrics.as_ref() else {
-        paint_lyrics_empty_state(&mut scene, body, theme, look, "lyrics", "No lyrics loaded");
+        if extras.lyrics_loading {
+            let indicator_size = look.dp(40.0).max(28.0);
+            let indicator_cy = body.cy() - look.dp(18.0);
+            scene.loading_indicator(
+                body.cx(),
+                indicator_cy,
+                indicator_size,
+                extras.lyrics_loading_t,
+                rgba(theme.primary, 1.0),
+                Some(rgba(theme.primary_container, 0.92)),
+            );
+            let size = look.fs(14.0).max(11.0);
+            scene.text_anchored(
+                body.cx(),
+                text_vcenter(body.cy() + look.dp(24.0), size),
+                "Loading lyrics...",
+                size,
+                520,
+                rgba(theme.on_surface_variant, 0.82),
+                FontFamily::Sans,
+                TextAnchor::Center,
+            );
+        } else {
+            paint_lyrics_empty_state(&mut scene, body, theme, look, "lyrics", "No lyrics found");
+        }
         return scene;
     };
     if state.lyrics.lines.is_empty() {
@@ -2198,7 +3151,16 @@ pub fn media_dialog_lyrics_scene(
                 continue;
             }
         }
-        let active = line.current && state.current_interlude.is_none();
+        let still_singing = state.lyrics.synced
+            && pos >= entry.start_ms
+            && entry
+                .words
+                .iter()
+                .chain(entry.bg_words.iter())
+                .map(|w| w.end_ms)
+                .max()
+                .is_some_and(|end| pos < end.saturating_add(650));
+        let active = (line.current || still_singing) && state.current_interlude.is_none();
         // No enhanced word timestamps: no karaoke sweep — the whole
         // current line simply reads bright until the next one.
         let timed = status::line_has_word_timings(entry);
@@ -2260,13 +3222,20 @@ pub fn media_dialog_lyrics_scene(
                     );
                 } else {
                     let past = current_index.is_some_and(|cur| line.index < cur);
-                    let alpha = if state.current_interlude.is_some() {
+                    let rest_alpha = if state.current_interlude.is_some() {
                         0.30
                     } else if past {
                         0.28
                     } else {
                         0.38
-                    } * fade;
+                    };
+                    let active_t = extras
+                        .lyrics_line_active_t
+                        .get(&line.index)
+                        .copied()
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0);
+                    let alpha = (rest_alpha + (0.98 - rest_alpha) * active_t) * fade;
                     scene.text(
                         x,
                         top,
@@ -2323,7 +3292,14 @@ pub fn media_dialog_lyrics_scene(
                         );
                     } else {
                         let past = current_index.is_some_and(|cur| line.index < cur);
-                        let alpha = if past { 0.20 } else { 0.28 } * fade;
+                        let rest_alpha = if past { 0.20 } else { 0.28 };
+                        let active_t = extras
+                            .lyrics_line_active_t
+                            .get(&line.index)
+                            .copied()
+                            .unwrap_or(0.0)
+                            .clamp(0.0, 1.0);
+                        let alpha = (rest_alpha + (0.95 - rest_alpha) * active_t) * fade;
                         scene.text(
                             x,
                             top,
@@ -2338,6 +3314,28 @@ pub fn media_dialog_lyrics_scene(
             }
         }
     }
+    let sb_alpha = extras.lyrics_scrollbar_alpha.clamp(0.0, 1.0);
+    if sb_alpha > 0.01 && state.lyrics.lines.len() > 1 {
+        let hover_t = extras.lyrics_scrollbar_hover_t.clamp(0.0, 1.0);
+        let drag_t = extras.lyrics_scrollbar_drag_t.clamp(0.0, 1.0);
+        let track_w = look.dp(4.0 + 4.0 * hover_t).max(3.0);
+        let pad = look.dp(6.0);
+        let track_h = (body.h - pad * 2.0).max(16.0);
+        let max_idx = (state.lyrics.lines.len() - 1).max(1) as f32;
+        let frac = if state.lyrics.synced {
+            state.current_index.unwrap_or(0) as f32 / max_idx
+        } else {
+            extras.lyrics_scroll_lines as f32 / max_idx
+        }
+        .clamp(0.0, 1.0);
+        let thumb_h = (track_h * 0.22).max(look.dp(24.0)).min(track_h);
+        let thumb_y = body.y + pad + (track_h - thumb_h) * frac;
+        let thumb_x = body.right() - track_w + look.dp(4.0);
+        let base_c = rgba(theme.primary, 0.72 * sb_alpha);
+        let white_c = [1.0, 1.0, 1.0, 0.95 * sb_alpha];
+        let thumb_c = lerp_color(base_c, white_c, drag_t);
+        scene.round_rect(thumb_x, thumb_y, track_w, thumb_h, track_w * 0.5, thumb_c);
+    }
     scene
 }
 
@@ -2351,7 +3349,7 @@ pub fn media_dialog_queue_scene(
     let layout = media_dialog_layout(model, look);
     let mut scene = Scene::new([0.0; 4]);
     if include_panel {
-        paint_dialog_panel(&mut scene, &layout, theme, look, if model.panel_style_backdrop { 0.0 } else { 1.0 });
+        paint_dialog_panel(&mut scene, &layout, theme, look, if model.panel_style_backdrop && model.art.is_some() { 0.0 } else { 1.0 });
     }
     let active_index = extras.active_player_index();
     let header = match active_index.and_then(|index| extras.players.get(index)) {

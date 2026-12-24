@@ -22,6 +22,30 @@ impl App {
             .unwrap_or(0);
         let now = Instant::now();
         if let Some(dialog) = self.media_dialog.as_mut() {
+            // If an optimistic seek/restart guard is active, ignore stale
+            // MPRIS poll values until the player catches up or the guard expires.
+            if let Some(until) = dialog.seek_guard_until {
+                if now < until {
+                    let projected = dialog.position_base_ms.saturating_add(
+                        now.checked_duration_since(dialog.position_base_at)
+                            .map_or(0, |d| d.as_millis() as u64),
+                    );
+                    if projected.abs_diff(base) > 900 {
+                        return;
+                    }
+                }
+                dialog.seek_guard_until = None;
+            }
+            let prev_projected = dialog.position_base_ms.saturating_add(
+                now.checked_duration_since(dialog.position_base_at)
+                    .map_or(0, |d| d.as_millis() as u64),
+            );
+            // Going back (e.g. Previous restarting the same song to 0) or
+            // seeking backward by >= 350ms glides seamlessly instead of
+            // getting pinned to the old higher position_base_ms.
+            if base + 350 < prev_projected {
+                dialog.seek_glide = true;
+            }
             dialog.position_base_ms = base;
             dialog.position_base_at = now;
         }
@@ -66,8 +90,13 @@ impl App {
             player
         };
         let palette = if self.pref_bool("mediaArtTint", true) {
-            self.media_accent_rgb
-                .map(|seed| bwliss_shell::media_art::media_palette(self.motion.theme(), seed))
+            self.media_accent_rgb.map(|seed| {
+                bwliss_shell::media_art::media_palette_for_asset(
+                    self.motion.theme(),
+                    seed,
+                    self.media_art_asset.as_deref(),
+                )
+            })
         } else {
             None
         };
@@ -108,21 +137,34 @@ impl App {
             if let (Some(t), Some(length)) = (dialog.scrub, item.length_ms) {
                 item.position_ms = Some((t as f64 * length as f64).round() as u64);
             } else if item.status == status::PlaybackState::Playing {
-                if let Some(base) = item.position_ms {
+                if item.position_ms.is_some() {
                     let elapsed = now
                         .checked_duration_since(dialog.position_base_at)
                         .map_or(0, |duration| duration.as_millis() as u64);
-                    let position = dialog.position_base_ms.max(base).saturating_add(elapsed);
+                    // Always project from `position_base_ms` (updated in
+                    // `reset_media_dialog_position` without `.max(base)`),
+                    // so restarting the same song to 0 never gets stuck!
+                    let position = dialog.position_base_ms.saturating_add(elapsed);
                     item.position_ms = Some(match item.length_ms {
                         Some(length) if length > 0 => position.min(length),
                         _ => position,
                     });
                 }
+            } else if dialog.seek_guard_until.is_some_and(|until| now < until) {
+                item.position_ms = Some(match item.length_ms {
+                    Some(length) if length > 0 => dialog.position_base_ms.min(length),
+                    _ => dialog.position_base_ms,
+                });
             }
         }
         let art_palette = if self.pref_bool("mediaArtTint", true) {
-            self.media_accent_rgb
-                .map(|seed| bwliss_shell::media_art::media_palette(self.motion.theme(), seed))
+            self.media_accent_rgb.map(|seed| {
+                bwliss_shell::media_art::media_palette_for_asset(
+                    self.motion.theme(),
+                    seed,
+                    self.media_art_asset.as_deref(),
+                )
+            })
         } else {
             None
         };
@@ -257,6 +299,12 @@ impl App {
             lyrics_track_key: String::new(),
             lyrics_scroll_lines: 0,
             lyrics_wheel_accum: 0.0,
+            lyrics_manual_px: None,
+            lyrics_scroll_at: None,
+            lyrics_sb_hover: false,
+            lyrics_sb_dragging: false,
+            lyrics_sb_hover_t: 0.0,
+            lyrics_sb_drag_t: 0.0,
             presented_logged: false,
             ripple: None,
             ripple_last: now,
@@ -269,6 +317,28 @@ impl App {
             last_position_ms: None,
             last_track_key: String::new(),
             seek_glide: false,
+            seek_guard_until: None,
+            wave_hover_x: None,
+            viz_hover: false,
+            viz_hover_t: 0.0,
+            last_viz_click: None,
+            lyrics_line_active_t: std::collections::HashMap::new(),
+            cover_open_with: None,
+            eq_sheet_open: false,
+            eq_sheet_t: 0.0,
+            eq_worker: status::equalizer::EqWorker::spawn(),
+            eq_state: status::equalizer::EqState::default(),
+            eq_display_bands: [0.0; status::equalizer::EQ_BANDS],
+            eq_display_preamp: 0.0,
+            eq_band_hover_t: [0.0; status::equalizer::EQ_BANDS],
+            eq_band_drag_t: [0.0; status::equalizer::EQ_BANDS],
+            eq_preamp_hover_t: 0.0,
+            eq_preamp_drag_t: 0.0,
+            eq_enabled_t: 1.0,
+            eq_intro_t: 1.0,
+            eq_dragging_band: None,
+            eq_dragging_preamp: false,
+            last_eq_band_click: None,
             marquee_start: now,
             track_snapshot: None,
         });
@@ -297,6 +367,7 @@ impl App {
         while let Some((key, lyrics)) = self.lyrics_fetcher.poll() {
             if current_key.as_deref() == Some(key.as_str()) {
                 self.lyrics_resolved = Some((key, lyrics));
+                self.dirty_media_dialog = true;
             }
         }
     }
@@ -392,6 +463,7 @@ impl App {
         if let Some(dialog) = self.media_dialog.as_mut() {
             dialog.lyrics_track_key = track_key;
             dialog.lyrics = lyrics;
+            dialog.lyrics_line_active_t.clear();
             dialog.players = players;
             dialog.queue = queue;
             dialog.lyrics_scroll_lines = 0;
@@ -408,9 +480,34 @@ impl App {
             .with_players(dialog.players.clone());
         if let Some(lyrics) = dialog.lyrics.clone() {
             extras = extras.with_lyrics(lyrics);
+        } else {
+            let resolved_for_track = self
+                .lyrics_resolved
+                .as_ref()
+                .is_some_and(|(k, _)| k == &dialog.lyrics_track_key);
+            extras.lyrics_loading = !resolved_for_track && self.status.media.is_some();
+            extras.lyrics_loading_t = now.saturating_duration_since(dialog.wave_start).as_secs_f32()
+                / (glint::loading::STEP_MS / 1000.0);
         }
         extras.lyrics_scroll_lines = dialog.lyrics_scroll_lines;
         extras.lyrics_scroll_px = Some(dialog.anim.lyrics_scroll);
+        extras.lyrics_scrollbar_alpha = if dialog.lyrics_sb_hover || dialog.lyrics_sb_dragging {
+            1.0
+        } else {
+            dialog
+                .lyrics_scroll_at
+                .map(|at| {
+                    let elapsed = now.saturating_duration_since(at).as_secs_f32();
+                    if elapsed < 1.0 {
+                        1.0
+                    } else {
+                        (1.0 - (elapsed - 1.0) / 0.6).clamp(0.0, 1.0)
+                    }
+                })
+                .unwrap_or(0.0)
+        };
+        extras.lyrics_scrollbar_hover_t = dialog.lyrics_sb_hover_t;
+        extras.lyrics_scrollbar_drag_t = dialog.lyrics_sb_drag_t;
         extras.active_player = dialog.active_player.clone();
         extras.queue = dialog.queue.clone();
         let playing = self
@@ -429,7 +526,22 @@ impl App {
             .seek_preview_ms
             .filter(|(_, at)| now.saturating_duration_since(*at) < Duration::from_millis(1100))
             .map(|(ms, _)| ms);
+        extras.wave_hover_x = dialog.wave_hover_x;
+        extras.viz_hover_t = dialog.viz_hover_t;
+        extras.lyrics_line_active_t = dialog.lyrics_line_active_t.clone();
+        extras.eq_sheet_t = dialog.eq_sheet_t;
         extras.hover_extra = dialog.hover_extra;
+        extras.eq = dialog.eq_state.clone();
+        extras.eq_display_bands = dialog.eq_display_bands;
+        extras.eq_display_preamp = dialog.eq_display_preamp;
+        extras.eq_band_hover_t = dialog.eq_band_hover_t;
+        extras.eq_band_drag_t = dialog.eq_band_drag_t;
+        extras.eq_preamp_hover_t = dialog.eq_preamp_hover_t;
+        extras.eq_preamp_drag_t = dialog.eq_preamp_drag_t;
+        extras.eq_enabled_t = dialog.eq_enabled_t;
+        extras.eq_intro_t = dialog.eq_intro_t;
+        extras.eq_dragging_band = dialog.eq_dragging_band;
+        extras.eq_dragging_preamp = dialog.eq_dragging_preamp;
         extras.pressed_extra = dialog.pressed_extra;
         extras.ripple = dialog.ripple;
         extras.controls = dialog.controls.clone();
@@ -559,6 +671,15 @@ impl App {
             dialog.marquee_start = Instant::now();
             dialog.last_position_ms = None;
             dialog.seek_glide = false;
+            dialog.seek_guard_until = None;
+            dialog.wave_hover_x = None;
+            dialog.viz_hover = false;
+            dialog.viz_hover_t = 0.0;
+            dialog.last_viz_click = None;
+            dialog.lyrics_line_active_t.clear();
+            dialog.cover_open_with = None;
+            dialog.eq_sheet_open = false;
+            dialog.eq_sheet_t = 0.0;
             if let Some(worker) = dialog.controls_worker.as_ref() {
                 worker.send(status::media_controls::MediaControlCommand::SetTarget {
                     pinned: dialog.active_player.clone(),
@@ -613,32 +734,167 @@ impl App {
         None
     }
 
+    pub(super) fn open_cover_open_with(&mut self) {
+        let Some(media) = self.status.media.clone() else {
+            return;
+        };
+        let Some(dialog) = self.media_dialog.as_ref() else {
+            return;
+        };
+        let mut items: Vec<CoverOpenWithItem> = Vec::new();
+        let active_name = dialog
+            .controls
+            .identity
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| media.player.trim());
+        let active_label = if active_name.is_empty() {
+            "Current player".to_owned()
+        } else {
+            active_name.to_owned()
+        };
+        items.push(CoverOpenWithItem {
+            id: format!("active:{active_label}"),
+            name: active_label.clone(),
+            glyph: "music_note",
+            default: true,
+            target: CoverOpenWithTarget::RaiseActive,
+        });
+        for p in &dialog.players {
+            if p.name.eq_ignore_ascii_case(&active_label) {
+                continue;
+            }
+            items.push(CoverOpenWithItem {
+                id: format!("player:{}", p.instance),
+                name: p.name.clone(),
+                glyph: "play_circle",
+                default: false,
+                target: CoverOpenWithTarget::SelectPlayer(p.instance.clone()),
+            });
+            if items.len() >= 4 {
+                break;
+            }
+        }
+        if let Ok(index) = bwliss_shell::apps::AppIndex::discover() {
+            for entry in &index.entries {
+                if items.len() >= 8 {
+                    break;
+                }
+                let is_media = entry.categories.iter().any(|c| {
+                    matches!(
+                        c.as_str(),
+                        "Audio" | "Music" | "Player" | "AudioVideo" | "Multimedia"
+                    )
+                });
+                if !is_media {
+                    continue;
+                }
+                if items
+                    .iter()
+                    .any(|it| it.name.eq_ignore_ascii_case(&entry.name))
+                {
+                    continue;
+                }
+                let Ok(argv) = entry.launch_argv() else {
+                    continue;
+                };
+                if argv.is_empty() {
+                    continue;
+                }
+                items.push(CoverOpenWithItem {
+                    id: entry.id.clone(),
+                    name: entry.name.clone(),
+                    glyph: "apps",
+                    default: false,
+                    target: CoverOpenWithTarget::LaunchDesktop { argv },
+                });
+            }
+        }
+        if let Some(dialog) = self.media_dialog.as_mut() {
+            dialog.cover_open_with = Some(CoverOpenWithState {
+                items,
+                ui: glint::modal::OpenWithState::default(),
+                layout: glint::modal::OpenWithLayout::default(),
+                scroll_target: 0.0,
+                progress: if self.motion.reduced { 1.0 } else { 0.0 },
+                closing: false,
+            });
+        }
+        self.dirty_media_dialog = true;
+    }
+
+    pub(super) fn close_cover_open_with(&mut self) {
+        if let Some(dialog) = self.media_dialog.as_mut() {
+            if let Some(ow) = dialog.cover_open_with.as_mut() {
+                if self.motion.reduced {
+                    dialog.cover_open_with = None;
+                } else {
+                    ow.closing = true;
+                }
+            }
+        }
+        self.dirty_media_dialog = true;
+    }
+
+    pub(super) fn confirm_cover_open_with(&mut self) {
+        let target = self
+            .media_dialog
+            .as_ref()
+            .and_then(|d| d.cover_open_with.as_ref())
+            .and_then(|ow| ow.items.get(ow.ui.picked))
+            .map(|it| it.target.clone());
+        self.close_cover_open_with();
+        let Some(target) = target else {
+            return;
+        };
+        match target {
+            CoverOpenWithTarget::RaiseActive => {
+                let sent = self
+                    .media_dialog
+                    .as_ref()
+                    .and_then(|d| d.controls_worker.as_ref())
+                    .is_some_and(|w| w.send(status::media_controls::MediaControlCommand::Raise));
+                if !sent {
+                    self.status_service.raise_player();
+                }
+            }
+            CoverOpenWithTarget::SelectPlayer(instance) => {
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    dialog.active_player = Some(instance.clone());
+                    if let Some(w) = dialog.controls_worker.as_ref() {
+                        w.send(status::media_controls::MediaControlCommand::SetTarget {
+                            pinned: Some(instance.clone()),
+                            fallback_name: None,
+                        });
+                        w.send(status::media_controls::MediaControlCommand::Raise);
+                    }
+                }
+                if self.status_service.select_player(Some(&instance)) {
+                    self.refresh_media_dialog_extras();
+                }
+            }
+            CoverOpenWithTarget::LaunchDesktop { argv } => {
+                if let Some((prog, args)) = argv.split_first() {
+                    let _ = std::process::Command::new(prog)
+                        .args(args)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                }
+            }
+        }
+        self.dirty_media_dialog = true;
+    }
+
     pub(super) fn activate_media_dialog(&mut self, action: MediaDialogAction) {
         match action {
             MediaDialogAction::Cover => {
                 if self.status.media.is_none() {
                     return;
                 }
-                if self.prefs.extra.get("mediaPanelStyle").and_then(serde_json::Value::as_str) == Some("vinyl") {
-                    self.activate_media_dialog(MediaDialogAction::PlayPause);
-                    return;
-                }
-                let can_raise = self
-                    .media_dialog
-                    .as_ref()
-                    .is_some_and(|dialog| dialog.controls.can_raise);
-                if can_raise {
-                    let sent = self
-                        .media_dialog
-                        .as_ref()
-                        .and_then(|d| d.controls_worker.as_ref())
-                        .is_some_and(|w| w.send(status::media_controls::MediaControlCommand::Raise));
-                    if !sent {
-                        self.status_service.raise_player();
-                    }
-                } else {
-                    self.activate_media_dialog(MediaDialogAction::PlayPause);
-                }
+                self.open_cover_open_with();
             }
             MediaDialogAction::Shuffle => {
                 let Some(dialog) = self.media_dialog.as_mut() else {
@@ -718,6 +974,12 @@ impl App {
                 {
                     return;
                 }
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    // Always glide when going back: if the player restarts the
+                    // same song at 0:00, both the waveform and timestamp slide
+                    // smoothly back to zero instead of snapping or stalling.
+                    dialog.seek_glide = true;
+                }
                 let sent = self
                     .media_dialog
                     .as_ref()
@@ -726,6 +988,7 @@ impl App {
                 if !sent {
                     self.run_media_dialog_command("previous");
                 }
+                self.dirty_media_dialog = true;
             }
             MediaDialogAction::PlayPause => {
                 if self.status.media.is_none()
@@ -736,6 +999,17 @@ impl App {
                 {
                     return;
                 }
+                // Snapshot exact displayed position so pause/resume stays locked
+                // with zero jump while waiting for MPRIS status feedback.
+                let now = Instant::now();
+                let current_pos = self
+                    .media_dialog_model(now)
+                    .media
+                    .and_then(|m| m.position_ms);
+                if let (Some(dialog), Some(pos)) = (self.media_dialog.as_mut(), current_pos) {
+                    dialog.position_base_ms = pos;
+                    dialog.position_base_at = now;
+                }
                 let sent = self
                     .media_dialog
                     .as_ref()
@@ -744,6 +1018,7 @@ impl App {
                 if !sent && !self.play_pause_active_media() {
                     eprintln!("Bwliss: media play/pause ignored: could not start playerctl");
                 }
+                self.dirty_media_dialog = true;
             }
             MediaDialogAction::Next => {
                 if self
@@ -777,11 +1052,73 @@ impl App {
     }
 
     pub(super) fn media_dialog_key(&mut self, event: &KeyEvent) {
-        let Some(page) = self.media_dialog.as_ref().map(|dialog| dialog.page) else {
+        let Some((page, eq_open, has_ow)) = self
+            .media_dialog
+            .as_ref()
+            .map(|dialog| (dialog.page, dialog.eq_sheet_open, dialog.cover_open_with.is_some()))
+        else {
             return;
         };
+        if has_ow {
+            let key = match event.keysym {
+                Keysym::Escape => Some(glint::modal::OpenWithKey::Escape),
+                Keysym::Return => Some(glint::modal::OpenWithKey::Enter),
+                Keysym::Up => Some(glint::modal::OpenWithKey::Up),
+                Keysym::Down => Some(glint::modal::OpenWithKey::Down),
+                Keysym::Home => Some(glint::modal::OpenWithKey::Home),
+                Keysym::End => Some(glint::modal::OpenWithKey::End),
+                Keysym::space => Some(glint::modal::OpenWithKey::Space),
+                _ => event
+                    .utf8
+                    .as_deref()
+                    .and_then(|s| s.chars().next())
+                    .filter(|c| !c.is_control())
+                    .map(glint::modal::OpenWithKey::Char),
+            };
+            if let Some(key) = key {
+                let outcome = if let Some(dialog) = self.media_dialog.as_mut() {
+                    if let Some(ow) = dialog.cover_open_with.as_mut() {
+                        let apps: Vec<glint::modal::OpenWithApp<'_>> = ow
+                            .items
+                            .iter()
+                            .map(|it| glint::modal::OpenWithApp {
+                                id: &it.id,
+                                name: &it.name,
+                                icon: None,
+                                glyph: it.glyph,
+                                default: it.default,
+                            })
+                            .collect();
+                        let out = ow.ui.handle_key(key, &apps);
+                        let max_scroll = ow.items.len().saturating_sub(4) as f32;
+                        let picked = ow.ui.picked as f32;
+                        if picked < ow.scroll_target {
+                            ow.scroll_target = picked;
+                        } else if picked >= ow.scroll_target + 4.0 {
+                            ow.scroll_target = (picked - 3.0).min(max_scroll);
+                        }
+                        out
+                    } else {
+                        glint::modal::ModalOutcome::Unhandled
+                    }
+                } else {
+                    glint::modal::ModalOutcome::Unhandled
+                };
+                match outcome {
+                    glint::modal::ModalOutcome::Cancel => self.close_cover_open_with(),
+                    glint::modal::ModalOutcome::Confirm => self.confirm_cover_open_with(),
+                    _ => self.dirty_media_dialog = true,
+                }
+            }
+            return;
+        }
         if event.keysym == Keysym::Escape {
-            if page != MediaDialogPage::Player {
+            if eq_open {
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    dialog.eq_sheet_open = false;
+                }
+                self.dirty_media_dialog = true;
+            } else if page != MediaDialogPage::Player {
                 self.set_media_dialog_page(MediaDialogPage::Player);
             } else {
                 self.close_media_dialog();
@@ -789,10 +1126,17 @@ impl App {
             return;
         }
         if event.keysym == Keysym::Tab {
+            if eq_open {
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    dialog.eq_sheet_open = false;
+                }
+                self.dirty_media_dialog = true;
+                return;
+            }
             let next = match page {
                 MediaDialogPage::Player => MediaDialogPage::Lyrics,
                 MediaDialogPage::Lyrics => MediaDialogPage::Queue,
-                MediaDialogPage::Queue => MediaDialogPage::Player,
+                MediaDialogPage::Queue | MediaDialogPage::Equalizer => MediaDialogPage::Player,
             };
             self.set_media_dialog_page(next);
             self.refresh_media_dialog_extras();
@@ -801,6 +1145,17 @@ impl App {
         }
         if let Some(text) = event.utf8.as_deref() {
             match text {
+                "e" | "E" => {
+                    if eq_open {
+                        if let Some(dialog) = self.media_dialog.as_mut() {
+                            dialog.eq_sheet_open = false;
+                        }
+                    } else {
+                        self.activate_media_extra(MediaDialogExtraAction::OpenEqualizer);
+                    }
+                    self.dirty_media_dialog = true;
+                    return;
+                }
                 "l" | "L" => {
                     let next = if page == MediaDialogPage::Lyrics {
                         MediaDialogPage::Player
@@ -952,12 +1307,73 @@ impl App {
         ) {
             return;
         }
+        if let Some(ow) = dialog.cover_open_with.as_ref() {
+            let max_scroll = ow.items.len().saturating_sub(4) as f32;
+            if max_scroll > 0.0 {
+                let delta = -notches * 0.75;
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    if let Some(ow) = dialog.cover_open_with.as_mut() {
+                        ow.scroll_target = (ow.scroll_target + delta).clamp(0.0, max_scroll);
+                    }
+                }
+                self.dirty_media_dialog = true;
+            }
+            return;
+        }
+        if dialog.eq_sheet_open {
+            let Some(layout) = self.media_dialog_layout_at() else {
+                return;
+            };
+            let eq_layout = crate::media_dialog::eq_view_layout(&layout, &self.look);
+            let step = (notches * 0.5).clamp(-3.0, 3.0);
+            if step.abs() < 0.05 {
+                return;
+            }
+            if let Some(dialog) = self.media_dialog.as_mut() {
+                if let Some(band_idx) = eq_layout.band_slots.iter().position(|r| r.contains(x, y)) {
+                    let next = (dialog.eq_state.bands[band_idx] + step)
+                        .clamp(status::equalizer::EQ_MIN_DB, status::equalizer::EQ_MAX_DB);
+                    dialog.eq_state.bands[band_idx] = (next * 2.0).round() * 0.5;
+                    dialog.eq_state.preset = dialog.eq_state.matched_preset_name().to_owned();
+                    dialog.eq_worker.send(status::equalizer::EqCommand::ApplyDebounced(
+                        dialog.eq_state.clone(),
+                    ));
+                    self.dirty_media_dialog = true;
+                    return;
+                }
+                if eq_layout.preamp_hit.contains(x, y) || eq_layout.preamp_row.contains(x, y) {
+                    let next = (dialog.eq_state.preamp_db + step)
+                        .clamp(status::equalizer::EQ_MIN_DB, status::equalizer::EQ_MAX_DB);
+                    dialog.eq_state.preamp_db = (next * 2.0).round() * 0.5;
+                    dialog.eq_worker.send(status::equalizer::EqCommand::ApplyDebounced(
+                        dialog.eq_state.clone(),
+                    ));
+                    self.dirty_media_dialog = true;
+                }
+            }
+            return;
+        }
         if dialog.page == MediaDialogPage::Lyrics {
+            let now = Instant::now();
             let synced = dialog
                 .lyrics
                 .as_ref()
                 .is_none_or(|state| state.lyrics.synced);
-            if !synced {
+            if synced {
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    // Natural-scroll-aligned pixel scrolling for both wheel
+                    // and touchpad deltas on synced lyrics; auto-resumes
+                    // following playback after 4s of inactivity.
+                    let delta_px = notches * self.look.dp(48.0);
+                    if delta_px.abs() > 0.01 {
+                        let base = dialog.lyrics_manual_px.unwrap_or(dialog.anim.lyrics_scroll);
+                        let next = (base + delta_px).max(0.0);
+                        dialog.lyrics_manual_px = Some(next);
+                        dialog.lyrics_scroll_at = Some(now);
+                        self.dirty_media_dialog = true;
+                    }
+                }
+            } else {
                 let max_scroll = dialog
                     .lyrics
                     .as_ref()
@@ -974,6 +1390,7 @@ impl App {
                             .saturating_add_signed(-(steps as isize))
                             .min(max_scroll);
                     }
+                    dialog.lyrics_scroll_at = Some(now);
                     self.dirty_media_dialog = true;
                 }
             }
@@ -1019,6 +1436,7 @@ impl App {
                         dialog.position_base_ms = target;
                         dialog.position_base_at = now;
                         dialog.seek_glide = true;
+                        dialog.seek_guard_until = Some(now + Duration::from_millis(650));
                     }
                 }
                 self.dirty_media_dialog = true;
@@ -1080,7 +1498,16 @@ impl App {
         match action {
             MediaDialogExtraAction::None => {}
             MediaDialogExtraAction::Back => {
-                self.set_media_dialog_page(MediaDialogPage::Player);
+                if self.media_dialog.as_ref().is_some_and(|d| d.eq_sheet_open) {
+                    if let Some(dialog) = self.media_dialog.as_mut() {
+                        dialog.eq_sheet_open = false;
+                        dialog.pressed_extra = None;
+                        dialog.hover_extra = None;
+                    }
+                    self.dirty_media_dialog = true;
+                } else {
+                    self.set_media_dialog_page(MediaDialogPage::Player);
+                }
             }
             MediaDialogExtraAction::OpenLyrics => {
                 self.set_media_dialog_page(MediaDialogPage::Lyrics);
@@ -1090,11 +1517,63 @@ impl App {
                 self.set_media_dialog_page(MediaDialogPage::Queue);
                 self.refresh_media_dialog_extras();
             }
+            MediaDialogExtraAction::OpenEqualizer => {
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    dialog.eq_sheet_open = true;
+                    dialog.eq_intro_t = if self.motion.reduced { 1.0 } else { 0.0 };
+                    dialog
+                        .eq_worker
+                        .send(status::equalizer::EqCommand::EnsureRunning);
+                }
+                self.dirty_media_dialog = true;
+            }
+            MediaDialogExtraAction::EqToggleEnabled => {
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    dialog.eq_state.enabled = !dialog.eq_state.enabled;
+                    dialog
+                        .eq_worker
+                        .send(status::equalizer::EqCommand::ApplyNow(dialog.eq_state.clone()));
+                }
+                self.dirty_media_dialog = true;
+            }
+            MediaDialogExtraAction::EqReset => {
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    dialog
+                        .eq_state
+                        .apply_preset(&status::equalizer::BUILTIN_PRESETS[0]);
+                    dialog
+                        .eq_worker
+                        .send(status::equalizer::EqCommand::ApplyNow(dialog.eq_state.clone()));
+                }
+                self.dirty_media_dialog = true;
+            }
+            MediaDialogExtraAction::EqOpenEasyEffects => {
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    dialog
+                        .eq_worker
+                        .send(status::equalizer::EqCommand::OpenEasyEffectsUi);
+                }
+            }
+            MediaDialogExtraAction::EqPreset(idx) => {
+                if let Some(preset) = status::equalizer::BUILTIN_PRESETS.get(idx) {
+                    if let Some(dialog) = self.media_dialog.as_mut() {
+                        dialog.eq_state.apply_preset(preset);
+                        dialog
+                            .eq_worker
+                            .send(status::equalizer::EqCommand::ApplyNow(dialog.eq_state.clone()));
+                    }
+                    self.dirty_media_dialog = true;
+                }
+            }
+            MediaDialogExtraAction::EqBand(_) | MediaDialogExtraAction::EqPreamp => {}
             MediaDialogExtraAction::SeekLyricMs(ms) => {
                 if self.status_service.seek(ms as f64 / 1000.0) {
+                    let now = Instant::now();
                     if let Some(dialog) = self.media_dialog.as_mut() {
                         dialog.position_base_ms = ms;
-                        dialog.position_base_at = Instant::now();
+                        dialog.position_base_at = now;
+                        dialog.seek_glide = true;
+                        dialog.seek_guard_until = Some(now + Duration::from_millis(650));
                         if let Some(lyrics) = dialog.lyrics.as_mut() {
                             lyrics.update(ms);
                         }
@@ -1157,14 +1636,116 @@ impl App {
             return;
         };
         let now = Instant::now();
-        let page = self
+        // Centered OpenWith popup (triggered by clicking the album cover) takes priority.
+        if self
             .media_dialog
             .as_ref()
-            .map_or(MediaDialogPage::Player, |dialog| dialog.page);
+            .is_some_and(|d| d.cover_open_with.as_ref().is_some_and(|ow| !ow.closing))
+        {
+            match kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(dialog) = self.media_dialog.as_mut() {
+                        if let Some(ow) = dialog.cover_open_with.as_mut() {
+                            let new_hover = ow
+                                .layout
+                                .rows
+                                .iter()
+                                .position(|r| r.w > 0.5 && r.h > 0.5 && r.contains(x, y));
+                            let new_confirm = ow.layout.confirm.is_some_and(|r| r.contains(x, y));
+                            let new_cancel = ow.layout.cancel.is_some_and(|r| r.contains(x, y));
+                            if ow.ui.hover != new_hover
+                                || ow.ui.hover_confirm != new_confirm
+                                || ow.ui.hover_cancel != new_cancel
+                            {
+                                ow.ui.hover = new_hover;
+                                ow.ui.hover_confirm = new_confirm;
+                                ow.ui.hover_cancel = new_cancel;
+                                self.dirty_media_dialog = true;
+                            }
+                        }
+                    }
+                }
+                PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                    enum OwAct {
+                        None,
+                        Close,
+                        Confirm,
+                        Pick(usize),
+                    }
+                    let act = {
+                        let ow = self.media_dialog.as_ref().unwrap().cover_open_with.as_ref().unwrap();
+                        if ow.layout.cancel.is_some_and(|r| r.contains(x, y))
+                            || !ow.layout.card.contains(x, y)
+                        {
+                            OwAct::Close
+                        } else if ow.layout.confirm.is_some_and(|r| r.contains(x, y)) {
+                            OwAct::Confirm
+                        } else if let Some(idx) = ow
+                            .layout
+                            .rows
+                            .iter()
+                            .position(|r| r.w > 0.5 && r.h > 0.5 && r.contains(x, y))
+                        {
+                            OwAct::Pick(idx)
+                        } else {
+                            OwAct::None
+                        }
+                    };
+                    match act {
+                        OwAct::Close => self.close_cover_open_with(),
+                        OwAct::Confirm => self.confirm_cover_open_with(),
+                        OwAct::Pick(idx) => {
+                            let same = self
+                                .media_dialog
+                                .as_ref()
+                                .and_then(|d| d.cover_open_with.as_ref())
+                                .is_some_and(|ow| ow.ui.picked == idx);
+                            if let Some(dialog) = self.media_dialog.as_mut() {
+                                if let Some(ow) = dialog.cover_open_with.as_mut() {
+                                    ow.ui.picked = idx;
+                                }
+                            }
+                            if same {
+                                self.confirm_cover_open_with();
+                            } else {
+                                self.dirty_media_dialog = true;
+                            }
+                        }
+                        OwAct::None => {}
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let notches = glint::scroll::axis_notches(
+                        vertical.absolute,
+                        vertical.discrete,
+                        vertical.value120,
+                    );
+                    self.media_dialog_wheel(x, y, (notches, 0.0));
+                }
+                _ => {}
+            }
+            return;
+        }
+        let (page, eq_open) = self
+            .media_dialog
+            .as_ref()
+            .map_or((MediaDialogPage::Player, false), |dialog| {
+                (dialog.page, dialog.eq_sheet_open)
+            });
         let extras = self.media_dialog_extras(now);
-        let extra_hit = hit_media_dialog_extras(&layout, &extras, &self.look, x, y);
+        let extra_hit = if eq_open {
+            crate::media_dialog::hit_eq_sheet(&layout, &self.look, x, y)
+        } else {
+            hit_media_dialog_extras(&layout, &extras, &self.look, x, y)
+        };
         let mut hit = hit_media_dialog_with_controls(&layout, &extras.controls, &self.look, x, y);
-        if extra_hit != MediaDialogExtraAction::None {
+        if eq_open && hit != MediaDialogAction::Outside {
+            hit = MediaDialogAction::Noop;
+        } else if extra_hit != MediaDialogExtraAction::None
+            || (page != MediaDialogPage::Player
+                && hit != MediaDialogAction::Outside
+                && hit != MediaDialogAction::Close)
+        {
             hit = MediaDialogAction::Noop;
         }
         let length = self
@@ -1176,14 +1757,92 @@ impl App {
         if length == 0 && hit == MediaDialogAction::Seek {
             hit = MediaDialogAction::Noop;
         }
+        let over_viz = !eq_open
+            && page == MediaDialogPage::Player
+            && layout.viz_strip.is_some_and(|r| {
+                x >= r.x - self.look.dp(6.0)
+                    && x <= r.right() + self.look.dp(6.0)
+                    && y >= r.y - self.look.dp(4.0)
+                    && y <= r.bottom() + self.look.dp(4.0)
+            });
         let fraction = crate::render::slider::fraction_at(layout.progress, self.look.dp(4.0), x);
         let vol_fraction =
             crate::render::slider::fraction_at(layout.volume_slider, self.look.dp(4.0), x) as f64;
         match kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                if eq_open {
+                    let eq_layout = crate::media_dialog::eq_view_layout(&layout, &self.look);
+                    if let Some(dialog) = self.media_dialog.as_mut() {
+                        if let Some(band_idx) = dialog.eq_dragging_band {
+                            let db = crate::media_dialog::eq_db_at_y(eq_layout.band_tracks[band_idx], y);
+                            if (dialog.eq_state.bands[band_idx] - db).abs() > 0.01 {
+                                dialog.eq_state.bands[band_idx] = db;
+                                dialog.eq_display_bands[band_idx] = db;
+                                dialog.eq_state.preset =
+                                    dialog.eq_state.matched_preset_name().to_owned();
+                                dialog
+                                    .eq_worker
+                                    .send(status::equalizer::EqCommand::ApplyDebounced(
+                                        dialog.eq_state.clone(),
+                                    ));
+                            }
+                            self.dirty_media_dialog = true;
+                            return;
+                        }
+                        if dialog.eq_dragging_preamp {
+                            let db = crate::media_dialog::eq_preamp_at_x(eq_layout.preamp_track, x);
+                            if (dialog.eq_state.preamp_db - db).abs() > 0.01 {
+                                dialog.eq_state.preamp_db = db;
+                                dialog.eq_display_preamp = db;
+                                dialog
+                                    .eq_worker
+                                    .send(status::equalizer::EqCommand::ApplyDebounced(
+                                        dialog.eq_state.clone(),
+                                    ));
+                            }
+                            self.dirty_media_dialog = true;
+                            return;
+                        }
+                    }
+                }
+                if page == MediaDialogPage::Lyrics {
+                    let body = crate::media_dialog::page_body_rect(&layout, &self.look);
+                    let in_sb = x >= body.right() - self.look.dp(14.0)
+                        && x <= body.right() + self.look.dp(10.0)
+                        && y >= body.y
+                        && y <= body.bottom();
+                    if let Some(dialog) = self.media_dialog.as_mut() {
+                        dialog.lyrics_sb_hover = in_sb || dialog.lyrics_sb_dragging;
+                        if dialog.lyrics_sb_dragging {
+                            let frac = ((y - body.y) / body.h.max(1.0)).clamp(0.0, 1.0);
+                            if let Some(state) = dialog.lyrics.as_ref() {
+                                let est_h = (state.lyrics.lines.len() as f32 * self.look.dp(42.0)
+                                    - body.h)
+                                    .max(0.0);
+                                dialog.lyrics_manual_px = Some(frac * est_h);
+                                dialog.lyrics_scroll_lines =
+                                    ((frac * (state.lyrics.lines.len().saturating_sub(1)) as f32)
+                                        .round()) as usize;
+                            }
+                            dialog.lyrics_scroll_at = Some(now);
+                            self.dirty_media_dialog = true;
+                            return;
+                        }
+                    }
+                }
                 let hover = hit.is_control().then_some(hit);
                 let hover_extra = (extra_hit != MediaDialogExtraAction::None).then_some(extra_hit);
                 if let Some(dialog) = self.media_dialog.as_mut() {
+                    if dialog.viz_hover != over_viz {
+                        dialog.viz_hover = over_viz;
+                        self.dirty_media_dialog = true;
+                    }
+                    if hit == MediaDialogAction::Seek || dialog.scrub.is_some() {
+                        dialog.wave_hover_x = Some(x);
+                        self.dirty_media_dialog = true;
+                    } else if dialog.wave_hover_x.take().is_some() {
+                        self.dirty_media_dialog = true;
+                    }
                     if dialog.scrub.is_some() {
                         dialog.scrub = Some(fraction);
                         self.dirty_media_dialog = true;
@@ -1210,8 +1869,18 @@ impl App {
             }
             PointerEventKind::Leave { .. } => {
                 if let Some(dialog) = self.media_dialog.as_mut() {
+                    if dialog.eq_dragging_band.take().is_some() || dialog.eq_dragging_preamp {
+                        dialog.eq_dragging_preamp = false;
+                        dialog
+                            .eq_worker
+                            .send(status::equalizer::EqCommand::ApplyNow(dialog.eq_state.clone()));
+                    }
                     dialog.scrub = None;
                     dialog.vol_scrub = None;
+                    dialog.wave_hover_x = None;
+                    dialog.viz_hover = false;
+                    dialog.lyrics_sb_hover = false;
+                    dialog.lyrics_sb_dragging = false;
                     let changed = dialog.hover.take().is_some()
                         | dialog.pressed.take().is_some()
                         | dialog.hover_extra.take().is_some()
@@ -1222,6 +1891,108 @@ impl App {
                 }
             }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                if eq_open {
+                    let eq_layout = crate::media_dialog::eq_view_layout(&layout, &self.look);
+                    if let Some(band_idx) = eq_layout.band_slots.iter().position(|r| r.contains(x, y)) {
+                        if let Some(dialog) = self.media_dialog.as_mut() {
+                            let is_dbl = dialog.last_eq_band_click.is_some_and(|(prev_i, prev_at)| {
+                                prev_i == band_idx
+                                    && now.saturating_duration_since(prev_at)
+                                        < Duration::from_millis(350)
+                            });
+                            if is_dbl {
+                                dialog.last_eq_band_click = None;
+                                dialog.eq_state.bands[band_idx] = 0.0;
+                                dialog.eq_state.preset =
+                                    dialog.eq_state.matched_preset_name().to_owned();
+                                dialog
+                                    .eq_worker
+                                    .send(status::equalizer::EqCommand::ApplyNow(
+                                        dialog.eq_state.clone(),
+                                    ));
+                            } else {
+                                dialog.last_eq_band_click = Some((band_idx, now));
+                                let db = crate::media_dialog::eq_db_at_y(
+                                    eq_layout.band_tracks[band_idx],
+                                    y,
+                                );
+                                dialog.eq_dragging_band = Some(band_idx);
+                                dialog.eq_state.bands[band_idx] = db;
+                                dialog.eq_display_bands[band_idx] = db;
+                                dialog.eq_state.preset =
+                                    dialog.eq_state.matched_preset_name().to_owned();
+                                dialog
+                                    .eq_worker
+                                    .send(status::equalizer::EqCommand::ApplyDebounced(
+                                        dialog.eq_state.clone(),
+                                    ));
+                            }
+                            self.dirty_media_dialog = true;
+                        }
+                        return;
+                    }
+                    if eq_layout.preamp_hit.contains(x, y) {
+                        if let Some(dialog) = self.media_dialog.as_mut() {
+                            let db = crate::media_dialog::eq_preamp_at_x(eq_layout.preamp_track, x);
+                            dialog.eq_dragging_preamp = true;
+                            dialog.eq_state.preamp_db = db;
+                            dialog.eq_display_preamp = db;
+                            dialog
+                                .eq_worker
+                                .send(status::equalizer::EqCommand::ApplyDebounced(
+                                    dialog.eq_state.clone(),
+                                ));
+                            self.dirty_media_dialog = true;
+                        }
+                        return;
+                    }
+                }
+                if over_viz {
+                    let opened_eq = if let Some(dialog) = self.media_dialog.as_mut() {
+                        let is_dbl = dialog.last_viz_click.is_some_and(|at| {
+                            now.saturating_duration_since(at) < Duration::from_millis(360)
+                        });
+                        if is_dbl {
+                            dialog.last_viz_click = None;
+                            true
+                        } else {
+                            dialog.last_viz_click = Some(now);
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if opened_eq {
+                        self.activate_media_extra(MediaDialogExtraAction::OpenEqualizer);
+                    }
+                    return;
+                }
+                if page == MediaDialogPage::Lyrics {
+                    let body = crate::media_dialog::page_body_rect(&layout, &self.look);
+                    if x >= body.right() - self.look.dp(14.0)
+                        && x <= body.right() + self.look.dp(10.0)
+                        && y >= body.y
+                        && y <= body.bottom()
+                    {
+                        if let Some(dialog) = self.media_dialog.as_mut() {
+                            dialog.lyrics_sb_dragging = true;
+                            dialog.lyrics_sb_hover = true;
+                            let frac = ((y - body.y) / body.h.max(1.0)).clamp(0.0, 1.0);
+                            if let Some(state) = dialog.lyrics.as_ref() {
+                                let est_h = (state.lyrics.lines.len() as f32 * self.look.dp(42.0)
+                                    - body.h)
+                                    .max(0.0);
+                                dialog.lyrics_manual_px = Some(frac * est_h);
+                                dialog.lyrics_scroll_lines =
+                                    ((frac * (state.lyrics.lines.len().saturating_sub(1)) as f32)
+                                        .round()) as usize;
+                            }
+                            dialog.lyrics_scroll_at = Some(now);
+                            self.dirty_media_dialog = true;
+                        }
+                        return;
+                    }
+                }
                 if extra_hit != MediaDialogExtraAction::None {
                     if let Some(dialog) = self.media_dialog.as_mut() {
                         dialog.hover = None;
@@ -1294,6 +2065,22 @@ impl App {
                 }
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                if let Some(dialog) = self.media_dialog.as_mut() {
+                    if dialog.eq_dragging_band.take().is_some() || dialog.eq_dragging_preamp {
+                        dialog.eq_dragging_preamp = false;
+                        dialog
+                            .eq_worker
+                            .send(status::equalizer::EqCommand::ApplyNow(dialog.eq_state.clone()));
+                        self.dirty_media_dialog = true;
+                        return;
+                    }
+                    if dialog.lyrics_sb_dragging {
+                        dialog.lyrics_sb_dragging = false;
+                        dialog.lyrics_scroll_at = Some(now);
+                        self.dirty_media_dialog = true;
+                        return;
+                    }
+                }
                 let pressed_extra = self
                     .media_dialog
                     .as_mut()
@@ -1337,6 +2124,10 @@ impl App {
                         dialog.position_base_ms = target_ms;
                         dialog.position_base_at = now;
                         dialog.last_position_ms = Some(target_ms);
+                        dialog.seek_guard_until = Some(now + Duration::from_millis(650));
+                        if let Some(lyrics) = dialog.lyrics.as_mut() {
+                            lyrics.update(target_ms);
+                        }
                     }
                     self.dirty_media_dialog = true;
                 }
@@ -1375,7 +2166,179 @@ impl App {
             return;
         }
         let now = Instant::now();
+        self.refresh_media_dialog_extras();
+        let mut eq_animating = false;
+        if let Some(dialog) = self.media_dialog.as_mut() {
+            while let Some(evt) = dialog.eq_worker.poll() {
+                match evt {
+                    status::equalizer::EqEvent::Status(st) => {
+                        dialog.eq_state.status = st;
+                    }
+                    status::equalizer::EqEvent::LoadedState(loaded) => {
+                        dialog.eq_state = loaded;
+                        dialog.eq_display_bands = dialog.eq_state.bands;
+                        dialog.eq_display_preamp = dialog.eq_state.preamp_db;
+                        dialog.eq_enabled_t = if dialog.eq_state.enabled { 1.0 } else { 0.0 };
+                    }
+                }
+            }
+            let ease = if self.motion.reduced { 1.0 } else { 0.24 };
+            let glow_ease = if self.motion.reduced { 1.0 } else { 0.28 };
+            for i in 0..status::equalizer::EQ_BANDS {
+                let target_db = dialog.eq_state.bands[i];
+                let diff = target_db - dialog.eq_display_bands[i];
+                if diff.abs() > 0.01 && dialog.eq_dragging_band != Some(i) {
+                    dialog.eq_display_bands[i] += diff * ease;
+                    eq_animating = true;
+                } else {
+                    dialog.eq_display_bands[i] = target_db;
+                }
+                let h_tgt = if dialog.hover_extra == Some(MediaDialogExtraAction::EqBand(i))
+                    || dialog.eq_dragging_band == Some(i)
+                {
+                    1.0
+                } else {
+                    0.0
+                };
+                let d_tgt = if dialog.eq_dragging_band == Some(i) {
+                    1.0
+                } else {
+                    0.0
+                };
+                if (h_tgt - dialog.eq_band_hover_t[i]).abs() > 0.005 {
+                    dialog.eq_band_hover_t[i] += (h_tgt - dialog.eq_band_hover_t[i]) * glow_ease;
+                    eq_animating = true;
+                } else {
+                    dialog.eq_band_hover_t[i] = h_tgt;
+                }
+                if (d_tgt - dialog.eq_band_drag_t[i]).abs() > 0.005 {
+                    dialog.eq_band_drag_t[i] += (d_tgt - dialog.eq_band_drag_t[i]) * glow_ease;
+                    eq_animating = true;
+                } else {
+                    dialog.eq_band_drag_t[i] = d_tgt;
+                }
+            }
+            let p_diff = dialog.eq_state.preamp_db - dialog.eq_display_preamp;
+            if p_diff.abs() > 0.01 && !dialog.eq_dragging_preamp {
+                dialog.eq_display_preamp += p_diff * ease;
+                eq_animating = true;
+            } else {
+                dialog.eq_display_preamp = dialog.eq_state.preamp_db;
+            }
+            let ph_tgt = if dialog.hover_extra == Some(MediaDialogExtraAction::EqPreamp)
+                || dialog.eq_dragging_preamp
+            {
+                1.0
+            } else {
+                0.0
+            };
+            let pd_tgt = if dialog.eq_dragging_preamp { 1.0 } else { 0.0 };
+            if (ph_tgt - dialog.eq_preamp_hover_t).abs() > 0.005 {
+                dialog.eq_preamp_hover_t += (ph_tgt - dialog.eq_preamp_hover_t) * glow_ease;
+                eq_animating = true;
+            } else {
+                dialog.eq_preamp_hover_t = ph_tgt;
+            }
+            if (pd_tgt - dialog.eq_preamp_drag_t).abs() > 0.005 {
+                dialog.eq_preamp_drag_t += (pd_tgt - dialog.eq_preamp_drag_t) * glow_ease;
+                eq_animating = true;
+            } else {
+                dialog.eq_preamp_drag_t = pd_tgt;
+            }
+            let en_tgt = if dialog.eq_state.enabled { 1.0 } else { 0.0 };
+            if (en_tgt - dialog.eq_enabled_t).abs() > 0.005 {
+                dialog.eq_enabled_t += (en_tgt - dialog.eq_enabled_t) * ease;
+                eq_animating = true;
+            } else {
+                dialog.eq_enabled_t = en_tgt;
+            }
+            if (1.0 - dialog.eq_intro_t).abs() > 0.005 {
+                dialog.eq_intro_t += (1.0 - dialog.eq_intro_t) * (if self.motion.reduced { 1.0 } else { 0.16 });
+                eq_animating = true;
+            } else {
+                dialog.eq_intro_t = 1.0;
+            }
+            let vh_tgt = if dialog.viz_hover { 1.0 } else { 0.0 };
+            if (vh_tgt - dialog.viz_hover_t).abs() > 0.005 {
+                dialog.viz_hover_t += (vh_tgt - dialog.viz_hover_t) * glow_ease;
+                eq_animating = true;
+            } else {
+                dialog.viz_hover_t = vh_tgt;
+            }
+            let sheet_tgt = if dialog.eq_sheet_open { 1.0 } else { 0.0 };
+            if (sheet_tgt - dialog.eq_sheet_t).abs() > 0.004 {
+                dialog.eq_sheet_t += (sheet_tgt - dialog.eq_sheet_t) * (if self.motion.reduced { 1.0 } else { 0.20 });
+                eq_animating = true;
+            } else {
+                dialog.eq_sheet_t = sheet_tgt;
+            }
+            if let Some(ow) = dialog.cover_open_with.as_mut() {
+                let target_p = if ow.closing { 0.0 } else { 1.0 };
+                let dp = target_p - ow.progress;
+                if dp.abs() > 0.005 {
+                    ow.progress += dp * (if self.motion.reduced { 1.0 } else { 0.26 });
+                    eq_animating = true;
+                } else {
+                    ow.progress = target_p;
+                }
+                let pick_diff = ow.ui.picked as f32 - ow.ui.pick_pos;
+                if pick_diff.abs() > 0.005 {
+                    ow.ui.pick_pos += pick_diff * (if self.motion.reduced { 1.0 } else { 0.28 });
+                    eq_animating = true;
+                } else {
+                    ow.ui.pick_pos = ow.ui.picked as f32;
+                }
+                let scroll_diff = ow.scroll_target - ow.ui.scroll_rows;
+                if scroll_diff.abs() > 0.002 {
+                    ow.ui.scroll_rows += scroll_diff * (if self.motion.reduced { 1.0 } else { 0.25 });
+                    eq_animating = true;
+                } else {
+                    ow.ui.scroll_rows = ow.scroll_target;
+                }
+                let ht = if ow.ui.hover.is_some() { 1.0 } else { 0.0 };
+                if (ht - ow.ui.hover_t).abs() > 0.01 {
+                    ow.ui.hover_t += (ht - ow.ui.hover_t) * 0.28;
+                    eq_animating = true;
+                } else {
+                    ow.ui.hover_t = ht;
+                }
+                if ow.closing && ow.progress <= 0.01 {
+                    dialog.cover_open_with = None;
+                }
+            }
+        }
         let model = self.media_dialog_model(now);
+        // Smoothly ease per-line active weight for lyrics dim-out (white -> dimmed).
+        if let Some(dialog) = self.media_dialog.as_mut() {
+            if let (Some(lyrics), Some(media)) = (dialog.lyrics.as_ref(), model.media.as_ref()) {
+                if lyrics.lyrics.synced {
+                    let pos = media.position_ms.unwrap_or(0);
+                    let cur = lyrics.current_index;
+                    let fade_step = if self.motion.reduced { 1.0 } else { 0.14 };
+                    for (idx, entry) in lyrics.lyrics.lines.iter().enumerate() {
+                        let still_singing = pos >= entry.start_ms
+                            && entry
+                                .words
+                                .iter()
+                                .chain(entry.bg_words.iter())
+                                .map(|w| w.end_ms)
+                                .max()
+                                .is_some_and(|end| pos < end.saturating_add(650));
+                        let active = (cur == Some(idx) || still_singing)
+                            && lyrics.current_interlude.is_none();
+                        let target = if active { 1.0 } else { 0.0 };
+                        let val = dialog.lyrics_line_active_t.entry(idx).or_insert(target);
+                        let diff = target - *val;
+                        if diff.abs() > 0.005 {
+                            *val += diff * fade_step;
+                            eq_animating = true;
+                        } else {
+                            *val = target;
+                        }
+                    }
+                }
+            }
+        }
         let mut extras = self.media_dialog_extras(now);
         // Advance the baked press ripple by wall-clock delta; paint reads
         // the same tween inside each parent element's rect.
@@ -1399,7 +2362,19 @@ impl App {
         let reduced = self.motion.reduced;
         let look = &self.look;
         if let Some(dialog) = self.media_dialog.as_mut() {
-            if let Some(lyrics) = dialog.lyrics.as_ref() {
+            let hover_target = if dialog.lyrics_sb_hover { 1.0 } else { 0.0 };
+            let drag_target = if dialog.lyrics_sb_dragging { 1.0 } else { 0.0 };
+            let step = (0.18f32).min(1.0);
+            dialog.lyrics_sb_hover_t += (hover_target - dialog.lyrics_sb_hover_t) * step;
+            dialog.lyrics_sb_drag_t += (drag_target - dialog.lyrics_sb_drag_t) * step;
+            if let Some(at) = dialog.lyrics_scroll_at {
+                if !dialog.lyrics_sb_dragging && now.saturating_duration_since(at) > Duration::from_secs(4) {
+                    dialog.lyrics_manual_px = None;
+                }
+            }
+            if let Some(manual) = dialog.lyrics_manual_px {
+                dialog.anim.sync_lyrics_scroll(manual, reduced, look);
+            } else if let Some(lyrics) = dialog.lyrics.as_ref() {
                 let target = lyrics_scroll_target_for(
                     &model,
                     lyrics,
@@ -1528,6 +2503,7 @@ impl App {
                 glint::render::BlurClip {
                     rect: morph_clip,
                     radius: morph.radius,
+                    feather: 0.0,
                 },
             )
         });
@@ -1571,6 +2547,7 @@ impl App {
         let blur_clip = glint::render::BlurClip {
             rect: morph_clip,
             radius: morph.radius,
+            feather: 0.0,
         };
         let mut scene = if backdrop_scene.is_some() {
             if rounded_clip {
@@ -1591,6 +2568,99 @@ impl App {
             let content = sliding.as_ref().unwrap();
             scene.append_transformed(content, (0.0, 0.0), 1.0);
         }
+        // Bottom-sheet Equalizer overlay: slides smoothly up from the bottom
+        // edge of the panel with a soft scrim, clipped to the panel's rounded shape.
+        let eq_sheet_t = extras.eq_sheet_t.clamp(0.0, 1.0);
+        let eq_sheet_scene = (eq_sheet_t > 0.004 && !entering && closing_at.is_none()).then(|| {
+            let eff_theme = model.art_palette.as_ref().unwrap_or(self.motion.theme());
+            let mut sheet_overlay = Scene::new([0.0; 4]);
+            sheet_overlay.round_rect(
+                panel_face.x,
+                panel_face.y,
+                panel_face.w,
+                panel_face.h,
+                media_layout.radius,
+                [0.0, 0.0, 0.0, 0.42 * eq_sheet_t],
+            );
+            let eq_scene = crate::media_dialog::media_dialog_equalizer_scene(
+                &model,
+                eff_theme,
+                &self.look,
+                &extras,
+                true,
+            );
+            let eased_t = 1.0 - (1.0 - eq_sheet_t).powi(3);
+            let y_off = (1.0 - eased_t) * (panel_face.h + self.look.dp(8.0));
+            sheet_overlay.append_transformed(&eq_scene, (0.0, y_off), 1.0);
+            sheet_overlay.clipped_rounded(
+                0.0,
+                glint::render::BlurClip {
+                    rect: [panel_face.x, panel_face.y, panel_face.w, panel_face.h],
+                    radius: media_layout.radius,
+                    feather: 0.0,
+                },
+            )
+        });
+        // Centered OpenWith popup (triggered by clicking the album cover).
+        let ow_scene = {
+            let Some(surface) = self.media_dialog.as_mut() else {
+                self.dirty_media_dialog = false;
+                return;
+            };
+            surface.cover_open_with.as_mut().map(|ow| {
+                let viewport = Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: surface.logical_w as f32,
+                    h: surface.logical_h as f32,
+                };
+                let apps: Vec<glint::modal::OpenWithApp<'_>> = ow
+                    .items
+                    .iter()
+                    .map(|it| glint::modal::OpenWithApp {
+                        id: &it.id,
+                        name: &it.name,
+                        icon: None,
+                        glyph: it.glyph,
+                        default: it.default,
+                    })
+                    .collect();
+                let mut ow_scene = Scene::new([0.0; 4]);
+                let style = glint::modal::OpenWithStyle {
+                    modal: glint::modal::ModalDialogStyle::glass(
+                        self.look.rad(26.0),
+                        self.look.dp(1.0),
+                    ),
+                    title_size: self.look.fs(20.0),
+                    subtitle_size: self.look.fs(12.5),
+                    row_size: self.look.fs(14.5),
+                    tag_size: self.look.fs(10.5),
+                    always_size: self.look.fs(12.5),
+                    row_h: self.look.dp(44.0),
+                    icon_size: self.look.dp(24.0),
+                    max_visible: 4,
+                };
+                let eff_theme = model.art_palette.as_ref().unwrap_or(self.motion.theme());
+                let subtitle = model
+                    .media
+                    .as_ref()
+                    .map(|m| m.title.as_str())
+                    .unwrap_or("Media");
+                ow.layout = glint::modal::paint_open_with(
+                    &mut ow_scene,
+                    viewport,
+                    "Open with",
+                    subtitle,
+                    "",
+                    &apps,
+                    &ow.ui,
+                    &style,
+                    eff_theme,
+                    ow.progress,
+                );
+                ow_scene
+            })
+        };
         let outcome = {
             let Some(surface) = self.media_dialog.as_mut() else {
                 self.dirty_media_dialog = false;
@@ -1600,9 +2670,9 @@ impl App {
                 self.dirty_media_dialog = false;
                 return;
             };
-            // Layer order: clipped-blur backdrop (base), panel, then
-            // sliding page content when settled enough to layer it.
-            let mut layers: Vec<&Scene> = Vec::with_capacity(4);
+            // Layer order: clipped-blur backdrop (base), panel, sliding page,
+            // bottom-sheet Equalizer, then centered OpenWith popup.
+            let mut layers: Vec<&Scene> = Vec::with_capacity(6);
             if let Some(backdrop) = &backdrop_scene {
                 layers.push(backdrop);
             }
@@ -1613,6 +2683,12 @@ impl App {
             if use_layers {
                 layers.push(sliding.as_ref().unwrap());
             }
+            if let Some(eq_sheet) = &eq_sheet_scene {
+                layers.push(eq_sheet);
+            }
+            if let Some(ow) = &ow_scene {
+                layers.push(ow);
+            }
             if layers.len() > 1 {
                 self.renderer.render_layers(target, &layers)
             } else {
@@ -1621,7 +2697,12 @@ impl App {
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
-                self.dirty_media_dialog = entering || ripple_active || slide_active;
+                let anim_active = self
+                    .media_dialog
+                    .as_ref()
+                    .is_some_and(|d| d.anim.is_animating());
+                self.dirty_media_dialog =
+                    entering || ripple_active || slide_active || anim_active || eq_animating;
                 self.media_dialog_error = None;
                 if let Some(surface) = self.media_dialog.as_mut() {
                     if !surface.presented_logged {

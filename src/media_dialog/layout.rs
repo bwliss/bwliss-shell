@@ -172,8 +172,28 @@ fn lyrics_metrics(
         if line.text.trim().is_empty() {
             continue;
         }
+        let mut raw_words = status::lyric_line_words(line);
+        // If a provider split a word into syllable tokens (e.g. "Chris" +
+        // "tensen", "nekro" + "man" + "tik") while flagging `space_after: true`,
+        // reconcile case-insensitively against `line.text` so joined syllables
+        // never get a word gap.
+        if !line.text.is_empty() && raw_words.len() > 1 {
+            let lower_line = line.text.to_lowercase();
+            let mut search_from = 0usize;
+            for i in 0..raw_words.len() - 1 {
+                let a = raw_words[i].text.to_lowercase();
+                let b = raw_words[i + 1].text.to_lowercase();
+                let joined = format!("{a}{b}");
+                if let Some(pos) = lower_line[search_from..].find(&joined) {
+                    raw_words[i].space_after = false;
+                    search_from += pos + a.len();
+                } else if let Some(pos) = lower_line[search_from..].find(&a) {
+                    search_from += pos + a.len();
+                }
+            }
+        }
         let rows = wrap_lyrics_words(
-            status::lyric_line_words(line),
+            raw_words,
             font_size,
             LYRICS_WEIGHT,
             max_w,
@@ -263,6 +283,18 @@ fn lyrics_scroll_for_metrics(
         }
         let index = state
             .current_index
+            .or_else(|| {
+                // Avoid snapping back to line 0 during brief gaps right after
+                // an interlude/pause ends: hold the nearest line at or before
+                // `position_ms`, or the first upcoming line.
+                let pos = state.position_ms;
+                state
+                    .lyrics
+                    .lines
+                    .iter()
+                    .rposition(|l| l.start_ms <= pos)
+                    .or_else(|| state.lyrics.lines.iter().position(|l| l.start_ms > pos))
+            })
             .unwrap_or(0)
             .min(state.lyrics.lines.len().saturating_sub(1));
         let line = metrics
@@ -352,20 +384,60 @@ fn row_word_boxes(
         area.x + inset
     };
     let mut boxes = Vec::with_capacity(words.len());
-    for word in words {
-        let ww = text_width_weighted(&word.text, font_size, weight);
-        boxes.push(LyricsWordBox {
-            text: word.text.clone(),
-            start_ms: word.start_ms,
-            end_ms: word.end_ms,
-            rect: Rect {
-                x,
-                y: row_y,
-                w: ww,
-                h: row_h,
-            },
-        });
-        x += ww + if word.space_after { space_w } else { 0.0 };
+    let mut i = 0;
+    while i < words.len() {
+        // Measure contiguous syllable runs (`space_after == false`) as a
+        // single string prefix diff so kerning matches Mixtapes with zero
+        // extra gap between syllables.
+        let run_start = i;
+        while i + 1 < words.len() && !words[i].space_after {
+            i += 1;
+        }
+        let run_end = i;
+        if run_start == run_end {
+            let word = &words[run_start];
+            let ww = text_width_weighted(&word.text, font_size, weight);
+            boxes.push(LyricsWordBox {
+                text: word.text.clone(),
+                start_ms: word.start_ms,
+                end_ms: word.end_ms,
+                rect: Rect {
+                    x,
+                    y: row_y,
+                    w: ww,
+                    h: row_h,
+                },
+            });
+            x += ww + if word.space_after { space_w } else { 0.0 };
+        } else {
+            let mut joined = String::new();
+            let mut prev_w = 0.0f32;
+            let last_idx = run_end - run_start;
+            for (idx, word) in words[run_start..=run_end].iter().enumerate() {
+                joined.push_str(&word.text);
+                // The lightweight `desktop_widgets::text_width` estimate runs
+                // slightly wide on Google Sans Flex; tighten inter-syllable
+                // splits slightly so joined syllables never show a gap.
+                let raw_next = text_width_weighted(&joined, font_size, weight);
+                let next_w = if idx < last_idx { raw_next * 0.96 } else { raw_next };
+                let ww = (next_w - prev_w).max(0.0);
+                boxes.push(LyricsWordBox {
+                    text: word.text.clone(),
+                    start_ms: word.start_ms,
+                    end_ms: word.end_ms,
+                    rect: Rect {
+                        x: x + prev_w,
+                        y: row_y,
+                        w: ww,
+                        h: row_h,
+                    },
+                });
+                prev_w = next_w;
+            }
+            let last_space = words[run_end].space_after;
+            x += prev_w + if last_space { space_w } else { 0.0 };
+        }
+        i += 1;
     }
     boxes
 }
@@ -795,6 +867,9 @@ pub fn hit_media_dialog_extras(
             }
             MediaDialogExtraAction::None
         }
+        MediaDialogPage::Equalizer => {
+            hit_eq_sheet(layout, look, x, y)
+        }
         MediaDialogPage::Lyrics | MediaDialogPage::Queue => {
             if back_button_rect(layout, look).contains(x, y) {
                 return MediaDialogExtraAction::Back;
@@ -851,6 +926,269 @@ pub fn hit_media_dialog_extras(
             }
             MediaDialogExtraAction::None
         }
+    }
+}
+
+/// Shared geometry for the Material 3 Expressive Equalizer bottom sheet
+/// (drag handle, "Go back" breadcrumb, 10 vertical sliders, 2×4 presets, preamp).
+#[derive(Clone, Debug)]
+pub struct EqViewLayout {
+    pub sheet: Rect,
+    pub drag_handle: Rect,
+    pub back_btn: Rect,
+    pub power_switch: Rect,
+    pub reset_btn: Rect,
+    pub open_ee_btn: Rect,
+    pub curve_card: Rect,
+    pub fader_area: Rect,
+    pub band_slots: [Rect; status::equalizer::EQ_BANDS],
+    pub band_tracks: [Rect; status::equalizer::EQ_BANDS],
+    pub label_y: f32,
+    pub preset_rects: [Rect; 8],
+    pub preamp_row: Rect,
+    pub preamp_track: Rect,
+    pub preamp_hit: Rect,
+}
+
+pub fn eq_view_layout(layout: &MediaDialogLayout, look: &LookConfig) -> EqViewLayout {
+    let sheet = layout.panel;
+    let pad = layout.pad;
+    let handle_w = look.dp(36.0).max(28.0);
+    let handle_h = look.dp(4.0).max(3.0);
+    let drag_handle = Rect {
+        x: sheet.cx() - handle_w * 0.5,
+        y: sheet.y + look.dp(7.0),
+        w: handle_w,
+        h: handle_h,
+    };
+
+    let header_h = look.dp(30.0).max(26.0);
+    let header_y = drag_handle.bottom() + look.dp(4.0);
+    let header_cy = header_y + header_h * 0.5;
+    let left = sheet.x + pad;
+    let right = sheet.right() - pad;
+
+    let back_size = look.fs(12.5).max(10.5);
+    let back_w = look.dp(18.0) + text_width_weighted("Go back", back_size, 620) + look.dp(16.0);
+    let back_btn = Rect {
+        x: left,
+        y: header_y,
+        w: back_w.min(sheet.w * 0.42),
+        h: header_h,
+    };
+
+    let switch_w = look.dp(38.0).max(32.0);
+    let switch_h = look.dp(23.0).max(19.0);
+    let power_switch = Rect {
+        x: right - switch_w,
+        y: header_cy - switch_h * 0.5,
+        w: switch_w,
+        h: switch_h,
+    };
+    let btn_sz = look.dp(26.0).max(22.0);
+    let btn_gap = look.dp(4.0);
+    let reset_btn = Rect {
+        x: power_switch.x - btn_gap - btn_sz,
+        y: header_cy - btn_sz * 0.5,
+        w: btn_sz,
+        h: btn_sz,
+    };
+    let open_ee_btn = Rect {
+        x: reset_btn.x - btn_gap - btn_sz,
+        y: header_cy - btn_sz * 0.5,
+        w: btn_sz,
+        h: btn_sz,
+    };
+
+    let body_top = header_y + header_h + look.dp(8.0);
+    let body_bottom = sheet.bottom() - pad * 0.85;
+    let body = Rect {
+        x: left,
+        y: body_top,
+        w: (right - left).max(80.0),
+        h: (body_bottom - body_top).max(140.0),
+    };
+    let section_gap = look.dp(8.0);
+    let preamp_h = look.dp(28.0).max(24.0);
+    let preset_gap = look.dp(6.0);
+    let preset_h = look.dp(26.0).max(22.0);
+    let presets_total_h = preset_h * 2.0 + preset_gap;
+
+    let card_h = (body.h - presets_total_h - preamp_h - section_gap * 2.0).max(96.0);
+    let curve_card = Rect {
+        x: body.x,
+        y: body.y,
+        w: body.w,
+        h: card_h,
+    };
+
+    let inner_pad_x = look.dp(10.0);
+    let inner_pad_top = look.dp(16.0);
+    let label_h = look.dp(16.0);
+    let inner_pad_bot = look.dp(7.0);
+    let fader_area = Rect {
+        x: curve_card.x + inner_pad_x,
+        y: curve_card.y + inner_pad_top,
+        w: (curve_card.w - inner_pad_x * 2.0).max(40.0),
+        h: (curve_card.h - inner_pad_top - label_h - inner_pad_bot).max(52.0),
+    };
+    let label_y = fader_area.bottom() + look.dp(3.0);
+
+    let zero_rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+    };
+    let mut band_slots = [zero_rect; status::equalizer::EQ_BANDS];
+    let mut band_tracks = [zero_rect; status::equalizer::EQ_BANDS];
+    let col_w = fader_area.w / status::equalizer::EQ_BANDS as f32;
+    let track_w = look.dp(8.0).max(6.0).min(col_w * 0.42);
+    for i in 0..status::equalizer::EQ_BANDS {
+        let sx = fader_area.x + col_w * i as f32;
+        band_slots[i] = Rect {
+            x: sx,
+            y: fader_area.y - look.dp(8.0),
+            w: col_w,
+            h: fader_area.h + label_h + look.dp(8.0),
+        };
+        band_tracks[i] = Rect {
+            x: sx + (col_w - track_w) * 0.5,
+            y: fader_area.y,
+            w: track_w,
+            h: fader_area.h,
+        };
+    }
+
+    let presets_y = curve_card.bottom() + section_gap;
+    let chip_w = (body.w - preset_gap * 3.0) / 4.0;
+    let mut preset_rects = [zero_rect; 8];
+    for row in 0..2 {
+        for col in 0..4 {
+            let idx = row * 4 + col;
+            preset_rects[idx] = Rect {
+                x: body.x + (chip_w + preset_gap) * col as f32,
+                y: presets_y + (preset_h + preset_gap) * row as f32,
+                w: chip_w,
+                h: preset_h,
+            };
+        }
+    }
+
+    let preamp_y = presets_y + presets_total_h + section_gap;
+    let preamp_row = Rect {
+        x: body.x,
+        y: preamp_y,
+        w: body.w,
+        h: preamp_h,
+    };
+    let preamp_label_w = look.dp(50.0);
+    let preamp_val_w = look.dp(56.0);
+    let track_h = look.dp(6.0).max(4.5);
+    let preamp_track = Rect {
+        x: preamp_row.x + preamp_label_w,
+        y: preamp_row.cy() - track_h * 0.5,
+        w: (preamp_row.w - preamp_label_w - preamp_val_w).max(40.0),
+        h: track_h,
+    };
+    let preamp_hit = Rect {
+        x: preamp_track.x - look.dp(6.0),
+        y: preamp_row.y,
+        w: preamp_track.w + look.dp(12.0),
+        h: preamp_row.h,
+    };
+
+    EqViewLayout {
+        sheet,
+        drag_handle,
+        back_btn,
+        power_switch,
+        reset_btn,
+        open_ee_btn,
+        curve_card,
+        fader_area,
+        band_slots,
+        band_tracks,
+        label_y,
+        preset_rects,
+        preamp_row,
+        preamp_track,
+        preamp_hit,
+    }
+}
+
+/// Hit-tests the open Equalizer bottom sheet.
+pub fn hit_eq_sheet(
+    layout: &MediaDialogLayout,
+    look: &LookConfig,
+    x: f32,
+    y: f32,
+) -> MediaDialogExtraAction {
+    let eq = eq_view_layout(layout, look);
+    if eq.back_btn.contains(x, y) {
+        return MediaDialogExtraAction::Back;
+    }
+    if eq.power_switch.contains(x, y) {
+        return MediaDialogExtraAction::EqToggleEnabled;
+    }
+    if eq.reset_btn.contains(x, y) {
+        return MediaDialogExtraAction::EqReset;
+    }
+    if eq.open_ee_btn.contains(x, y) {
+        return MediaDialogExtraAction::EqOpenEasyEffects;
+    }
+    for (i, slot) in eq.band_slots.iter().enumerate() {
+        if slot.contains(x, y) {
+            return MediaDialogExtraAction::EqBand(i);
+        }
+    }
+    for (i, chip) in eq.preset_rects.iter().enumerate() {
+        if chip.contains(x, y) {
+            return MediaDialogExtraAction::EqPreset(i);
+        }
+    }
+    if eq.preamp_hit.contains(x, y) {
+        return MediaDialogExtraAction::EqPreamp;
+    }
+    MediaDialogExtraAction::None
+}
+
+/// Converts a pointer y inside `track` to an EQ gain in `-12..=+12 dB`.
+pub fn eq_db_at_y(track: Rect, y: f32) -> f32 {
+    if track.h <= 1.0 {
+        return 0.0;
+    }
+    let t = ((track.bottom() - y) / track.h).clamp(0.0, 1.0);
+    let raw = status::equalizer::EQ_MIN_DB
+        + t * (status::equalizer::EQ_MAX_DB - status::equalizer::EQ_MIN_DB);
+    // Subtle magnetic detent right around 0 dB so centering by hand feels effortless.
+    if raw.abs() < 0.35 {
+        0.0
+    } else {
+        (raw * 2.0).round() * 0.5
+    }
+}
+
+/// Converts an EQ gain in `-12..=+12 dB` to a y coordinate on `track`.
+pub fn eq_y_for_db(track: Rect, db: f32) -> f32 {
+    let t = ((db - status::equalizer::EQ_MIN_DB)
+        / (status::equalizer::EQ_MAX_DB - status::equalizer::EQ_MIN_DB))
+        .clamp(0.0, 1.0);
+    track.bottom() - t * track.h
+}
+
+/// Converts a pointer x inside `track` to preamp gain in `-12..=+12 dB`.
+pub fn eq_preamp_at_x(track: Rect, x: f32) -> f32 {
+    if track.w <= 1.0 {
+        return 0.0;
+    }
+    let t = ((x - track.x) / track.w).clamp(0.0, 1.0);
+    let raw = status::equalizer::EQ_MIN_DB
+        + t * (status::equalizer::EQ_MAX_DB - status::equalizer::EQ_MIN_DB);
+    if raw.abs() < 0.35 {
+        0.0
+    } else {
+        (raw * 2.0).round() * 0.5
     }
 }
 

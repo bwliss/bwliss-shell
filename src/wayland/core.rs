@@ -636,20 +636,24 @@ impl App {
                 let pos = if let Some(t) = dialog.scrub {
                     (t as f64 * len as f64).round() as u64
                 } else if item.status == status::PlaybackState::Playing {
-                    if let Some(base) = item.position_ms {
+                    if item.position_ms.is_some() {
                         let elapsed = now
                             .checked_duration_since(dialog.position_base_at)
                             .map_or(0, |d| d.as_millis() as u64);
-                        dialog.position_base_ms.max(base).saturating_add(elapsed).min(len)
+                        dialog.position_base_ms.saturating_add(elapsed).min(len)
                     } else {
                         return None;
                     }
+                } else if dialog.seek_guard_until.is_some_and(|until| now < until) {
+                    dialog.position_base_ms.min(len)
                 } else {
                     item.position_ms.unwrap_or(0).min(len)
                 };
                 let prev = dialog.last_position_ms;
+                let jumped_back = prev.is_some_and(|p| pos + 350 < p);
                 let glide = dialog.seek_glide
-                    || prev.is_some_and(|p| p.abs_diff(pos) >= 1500 && dialog.scrub.is_none());
+                    || (dialog.scrub.is_none()
+                        && (jumped_back || prev.is_some_and(|p| p.abs_diff(pos) >= 1200)));
                 dialog.last_position_ms = Some(pos);
                 dialog.seek_glide = false;
                 Some((pos as f32 / len as f32, glide))
@@ -676,6 +680,20 @@ impl App {
             dialog.page_slides.reduced_motion = self.motion.reduced;
             dialog.page_slides.duration = (self.look.bar_ms(320.0) / 1000.0).max(0.05);
             if dialog.page_slides.advance(dt) {
+                self.dirty_media_dialog = true;
+            }
+            while let Some(evt) = dialog.eq_worker.poll() {
+                match evt {
+                    status::equalizer::EqEvent::Status(st) => {
+                        dialog.eq_state.status = st;
+                    }
+                    status::equalizer::EqEvent::LoadedState(loaded) => {
+                        dialog.eq_state = loaded;
+                        dialog.eq_display_bands = dialog.eq_state.bands;
+                        dialog.eq_display_preamp = dialog.eq_state.preamp_db;
+                        dialog.eq_enabled_t = if dialog.eq_state.enabled { 1.0 } else { 0.0 };
+                    }
+                }
                 self.dirty_media_dialog = true;
             }
         }

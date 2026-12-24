@@ -1644,7 +1644,7 @@ mod tests {
         let label = scene
             .texts
             .iter()
-            .find(|text| text.text == "No lyrics loaded")
+            .find(|text| text.text == "No lyrics found")
             .expect("empty label");
         assert_eq!(label.anchor, TextAnchor::Center);
         assert!((label.x - body.cx()).abs() < 1.0);

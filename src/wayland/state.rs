@@ -600,6 +600,12 @@ pub struct MediaDialogSurface {
     pub lyrics_scroll_lines: usize,
     /// Fractional-notch remainder for touchpad line stepping.
     pub lyrics_wheel_accum: f32,
+    pub lyrics_manual_px: Option<f32>,
+    pub lyrics_scroll_at: Option<Instant>,
+    pub lyrics_sb_hover: bool,
+    pub lyrics_sb_dragging: bool,
+    pub lyrics_sb_hover_t: f32,
+    pub lyrics_sb_drag_t: f32,
     pub presented_logged: bool,
     pub ripple: Option<(MediaRippleHit, (f32, f32), glint::widgets::RippleTween)>,
     pub ripple_last: Instant,
@@ -612,10 +618,67 @@ pub struct MediaDialogSurface {
     pub last_position_ms: Option<u64>,
     pub last_track_key: String,
     pub seek_glide: bool,
+    /// Brief optimistic guard after scrub/prev/seek so stale MPRIS polls
+    /// don't rubber-band the slider back before the player acknowledges it.
+    pub seek_guard_until: Option<Instant>,
+    /// Pointer x while hovering the waveform slider (for hover preview pill).
+    pub wave_hover_x: Option<f32>,
+    /// Hover highlight & double-click state for the cava visualiser strip.
+    pub viz_hover: bool,
+    pub viz_hover_t: f32,
+    pub last_viz_click: Option<Instant>,
+    /// Per-line eased active weight `0..=1` for smooth lyrics dim-out.
+    pub lyrics_line_active_t: std::collections::HashMap<usize, f32>,
+    /// Centered `OpenWith` popup opened when clicking the album cover.
+    pub cover_open_with: Option<CoverOpenWithState>,
+    /// Equalizer bottom-sheet open flag and slide progress `0..=1`.
+    pub eq_sheet_open: bool,
+    pub eq_sheet_t: f32,
+    /// EasyEffects 10-band equalizer worker and live UI animation state.
+    pub eq_worker: status::equalizer::EqWorker,
+    pub eq_state: status::equalizer::EqState,
+    pub eq_display_bands: [f32; status::equalizer::EQ_BANDS],
+    pub eq_display_preamp: f32,
+    pub eq_band_hover_t: [f32; status::equalizer::EQ_BANDS],
+    pub eq_band_drag_t: [f32; status::equalizer::EQ_BANDS],
+    pub eq_preamp_hover_t: f32,
+    pub eq_preamp_drag_t: f32,
+    pub eq_enabled_t: f32,
+    pub eq_intro_t: f32,
+    pub eq_dragging_band: Option<usize>,
+    pub eq_dragging_preamp: bool,
+    pub last_eq_band_click: Option<(usize, Instant)>,
     pub marquee_start: Instant,
     /// Last settled track's paint snapshot, frozen while a track-change
     /// transition runs; the outgoing state a new transition starts from.
     pub track_snapshot: Option<TrackSnapshot>,
+}
+
+/// One entry in the centered `OpenWith` popup triggered by clicking the cover.
+#[derive(Clone, Debug)]
+pub enum CoverOpenWithTarget {
+    RaiseActive,
+    SelectPlayer(String),
+    LaunchDesktop { argv: Vec<String> },
+}
+
+#[derive(Clone, Debug)]
+pub struct CoverOpenWithItem {
+    pub id: String,
+    pub name: String,
+    pub glyph: &'static str,
+    pub default: bool,
+    pub target: CoverOpenWithTarget,
+}
+
+#[derive(Clone, Debug)]
+pub struct CoverOpenWithState {
+    pub items: Vec<CoverOpenWithItem>,
+    pub ui: glint::modal::OpenWithState,
+    pub layout: glint::modal::OpenWithLayout,
+    pub scroll_target: f32,
+    pub progress: f32,
+    pub closing: bool,
 }
 
 /// Full-output transparent modal overlay hosting the native control centre.

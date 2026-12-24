@@ -435,7 +435,11 @@ pub struct MediaDialogAnim {
     pub cover_hover_t: f32,
     pub volume_hot_t: f32,
     pub volume_press_t: f32,
+    pub volume_display: f32,
+    pub volume_display_ready: bool,
     pub len_hover_t: f32,
+    pub wave_hover_t: f32,
+    pub wave_drag_t: f32,
     pub seek_progress: f32,
     pub seek_progress_ready: bool,
     /// In-flight track/player change transition, if any.
@@ -450,7 +454,10 @@ pub struct MediaDialogAnim {
     cover_hover_tween: DialogTween,
     volume_hot_tween: DialogTween,
     volume_press_tween: DialogTween,
+    volume_tween: DialogTween,
     len_hover_tween: DialogTween,
+    wave_hover_tween: DialogTween,
+    wave_drag_tween: DialogTween,
     seek_tween: DialogTween,
     track_tween: DialogTween,
     motion_time_scale: f32,
@@ -486,7 +493,11 @@ impl MediaDialogAnim {
             cover_hover_t: 0.0,
             volume_hot_t: 0.0,
             volume_press_t: 0.0,
+            volume_display: 0.0,
+            volume_display_ready: false,
             len_hover_t: 0.0,
+            wave_hover_t: 0.0,
+            wave_drag_t: 0.0,
             seek_progress: 0.0,
             seek_progress_ready: false,
             track: None,
@@ -500,11 +511,18 @@ impl MediaDialogAnim {
             cover_hover_tween: DialogTween::new(0.0),
             volume_hot_tween: DialogTween::new(0.0),
             volume_press_tween: DialogTween::new(0.0),
+            volume_tween: DialogTween::new(0.0),
             len_hover_tween: DialogTween::new(0.0),
+            wave_hover_tween: DialogTween::new(0.0),
+            wave_drag_tween: DialogTween::new(0.0),
             seek_tween: DialogTween::new(0.0),
             track_tween: DialogTween::new(0.0),
             motion_time_scale: bwliss_shell::look::MOTION_BASELINE,
         }
+    }
+
+    pub fn is_seeking(&self) -> bool {
+        self.seek_tween.active
     }
 
     /// Starts the crossfade/slide/wash into a new track or player from the
@@ -719,6 +737,21 @@ impl MediaDialogAnim {
             dur_fast_fx,
             DialogCurve::Effects,
         );
+        if let Some(vol) = controls.volume {
+            let target = vol.clamp(0.0, 1.0) as f32;
+            if !self.volume_display_ready || vol_press || reduced {
+                self.volume_tween = DialogTween::new(target);
+                self.volume_display_ready = true;
+            } else {
+                self.volume_tween.retarget(
+                    target,
+                    look.ms(200.0) / 1000.0,
+                    DialogCurve::OutCubic,
+                );
+            }
+        } else {
+            self.volume_display_ready = false;
+        }
         self.len_hover_tween.retarget(
             if hover == Some(MediaDialogAction::ToggleRemaining) {
                 1.0
@@ -728,6 +761,20 @@ impl MediaDialogAnim {
             dur_fast_fx,
             DialogCurve::Effects,
         );
+        self.wave_hover_tween.retarget(
+            if hover == Some(MediaDialogAction::Seek) || scrubbing {
+                1.0
+            } else {
+                0.0
+            },
+            dur_quick,
+            DialogCurve::OutCubic,
+        );
+        self.wave_drag_tween.retarget(
+            if scrubbing { 1.0 } else { 0.0 },
+            if reduced { 0.0 } else { look.ms(110.0) / 1000.0 },
+            DialogCurve::OutCubic,
+        );
         if let Some((fraction, glide)) = target_progress {
             let clamped = fraction.clamp(0.0, 1.0);
             if !self.seek_progress_ready || scrubbing || reduced || !glide {
@@ -736,7 +783,7 @@ impl MediaDialogAnim {
             } else {
                 self.seek_tween.retarget(
                     clamped,
-                    look.bar_ms(320.0) / 1000.0,
+                    look.bar_ms(280.0) / 1000.0,
                     DialogCurve::EmphasizedDecel,
                 );
             }
@@ -793,7 +840,10 @@ impl MediaDialogAnim {
             | self.cover_hover_tween.advance(dt)
             | self.volume_hot_tween.advance(dt)
             | self.volume_press_tween.advance(dt)
+            | self.volume_tween.advance(dt)
             | self.len_hover_tween.advance(dt)
+            | self.wave_hover_tween.advance(dt)
+            | self.wave_drag_tween.advance(dt)
             | self.seek_tween.advance(dt)
             | self.track_tween.advance(dt)
             | scroll_changed;
@@ -821,7 +871,10 @@ impl MediaDialogAnim {
             || self.cover_hover_tween.active
             || self.volume_hot_tween.active
             || self.volume_press_tween.active
+            || self.volume_tween.active
             || self.len_hover_tween.active
+            || self.wave_hover_tween.active
+            || self.wave_drag_tween.active
             || self.seek_tween.active
             || self.track_tween.active
             || (self.lyrics_scroll_initialized && !self.lyrics_scroll_spring.is_settled())
@@ -835,7 +888,10 @@ impl MediaDialogAnim {
         self.cover_hover_t = self.cover_hover_tween.value.clamp(0.0, 1.0);
         self.volume_hot_t = self.volume_hot_tween.value.clamp(0.0, 1.0);
         self.volume_press_t = self.volume_press_tween.value.clamp(0.0, 1.0);
+        self.volume_display = self.volume_tween.value.clamp(0.0, 1.0);
         self.len_hover_t = self.len_hover_tween.value.clamp(0.0, 1.0);
+        self.wave_hover_t = self.wave_hover_tween.value.clamp(0.0, 1.0);
+        self.wave_drag_t = self.wave_drag_tween.value.clamp(0.0, 1.0);
         self.seek_progress = self.seek_tween.value.clamp(0.0, 1.0);
         if self.lyrics_scroll_initialized {
             self.lyrics_scroll = self.lyrics_scroll_spring.value;
@@ -942,16 +998,18 @@ pub enum MediaDialogPage {
     Player,
     Lyrics,
     Queue,
+    Equalizer,
 }
 
 impl MediaDialogPage {
-    pub const ALL: [Self; 3] = [Self::Player, Self::Lyrics, Self::Queue];
+    pub const ALL: [Self; 4] = [Self::Player, Self::Lyrics, Self::Queue, Self::Equalizer];
 
     pub const fn index(self) -> usize {
         match self {
             Self::Player => 0,
             Self::Lyrics => 1,
             Self::Queue => 2,
+            Self::Equalizer => 3,
         }
     }
 }
@@ -963,6 +1021,16 @@ impl MediaDialogPage {
 pub struct MediaDialogExtras {
     pub page: MediaDialogPage,
     pub lyrics: Option<LyricsState>,
+    /// True while lyrics are being fetched off-thread for the current track.
+    pub lyrics_loading: bool,
+    /// Elapsed loading-indicator time in `glint::loading::STEP_MS` steps.
+    pub lyrics_loading_t: f32,
+    /// Auto-hiding lyrics scrollbar opacity `0..=1`.
+    pub lyrics_scrollbar_alpha: f32,
+    /// Hover grow blend `0..=1` for the lyrics scrollbar.
+    pub lyrics_scrollbar_hover_t: f32,
+    /// Drag blend `0..=1` (eases thumb from accent to white).
+    pub lyrics_scrollbar_drag_t: f32,
     /// Manual scroll offset for unsynced/plain lyrics (in lines).
     pub lyrics_scroll_lines: usize,
     pub lyrics_scroll_px: Option<f32>,
@@ -974,8 +1042,37 @@ pub struct MediaDialogExtras {
     /// Transient wheel feedback shown on the player page (0..=100).
     pub volume_percent: Option<u8>,
     pub seek_preview_ms: Option<u64>,
+    /// Pointer x while hovering the waveform slider (for hover timestamp pill).
+    pub wave_hover_x: Option<f32>,
+    /// Hover highlight progress `0..=1` for the cava visualiser strip.
+    pub viz_hover_t: f32,
+    /// Per-line eased active weight `0..=1` so dismissed lyrics fade smoothly
+    /// from bright white to dimmed instead of snapping.
+    pub lyrics_line_active_t: std::collections::HashMap<usize, f32>,
+    /// Equalizer bottom-sheet slide progress `0..=1` (`0` hidden, `1` open).
+    pub eq_sheet_t: f32,
     pub hover_extra: Option<MediaDialogExtraAction>,
     pub pressed_extra: Option<MediaDialogExtraAction>,
+    /// Current 10-band equalizer state (synced with EasyEffects).
+    pub eq: status::equalizer::EqState,
+    /// Animated display values for the 10 EQ bands (`-12..=+12 dB`).
+    pub eq_display_bands: [f32; status::equalizer::EQ_BANDS],
+    /// Animated display value for the EQ preamp/output gain.
+    pub eq_display_preamp: f32,
+    /// Animated hover/drag glow blends for each EQ band (`0..=1`).
+    pub eq_band_hover_t: [f32; status::equalizer::EQ_BANDS],
+    pub eq_band_drag_t: [f32; status::equalizer::EQ_BANDS],
+    /// Animated preamp hover/drag glow blends (`0..=1`).
+    pub eq_preamp_hover_t: f32,
+    pub eq_preamp_drag_t: f32,
+    /// Animated enabled-switch blend (`0..=1`).
+    pub eq_enabled_t: f32,
+    /// Index of the band currently being dragged, if any.
+    pub eq_dragging_band: Option<usize>,
+    /// Whether the preamp slider is currently being dragged.
+    pub eq_dragging_preamp: bool,
+    /// Animated intro reveal progress for the EQ page (`0..=1`).
+    pub eq_intro_t: f32,
     /// In-flight press ripple (hit, press point relative to the parent
     /// rect, tween), baked into paint at the parent element.
     pub ripple: Option<(MediaRippleHit, (f32, f32), glint::widgets::RippleTween)>,
@@ -994,6 +1091,11 @@ impl Default for MediaDialogExtras {
         Self {
             page: MediaDialogPage::Player,
             lyrics: None,
+            lyrics_loading: false,
+            lyrics_loading_t: 0.0,
+            lyrics_scrollbar_alpha: 0.0,
+            lyrics_scrollbar_hover_t: 0.0,
+            lyrics_scrollbar_drag_t: 0.0,
             lyrics_scroll_lines: 0,
             lyrics_scroll_px: None,
             players: Vec::new(),
@@ -1002,8 +1104,23 @@ impl Default for MediaDialogExtras {
             visualizer: None,
             volume_percent: None,
             seek_preview_ms: None,
+            wave_hover_x: None,
+            viz_hover_t: 0.0,
+            lyrics_line_active_t: std::collections::HashMap::new(),
+            eq_sheet_t: 0.0,
             hover_extra: None,
             pressed_extra: None,
+            eq: status::equalizer::EqState::default(),
+            eq_display_bands: [0.0; status::equalizer::EQ_BANDS],
+            eq_display_preamp: 0.0,
+            eq_band_hover_t: [0.0; status::equalizer::EQ_BANDS],
+            eq_band_drag_t: [0.0; status::equalizer::EQ_BANDS],
+            eq_preamp_hover_t: 0.0,
+            eq_preamp_drag_t: 0.0,
+            eq_enabled_t: 1.0,
+            eq_dragging_band: None,
+            eq_dragging_preamp: false,
+            eq_intro_t: 1.0,
             ripple: None,
             controls: MediaControls::pending(),
             show_remaining: false,
@@ -1136,8 +1253,15 @@ pub enum MediaDialogExtraAction {
     Back,
     OpenLyrics,
     OpenQueue,
+    OpenEqualizer,
     SeekLyricMs(u64),
     SelectPlayer(usize),
     SelectQueueEntry(usize),
     CyclePlayer,
+    EqToggleEnabled,
+    EqReset,
+    EqOpenEasyEffects,
+    EqBand(usize),
+    EqPreset(usize),
+    EqPreamp,
 }
