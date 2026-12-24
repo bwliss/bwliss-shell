@@ -734,67 +734,87 @@ impl App {
         None
     }
 
-    pub(super) fn open_cover_open_with(&mut self) {
-        let Some(media) = self.status.media.clone() else {
-            return;
-        };
-        let Some(dialog) = self.media_dialog.as_ref() else {
-            return;
-        };
-        let mut items: Vec<CoverOpenWithItem> = Vec::new();
-        let active_name = dialog
-            .controls
-            .identity
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| media.player.trim());
-        let active_label = if active_name.is_empty() {
-            "Current player".to_owned()
-        } else {
-            active_name.to_owned()
-        };
-        items.push(CoverOpenWithItem {
-            id: format!("active:{active_label}"),
-            name: active_label.clone(),
-            glyph: "music_note",
-            default: true,
-            target: CoverOpenWithTarget::RaiseActive,
-        });
-        for p in &dialog.players {
-            if p.name.eq_ignore_ascii_case(&active_label) {
-                continue;
+    pub(super) fn export_cover_png(&self) -> Option<std::path::PathBuf> {
+        fn slug(s: &str) -> String {
+            let mut out = String::new();
+            let mut prev_dash = false;
+            for ch in s.chars() {
+                if ch.is_ascii_alphanumeric() {
+                    out.push(ch.to_ascii_lowercase());
+                    prev_dash = false;
+                } else if !prev_dash && !out.is_empty() {
+                    out.push('-');
+                    prev_dash = true;
+                }
             }
-            items.push(CoverOpenWithItem {
-                id: format!("player:{}", p.instance),
-                name: p.name.clone(),
-                glyph: "play_circle",
-                default: false,
-                target: CoverOpenWithTarget::SelectPlayer(p.instance.clone()),
-            });
-            if items.len() >= 4 {
-                break;
-            }
+            out.trim_matches('-').to_owned()
         }
+        let asset = self.media_art_asset.as_ref()?;
+        let (title, artist) = self
+            .status
+            .media
+            .as_ref()
+            .map(|m| (slug(&m.title), slug(&m.artist)))
+            .unwrap_or_default();
+        let song_part = if title.is_empty() { "unknown" } else { &title };
+        let artist_part = if artist.is_empty() { "unknown" } else { &artist };
+        let filename = format!("tmp---{song_part}--{artist_part}---cover.png");
+        let path = std::path::PathBuf::from("/tmp").join(filename);
+        let mut buf = Vec::new();
+        let encoder = image::codecs::png::PngEncoder::new(&mut buf);
+        image::ImageEncoder::write_image(
+            encoder,
+            &asset.pixels,
+            asset.width,
+            asset.height,
+            image::ExtendedColorType::Rgba8,
+        )
+        .ok()?;
+        std::fs::write(&path, buf).ok()?;
+        Some(path)
+    }
+
+    pub(super) fn open_cover_open_with(&mut self) {
+        let Some(cover_path) = self.export_cover_png() else {
+            return;
+        };
+        let default_desktop = std::process::Command::new("xdg-mime")
+            .args(["query", "default", "image/png"])
+            .output()
+            .ok()
+            .and_then(|o| {
+                o.status
+                    .success()
+                    .then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            })
+            .filter(|s| !s.is_empty());
+        let mut items: Vec<CoverOpenWithItem> = Vec::new();
         if let Ok(index) = bwliss_shell::apps::AppIndex::discover() {
-            for entry in &index.entries {
+            let mut candidates: Vec<_> = index
+                .entries
+                .iter()
+                .filter(|entry| {
+                    let is_default = default_desktop
+                        .as_deref()
+                        .is_some_and(|d| entry.id.eq_ignore_ascii_case(d));
+                    let is_image_viewer = entry.categories.iter().any(|c| {
+                        matches!(
+                            c.as_str(),
+                            "Graphics" | "Viewer" | "Photography" | "RasterGraphics" | "2DGraphics"
+                        )
+                    });
+                    is_default || is_image_viewer
+                })
+                .collect();
+            candidates.sort_by_key(|entry| {
+                let is_default = default_desktop
+                    .as_deref()
+                    .is_some_and(|d| entry.id.eq_ignore_ascii_case(d));
+                (!is_default, entry.name.to_ascii_lowercase())
+            });
+            for entry in candidates {
                 if items.len() >= 8 {
                     break;
-                }
-                let is_media = entry.categories.iter().any(|c| {
-                    matches!(
-                        c.as_str(),
-                        "Audio" | "Music" | "Player" | "AudioVideo" | "Multimedia"
-                    )
-                });
-                if !is_media {
-                    continue;
-                }
-                if items
-                    .iter()
-                    .any(|it| it.name.eq_ignore_ascii_case(&entry.name))
-                {
-                    continue;
                 }
                 let Ok(argv) = entry.launch_argv() else {
                     continue;
@@ -802,18 +822,32 @@ impl App {
                 if argv.is_empty() {
                     continue;
                 }
+                let is_default = default_desktop
+                    .as_deref()
+                    .is_some_and(|d| entry.id.eq_ignore_ascii_case(d));
+                let icon = (!entry.icon.is_empty())
+                    .then(|| self.icons.load(&entry.icon, 64))
+                    .flatten();
                 items.push(CoverOpenWithItem {
                     id: entry.id.clone(),
                     name: entry.name.clone(),
-                    glyph: "apps",
-                    default: false,
-                    target: CoverOpenWithTarget::LaunchDesktop { argv },
+                    icon,
+                    glyph: "image",
+                    default: is_default,
+                    target: CoverOpenWithTarget::LaunchDesktop {
+                        argv,
+                        desktop_id: entry.id.clone(),
+                    },
                 });
             }
+        }
+        if items.is_empty() {
+            return;
         }
         if let Some(dialog) = self.media_dialog.as_mut() {
             dialog.cover_open_with = Some(CoverOpenWithState {
                 items,
+                cover_path,
                 ui: glint::modal::OpenWithState::default(),
                 layout: glint::modal::OpenWithLayout::default(),
                 scroll_target: 0.0,
@@ -838,50 +872,37 @@ impl App {
     }
 
     pub(super) fn confirm_cover_open_with(&mut self) {
-        let target = self
+        let info = self
             .media_dialog
             .as_ref()
             .and_then(|d| d.cover_open_with.as_ref())
-            .and_then(|ow| ow.items.get(ow.ui.picked))
-            .map(|it| it.target.clone());
+            .and_then(|ow| {
+                ow.items
+                    .get(ow.ui.picked)
+                    .map(|it| (it.target.clone(), ow.cover_path.clone(), ow.ui.always))
+            });
         self.close_cover_open_with();
-        let Some(target) = target else {
+        let Some((target, cover_path, always)) = info else {
             return;
         };
         match target {
-            CoverOpenWithTarget::RaiseActive => {
-                let sent = self
-                    .media_dialog
-                    .as_ref()
-                    .and_then(|d| d.controls_worker.as_ref())
-                    .is_some_and(|w| w.send(status::media_controls::MediaControlCommand::Raise));
-                if !sent {
-                    self.status_service.raise_player();
-                }
-            }
-            CoverOpenWithTarget::SelectPlayer(instance) => {
-                if let Some(dialog) = self.media_dialog.as_mut() {
-                    dialog.active_player = Some(instance.clone());
-                    if let Some(w) = dialog.controls_worker.as_ref() {
-                        w.send(status::media_controls::MediaControlCommand::SetTarget {
-                            pinned: Some(instance.clone()),
-                            fallback_name: None,
-                        });
-                        w.send(status::media_controls::MediaControlCommand::Raise);
-                    }
-                }
-                if self.status_service.select_player(Some(&instance)) {
-                    self.refresh_media_dialog_extras();
-                }
-            }
-            CoverOpenWithTarget::LaunchDesktop { argv } => {
-                if let Some((prog, args)) = argv.split_first() {
-                    let _ = std::process::Command::new(prog)
-                        .args(args)
+            CoverOpenWithTarget::LaunchDesktop { argv, desktop_id } => {
+                if always && !desktop_id.is_empty() {
+                    let _ = std::process::Command::new("xdg-mime")
+                        .args(["default", &desktop_id, "image/png"])
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::null())
                         .spawn();
+                }
+                if let Some((prog, args)) = argv.split_first() {
+                    let mut cmd = std::process::Command::new(prog);
+                    cmd.args(args)
+                        .arg(&cover_path)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null());
+                    let _ = cmd.spawn();
                 }
             }
         }
@@ -891,10 +912,14 @@ impl App {
     pub(super) fn activate_media_dialog(&mut self, action: MediaDialogAction) {
         match action {
             MediaDialogAction::Cover => {
-                if self.status.media.is_none() {
-                    return;
+                if let Some(path) = self.export_cover_png() {
+                    let _ = std::process::Command::new("xdg-open")
+                        .arg(path)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
                 }
-                self.open_cover_open_with();
             }
             MediaDialogAction::Shuffle => {
                 let Some(dialog) = self.media_dialog.as_mut() else {
@@ -1310,7 +1335,7 @@ impl App {
         if let Some(ow) = dialog.cover_open_with.as_ref() {
             let max_scroll = ow.items.len().saturating_sub(4) as f32;
             if max_scroll > 0.0 {
-                let delta = -notches * 0.75;
+                let delta = notches * 0.75;
                 if let Some(dialog) = self.media_dialog.as_mut() {
                     if let Some(ow) = dialog.cover_open_with.as_mut() {
                         ow.scroll_target = (ow.scroll_target + delta).clamp(0.0, max_scroll);
@@ -1653,13 +1678,16 @@ impl App {
                                 .position(|r| r.w > 0.5 && r.h > 0.5 && r.contains(x, y));
                             let new_confirm = ow.layout.confirm.is_some_and(|r| r.contains(x, y));
                             let new_cancel = ow.layout.cancel.is_some_and(|r| r.contains(x, y));
+                            let new_always = ow.layout.always.is_some_and(|r| r.contains(x, y));
                             if ow.ui.hover != new_hover
                                 || ow.ui.hover_confirm != new_confirm
                                 || ow.ui.hover_cancel != new_cancel
+                                || ow.ui.hover_always != new_always
                             {
                                 ow.ui.hover = new_hover;
                                 ow.ui.hover_confirm = new_confirm;
                                 ow.ui.hover_cancel = new_cancel;
+                                ow.ui.hover_always = new_always;
                                 self.dirty_media_dialog = true;
                             }
                         }
@@ -1670,6 +1698,7 @@ impl App {
                         None,
                         Close,
                         Confirm,
+                        ToggleAlways,
                         Pick(usize),
                     }
                     let act = {
@@ -1680,6 +1709,8 @@ impl App {
                             OwAct::Close
                         } else if ow.layout.confirm.is_some_and(|r| r.contains(x, y)) {
                             OwAct::Confirm
+                        } else if ow.layout.always.is_some_and(|r| r.contains(x, y)) {
+                            OwAct::ToggleAlways
                         } else if let Some(idx) = ow
                             .layout
                             .rows
@@ -1694,6 +1725,14 @@ impl App {
                     match act {
                         OwAct::Close => self.close_cover_open_with(),
                         OwAct::Confirm => self.confirm_cover_open_with(),
+                        OwAct::ToggleAlways => {
+                            if let Some(dialog) = self.media_dialog.as_mut() {
+                                if let Some(ow) = dialog.cover_open_with.as_mut() {
+                                    ow.ui.always = !ow.ui.always;
+                                }
+                            }
+                            self.dirty_media_dialog = true;
+                        }
                         OwAct::Pick(idx) => {
                             let same = self
                                 .media_dialog
@@ -1888,6 +1927,12 @@ impl App {
                     if changed {
                         self.dirty_media_dialog = true;
                     }
+                }
+            }
+            PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => {
+                if !eq_open && layout.cover.contains(x, y) {
+                    self.open_cover_open_with();
+                    return;
                 }
             }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
@@ -2275,11 +2320,19 @@ impl App {
             if let Some(ow) = dialog.cover_open_with.as_mut() {
                 let target_p = if ow.closing { 0.0 } else { 1.0 };
                 let dp = target_p - ow.progress;
-                if dp.abs() > 0.005 {
-                    ow.progress += dp * (if self.motion.reduced { 1.0 } else { 0.26 });
+                if dp.abs() > 0.002 {
+                    let rate = if ow.closing { 0.22 } else { 0.18 };
+                    ow.progress += dp * (if self.motion.reduced { 1.0 } else { rate });
                     eq_animating = true;
                 } else {
                     ow.progress = target_p;
+                }
+                let at = if ow.ui.always { 1.0 } else { 0.0 };
+                if (at - ow.ui.always_t).abs() > 0.005 {
+                    ow.ui.always_t += (at - ow.ui.always_t) * (if self.motion.reduced { 1.0 } else { 0.26 });
+                    eq_animating = true;
+                } else {
+                    ow.ui.always_t = at;
                 }
                 let pick_diff = ow.ui.picked as f32 - ow.ui.pick_pos;
                 if pick_diff.abs() > 0.005 {
@@ -2620,17 +2673,19 @@ impl App {
                     .map(|it| glint::modal::OpenWithApp {
                         id: &it.id,
                         name: &it.name,
-                        icon: None,
+                        icon: it.icon.clone(),
                         glyph: it.glyph,
                         default: it.default,
                     })
                     .collect();
                 let mut ow_scene = Scene::new([0.0; 4]);
+                let mut modal_style = glint::modal::ModalDialogStyle::glass(
+                    self.look.rad(26.0),
+                    self.look.dp(1.0),
+                );
+                modal_style.elevation = glint::widgets::Elevation::Medium;
                 let style = glint::modal::OpenWithStyle {
-                    modal: glint::modal::ModalDialogStyle::glass(
-                        self.look.rad(26.0),
-                        self.look.dp(1.0),
-                    ),
+                    modal: modal_style,
                     title_size: self.look.fs(20.0),
                     subtitle_size: self.look.fs(12.5),
                     row_size: self.look.fs(14.5),
@@ -2646,17 +2701,26 @@ impl App {
                     .as_ref()
                     .map(|m| m.title.as_str())
                     .unwrap_or("Media");
+                let always_label = ow
+                    .items
+                    .get(ow.ui.picked)
+                    .map(|it| format!("Always use {} for .png", it.name))
+                    .unwrap_or_else(|| "Always use it for .png".to_owned());
+                let eased_p = {
+                    let p = ow.progress.clamp(0.0, 1.0);
+                    1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p)
+                };
                 ow.layout = glint::modal::paint_open_with(
                     &mut ow_scene,
                     viewport,
                     "Open with",
                     subtitle,
-                    "",
+                    &always_label,
                     &apps,
                     &ow.ui,
                     &style,
                     eff_theme,
-                    ow.progress,
+                    eased_p,
                 );
                 ow_scene
             })

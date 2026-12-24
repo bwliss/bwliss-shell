@@ -654,26 +654,25 @@ pub struct MediaDialogSurface {
     pub track_snapshot: Option<TrackSnapshot>,
 }
 
-/// One entry in the centered `OpenWith` popup triggered by clicking the cover.
-#[derive(Clone, Debug)]
+/// One entry in the centered `OpenWith` popup triggered by right-clicking the cover.
+#[derive(Clone)]
 pub enum CoverOpenWithTarget {
-    RaiseActive,
-    SelectPlayer(String),
-    LaunchDesktop { argv: Vec<String> },
+    LaunchDesktop { argv: Vec<String>, desktop_id: String },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CoverOpenWithItem {
     pub id: String,
     pub name: String,
+    pub icon: Option<std::sync::Arc<glint::icons::IconAsset>>,
     pub glyph: &'static str,
     pub default: bool,
     pub target: CoverOpenWithTarget,
 }
 
-#[derive(Clone, Debug)]
 pub struct CoverOpenWithState {
     pub items: Vec<CoverOpenWithItem>,
+    pub cover_path: std::path::PathBuf,
     pub ui: glint::modal::OpenWithState,
     pub layout: glint::modal::OpenWithLayout,
     pub scroll_target: f32,
