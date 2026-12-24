@@ -784,42 +784,46 @@ impl WidgetInput {
         };
         let key = tile.key.clone();
         self.edit.select(None);
-        self.icon_select(&key, additive);
         self.icon_drag = None;
         if additive {
+            self.icon_select(&key, true);
             self.icon_click = None;
             self.icon_pressed = None;
+            return true;
+        }
+        // Pressing an icon that is already part of a multi-selection must
+        // keep that selection intact so the whole group can be dragged.
+        // A plain click without a drag collapses it on release.
+        let was_selected = self.icon_selected.contains(&key);
+        if !was_selected {
+            self.icon_select(&key, false);
+        }
+        self.icon_pressed = Some(key.clone());
+        let keys: Vec<String> = if was_selected {
+            self.icon_selected.iter().cloned().collect()
         } else {
-            self.icon_pressed = Some(key.clone());
-            // Drag the selection when the pressed icon is part of it,
-            // otherwise just this icon.
-            let keys: Vec<String> =
-                if self.icon_selected.len() > 1 && self.icon_selected.contains(&key) {
-                    self.icon_selected.iter().cloned().collect()
-                } else {
-                    vec![key]
-                };
-            let origins: Vec<(String, f32, f32)> = keys
-                .iter()
-                .filter_map(|k| {
-                    placements
-                        .iter()
-                        .find(|t| &t.key == k)
-                        .map(|t| (k.clone(), t.x, t.y))
-                })
-                .collect();
-            if !origins.is_empty() {
-                self.icon_drag = Some(IconDrag {
-                    keys: origins.iter().map(|(k, _, _)| k.clone()).collect(),
-                    press: (x, y),
-                    origins,
-                    delta: (0.0, 0.0),
-                    started: false,
-                    started_at: None,
-                    pointer: (x, y),
-                    target: None,
-                });
-            }
+            vec![key]
+        };
+        let origins: Vec<(String, f32, f32)> = keys
+            .iter()
+            .filter_map(|k| {
+                placements
+                    .iter()
+                    .find(|t| &t.key == k)
+                    .map(|t| (k.clone(), t.x, t.y))
+            })
+            .collect();
+        if !origins.is_empty() {
+            self.icon_drag = Some(IconDrag {
+                keys: origins.iter().map(|(k, _, _)| k.clone()).collect(),
+                press: (x, y),
+                origins,
+                delta: (0.0, 0.0),
+                started: false,
+                started_at: None,
+                pointer: (x, y),
+                target: None,
+            });
         }
         true
     }
@@ -953,8 +957,8 @@ impl WidgetInput {
         result: &mut RouteResult,
     ) -> bool {
         if let Some(drag) = self.icon_drag.take() {
-            self.icon_pressed = None;
             if drag.started {
+                self.icon_pressed = None;
                 self.icon_click = None;
                 // Dropping onto a target acts on the dragged files;
                 // anything else just rearranges the tiles.
@@ -1025,6 +1029,12 @@ impl WidgetInput {
             return false;
         };
         if self.icon_at(board, x, y, w, h, primary).as_deref() == Some(key.as_str()) {
+            // A click (not a drag) on one tile of a multi-selection collapses
+            // the selection to that tile.
+            if self.icon_selected.len() > 1 {
+                self.icon_selected.clear();
+                self.icon_selected.insert(key.clone());
+            }
             let double = self.icon_click.take().is_some_and(|(old, at)| {
                 old == key && at.elapsed() < std::time::Duration::from_millis(450)
             });
@@ -1293,6 +1303,71 @@ mod tests {
             glyph: "description",
             trash_count: 0,
         }
+    }
+
+    #[test]
+    fn multi_selection_preserves_group_drag_and_collapses_on_click() {
+        let mut input = WidgetInput::default();
+        input.icon_positions_loaded = true;
+        input.icons = vec![
+            item("a.txt", IconKind::File, "/home/u/Desktop/a.txt", false),
+            item("b.txt", IconKind::File, "/home/u/Desktop/b.txt", false),
+        ];
+        let board = WidgetBoard::default();
+        let (w, h) = (1280.0, 800.0);
+        let placements = input.icon_placements(&board, w, h, "DP-1", true);
+        assert_eq!(placements.len(), 2);
+        let a = placements.iter().find(|t| t.key == "a.txt").unwrap();
+        let b = placements.iter().find(|t| t.key == "b.txt").unwrap();
+        let (ax, ay) = (a.x + a.w * 0.5, a.y + a.h * 0.5);
+        let (bx, by) = (b.x + b.w * 0.5, b.y + b.h * 0.5);
+
+        assert!(input.icon_press(&board, ax, ay, w, h, "DP-1", false));
+        assert!(input.icon_press(&board, bx, by, w, h, "DP-1", true));
+        assert_eq!(input.icon_selected.len(), 2);
+
+        assert!(input.icon_press(&board, ax, ay, w, h, "DP-1", false));
+        let drag = input.icon_drag.as_ref().expect("multi drag candidate");
+        assert_eq!(drag.keys.len(), 2);
+        assert!(drag.keys.contains(&"a.txt".to_owned()));
+        assert!(drag.keys.contains(&"b.txt".to_owned()));
+        assert_eq!(drag.origins.len(), 2);
+        assert!(input.icon_drag_motion(&board, ax + 40.0, ay + 24.0, w, h, "DP-1"));
+        let drag = input.icon_drag.as_ref().unwrap();
+        assert!(drag.started);
+        assert!((drag.delta.0 - 40.0).abs() < 1e-3);
+        assert!((drag.delta.1 - 24.0).abs() < 1e-3);
+
+        // A plain click on one of the selected tiles drops the group down
+        // to that tile instead of leaving the whole group selected.
+        let mut input = WidgetInput::default();
+        input.icon_positions_loaded = true;
+        input.icons = vec![
+            item("a.txt", IconKind::File, "/home/u/Desktop/a.txt", false),
+            item("b.txt", IconKind::File, "/home/u/Desktop/b.txt", false),
+        ];
+        let board = WidgetBoard::default();
+        let placements = input.icon_placements(&board, w, h, "DP-1", true);
+        let a = placements.iter().find(|t| t.key == "a.txt").unwrap();
+        let b = placements.iter().find(|t| t.key == "b.txt").unwrap();
+        let (ax, ay) = (a.x + a.w * 0.5, a.y + a.h * 0.5);
+        let (bx, by) = (b.x + b.w * 0.5, b.y + b.h * 0.5);
+        assert!(input.icon_press(&board, ax, ay, w, h, "DP-1", false));
+        assert!(input.icon_press(&board, bx, by, w, h, "DP-1", true));
+        assert!(input.icon_press(&board, ax, ay, w, h, "DP-1", false));
+        let mut result = RouteResult::default();
+        assert!(input.icon_release(&board, ax, ay, w, h, "DP-1", &mut result));
+        assert_eq!(input.icon_selected.len(), 1);
+        assert!(input.icon_selected.contains("a.txt"));
+
+        // A second click on the same tile still opens it (the drag
+        // candidate must not swallow the click on release).
+        assert!(input.icon_press(&board, ax, ay, w, h, "DP-1", false));
+        let mut open_result = RouteResult::default();
+        assert!(input.icon_release(&board, ax, ay, w, h, "DP-1", &mut open_result));
+        assert!(open_result.actions.iter().any(
+            |action| matches!(action, UiAction::OpenDesktopPath(path) if path.ends_with("a.txt"))
+        ));
     }
 
     #[test]
