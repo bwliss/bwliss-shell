@@ -574,6 +574,24 @@ pub enum UiAction {
     /// Behaviour preference toggled (`widgetsSnap` and friends): the glue
     /// persists it and applies the live effect.
     BehaviorToggle(&'static str),
+    /// Open a desktop icon's path: files with their default app,
+    /// folders (and Home) in Files.
+    OpenDesktopPath(std::path::PathBuf),
+    /// Open the Trash in Files.
+    OpenDesktopTrash,
+    /// Copy a desktop icon's path to the clipboard.
+    CopyDesktopPath(std::path::PathBuf),
+    /// Move a desktop icon's path to the Trash (recoverable).
+    TrashDesktopPath(std::path::PathBuf),
+    /// Delete desktop paths for good (after the confirm dialog).
+    DeleteDesktopForever(Vec<std::path::PathBuf>),
+    /// Move dragged files into a folder (drop target key for the
+    /// fly-to animation and gulp).
+    MoveDesktopPaths(Vec<std::path::PathBuf>, std::path::PathBuf, String),
+    /// Open dragged files with an app launcher (drop onto an app icon).
+    OpenDesktopWith(Vec<std::path::PathBuf>, std::path::PathBuf),
+    /// Empty the Trash for good (after the confirm dialog).
+    EmptyDesktopTrash,
 }
 
 /// Result of one routed pointer/key event.
@@ -587,6 +605,9 @@ pub struct RouteResult {
     pub suppress_click: bool,
     /// Open the empty-desktop menu here (rows supplied by the glue).
     pub desktop_menu_at: Option<(f32, f32)>,
+    /// Open the context menu for the hit desktop icon here (rows are
+    /// built by the glue for `WidgetInput::icon_menu_key`).
+    pub icon_menu_at: Option<(f32, f32)>,
     /// Consumed by the desktop layer (glue must not fall through).
     pub consumed: bool,
     /// The press reached a card: the glue should also record it with the

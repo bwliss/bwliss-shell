@@ -18,6 +18,7 @@ pub use glint::motion;
 pub mod status;
 pub use glint::theme;
 pub use glint::typography;
+pub mod desktop_icons;
 pub mod wallpaper;
 pub mod workspaces;
 pub use configure_system::look;

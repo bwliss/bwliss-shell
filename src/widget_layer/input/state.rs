@@ -106,7 +106,8 @@ impl WidgetInput {
     }
 
     pub fn is_dragging(&self) -> bool {
-        self.edit.is_dragging()
+        self.icon_drag.as_ref().is_some_and(|drag| drag.started)
+            || self.edit.is_dragging()
             || self.press_drag.as_ref().is_some_and(|drag| drag.started)
             || self.panel.ghost.as_ref().is_some_and(|ghost| ghost.carried)
             || self.marquee.as_ref().is_some_and(|m| m.dragging)
@@ -182,8 +183,20 @@ impl WidgetInput {
             }
             changed = true;
         }
+        // Desktop icons: poll the scan stamp twice a second and step
+        // the confirmation dialog's progress.
+        self.icon_poll += dt.max(0.0);
+        if self.icon_poll > 0.5 {
+            self.icon_poll = 0.0;
+            let (w, h) = (self.edit.screen_w, self.edit.screen_h);
+            if !self.icons_hidden {
+                changed |= self.refresh_icons(w, h);
+            }
+        }
+        let confirm_animating = self.icon_confirm_advance(dt, look, reduced);
+        let icons_animating = self.advance_icon_anims(dt, look, reduced);
         let desktop_fired = self.advance_desktop(dt, look, reduced);
-        changed || desktop_fired || self.animating()
+        changed || desktop_fired || confirm_animating || icons_animating || self.animating()
     }
 
     pub(super) fn advance_desktop(&mut self, dt: f32, look: &LookConfig, reduced: bool) -> bool {

@@ -44,6 +44,13 @@ impl WidgetInput {
             self.text_press_outside(board, x, y, w, h, &mut result);
         }
 
+        // Desktop-icon confirmation modal owns the desktop while up.
+        if self.icon_confirm.is_some() {
+            self.icon_confirm_press(x, y);
+            result.consumed = true;
+            return result;
+        }
+
         // Options sheet (overlay): inside presses target the sheet,
         // outside presses dismiss it. A fading sheet takes no input.
         if self.menu.as_ref().is_some_and(|menu| menu.open) {
@@ -130,6 +137,14 @@ impl WidgetInput {
                 result.consumed = true;
                 return result;
             }
+        }
+
+        // Desktop icons sit under the widgets (the grid avoids their
+        // cells) but over the bare desktop: a press on one selects it
+        // instead of starting a marquee.
+        if !self.edit.is_active() && self.icon_press(board, x, y, w, h, primary, additive) {
+            result.consumed = true;
+            return result;
         }
 
         // Media controls win over card drags (Lucid bodies over dragArea).
@@ -237,6 +252,10 @@ impl WidgetInput {
                 // (Lucid clears even for an additive marquee).
                 let _ = additive;
                 self.edit.select(None);
+                self.icon_selected.clear();
+                self.icon_click = None;
+                self.icon_pressed = None;
+                self.icon_drag = None;
                 self.marquee = Some(MarqueeState {
                     ax: x,
                     ay: y,
@@ -304,6 +323,16 @@ impl WidgetInput {
                 return result;
             }
         }
+        // Right press on an icon opens its menu (rows from the glue).
+        if !self.edit.is_active() && self.icon_confirm.is_none() {
+            if let Some(key) = self.icon_at(board, x, y, w, h, primary) {
+                self.icon_select(&key, false);
+                self.icon_menu_key = Some(key);
+                result.icon_menu_at = Some((x, y));
+                result.consumed = true;
+                return result;
+            }
+        }
         match self.edit.hit_test(board, x, y, w, h, 1.0) {
             EditHit::Widget { uid, .. } | EditHit::Resize { uid, .. } => {
                 let board_before = board.clone();
@@ -334,6 +363,7 @@ impl WidgetInput {
                     result.consumed = true;
                     return result;
                 }
+                self.icon_menu_key = None;
                 result.desktop_menu_at = Some((x, y));
                 result.consumed = true;
             }
@@ -357,6 +387,23 @@ impl WidgetInput {
         let mut result = RouteResult::default();
         self.sync_edit_screen(w, h, primary);
         self.motion(x, y);
+        if self.icon_confirm.is_none()
+            && !self.edit.is_active()
+            && self.press_drag.is_none()
+            && self.marquee.is_none()
+            && self.icon_drag.as_ref().is_none_or(|drag| !drag.started)
+        {
+            self.icon_hover_at(board, x, y, w, h, primary);
+        } else {
+            self.icon_hover = None;
+        }
+
+        // Icon drags follow the pointer 1:1 until release snaps them
+        // to a cell (see `icon_release`).
+        if self.icon_drag_motion(board, x, y, w, h, primary) {
+            result.consumed = true;
+            return result;
+        }
 
         if self.text_drag && self.text_edit.is_some() {
             self.place_inline_caret_at(board, w, h, x, y, true);
@@ -554,6 +601,22 @@ impl WidgetInput {
                 // alone decides what is caught now.
                 let _ = marquee.additive;
                 self.edit.apply_marquee(board, rect, w, h, 1.0);
+                if !self.edit.is_active() && self.edit.selection.is_empty() {
+                    let (left, top, width, height) = rect;
+                    self.icon_selected = self
+                        .icon_placements(board, w, h, primary, true)
+                        .into_iter()
+                        .filter(|tile| {
+                            tile.x < left + width
+                                && tile.x + tile.w > left
+                                && tile.y < top + height
+                                && tile.y + tile.h > top
+                        })
+                        .map(|tile| tile.key)
+                        .collect();
+                } else {
+                    self.icon_selected.clear();
+                }
             }
             self.marquee = Some(marquee);
             result.consumed = true;
@@ -635,6 +698,17 @@ impl WidgetInput {
         }
         if self.text_drag {
             self.text_drag = false;
+            result.consumed = true;
+            return result;
+        }
+
+        // Desktop-icon confirmation, then icon activation (double-click
+        // opens); both sit above every card release path below.
+        if self.icon_confirm_release(x, y, &mut result) {
+            result.consumed = true;
+            return result;
+        }
+        if self.icon_release(board, x, y, w, h, primary, &mut result) {
             result.consumed = true;
             return result;
         }
@@ -1018,6 +1092,11 @@ impl WidgetInput {
                 }
                 _ => return (true, result),
             }
+        }
+
+        // Desktop-icon keys (confirm dialog, selection, delete/open).
+        if self.route_icon_key(key, w, h, &mut result) {
+            return (true, result);
         }
 
         // Options sheet keyboard: Escape closes, arrows/Tab/Home/End move

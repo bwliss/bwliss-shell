@@ -63,7 +63,9 @@ fn paint_uses_look_glass_alpha_and_corner_scale() {
     let theme = fixture_theme();
     let mut look = LookConfig::from_parts(LucidPrefs::default(), 0.5);
     look.corner_scale = 0.5;
-    assert!((look.glass_alpha - 0.575).abs() < 1e-5);
+    // Blur 0.5 snaps to the locked Medium glass level (0.40), so the
+    // shell alpha is 1 - 0.40 * 0.85 = 0.66 (see `prefs_glass::LEVELS`).
+    assert!((look.glass_alpha - 0.66).abs() < 1e-5);
     let mut adapter = empty_adapter();
     let lists = adapter.paint_draw_lists(&board, &data, &theme, &look, 1920.0, 1080.0, "", true);
     assert_eq!(lists.len(), 1);
@@ -71,7 +73,7 @@ fn paint_uses_look_glass_alpha_and_corner_scale() {
     assert_eq!(list.radius, 12.0);
     match &list.items[0] {
         DrawItem::Rect { fill, radii, .. } => {
-            assert!((fill[3] - 0.575).abs() < 1e-5);
+            assert!((fill[3] - 0.66).abs() < 1e-5);
             assert_eq!(*radii, [12.0; 4]);
             assert_eq!(
                 fill[0..3],

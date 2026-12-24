@@ -3,6 +3,89 @@
 
 use super::*;
 
+fn desktop_keyboard_mode(layer: &LayerSurface) -> KeyboardInteractivity {
+    use smithay_client_toolkit::shell::wlr_layer::SurfaceKind;
+    match layer.kind() {
+        SurfaceKind::Wlr(proxy) if proxy.version() >= 4 => KeyboardInteractivity::OnDemand,
+        _ => KeyboardInteractivity::None,
+    }
+}
+
+/// Moves a file or folder tree: rename when possible, recursive
+/// copy + remove across filesystems.
+fn move_path(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if std::fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(src)?;
+        std::os::unix::fs::symlink(&target, dst)?;
+    } else if meta.is_dir() {
+        copy_dir_recursive(src, dst)?;
+    } else {
+        std::fs::copy(src, dst)?;
+    }
+    // Remove the source only once the copy landed.
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        std::fs::remove_dir_all(src)
+    } else {
+        std::fs::remove_file(src)
+    }
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)?.flatten() {
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        let meta = std::fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            let link = std::fs::read_link(&path)?;
+            std::os::unix::fs::symlink(&link, &target)?;
+        } else if meta.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn which_program(name: &str) -> bool {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            if dir.join(name).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `Name=` of an installed `.desktop` entry, for Open With rows.
+fn desktop_entry_name(id: &str) -> Option<String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    for root in [
+        home.join(".local/share/applications"),
+        PathBuf::from("/usr/local/share/applications"),
+        PathBuf::from("/usr/share/applications"),
+    ] {
+        let Ok(text) = std::fs::read_to_string(root.join(id)) else {
+            continue;
+        };
+        for line in text.lines() {
+            if let Some(name) = line.trim().strip_prefix("Name=") {
+                let name = name.trim();
+                if !name.is_empty() {
+                    return Some(name.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 impl App {
     pub(super) fn init_widgets(&mut self) {
         let board = match WidgetBoard::load_default() {
@@ -213,6 +296,9 @@ impl App {
             .map_err(|err| err.to_string())?;
         Ok(WidgetSurface {
             lifted: false,
+            lift_target: false,
+            keyboard_focused: false,
+            keyboard_mode: KeyboardInteractivity::None,
             above: false,
             focus_nudge: false,
             input_rects: Vec::new(),
@@ -892,7 +978,7 @@ impl App {
     /// sheet, the panel, text editing or immersive edit is up; otherwise
     /// it rests at Bottom (or Top when widgetsAbove is on).
     pub(super) fn sync_widget_surface_mode(&mut self) {
-        let (want_lifted, want_above) = match self.widgets.as_ref() {
+        let (want_lifted, want_above, has_icon_focus) = match self.widgets.as_ref() {
             Some(widgets) => {
                 let input = &widgets.adapter.input;
                 (
@@ -900,8 +986,11 @@ impl App {
                         || self.surface_sheet_open()
                         || input.menu.is_some()
                         || input.desktop_menu.open
+                        || input.icon_confirm.is_some()
                         || input.text_editing(),
                     input.behaviors[2],
+                    !input.icons_hidden
+                        && (input.icon_hover.is_some() || !input.icon_selected.is_empty()),
                 )
             }
             None => return,
@@ -909,7 +998,22 @@ impl App {
         let Some(surface) = self.widget_surface.as_mut() else {
             return;
         };
+        if surface.lift_target != want_lifted {
+            surface.lift_target = want_lifted;
+        }
+        let keyboard = if want_lifted {
+            KeyboardInteractivity::Exclusive
+        } else if has_icon_focus {
+            desktop_keyboard_mode(&surface.layer)
+        } else {
+            KeyboardInteractivity::None
+        };
         if surface.lifted == want_lifted && surface.above == want_above {
+            if surface.keyboard_mode != keyboard {
+                surface.layer.set_keyboard_interactivity(keyboard);
+                surface.keyboard_mode = keyboard;
+                surface.layer.commit();
+            }
             return;
         }
         let lifting = !surface.lifted && want_lifted;
@@ -922,11 +1026,8 @@ impl App {
         } else {
             Layer::Bottom
         });
-        surface.layer.set_keyboard_interactivity(if want_lifted {
-            KeyboardInteractivity::Exclusive
-        } else {
-            KeyboardInteractivity::None
-        });
+        surface.layer.set_keyboard_interactivity(keyboard);
+        surface.keyboard_mode = keyboard;
         if lifting {
             // Some compositors (KitWM) hand focus to an Exclusive layer on
             // configure ack, not merely on a keyboard-interactivity commit.
@@ -975,6 +1076,44 @@ impl App {
                     }
                 }
                 UiAction::ExitImmersive => self.finish_widget_edit(),
+                UiAction::OpenDesktopPath(path) => {
+                    let item = bwliss_shell::desktop_icons::DesktopIconItem {
+                        key: String::new(),
+                        label: String::new(),
+                        kind: bwliss_shell::desktop_icons::IconKind::File,
+                        path: path.clone(),
+                        folder: path.is_dir(),
+                        glyph: "folder",
+                        trash_count: 0,
+                    };
+                    self.open_desktop_icon(&item);
+                }
+                UiAction::OpenDesktopTrash => {
+                    let home = std::env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from("/"));
+                    let data = std::env::var_os("XDG_DATA_HOME")
+                        .filter(|value| !value.is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| home.join(".local/share"));
+                    self.open_files_at(&data.join("Trash/files"));
+                }
+                UiAction::CopyDesktopPath(path) => {
+                    self.clipboard_copy_text(&path.to_string_lossy());
+                }
+                UiAction::TrashDesktopPath(path) => {
+                    self.trash_desktop_paths(std::slice::from_ref(path));
+                }
+                UiAction::DeleteDesktopForever(paths) => {
+                    self.remove_desktop_paths(paths);
+                }
+                UiAction::MoveDesktopPaths(paths, dest, dest_key) => {
+                    self.move_desktop_paths(paths, &dest, &dest_key);
+                }
+                UiAction::OpenDesktopWith(paths, launcher) => {
+                    self.open_desktop_with(paths, &launcher);
+                }
+                UiAction::EmptyDesktopTrash => self.empty_desktop_trash(),
                 UiAction::BehaviorToggle(key) => {
                     let key: &'static str = key;
                     let index = [
@@ -1004,7 +1143,11 @@ impl App {
             .widgets
             .as_ref()
             .is_some_and(|widgets| widgets.adapter.input.edit_active());
-        vec![
+        let has_custom_icons = self
+            .widgets
+            .as_ref()
+            .is_some_and(|widgets| !widgets.adapter.input.icon_positions.is_empty());
+        let mut rows = vec![
             DesktopRow::new("widgets", "Widgets", "widgets"),
             DesktopRow::new("wallpaper", "Change Wallpaper", "wallpaper"),
             DesktopRow::new("theme", "Change Theme", "palette"),
@@ -1018,13 +1161,56 @@ impl App {
                 if edit_active { "check" } else { "edit" },
             )
             .with_divider(),
+            DesktopRow::new("newFolder", "New Folder", "create_new_folder"),
+            DesktopRow::new("selectAllIcons", "Select All", "select_all"),
+            DesktopRow::new("openDesktop", "Open Desktop in Files", "folder_open"),
+            DesktopRow::new("desktopTerminal", "Open in Terminal", "terminal").with_divider(),
             DesktopRow::new("screenshot", "Take a Screenshot", "camera").with_divider(),
             DesktopRow::new("settings", "Settings", "settings").with_divider(),
             DesktopRow::new("session", "Session", "power_settings_new"),
-        ]
+        ];
+        if self.pref_bool("desktopIcons", true) {
+            rows.push(
+                DesktopRow::new("viewHome", "Show Home", "home")
+                    .with_checked(self.pref_bool("desktopIconsHome", true))
+                    .with_divider(),
+            );
+            rows.push(
+                DesktopRow::new("viewTrash", "Show Trash", "delete")
+                    .with_checked(self.pref_bool("desktopIconsTrash", true)),
+            );
+        }
+        if has_custom_icons {
+            rows.push(DesktopRow::new(
+                "arrangeIcons",
+                "Arrange Icons",
+                "grid_view",
+            ));
+        }
+        rows
     }
 
     pub(super) fn execute_desktop_action(&mut self, id: &str) {
+        if let Some(app) = id.strip_prefix("iconOpenWith:") {
+            if let Some(item) = self.desktop_icon_menu_item() {
+                let path = item.path.clone();
+                let app = app.to_owned();
+                let _ = std::thread::Builder::new()
+                    .name("bwliss-open-with".to_owned())
+                    .spawn(move || {
+                        let _ = ProcessCommand::new("gio")
+                            .arg("launch")
+                            .arg(&app)
+                            .arg("--")
+                            .arg(&path)
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status();
+                    });
+            }
+            return;
+        }
         match id {
             "widgets" => {
                 self.save_look_preference("widgetsEnabled", serde_json::Value::Bool(true));
@@ -1076,11 +1262,504 @@ impl App {
                     self.mark_widgets_dirty();
                 }
             }
+            "arrangeIcons" => {
+                if let Some(widgets) = self.widgets.as_mut() {
+                    widgets.adapter.input.reset_icon_positions();
+                }
+                self.mark_widgets_dirty();
+            }
+            "newFolder" => {
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/"));
+                let dir = bwliss_shell::desktop_icons::desktop_dir(&home);
+                let _ = std::fs::create_dir_all(&dir);
+                let mut candidate = dir.join("New Folder");
+                let mut n = 2;
+                while candidate.exists() {
+                    candidate = dir.join(format!("New Folder {n}"));
+                    n += 1;
+                }
+                let _ = std::fs::create_dir(&candidate);
+                if let Some(widgets) = self.widgets.as_mut() {
+                    widgets.adapter.input.invalidate_icons();
+                }
+                self.mark_widgets_dirty();
+            }
+            "selectAllIcons" => {
+                if let Some(widgets) = self.widgets.as_mut() {
+                    widgets.adapter.input.select_all_icons();
+                }
+                self.mark_widgets_dirty();
+            }
+            "openDesktop" => {
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/"));
+                let dir = bwliss_shell::desktop_icons::desktop_dir(&home);
+                self.open_files_at(&dir);
+            }
+            "desktopTerminal" => {
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/"));
+                let dir = bwliss_shell::desktop_icons::desktop_dir(&home);
+                self.open_terminal_at(&dir);
+            }
+            "viewHome" => {
+                let value = !self.pref_bool("desktopIconsHome", true);
+                self.save_look_preference("desktopIconsHome", serde_json::Value::Bool(value));
+            }
+            "viewTrash" => {
+                let value = !self.pref_bool("desktopIconsTrash", true);
+                self.save_look_preference("desktopIconsTrash", serde_json::Value::Bool(value));
+            }
             "screenshot" => self.open_screenshot(),
+
             "settings" => self.open_settings(None),
             "session" => self.open_session_menu(),
+            "iconOpen" => {
+                if let Some(item) = self.desktop_icon_menu_item() {
+                    self.open_desktop_icon(&item);
+                }
+            }
+            "iconOpenFiles" => {
+                if let Some(item) = self.desktop_icon_menu_item() {
+                    let target = if item.folder {
+                        item.path.clone()
+                    } else {
+                        item.path
+                            .parent()
+                            .map(Path::to_path_buf)
+                            .unwrap_or(item.path.clone())
+                    };
+                    self.open_files_at(&target);
+                }
+            }
+            "iconTerminal" => {
+                if let Some(item) = self.desktop_icon_menu_item() {
+                    let dir = if item.folder {
+                        item.path.clone()
+                    } else {
+                        item.path
+                            .parent()
+                            .map(Path::to_path_buf)
+                            .unwrap_or(item.path.clone())
+                    };
+                    self.open_terminal_at(&dir);
+                }
+            }
+            "iconCopyPath" => {
+                if let Some(item) = self.desktop_icon_menu_item() {
+                    self.clipboard_copy_text(&item.path.to_string_lossy());
+                }
+            }
+            "iconTrash" => {
+                if let Some(item) = self.desktop_icon_menu_item() {
+                    self.trash_desktop_paths(&[item.path.clone()]);
+                }
+            }
+            "iconDeleteForever" => {
+                if let Some(item) = self.desktop_icon_menu_item() {
+                    if let Some(widgets) = self.widgets.as_mut() {
+                        widgets.adapter.input.open_icon_confirm(
+                            crate::widget_layer::IconConfirmAction::DeleteForever(vec![item
+                                .path
+                                .clone()]),
+                        );
+                    }
+                    self.mark_widgets_dirty();
+                }
+            }
+            "iconEmptyTrash" => {
+                if let Some(widgets) = self.widgets.as_mut() {
+                    widgets
+                        .adapter
+                        .input
+                        .open_icon_confirm(crate::widget_layer::IconConfirmAction::EmptyTrash);
+                }
+                self.mark_widgets_dirty();
+            }
             _ => {}
         }
+    }
+
+    /// The icon a context menu was opened for, cloned out of the
+    /// widget input so menu execution can act without borrowing.
+    fn desktop_icon_menu_item(&self) -> Option<bwliss_shell::desktop_icons::DesktopIconItem> {
+        let key = self
+            .widgets
+            .as_ref()
+            .and_then(|widgets| widgets.adapter.input.icon_menu_key.clone())?;
+        self.widgets
+            .as_ref()
+            .and_then(|widgets| widgets.adapter.input.icon_item(&key).cloned())
+    }
+
+    /// Context-menu rows for a desktop icon (Lucid `DesktopMenu` for
+    /// files): open, copy path, trash/delete; the Trash special gets
+    /// open/empty instead.
+    pub(super) fn icon_menu_rows(&self) -> Vec<crate::widget_layer::DesktopRow> {
+        use crate::widget_layer::DesktopRow;
+        use bwliss_shell::desktop_icons::IconKind;
+        let Some(item) = self.desktop_icon_menu_item() else {
+            return self.desktop_menu_rows();
+        };
+        match item.kind {
+            IconKind::Trash => vec![
+                DesktopRow::new("iconOpen", "Open Trash", "delete"),
+                DesktopRow::new("iconEmptyTrash", "Empty Trash…", "delete_forever")
+                    .with_disabled(item.trash_count == 0)
+                    .with_divider(),
+                DesktopRow::new("iconCopyPath", "Copy Path", "content_copy"),
+            ],
+            IconKind::Home => vec![
+                DesktopRow::new("iconOpen", "Open", "open_in_new"),
+                DesktopRow::new("iconTerminal", "Open in Terminal", "terminal"),
+                DesktopRow::new("iconCopyPath", "Copy Path", "content_copy"),
+            ],
+            IconKind::File => {
+                let mut rows = vec![
+                    DesktopRow::new("iconOpen", "Open", "open_in_new"),
+                    DesktopRow::new("iconOpenFiles", "Open in Files", "folder_open"),
+                    DesktopRow::new("iconTerminal", "Open in Terminal", "terminal"),
+                ];
+                if !item.folder {
+                    rows.extend(self.mime_handler_rows(&item.path));
+                }
+                rows.push(
+                    DesktopRow::new("iconCopyPath", "Copy Path", "content_copy").with_divider(),
+                );
+                rows.push(DesktopRow::new("iconTrash", "Move to Trash", "delete").with_divider());
+                rows.push(DesktopRow::new(
+                    "iconDeleteForever",
+                    "Delete Permanently…",
+                    "delete_forever",
+                ));
+                rows
+            }
+        }
+    }
+
+    /// "Open With <app>" rows for a file, from `gio mime` handlers of
+    /// its content type (flat rows; the desktop menu has no cascades).
+    fn mime_handler_rows(&self, path: &Path) -> Vec<crate::widget_layer::DesktopRow> {
+        use crate::widget_layer::DesktopRow;
+        let run = |args: &[&str]| -> Option<String> {
+            let output = ProcessCommand::new("gio")
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            Some(String::from_utf8_lossy(&output.stdout).into_owned())
+        };
+        let Some(info) = run(&[
+            "info",
+            "-a",
+            "standard::content-type",
+            "--",
+            &path.to_string_lossy(),
+        ]) else {
+            return Vec::new();
+        };
+        let Some(mime) = info.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("standard::content-type:")
+                .map(str::trim)
+                .filter(|v| !v.is_empty() && *v != "inode/directory")
+        }) else {
+            return Vec::new();
+        };
+        let Some(registered) = run(&["mime", mime]) else {
+            return Vec::new();
+        };
+        let mut seen: Vec<String> = Vec::new();
+        let mut rows = Vec::new();
+        for line in registered.lines() {
+            let id = line.trim();
+            if !id.ends_with(".desktop") || seen.iter().any(|v| v == id) {
+                continue;
+            }
+            seen.push(id.to_owned());
+            let name = desktop_entry_name(id)
+                .unwrap_or_else(|| id.trim_end_matches(".desktop").replace(['-', '_'], " "));
+            rows.push(
+                DesktopRow::new(
+                    &format!("iconOpenWith:{id}"),
+                    &format!("Open With {name}"),
+                    "apps",
+                )
+                .with_divider(),
+            );
+            if rows.len() >= 5 {
+                break;
+            }
+        }
+        rows
+    }
+
+    /// Spawns a terminal in `dir` (xdg-terminal-exec, else ghostty,
+    /// else $TERMINAL), detached like `xdg-open` launches.
+    fn open_terminal_at(&self, dir: &Path) {
+        let dir = if dir.is_dir() {
+            dir.to_path_buf()
+        } else {
+            dir.parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("/"))
+        };
+        let dir_string = dir.to_string_lossy().into_owned();
+        let _ = std::thread::Builder::new()
+            .name("bwliss-open-terminal".to_owned())
+            .spawn(move || {
+                let mut cmd = if which_program("xdg-terminal-exec") {
+                    let mut c = ProcessCommand::new("xdg-terminal-exec");
+                    c.arg(format!("--dir={dir_string}"));
+                    c
+                } else if which_program("ghostty") {
+                    let mut c = ProcessCommand::new("ghostty");
+                    c.arg("+new-window")
+                        .arg(format!("--working-directory={dir_string}"));
+                    c
+                } else if let Ok(term) = std::env::var("TERMINAL") {
+                    let term = term.trim().to_owned();
+                    if term.is_empty() {
+                        return;
+                    }
+                    let mut parts = term.split_whitespace();
+                    let mut c = ProcessCommand::new(parts.next().unwrap_or("xdg-terminal-exec"));
+                    c.args(parts);
+                    c
+                } else {
+                    return;
+                };
+                let _ = cmd
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            });
+    }
+
+    /// Opens a desktop icon: folders (and Home) in Files, the Trash
+    /// in Files' Trash view, files with their default app.
+    fn open_desktop_icon(&mut self, item: &bwliss_shell::desktop_icons::DesktopIconItem) {
+        use bwliss_shell::desktop_icons::IconKind;
+        match item.kind {
+            IconKind::Trash => self.open_files_at(&item.path),
+            IconKind::Home => self.open_files_at(&item.path),
+            IconKind::File => {
+                if item.folder {
+                    self.open_files_at(&item.path);
+                } else {
+                    spawn_detached_path("xdg-open", &item.path);
+                }
+            }
+        }
+    }
+
+    /// Spawns the sibling `bwliss-files` at `path` (detached, tracked
+    /// for reaping like the launcher's own Files entry point).
+    fn open_files_at(&mut self, path: &Path) {
+        let sibling = std::env::current_exe()
+            .ok()
+            .map(|exe| exe.with_file_name("bwliss-files"));
+        let binary = sibling
+            .as_deref()
+            .filter(|p| p.is_file())
+            .unwrap_or(Path::new("bwliss-files"));
+        match ProcessCommand::new(binary)
+            .arg(path)
+            .stdin(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => self.launched_children.push(child),
+            Err(err) => eprintln!("Bwliss: could not start bwliss-files: {err}"),
+        }
+    }
+
+    /// Snapshots desktop tiles about to leave so they can fly/fade
+    /// out (Lucid `flyTo`) instead of vanishing with the rescan.
+    fn capture_desktop_leaving(&mut self, paths: &[PathBuf], target_key: Option<&str>) {
+        let Some((w, h)) = self
+            .widget_surface
+            .as_ref()
+            .map(|surface| (surface.logical_w as f32, surface.logical_h as f32))
+        else {
+            return;
+        };
+        let primary = self.primary_screen_name();
+        if let Some(widgets) = self.widgets.as_mut() {
+            widgets.adapter.input.capture_paths_leaving(
+                &widgets.board,
+                w,
+                h,
+                &primary,
+                paths,
+                target_key,
+            );
+        }
+    }
+
+    /// Moves dragged files into a folder they were dropped on: the
+    /// tiles fly into it, then the move happens (rename, with a
+    /// copy+remove fallback across filesystems). Existing names in
+    /// the destination are left alone, never overwritten.
+    fn move_desktop_paths(&mut self, paths: &[PathBuf], dest: &Path, dest_key: &str) {
+        if paths.is_empty() {
+            return;
+        }
+        self.capture_desktop_leaving(paths, Some(dest_key));
+        for path in paths {
+            let Some(name) = path.file_name() else {
+                continue;
+            };
+            let target = dest.join(name);
+            if target.exists() {
+                eprintln!(
+                    "Bwliss: {} already exists in {}",
+                    name.to_string_lossy(),
+                    dest.to_string_lossy()
+                );
+                continue;
+            }
+            if move_path(path, &target).is_err() {
+                eprintln!("Bwliss: moving {} failed", path.to_string_lossy());
+            }
+        }
+        if let Some(widgets) = self.widgets.as_mut() {
+            widgets.adapter.input.invalidate_icons();
+        }
+        self.mark_widgets_dirty();
+    }
+
+    /// Opens dragged files with the app they were dropped on; the
+    /// app tile gulps and the files themselves stay put.
+    fn open_desktop_with(&mut self, paths: &[PathBuf], launcher: &Path) {
+        if paths.is_empty() {
+            return;
+        }
+        let launcher = launcher.to_path_buf();
+        let mut command = ProcessCommand::new("gio");
+        command.arg("launch").arg(&launcher).arg("--");
+        for path in paths {
+            command.arg(path);
+        }
+        let _ = std::thread::Builder::new()
+            .name("bwliss-open-with".to_owned())
+            .spawn(move || {
+                let _ = command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            });
+        // Gulp the app tile that took the drop.
+        let key = self.widgets.as_ref().and_then(|widgets| {
+            widgets
+                .adapter
+                .input
+                .icons
+                .iter()
+                .find(|item| item.path == launcher)
+                .map(|item| item.key.clone())
+        });
+        if let (Some(key), Some(widgets)) = (key, self.widgets.as_mut()) {
+            widgets.adapter.input.begin_icon_gulp(&key);
+        }
+        self.mark_widgets_dirty();
+    }
+
+    /// Moves desktop paths to the Trash via `gio trash` (GVFS picks
+    /// the right per-mount trash), then refreshes the icons.
+    fn trash_desktop_paths(&mut self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        self.capture_desktop_leaving(paths, Some("::trash"));
+        let mut command = ProcessCommand::new("gio");
+        command.arg("trash").arg("--");
+        for path in paths {
+            command.arg(path);
+        }
+        match command.status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                eprintln!("Bwliss: gio trash exited {status}; desktop icon left in place");
+                return;
+            }
+            Err(err) => {
+                eprintln!("Bwliss: could not run gio trash: {err}");
+                return;
+            }
+        }
+        if let Some(widgets) = self.widgets.as_mut() {
+            widgets.adapter.input.invalidate_icons();
+        }
+        self.mark_widgets_dirty();
+    }
+
+    /// Deletes paths for good (symlinks unlinked, never followed).
+    fn remove_desktop_paths(&mut self, paths: &[PathBuf]) {
+        self.capture_desktop_leaving(paths, None);
+        for path in paths {
+            if path.as_os_str() == "/" {
+                continue;
+            }
+            let result = match fs::symlink_metadata(path) {
+                Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+                    fs::remove_dir_all(path)
+                }
+                Ok(_) => fs::remove_file(path),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(err),
+            };
+            if let Err(err) = result {
+                eprintln!("Bwliss: deleting {} failed: {err}", path.to_string_lossy());
+            }
+        }
+        if let Some(widgets) = self.widgets.as_mut() {
+            widgets.adapter.input.invalidate_icons();
+        }
+        self.mark_widgets_dirty();
+    }
+
+    /// Empties the home Trash (`Trash/files` + `Trash/info` contents).
+    fn empty_desktop_trash(&mut self) {
+        // The Trash tile gulps as its contents go.
+        if let Some(widgets) = self.widgets.as_mut() {
+            widgets.adapter.input.begin_trash_gulp();
+        }
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let data = std::env::var_os("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local/share"));
+        for sub in ["Trash/files", "Trash/info"] {
+            if let Ok(entries) = fs::read_dir(data.join(sub)) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    match fs::symlink_metadata(&path) {
+                        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+                            let _ = fs::remove_dir_all(&path);
+                        }
+                        Ok(_) => {
+                            let _ = fs::remove_file(&path);
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+        }
+        if let Some(widgets) = self.widgets.as_mut() {
+            widgets.adapter.input.invalidate_icons();
+        }
+        self.mark_widgets_dirty();
     }
 
     /// Maps a key event onto the desktop input and runs its route.
@@ -1119,6 +1798,7 @@ impl App {
             Keysym::BackSpace if ctrl => DesktopKey::WordBackspace,
             Keysym::BackSpace => DesktopKey::Backspace,
             Keysym::Delete if ctrl => DesktopKey::WordDelete,
+            Keysym::Delete if shift => DesktopKey::ShiftDelete,
             Keysym::Delete => DesktopKey::Delete,
             _ => {
                 if ctrl {
@@ -1386,6 +2066,16 @@ impl App {
                     .open_desktop_menu((anchor_x, anchor_y), rows);
             }
         }
+        if let Some((anchor_x, anchor_y)) = route.icon_menu_at {
+            let rows = self.icon_menu_rows();
+            if let Some(widgets) = self.widgets.as_mut() {
+                widgets
+                    .adapter
+                    .input
+                    .open_desktop_menu((anchor_x, anchor_y), rows);
+            }
+            self.mark_widgets_dirty();
+        }
         if todo_dirty {
             self.mark_widgets_dirty();
         }
@@ -1432,18 +2122,76 @@ impl App {
         }
         self.advance_surface_sheet(dt);
         self.sync_widget_behaviors();
+        let icons_hidden = !self.pref_bool("desktopIcons", true);
+        let icon_hide_home_pref = !self.pref_bool("desktopIconsHome", true);
+        let icon_hide_trash_pref = !self.pref_bool("desktopIconsTrash", true);
+        let icon_animate_off_pref = !self.pref_bool("desktopIconsAnimate", true);
         let use_24h = self.look.bar.clock_24h;
         let use_celsius = self.look.units_is_metric();
         let reduced_motion = self.motion.reduced;
         let now = Instant::now();
         let unix = unix_now_secs();
         let surface_sheet_open = self.surface_sheet_open();
+        let icon_dims = self
+            .widget_surface
+            .as_ref()
+            .map(|surface| (surface.logical_w as f32, surface.logical_h as f32));
+        let icon_primary = self.primary_screen_name();
         let look = &self.look;
         let Some(widgets) = self.widgets.as_mut() else {
             return;
         };
         widgets.adapter.advance_loading(dt);
         let mut changed = widgets.adapter.input.advance(dt, look, reduced_motion);
+        changed |= widgets.adapter.thumbnails.poll();
+        if widgets.adapter.input.icons_hidden != icons_hidden {
+            widgets.adapter.input.icons_hidden = icons_hidden;
+            widgets.adapter.input.icon_selected.clear();
+            widgets.adapter.input.icon_hover = None;
+            widgets.adapter.input.icon_pressed = None;
+            widgets.adapter.input.icon_drag = None;
+            changed = true;
+        }
+        {
+            let hide_home = icon_hide_home_pref;
+            let hide_trash = icon_hide_trash_pref;
+            let animate_off = icon_animate_off_pref || reduced_motion;
+            if widgets.adapter.input.icon_animate_off != animate_off {
+                widgets.adapter.input.icon_animate_off = animate_off;
+                changed = true;
+            }
+            if widgets.adapter.input.icon_hide_home != hide_home
+                || widgets.adapter.input.icon_hide_trash != hide_trash
+            {
+                if let Some((iw, ih)) = icon_dims {
+                    // Stow animation for a special going away.
+                    if hide_home && !widgets.adapter.input.icon_hide_home {
+                        widgets.adapter.input.capture_special_leaving(
+                            &widgets.board,
+                            iw,
+                            ih,
+                            &icon_primary,
+                            "::home",
+                        );
+                    }
+                    if hide_trash && !widgets.adapter.input.icon_hide_trash {
+                        widgets.adapter.input.capture_special_leaving(
+                            &widgets.board,
+                            iw,
+                            ih,
+                            &icon_primary,
+                            "::trash",
+                        );
+                    }
+                }
+                widgets.adapter.input.icon_hide_home = hide_home;
+                widgets.adapter.input.icon_hide_trash = hide_trash;
+                // Rescan so the specials filter applies; reappearing
+                // icons get the wake wave from a fresh anim entry.
+                widgets.adapter.input.invalidate_icons();
+                changed = true;
+            }
+        }
         changed |= widgets.adapter.calendar.advance(dt, look, reduced_motion);
         changed |= widgets.adapter.advance_todo_anims(dt, reduced_motion);
         let progress_enabled = media_progress_enabled(&widgets.board);
@@ -1784,6 +2532,13 @@ impl App {
                 self.dirty_widgets = false;
                 return;
             };
+            widgets.adapter.set_desktop_icon_theme(
+                self.prefs
+                    .extra
+                    .get("envIconTheme")
+                    .and_then(serde_json::Value::as_str),
+            );
+            widgets.adapter.input.icon_wallpaper = self.wallpaper_snapshot.current.clone();
             let mut media_animation = widgets.animator.paint_animation();
             if let (Some(frame), Some(fraction), Some(media)) = (
                 media_animation.as_mut(),

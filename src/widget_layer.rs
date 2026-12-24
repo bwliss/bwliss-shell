@@ -34,6 +34,7 @@ use crate::render::{
 };
 
 pub use desktop::{DesktopRow, RouteResult, UiAction};
+pub use input::icons::{IconConfirmAction, IconLeaving};
 pub use input::DesktopKey;
 
 pub use github_fetch::*;
@@ -45,6 +46,7 @@ mod calendar;
 mod cover;
 pub(crate) mod desktop;
 mod github_fetch;
+mod icons;
 mod input;
 mod live_data;
 mod sheet;
@@ -94,6 +96,9 @@ pub struct WidgetAdapter {
     media_art: MediaArtResolver,
     covers: cover::CoverCache,
     overlays: cover::OverlayCache,
+    desktop_theme_icons: glint::icons::IconCache,
+    desktop_icon_theme: Option<String>,
+    pub thumbnails: glint::thumbnails::Thumbnails,
     github: GithubFetcher,
     visualiser: VisualiserSampler,
     loading_t: f32,
@@ -112,6 +117,9 @@ impl WidgetAdapter {
             media_art: MediaArtResolver::new(256),
             covers: cover::CoverCache::default(),
             overlays: cover::OverlayCache::default(),
+            desktop_theme_icons: Default::default(),
+            desktop_icon_theme: None,
+            thumbnails: Default::default(),
             github: GithubFetcher::default(),
             visualiser: VisualiserSampler::default(),
             loading_t: 0.0,
@@ -379,6 +387,22 @@ impl WidgetAdapter {
             media_animation,
         );
         let mut base = self.scene_from_draw_lists(&lists, screen_w, screen_h, scale);
+        // Desktop icons paint under the widgets (and under the edit
+        // shade/dim spliced ahead of them below).
+        let icons = self.paint_desktop_icons_scene(
+            board,
+            theme,
+            look,
+            screen_w,
+            screen_h,
+            screen_name,
+            primary_screen,
+            scale,
+        );
+        base.rects.splice(0..0, icons.rects);
+        base.shapes.splice(0..0, icons.shapes);
+        base.images.splice(0..0, icons.images);
+        base.texts.splice(0..0, icons.texts);
         self.input.prune_missing(board);
         let surface_alpha = if look.glass_alpha.is_finite() {
             look.glass_alpha.clamp(0.0, 1.0)
@@ -459,6 +483,7 @@ impl WidgetAdapter {
             surface_alpha,
         );
         sheet::paint_desktop_menu(self, &mut popup, theme, screen_w, screen_h, surface_alpha);
+        self.paint_icon_confirm_scene(&mut popup, theme, screen_w, screen_h);
         (base, toolbar, overlay, pages, top, popup)
     }
 

@@ -31,6 +31,9 @@ impl WidgetInput {
         if widget_changed {
             self.pressed_widget = None;
             self.hover_widget = None;
+            self.icon_hover = None;
+            self.icon_pressed = None;
+            self.icon_drag = None;
             self.widget_targets = widget_targets;
             self.hover_target = 0.0;
         }
@@ -44,6 +47,7 @@ impl WidgetInput {
             || self.menu.is_some()
             || self.panel.open
             || self.desktop_menu.open
+            || self.icon_confirm.is_some()
             || self.text_edit.is_some()
             || self.marquee.is_some()
             || self.press_drag.is_some();
@@ -79,6 +83,7 @@ impl WidgetInput {
             || self.menu.is_some()
             || self.panel.open
             || self.desktop_menu.open
+            || self.icon_confirm.is_some()
             || self.text_edit.is_some()
             || self.marquee.is_some()
             || self.press_drag.is_some();
@@ -114,6 +119,7 @@ impl WidgetInput {
         self.hover = None;
         self.hover_widget = None;
         self.hover_target = 0.0;
+        self.icon_drag = None;
         self.badge_hover = None;
         self.toolbar_hover = None;
         self.panel.tile_press = None;

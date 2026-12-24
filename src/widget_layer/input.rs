@@ -68,6 +68,7 @@ pub enum DesktopKey {
     Space,
     Backspace,
     Delete,
+    ShiftDelete,
     CtrlZ,
     CtrlY,
     CtrlF,
@@ -163,6 +164,50 @@ pub struct WidgetInput {
     badge_pressed: Option<String>,
     /// Per-control springs for smooth switch thumbs and sliding button-group pills.
     pub control_springs: std::collections::HashMap<String, glint::motion::Spring>,
+    // ---- Desktop icons (Lucid `DesktopIcons`) --------------------------
+    /// Scanned desktop contents (Home, Trash, Desktop folder), refreshed
+    /// by [`WidgetInput::refresh_icons`] when the scan stamp changes.
+    pub icons: Vec<bwliss_shell::desktop_icons::DesktopIconItem>,
+    pub icons_hidden: bool,
+    /// Hide the Home / Trash specials (preferences, synced by the glue;
+    /// negative flags so the derived default shows everything).
+    pub icon_hide_home: bool,
+    pub icon_hide_trash: bool,
+    /// Animation off (preference or reduced motion); default is on.
+    pub icon_animate_off: bool,
+    /// Per-icon lively state: appearance wave, selection/hover easing.
+    pub icon_anims: std::collections::HashMap<String, icons::IconAnim>,
+    /// Icons on their way out (flying into the Trash, fading away).
+    pub icon_leaving: Vec<icons::IconLeaving>,
+    /// Per-tile "gulp" pulses (key -> seconds in), after receiving an
+    /// icon / being emptied.
+    pub icon_gulps: std::collections::HashMap<String, f32>,
+    pub icon_selected: std::collections::BTreeSet<String>,
+    pub icon_hover: Option<String>,
+    pub icon_pressed: Option<String>,
+    /// Dragged tile top-lefts as screen fractions, persisted by the
+    /// glue-side file in `icons` (loaded lazily on first placement).
+    pub icon_positions: bwliss_shell::desktop_icons::IconPositions,
+    pub icon_positions_loaded: bool,
+    /// In-flight icon drag (candidate until it passes the slop).
+    pub icon_drag: Option<icons::IconDrag>,
+    /// Icon whose context menu is open (rows built by the glue).
+    pub icon_menu_key: Option<String>,
+    /// Last icon press `(key, instant)` for double-click detection.
+    pub icon_click: Option<(String, std::time::Instant)>,
+    /// Measured wallpaper lightness grid for label ink (see
+    /// `bwliss_shell::desktop_icons::luma_at`); `None` until measured.
+    pub icon_luma: Option<bwliss_shell::desktop_icons::LumaGrid>,
+    pub icon_luma_key: String,
+    icon_luma_rx:
+        Option<std::sync::mpsc::Receiver<(String, Option<bwliss_shell::desktop_icons::LumaGrid>)>>,
+    icon_stamp: u64,
+    icon_poll: f32,
+    /// Current wallpaper path, set by the glue each frame; measured
+    /// for label lightness when it changes.
+    pub icon_wallpaper: Option<std::path::PathBuf>,
+    /// Pending permanent-delete confirmation (desktop icons).
+    pub icon_confirm: Option<icons::IconConfirm>,
 }
 
 #[derive(Default)]
@@ -174,6 +219,7 @@ struct Transition {
 
 // Responsibility modules for the WidgetInput impl (methods stay inherent).
 mod edit;
+pub(super) mod icons;
 mod menus;
 mod pointer;
 mod routing;
