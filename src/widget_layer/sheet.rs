@@ -2250,15 +2250,10 @@ fn paint_panel_placed(
             rgba(theme.on_surface_variant, a(1.0)),
             SceneTextAnchor::Start,
         );
-        let behavior_index = [
-            "widgetsSnap",
-            "widgetsPinAll",
-            "widgetsAbove",
-            "widgetsHideFullscreen",
-        ]
-        .iter()
-        .position(|candidate| *candidate == key.as_str())
-        .unwrap_or(0);
+        let behavior_index = ["widgetsSnap", "widgetsPinAll", "widgetsHideFullscreen"]
+            .iter()
+            .position(|candidate| *candidate == key.as_str())
+            .unwrap_or(0);
         let on = adapter.input.behaviors[behavior_index];
         let t = adapter.input.control_spring(
             format!("panel:behavior:{behavior_index}"),

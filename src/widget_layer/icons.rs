@@ -146,7 +146,8 @@ impl WidgetAdapter {
                 .icon_placements(board, screen_w, screen_h, screen_name, primary_screen);
         // Icons on their way out paint last, over everything.
         let leaving: Vec<IconLeaving> = self.input.icon_leaving.clone();
-        if placements.is_empty() && leaving.is_empty() {
+        let drop_preview = self.input.icon_drop_preview.clone();
+        if placements.is_empty() && leaving.is_empty() && drop_preview.is_none() {
             return scene;
         }
         let scale = look.ui_scale;
@@ -297,6 +298,119 @@ impl WidgetAdapter {
                         screen_h,
                     );
                 }
+            }
+        }
+        // Cross-app drop preview: a real tile for the dragged file once
+        // its URI list arrives, otherwise a soft landing target.
+        if let Some(preview) = drop_preview {
+            let m = tile_metrics(scale);
+            let t = preview.appear.clamp(0.0, 1.0);
+            let alpha = t;
+            let pop = 0.86 + 0.14 * ease_out_back(t);
+            let (cx, cy) = (preview.x, preview.y);
+            if let Some(item) = preview.items.first() {
+                let tile_x = cx - m.tile_w * 0.5;
+                let tile_y = cy - (m.well_top + m.well_size * 0.5);
+                let stack = preview.items.len().min(3).saturating_sub(1);
+                for back in (1..=stack).rev() {
+                    let off = dp(scale, 4.0) * back as f32;
+                    scene.round_rect(
+                        tile_x + (m.tile_w - m.well_size) * 0.5 + off,
+                        tile_y + m.well_top + off,
+                        m.well_size,
+                        m.well_size,
+                        m.well_size * 0.28,
+                        rgba(theme.surface_container_high, 0.72 * alpha),
+                    );
+                }
+                let well = m.well_size * pop;
+                let well_x = tile_x + (m.tile_w - well) * 0.5;
+                let well_y = tile_y + m.well_top + (m.well_size - well) * 0.5;
+                let pad = dp(scale, 9.0);
+                scene.soft_shadow_round_rect(
+                    well_x - pad,
+                    well_y + dp(scale, 4.0) - pad,
+                    well + 2.0 * pad,
+                    well + 2.0 * pad,
+                    well * 0.3,
+                    pad,
+                    [0.0, 0.0, 0.0, 0.26 * alpha],
+                );
+                self.paint_icon_tile(
+                    &mut scene,
+                    item,
+                    tile_x,
+                    tile_y,
+                    m.tile_w,
+                    theme,
+                    look,
+                    buffer_scale,
+                    screen_w,
+                    screen_h,
+                    IconTileMotion {
+                        select: 0.0,
+                        hover: 0.0,
+                        pressed: false,
+                        pop,
+                        alpha,
+                        drop_target: true,
+                    },
+                );
+                if preview.items.len() > 1 {
+                    let badge = format!("+{}", preview.items.len() - 1);
+                    let size = dp(scale, 11.0);
+                    let bw = dp(scale, 28.0);
+                    let bh = dp(scale, 20.0);
+                    let bx = tile_x + (m.tile_w + m.well_size) * 0.5 - bw * 0.68;
+                    let by = tile_y + m.well_top - bh * 0.32;
+                    scene.round_rect(bx, by, bw, bh, bh * 0.5, rgba(theme.primary, 0.95 * alpha));
+                    scene.text_anchored(
+                        bx + bw * 0.5,
+                        text_vcenter(by + bh * 0.5, size),
+                        &badge,
+                        size,
+                        600,
+                        rgba(theme.on_primary, alpha),
+                        FontFamily::Sans,
+                        TextAnchor::Center,
+                    );
+                }
+            } else {
+                let well = m.well_size * pop;
+                let x = cx - well * 0.5;
+                let y = cy - well * 0.5;
+                let pad = dp(scale, 8.0);
+                scene.soft_shadow_round_rect(
+                    x - pad,
+                    y + dp(scale, 4.0) - pad,
+                    well + 2.0 * pad,
+                    well + 2.0 * pad,
+                    well * 0.3,
+                    pad,
+                    [0.0, 0.0, 0.0, 0.22 * alpha],
+                );
+                scene.outlined_round_rect(
+                    x,
+                    y,
+                    well,
+                    well,
+                    well * 0.26,
+                    dp(scale, 1.5),
+                    rgba(theme.primary_container, 0.32 * alpha),
+                    rgba(theme.primary, 0.85 * alpha),
+                );
+                let glyph = dp(scale, 24.0);
+                scene.text_anchored(
+                    cx,
+                    icon_vcenter(cy, glyph),
+                    "download",
+                    glyph,
+                    400,
+                    rgba(theme.primary, alpha),
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
+                scene.icon_fill(1.0);
             }
         }
         // Exits: fly to the target shrinking/fading, or fade in place.

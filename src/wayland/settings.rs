@@ -1933,11 +1933,7 @@ impl App {
 
     pub(super) fn apply_saved_preference_effect(&mut self, key: &str, value: &serde_json::Value) {
         match key {
-            "widgetsEnabled"
-            | "widgetsSnap"
-            | "widgetsPinAll"
-            | "widgetsAbove"
-            | "widgetsHideFullscreen" => {
+            "widgetsEnabled" | "widgetsSnap" | "widgetsPinAll" | "widgetsHideFullscreen" => {
                 self.sync_widget_behaviors();
                 self.sync_widget_surface_mode();
                 self.mark_widgets_dirty();

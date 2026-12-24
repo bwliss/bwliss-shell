@@ -1268,7 +1268,7 @@ pub struct PanelLayout {
     pub tile_gap: f32,
 }
 
-pub const PANEL_BEHAVIORS: [(&'static str, &'static str, &'static str); 4] = [
+pub const PANEL_BEHAVIORS: [(&'static str, &'static str, &'static str); 3] = [
     (
         "widgetsSnap",
         "Snap while dragging",
@@ -1278,11 +1278,6 @@ pub const PANEL_BEHAVIORS: [(&'static str, &'static str, &'static str); 4] = [
         "widgetsPinAll",
         "Pin everything",
         "Nothing moves until you turn this off",
-    ),
-    (
-        "widgetsAbove",
-        "Keep above windows",
-        "Float over everything, not just the desktop",
     ),
     (
         "widgetsHideFullscreen",
@@ -2225,7 +2220,7 @@ mod tests {
         assert!(layout.behaviors.is_empty());
         panel.tab = PanelTab::Placed;
         let layout = panel_layout(&panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
-        assert_eq!(layout.behaviors.len(), 4);
+        assert_eq!(layout.behaviors.len(), 3);
         panel.tab = PanelTab::Add;
         // Closed reveal slides the sheet off the left edge.
         panel.reveal.snap_to(0.0);

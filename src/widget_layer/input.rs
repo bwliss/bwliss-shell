@@ -152,8 +152,8 @@ pub struct WidgetInput {
     pub top_clear: f32,
     pub bottom_clear: f32,
     /// Panel behaviour switches, synced from preferences by the glue:
-    /// `[widgetsSnap, widgetsPinAll, widgetsAbove, widgetsHideFullscreen]`.
-    pub behaviors: [bool; 4],
+    /// `[widgetsSnap, widgetsPinAll, widgetsHideFullscreen]`.
+    pub behaviors: [bool; 3],
     /// Full-screen desktop field grabs empty-desktop presses.
     pub desktop_field: bool,
     pub surface_undo_at: Option<std::time::Instant>,
@@ -177,6 +177,10 @@ pub struct WidgetInput {
     pub icon_animate_off: bool,
     /// Per-icon lively state: appearance wave, selection/hover easing.
     pub icon_anims: std::collections::HashMap<String, icons::IconAnim>,
+    /// Cross-app drag preview hovering the desktop.
+    pub icon_drop_preview: Option<icons::IconDropPreview>,
+    /// Icons gliding to their auto-arranged grid slots.
+    pub icon_moves: std::collections::HashMap<String, icons::IconMove>,
     /// Icons on their way out (flying into the Trash, fading away).
     pub icon_leaving: Vec<icons::IconLeaving>,
     /// Per-tile "gulp" pulses (key -> seconds in), after receiving an
@@ -851,7 +855,7 @@ mod tests {
         let (mut board, clock, _) = desk_board();
         let mut input = WidgetInput::default();
         input.sync_look(&LookConfig::from_parts(Default::default(), 0.0));
-        input.behaviors = [true, false, false, false];
+        input.behaviors = [true, false, false];
         let screens = desk_screens();
         let opened = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
         assert!(opened.consumed);

@@ -482,7 +482,6 @@ pub struct WidgetSurface {
     pub lift_target: bool,
     pub keyboard_focused: bool,
     pub keyboard_mode: KeyboardInteractivity,
-    pub above: bool,
     /// A 1px margin nudge is in flight to make the compositor issue a
     /// configure (and re-evaluate keyboard focus) when this surface lifts.
     pub focus_nudge: bool,

@@ -52,6 +52,7 @@ impl App {
         }
         self.tick_bar_auto_hide(now, dt);
         self.poll_keyboard_layout();
+        self.tick_desktop_dnd();
         self.poll_widgets(dt);
         self.poll_dock_visualiser(dt);
         self.poll_screenshot_freeze();

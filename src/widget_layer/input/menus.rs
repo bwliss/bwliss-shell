@@ -628,14 +628,8 @@ impl WidgetInput {
                 self.panel.pressed = None;
             }
             PanelHit::Behavior(key) => {
-                let index = [
-                    "widgetsSnap",
-                    "widgetsPinAll",
-                    "widgetsAbove",
-                    "widgetsHideFullscreen",
-                ]
-                .iter()
-                .position(|candidate| *candidate == key.as_str());
+                let keys = ["widgetsSnap", "widgetsPinAll", "widgetsHideFullscreen"];
+                let index = keys.iter().position(|candidate| *candidate == key.as_str());
                 if let Some(index) = index {
                     self.behaviors[index] = !self.behaviors[index];
                     match index {
@@ -643,14 +637,7 @@ impl WidgetInput {
                         1 => self.edit.set_lock_all(self.behaviors[1]),
                         _ => {}
                     }
-                    result.actions.push(UiAction::BehaviorToggle(
-                        [
-                            "widgetsSnap",
-                            "widgetsPinAll",
-                            "widgetsAbove",
-                            "widgetsHideFullscreen",
-                        ][index],
-                    ));
+                    result.actions.push(UiAction::BehaviorToggle(keys[index]));
                 }
                 self.panel.pressed = None;
             }

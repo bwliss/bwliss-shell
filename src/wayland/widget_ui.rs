@@ -299,7 +299,6 @@ impl App {
             lift_target: false,
             keyboard_focused: false,
             keyboard_mode: KeyboardInteractivity::None,
-            above: false,
             focus_nudge: false,
             input_rects: Vec::new(),
             layer,
@@ -933,7 +932,6 @@ impl App {
         let values = [
             self.pref_bool("widgetsSnap", true),
             self.pref_bool("widgetsPinAll", false),
-            self.pref_bool("widgetsAbove", false),
             self.pref_bool("widgetsHideFullscreen", false),
         ];
         if let Some(widgets) = self.widgets.as_mut() {
@@ -970,15 +968,15 @@ impl App {
         let hide = self
             .widgets
             .as_ref()
-            .is_some_and(|widgets| widgets.adapter.input.behaviors[3]);
+            .is_some_and(|widgets| widgets.adapter.input.behaviors[2]);
         hide && self.fullscreen_active && !self.widget_sheets_open()
     }
 
     /// Lifts the widget surface to the overlay (and grabs keys) while any
     /// sheet, the panel, text editing or immersive edit is up; otherwise
-    /// it rests at Bottom (or Top when widgetsAbove is on).
+    /// it rests at Bottom, below ordinary windows.
     pub(super) fn sync_widget_surface_mode(&mut self) {
-        let (want_lifted, want_above, has_icon_focus) = match self.widgets.as_ref() {
+        let (want_lifted, has_icon_focus) = match self.widgets.as_ref() {
             Some(widgets) => {
                 let input = &widgets.adapter.input;
                 (
@@ -988,7 +986,6 @@ impl App {
                         || input.desktop_menu.open
                         || input.icon_confirm.is_some()
                         || input.text_editing(),
-                    input.behaviors[2],
                     !input.icons_hidden
                         && (input.icon_hover.is_some() || !input.icon_selected.is_empty()),
                 )
@@ -1008,7 +1005,7 @@ impl App {
         } else {
             KeyboardInteractivity::None
         };
-        if surface.lifted == want_lifted && surface.above == want_above {
+        if surface.lifted == want_lifted {
             if surface.keyboard_mode != keyboard {
                 surface.layer.set_keyboard_interactivity(keyboard);
                 surface.keyboard_mode = keyboard;
@@ -1018,11 +1015,8 @@ impl App {
         }
         let lifting = !surface.lifted && want_lifted;
         surface.lifted = want_lifted;
-        surface.above = want_above;
         surface.layer.set_layer(if want_lifted {
             Layer::Overlay
-        } else if want_above {
-            Layer::Top
         } else {
             Layer::Bottom
         });
@@ -1116,14 +1110,9 @@ impl App {
                 UiAction::EmptyDesktopTrash => self.empty_desktop_trash(),
                 UiAction::BehaviorToggle(key) => {
                     let key: &'static str = key;
-                    let index = [
-                        "widgetsSnap",
-                        "widgetsPinAll",
-                        "widgetsAbove",
-                        "widgetsHideFullscreen",
-                    ]
-                    .iter()
-                    .position(|candidate| *candidate == key);
+                    let index = ["widgetsSnap", "widgetsPinAll", "widgetsHideFullscreen"]
+                        .iter()
+                        .position(|candidate| *candidate == key);
                     let value = index
                         .and_then(|index| {
                             self.widgets
@@ -1252,8 +1241,16 @@ impl App {
                 }
             }
             "arrangeIcons" => {
-                if let Some(widgets) = self.widgets.as_mut() {
-                    widgets.adapter.input.reset_icon_positions();
+                let dims = self
+                    .widget_surface
+                    .as_ref()
+                    .map(|surface| (surface.logical_w as f32, surface.logical_h as f32));
+                let primary = self.primary_screen_name();
+                if let (Some((w, h)), Some(widgets)) = (dims, self.widgets.as_mut()) {
+                    widgets
+                        .adapter
+                        .input
+                        .reset_icon_positions(&widgets.board, w, h, &primary);
                 }
                 self.mark_widgets_dirty();
             }
@@ -2257,7 +2254,7 @@ impl App {
             || widgets.adapter.input.desktop_menu.open
             || widgets.adapter.input.text_editing();
         let fs_hidden =
-            widgets.adapter.input.behaviors[3] && self.fullscreen_active && !sheets_open;
+            widgets.adapter.input.behaviors[2] && self.fullscreen_active && !sheets_open;
         if widgets.hidden != fs_hidden {
             widgets.hidden = fs_hidden;
             changed = true;
@@ -2433,7 +2430,7 @@ impl App {
                     || input.menu.is_some()
                     || input.desktop_menu.open
                     || input.text_editing();
-                let hide_fs = input.behaviors[3] && self.fullscreen_active;
+                let hide_fs = input.behaviors[2] && self.fullscreen_active;
                 let disabled = !self.pref_bool("widgetsEnabled", true);
                 (hide_fs && !sheets_open, disabled || hide_fs, hide_fs)
             }

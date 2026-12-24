@@ -88,6 +88,26 @@ impl Default for IconAnim {
     }
 }
 
+/// Live preview shown while a cross-app drag hovers the desktop.
+#[derive(Clone, Debug)]
+pub struct IconDropPreview {
+    pub x: f32,
+    pub y: f32,
+    pub items: Vec<DesktopIconItem>,
+    pub appear: f32,
+}
+
+/// A tile gliding to its auto-arranged grid slot: the offset from the
+/// destination at capture time, plus its stagger delay and progress.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IconMove {
+    pub dx: f32,
+    pub dy: f32,
+    pub delay: f32,
+    pub elapsed: f32,
+    pub progress: f32,
+}
+
 /// An icon on its way out: the item snapshot as it was, its tile
 /// rect, where it flies to (the Trash centre) or `None` for a plain
 /// fade, and how long it has been going.
@@ -199,6 +219,7 @@ impl WidgetInput {
             let keys: Vec<String> = self.icons.iter().map(|item| item.key.clone()).collect();
             self.icon_selected.retain(|key| keys.contains(key));
             self.icon_anims.retain(|key, _| keys.contains(key));
+            self.icon_moves.retain(|key, _| keys.contains(key));
             if let Some(hover) = &self.icon_hover {
                 if !keys.iter().any(|k| k == hover) {
                     self.icon_hover = None;
@@ -257,18 +278,70 @@ impl WidgetInput {
     }
 
     /// Drops every dragged position (desktop menu "Arrange Icons"):
-    /// icons fall back to the auto-arrange grid.
-    pub fn reset_icon_positions(&mut self) {
+    /// icons glide back to the auto-arrange grid.
+    pub fn reset_icon_positions(&mut self, board: &WidgetBoard, w: f32, h: f32, primary: &str) {
         self.ensure_icon_positions();
+        let before = self.icon_placements(board, w, h, primary, true);
+        self.icon_moves.clear();
         self.icon_positions.clear();
         self.icon_drag = None;
         if let Some(path) = icon_positions_path() {
             let _ = save_positions(&path, &self.icon_positions);
         }
+        if !self.icon_animate() {
+            return;
+        }
+        let after = self.icon_placements(board, w, h, primary, true);
+        for (index, tile) in after.iter().enumerate() {
+            let Some(old) = before.iter().find(|placed| placed.key == tile.key) else {
+                continue;
+            };
+            let dx = old.x - tile.x;
+            let dy = old.y - tile.y;
+            if dx.abs() < 0.5 && dy.abs() < 0.5 {
+                continue;
+            }
+            self.icon_moves.insert(
+                tile.key.clone(),
+                IconMove {
+                    dx,
+                    dy,
+                    delay: (index.min(16) as f32) * 0.012,
+                    ..IconMove::default()
+                },
+            );
+        }
     }
 
     pub fn icon_animate(&self) -> bool {
         !self.icon_animate_off
+    }
+
+    pub fn set_icon_drop_preview(&mut self, point: Option<(f32, f32)>) {
+        match point {
+            Some((x, y)) => match self.icon_drop_preview.as_mut() {
+                Some(preview) => {
+                    preview.x = x;
+                    preview.y = y;
+                }
+                None => {
+                    self.icon_drop_preview = Some(IconDropPreview {
+                        x,
+                        y,
+                        items: Vec::new(),
+                        appear: 0.0,
+                    });
+                }
+            },
+            None => self.icon_drop_preview = None,
+        }
+    }
+
+    pub fn set_icon_drop_preview_items(&mut self, items: Vec<DesktopIconItem>) {
+        if let Some(preview) = self.icon_drop_preview.as_mut() {
+            preview.items = items;
+            preview.appear = 0.0;
+        }
     }
 
     /// Starts a tile's exit: it flies to `target` (the Trash centre)
@@ -299,6 +372,69 @@ impl WidgetInput {
             elapsed: 0.0,
             progress: 0.0,
         });
+    }
+
+    /// Places freshly dropped files on the desktop: saves each one's
+    /// drop-screen position, rescans, and glides the new tiles from
+    /// the pointer to their landing cells.
+    pub fn accept_dropped_paths(
+        &mut self,
+        board: &WidgetBoard,
+        w: f32,
+        h: f32,
+        primary: &str,
+        paths: &[PathBuf],
+        drop: (f32, f32),
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        self.ensure_icon_positions();
+        let drop = (drop.0.clamp(0.0, w.max(1.0)), drop.1.clamp(0.0, h.max(1.0)));
+        let mut keys = Vec::new();
+        for path in paths {
+            let Some(name) = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+            else {
+                continue;
+            };
+            self.icon_positions
+                .insert(name.clone(), (drop.0 / w.max(1.0), drop.1 / h.max(1.0)));
+            keys.push(name);
+        }
+        if keys.is_empty() {
+            return;
+        }
+        if let Some(path) = icon_positions_path() {
+            let _ = save_positions(&path, &self.icon_positions);
+        }
+        self.icon_moves.retain(|key, _| !keys.contains(key));
+        self.invalidate_icons();
+        self.refresh_icons(w, h);
+        let placed = self.icon_placements(board, w, h, primary, true);
+        let m = bwliss_shell::desktop_icons::tile_metrics(self.scale());
+        let start_x = (drop.0 - m.tile_w * 0.5).clamp(0.0, (w - m.tile_w).max(0.0));
+        let start_y =
+            (drop.1 - (m.well_top + m.well_size * 0.5)).clamp(0.0, (h - m.tile_h).max(0.0));
+        for (index, key) in keys.iter().enumerate() {
+            let Some(tile) = placed.iter().find(|tile| &tile.key == key) else {
+                continue;
+            };
+            if let Some(anim) = self.icon_anims.get_mut(key) {
+                anim.appear_elapsed = 0.0;
+            }
+            self.icon_moves.insert(
+                key.clone(),
+                IconMove {
+                    dx: start_x - tile.x,
+                    dy: start_y - tile.y,
+                    delay: (index.min(8) as f32) * 0.018,
+                    ..IconMove::default()
+                },
+            );
+        }
+        self.icon_selected.clear();
     }
 
     /// A tile's gulp pulse (something landed in it, or it was emptied).
@@ -337,6 +473,42 @@ impl WidgetInput {
             }
         }
         moving |= !self.icon_leaving.is_empty();
+        // Arrange glides, staggered by target order.
+        if !self.icon_moves.is_empty() {
+            if !animate {
+                self.icon_moves.clear();
+            } else {
+                let dur = (360.0 * secs_per_ms).max(1e-4);
+                let keys: Vec<String> = self.icon_moves.keys().cloned().collect();
+                for key in keys {
+                    let done = match self.icon_moves.get_mut(&key) {
+                        Some(mv) if mv.delay > 0.0 => {
+                            mv.delay = (mv.delay - dt).max(0.0);
+                            false
+                        }
+                        Some(mv) => {
+                            mv.elapsed += dt;
+                            mv.progress = (mv.elapsed / dur).clamp(0.0, 1.0);
+                            mv.progress >= 1.0
+                        }
+                        None => true,
+                    };
+                    if done {
+                        self.icon_moves.remove(&key);
+                    } else {
+                        moving = true;
+                    }
+                }
+            }
+        }
+        if let Some(preview) = self.icon_drop_preview.as_mut() {
+            if !animate {
+                preview.appear = 1.0;
+            } else if preview.appear < 1.0 {
+                preview.appear = (preview.appear + dt * 7.0).min(1.0);
+                moving = true;
+            }
+        }
         // Gulp pulses, per receiving tile.
         let gulp_dur = (500.0 * secs_per_ms).max(1e-4);
         let gulp_keys: Vec<String> = self.icon_gulps.keys().cloned().collect();
@@ -519,7 +691,7 @@ impl WidgetInput {
         self.ensure_icon_positions();
         let keys: Vec<String> = self.icons.iter().map(|item| item.key.clone()).collect();
         let blocked = self.icon_blocked_rects(board, screen_name, primary_screen);
-        let placed = layout_icons_positioned(
+        let mut placed = layout_icons_positioned(
             &keys,
             x_w,
             x_h,
@@ -546,6 +718,16 @@ impl WidgetInput {
                     },
                 );
             }
+        }
+        // Glide tiles from their captured spots to the grid. Offsets
+        // are applied to placement so painting and hits agree.
+        for tile in &mut placed {
+            let Some(mv) = self.icon_moves.get(&tile.key) else {
+                continue;
+            };
+            let remaining = 1.0 - curve_standard(mv.progress);
+            tile.x += mv.dx * remaining;
+            tile.y += mv.dy * remaining;
         }
         // During a drag the tiles stay at their origins here (the
         // painter ghosts them and draws the live copies on top), so
@@ -829,6 +1011,7 @@ impl WidgetInput {
                 for (key, ox, oy) in &drag.origins {
                     let nx = (ox + dx).clamp(0.0, (w - 1.0).max(0.0));
                     let ny = (oy + dy).clamp(0.0, (h - 1.0).max(0.0));
+                    self.icon_moves.remove(key);
                     self.icon_positions
                         .insert(key.clone(), (nx / w.max(1.0), ny / h.max(1.0)));
                 }

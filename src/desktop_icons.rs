@@ -64,7 +64,7 @@ pub fn desktop_dir(home: &Path) -> PathBuf {
     home.join("Desktop")
 }
 
-fn glyph_for(path: &Path, folder: bool) -> &'static str {
+pub fn glyph_for(path: &Path, folder: bool) -> &'static str {
     if folder {
         return "folder";
     }
@@ -213,6 +213,22 @@ pub fn scan_icons(home: &Path, data_dir: &Path) -> Vec<DesktopIconItem> {
     });
     items.extend(files);
     items
+}
+
+/// One desktop tile for a path that is not on the Desktop yet (used by
+/// cross-app drop previews).
+pub fn preview_item(path: &Path) -> Option<DesktopIconItem> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let folder = fs::metadata(path).is_ok_and(|meta| meta.is_dir());
+    Some(DesktopIconItem {
+        key: name.clone(),
+        label: name,
+        kind: IconKind::File,
+        glyph: glyph_for(path, folder),
+        path: path.to_path_buf(),
+        folder,
+        trash_count: 0,
+    })
 }
 
 // ---------------------------------------------------------------------

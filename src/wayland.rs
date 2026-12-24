@@ -59,6 +59,7 @@ use raw_window_handle::{
 use smithay_client_toolkit::{
     activation::{ActivationHandler, ActivationState, RequestData},
     compositor::{CompositorHandler, CompositorState, Region},
+    data_device_manager::{data_device::DataDevice, DataDeviceManagerState},
     delegate_registry,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
@@ -181,6 +182,7 @@ mod capture;
 mod clock_dialog;
 mod control_centre;
 mod core;
+mod dnd;
 mod dock;
 mod emoji;
 mod launcher;
@@ -260,6 +262,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let xdg_shell = XdgShell::bind(&globals, &qh)
         .map_err(|err| format!("compositor has no xdg-shell support: {err}"))?;
     let seat_state = SeatState::new(&globals, &qh);
+    let data_device_manager = DataDeviceManagerState::bind(&globals, &qh)
+        .map_err(|err| format!("compositor has no wl_data_device_manager: {err}"))?;
     let output_state = OutputState::new(&globals, &qh);
     let registry_state = RegistryState::new(&globals);
     let activation = ActivationState::bind(&globals, &qh).ok();
@@ -392,6 +396,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let mut app = App {
         registry_state,
         seat_state,
+        data_device_manager,
+        data_device: None,
+        dnd_preview: None,
+        dnd_drop_rx: None,
+        dnd_preview_rx: None,
+        dnd_preview_loaded: false,
+        dnd_pending_offer: None,
         output_state,
         compositor_state,
         shm,
@@ -861,6 +872,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 pub struct App {
     registry_state: RegistryState,
     seat_state: SeatState,
+    data_device_manager: DataDeviceManagerState,
+    data_device: Option<DataDevice>,
+    dnd_preview: Option<(f32, f32)>,
+    dnd_drop_rx: Option<(Receiver<String>, f32, f32, bool)>,
+    dnd_preview_rx: Option<Receiver<Vec<PathBuf>>>,
+    dnd_preview_loaded: bool,
+    dnd_pending_offer: Option<smithay_client_toolkit::data_device_manager::data_offer::DragOffer>,
     output_state: OutputState,
     compositor_state: CompositorState,
     shm: Shm,
