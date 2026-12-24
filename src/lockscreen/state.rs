@@ -112,7 +112,7 @@ impl Default for LockUser {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct LockMedia {
     pub title: String,
     pub artist: String,
@@ -121,6 +121,21 @@ pub struct LockMedia {
     pub length_secs: f32,
     pub can_previous: bool,
     pub can_next: bool,
+    pub art: Option<std::sync::Arc<glint::icons::IconAsset>>,
+}
+
+impl PartialEq for LockMedia {
+    fn eq(&self, other: &Self) -> bool {
+        self.title == other.title
+            && self.artist == other.artist
+            && self.playing == other.playing
+            && self.position_secs == other.position_secs
+            && self.length_secs == other.length_secs
+            && self.can_previous == other.can_previous
+            && self.can_next == other.can_next
+            && self.art.as_ref().map(|asset| &asset.key)
+                == other.art.as_ref().map(|asset| &asset.key)
+    }
 }
 
 impl LockMedia {
@@ -133,6 +148,7 @@ impl LockMedia {
             length_secs: 0.0,
             can_previous: true,
             can_next: true,
+            art: None,
         }
     }
 
@@ -372,6 +388,7 @@ pub struct LockscreenState {
     pub user: LockUser,
     pub media: Option<LockMedia>,
     pub notifications: Vec<LockNotification>,
+    pub show_notifications: bool,
     pub status_chips: LockStatusChips,
     pub weather: Option<LockWeather>,
     pub clock_24h: bool,
@@ -421,6 +438,7 @@ impl Default for LockscreenState {
             user: LockUser::default(),
             media: None,
             notifications: Vec::new(),
+            show_notifications: true,
             status_chips: LockStatusChips::default(),
             weather: None,
             clock_24h: true,
@@ -567,8 +585,10 @@ impl LockscreenState {
     }
 
     pub fn disengage(&mut self, now_ms: u64) {
-        self.focused = false;
-        self.last_disengage_ms = Some(now_ms);
+        if self.focused {
+            self.focused = false;
+            self.last_disengage_ms = Some(now_ms);
+        }
         if matches!(self.phase, LockPhase::Failed | LockPhase::Error) {
             self.phase = LockPhase::Idle;
         }
@@ -622,8 +642,6 @@ impl LockscreenState {
         }
         self.leaving = true;
         self.leave_started_ms = Some(now_ms);
-        self.focused = false;
-        self.last_disengage_ms = Some(now_ms);
         self.pending_request = None;
         self.checking_since_ms = None;
         self.power_dead = None;
@@ -783,8 +801,6 @@ impl LockscreenState {
                 if now_ms.saturating_sub(granted) >= grace {
                     self.leaving = true;
                     self.leave_started_ms = Some(now_ms);
-                    self.focused = false;
-                    self.last_disengage_ms = Some(now_ms);
                     out.changed = true;
                 }
             }
@@ -1128,6 +1144,9 @@ impl LockscreenState {
         }
         match target {
             LockscreenTarget::Backdrop => {
+                if !self.focused && self.power_dead.is_none() {
+                    return LockAction::None;
+                }
                 self.field.reveal = false;
                 self.field.clear();
                 self.disengage(now_ms);

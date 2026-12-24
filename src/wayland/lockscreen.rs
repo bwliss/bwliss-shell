@@ -77,6 +77,9 @@ impl App {
                 out.playing = media.status == status::PlaybackState::Playing;
                 out.position_secs = media.position_ms.unwrap_or(0) as f32 / 1000.0;
                 out.length_secs = media.length_ms.unwrap_or(0) as f32 / 1000.0;
+                if self.pref_bool("lockMediaArt", true) {
+                    out.art = self.media_art_asset.clone();
+                }
                 out
             })
         } else {
@@ -96,8 +99,16 @@ impl App {
                     };
                     LockNotification {
                         app: notification.app_name.clone(),
-                        title: notification.summary.clone(),
-                        body: notification.body.clone(),
+                        title: if self.pref_bool("lockNotificationPreviews", false) {
+                            notification.summary.clone()
+                        } else {
+                            "New notification".to_owned()
+                        },
+                        body: if self.pref_bool("lockNotificationPreviews", false) {
+                            notification.body.clone()
+                        } else {
+                            String::new()
+                        },
                         time,
                     }
                 })
@@ -149,6 +160,7 @@ impl App {
         let _ = metric;
         state.media = media;
         state.notifications = notifications;
+        state.show_notifications = show_notifications;
         state.status_chips = chips;
         state.weather = weather;
         state.wallpaper = wallpaper;
@@ -367,6 +379,9 @@ impl App {
                 self.populate_lockscreen_state(state);
             }
             if let (Some(screen), Some(state)) = (self.lockscreen.as_mut(), state) {
+                self.dirty_lockscreen |= screen.state.media != state.media
+                    || screen.state.notifications != state.notifications
+                    || screen.state.show_notifications != state.show_notifications;
                 screen.state = state;
             }
         }

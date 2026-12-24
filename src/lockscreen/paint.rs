@@ -704,14 +704,27 @@ pub fn draw_media_card(
         look.rad(16.0),
         rgba(theme.primary_container, 1.0),
     );
-    draw_glyph(
-        &mut scene,
-        art.cx(),
-        art.cy(),
-        "music_note",
-        look.dp(30.0),
-        rgba(theme.on_primary_container, 1.0),
-    );
+    if let Some(asset) = &media.art {
+        scene.image_rounded(
+            art.x,
+            art.y,
+            art.w,
+            art.h,
+            look.rad(16.0),
+            asset.clone(),
+            1.0,
+        );
+        scene.cover_crop_last_image();
+    } else {
+        draw_glyph(
+            &mut scene,
+            art.cx(),
+            art.cy(),
+            "music_note",
+            look.dp(30.0),
+            rgba(theme.on_primary_container, 1.0),
+        );
+    }
 
     // Transport buttons right-aligned.
     let d_prev = look.dp(36.0);
@@ -1642,7 +1655,7 @@ pub fn build_lockscreen_ui_with_tone(
                 0.0
             };
         let max_notif = col_h - non_notif_h - card_spacing;
-        let notif_h = if max_notif > look.dp(100.0) {
+        let notif_h = if state.show_notifications && max_notif > look.dp(100.0) {
             notif_card_height(state, look, max_notif)
         } else {
             0.0
