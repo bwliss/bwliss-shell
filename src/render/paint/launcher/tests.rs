@@ -1372,6 +1372,22 @@ fn picker_current(model: &LauncherModel) -> usize {
 }
 
 #[test]
+fn clipboard_empty_copy_fills_available_panel_width() {
+    let title = "Clipboard history is off";
+    let hint = "Install cliphist and what you copy is kept for you.";
+    let mut model = sample_model(Vec::new(), None);
+    model.width = 540.0;
+    model.mode = LauncherMode::Clipboard;
+    model.query = ">clip".to_owned();
+    model.empty_label = Some(title.to_owned());
+    model.empty_hint = Some(hint.to_owned());
+
+    let scene = launcher_scene(&model);
+    assert!(scene.texts.iter().any(|text| text.text == title));
+    assert!(scene.texts.iter().any(|text| text.text == hint));
+}
+
+#[test]
 fn clipboard_thumb_preview_and_copy_hint_paint() {
     let thumb = Arc::new(
         crate::icons::IconAsset::from_premultiplied_rgba(8, 6, vec![200u8; 8 * 6 * 4]).unwrap(),

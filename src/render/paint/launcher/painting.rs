@@ -298,7 +298,7 @@ pub(super) fn paint_launcher_empty_state(
         };
         (text, true)
     } else if let Some(label) = &model.empty_label {
-        (capped_text(label, px(80.0), scaled(TITLE_MEDIUM)), false)
+        (label.clone(), false)
     } else if model.query.is_empty() {
         ("No applications found".to_owned(), false)
     } else if model.mode == LauncherMode::Apps {
@@ -318,7 +318,7 @@ pub(super) fn paint_launcher_empty_state(
         model
             .empty_hint
             .as_ref()
-            .map(|hint| capped_text(hint, px(84.0), scaled(BODY_MEDIUM)))
+            .cloned()
             .filter(|hint| !hint.is_empty())
     };
     let icon_size = look.dp(58.0 * scale).max(24.0);
