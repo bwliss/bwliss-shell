@@ -1333,6 +1333,7 @@ pub(super) fn paint_launcher_body(
 
         let has_check = row.trailing.as_deref() == Some("check");
         let hint_text = trailing_action_hint(row.trailing.as_deref()).unwrap_or("Open");
+        let show_rm = model.mode == LauncherMode::Clipboard && !row.header && row.selectable;
         let show_action = selected
             && look.launcher.action_hints
             && !has_check
@@ -1340,6 +1341,7 @@ pub(super) fn paint_launcher_body(
             && !row.header
             && row.selectable;
         let check_room = if has_check { px(30.0) } else { 0.0 };
+        let rm_room = if show_rm { px(38.0) } else { 0.0 };
         let hint_size = scaled(LABEL_SMALL);
         let hint_icon_size = px(15.0);
         let hint_label_w = hint_text.chars().count() as f32 * hint_size * TEXT_CHAR_WIDTH;
@@ -1349,10 +1351,48 @@ pub(super) fn paint_launcher_body(
             0.0
         };
         let text_x = badge.right() + between;
-        let text_w = (rect.right() - edge - text_x - check_room - action_room).max(px(30.0));
+        let text_w =
+            (rect.right() - edge - text_x - check_room - action_room - rm_room).max(px(30.0));
         let name_color = palette.on_surface;
+        if show_rm {
+            let rm_size = px(30.0);
+            let rm = Rect {
+                x: rect.right() - px(10.0) - rm_size,
+                y: rect.cy() - rm_size * 0.5,
+                w: rm_size,
+                h: rm_size,
+            };
+            let rm_hot = model.hover == Some(LauncherHit::EntryRemove(row.result_index));
+            let rm_pressed = model.pressed == Some(LauncherHit::EntryRemove(row.result_index));
+            if rm_hot || rm_pressed {
+                scene.circle(
+                    rm.cx(),
+                    rm.cy(),
+                    rm_size * 0.5,
+                    with_alpha(palette.error, if rm_pressed { 0.28 } else { 0.16 }),
+                );
+            }
+            let icon_size = px(18.0);
+            scene.text_anchored(
+                rm.cx(),
+                icon_vcenter(rm.cy(), icon_size),
+                "delete",
+                icon_size,
+                400,
+                if rm_hot || rm_pressed {
+                    palette.error
+                } else {
+                    with_alpha(
+                        palette.on_surface_variant,
+                        if selected { 0.85 } else { 0.52 },
+                    )
+                },
+                FontFamily::Icons,
+                TextAnchor::Center,
+            );
+        }
         if show_action {
-            let right_x = rect.right() - edge;
+            let right_x = rect.right() - edge - rm_room;
             scene.text_anchored(
                 right_x,
                 text_vcenter(rect.cy(), hint_size),

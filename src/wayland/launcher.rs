@@ -1504,6 +1504,7 @@ impl App {
     pub(super) fn launcher_hover_target(hit: LauncherHit) -> Option<LauncherHit> {
         match hit {
             LauncherHit::Entry(_)
+            | LauncherHit::EntryRemove(_)
             | LauncherHit::Mode(_)
             | LauncherHit::Home
             | LauncherHit::Back
@@ -1865,6 +1866,13 @@ impl App {
                                 {
                                     self.launcher_reset_hover();
                                     self.activate_launcher_action(action);
+                                }
+                            }
+                            LauncherHit::EntryRemove(result_index) => {
+                                if let Some(LauncherAction::ClipboardCopy { id, .. }) =
+                                    self.launcher_state.action_for_result_index(result_index)
+                                {
+                                    self.launcher_remove_clipboard(&id);
                                 }
                             }
                             LauncherHit::Mode(mode) => self.set_launcher_mode(mode),

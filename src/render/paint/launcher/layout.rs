@@ -114,6 +114,7 @@ pub enum LauncherHit {
     Outside,
     Panel,
     Entry(usize),
+    EntryRemove(usize),
     Mode(LauncherMode),
     Home,
     Back,
@@ -1437,11 +1438,25 @@ pub fn launcher_hit_look(model: &LauncherModel, x: f32, y: f32, look: &LookConfi
                 .iter()
                 .find(|row| row.result_index == *result_index)
                 .is_some_and(|row| row.selectable && !row.header);
-            return if selectable {
-                LauncherHit::Entry(*result_index)
+            if selectable {
+                if model.mode == LauncherMode::Clipboard {
+                    let metrics = LauncherRowMetrics::from_look(look);
+                    let px = |value: f32| look.dp(value * metrics.scale);
+                    let rm_size = px(32.0);
+                    let rm = Rect {
+                        x: rect.right() - px(12.0) - rm_size,
+                        y: rect.cy() - rm_size * 0.5,
+                        w: rm_size,
+                        h: rm_size,
+                    };
+                    if rm.contains(x, y) {
+                        return LauncherHit::EntryRemove(*result_index);
+                    }
+                }
+                return LauncherHit::Entry(*result_index);
             } else {
-                LauncherHit::Panel
-            };
+                return LauncherHit::Panel;
+            }
         }
     }
     if layout.panel.contains(x, y) {
