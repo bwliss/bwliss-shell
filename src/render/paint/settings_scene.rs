@@ -947,25 +947,48 @@ pub fn settings_scene_layers(
         (viewport.h - 2.0).max(1.0),
     ]);
 
-    // Overlay above the content: a vertical gradient fade so rows passing
-    // under the sticky header dissolve instead of hard-clipping, then the
-    // collapsed title bar, then the pane/rail scrollbars.
+    // Overlay above the content: smooth top & bottom scroll-edge gradient fades
+    // (matching Open With's item list) so rows dissolve instead of hard-clipping,
+    // then the collapsed sticky title bar, then the pane/rail scrollbars.
     let mut overlay = Scene::new(hex(0x000000, 0.0));
+    let smooth01 = |v: f32| {
+        let t = v.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let fade_x = layout.content_x - 8.0;
+    let fade_w = (layout.pane.right() - 8.0 - fade_x).max(1.0);
+    let top_fade_strength = smooth01(scroll / 28.0);
     let collapse = settings_header_collapse(scroll);
-    if collapse > 0.01 {
-        let fade_x = layout.content_x - 8.0;
-        let fade_w = (layout.pane.right() - 8.0 - fade_x).max(1.0);
+    if top_fade_strength > 0.01 {
+        let fade_h = SETTINGS_STICKY_HEADER_H * collapse + 28.0;
         overlay.vertical_fade_rect(
             fade_x,
             layout.pane.y,
             fade_w,
-            SETTINGS_STICKY_HEADER_H + 28.0,
+            fade_h,
             [0.0; 4],
             palette.container_low,
-            collapse,
-            collapse * 0.5,
+            top_fade_strength,
+            top_fade_strength * 0.55,
             0.0,
         );
+    }
+    let bottom_fade_strength = smooth01((scroll_limit - scroll) / 36.0);
+    if bottom_fade_strength > 0.01 {
+        let bottom_fade_h = 38.0;
+        overlay.vertical_fade_rect(
+            fade_x,
+            layout.pane.bottom() - bottom_fade_h,
+            fade_w,
+            bottom_fade_h,
+            [0.0; 4],
+            palette.container_low,
+            0.0,
+            bottom_fade_strength * 0.55,
+            bottom_fade_strength,
+        );
+    }
+    if collapse > 0.01 {
         let bar_w = (layout.reset.x - 12.0 - layout.content_x).max(40.0);
         overlay.round_rect(
             layout.content_x - 8.0,
