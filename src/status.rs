@@ -26,6 +26,7 @@ mod parsers;
 mod types;
 mod wheel;
 
+pub mod equalizer;
 pub mod lyrics;
 mod lyrics_fetch;
 pub mod media_controls;
