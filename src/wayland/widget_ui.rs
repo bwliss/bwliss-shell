@@ -1169,17 +1169,6 @@ impl App {
             DesktopRow::new("settings", "Settings", "settings").with_divider(),
             DesktopRow::new("session", "Session", "power_settings_new"),
         ];
-        if self.pref_bool("desktopIcons", true) {
-            rows.push(
-                DesktopRow::new("viewHome", "Show Home", "home")
-                    .with_checked(self.pref_bool("desktopIconsHome", true))
-                    .with_divider(),
-            );
-            rows.push(
-                DesktopRow::new("viewTrash", "Show Trash", "delete")
-                    .with_checked(self.pref_bool("desktopIconsTrash", true)),
-            );
-        }
         if has_custom_icons {
             rows.push(DesktopRow::new(
                 "arrangeIcons",
@@ -1305,14 +1294,6 @@ impl App {
                     .unwrap_or_else(|| PathBuf::from("/"));
                 let dir = bwliss_shell::desktop_icons::desktop_dir(&home);
                 self.open_terminal_at(&dir);
-            }
-            "viewHome" => {
-                let value = !self.pref_bool("desktopIconsHome", true);
-                self.save_look_preference("desktopIconsHome", serde_json::Value::Bool(value));
-            }
-            "viewTrash" => {
-                let value = !self.pref_bool("desktopIconsTrash", true);
-                self.save_look_preference("desktopIconsTrash", serde_json::Value::Bool(value));
             }
             "screenshot" => self.open_screenshot(),
 
