@@ -295,6 +295,11 @@ pub fn draw_card(
     let radius = card_corner_radius(look, shade, height);
     let hovered = card_hovered(&options, notification.id);
     let mut fill = card_surface(theme, look, shade);
+    // A collapsed group has decorative sheets behind its front card.
+    // Keep their edges from showing through the text and icon surface.
+    if group_trailing {
+        fill[3] = 1.0;
+    }
     if urgent {
         fill = mix(
             fill,
@@ -491,24 +496,23 @@ pub fn draw_card(
         ));
     } else if options.show_close {
         let close_hit = NotifyHit::Close(notification.id);
-        let close_hover = hit_hovered(&options, &close_hit);
-        let close_pressed = hit_pressed(&options, &close_hit);
-        if close_hover || close_pressed {
+        let motion = options.control(&close_hit);
+        if motion.layer() > 0.0 {
             scene.circle(
                 close_x + close_size * 0.5,
                 close_y + close_size * 0.5,
-                close_size * 0.5,
-                state_layer(text_primary(theme), if close_pressed { 0.14 } else { 0.08 }),
+                close_size * 0.5 * motion.scale(),
+                state_layer(text_primary(theme), motion.layer()),
             );
         }
-        let icon_sz = look.dp(15.0).max(12.0);
+        let icon_sz = look.dp(15.0).max(12.0) * motion.scale();
         scene.text_anchored(
             close_x + close_size * 0.5,
             icon_vcenter(close_y + close_size * 0.5, icon_sz),
             "close",
             icon_sz,
             400,
-            if close_hover || hovered {
+            if motion.hover > 0.0 || hovered {
                 text_primary(theme)
             } else {
                 state_layer(text_secondary(theme), 0.62)
@@ -743,21 +747,15 @@ pub fn draw_card(
             let icon_gap = look.dp(4.0);
             for chip in placed_chips {
                 let chip_y = ay + chip.y;
-                let hovered = hit_hovered(&options, &chip.hit);
-                let pressed = hit_pressed(&options, &chip.hit);
-                let fill = if pressed {
-                    mix(chip_surface(theme), chip_ink(theme), 0.14)
-                } else if hovered {
-                    mix(chip_surface(theme), chip_ink(theme), 0.07)
-                } else {
-                    chip_surface(theme)
-                };
+                let motion = options.control(&chip.hit);
+                let fill = mix(chip_surface(theme), chip_ink(theme), motion.layer());
+                let scale = motion.scale();
                 scene.round_rect(
-                    chip.x,
-                    chip_y,
-                    chip.w,
-                    chip.h,
-                    if pressed { look.rad(8.0) } else { chip.h * 0.5 },
+                    chip.x + chip.w * (1.0 - scale) * 0.5,
+                    chip_y + chip.h * (1.0 - scale) * 0.5,
+                    chip.w * scale,
+                    chip.h * scale,
+                    (chip.h * 0.5 + (look.rad(8.0) - chip.h * 0.5) * motion.press) * scale,
                     fill,
                 );
                 let cy = chip_y + chip.h * 0.5;

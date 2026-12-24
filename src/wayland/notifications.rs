@@ -38,8 +38,9 @@ fn notification_overlay_needed(
     notifications_open: bool,
     control_centre_open: bool,
     has_popups: bool,
+    has_exiting_popups: bool,
 ) -> bool {
-    notifications_open || (!control_centre_open && has_popups)
+    notifications_open || (!control_centre_open && (has_popups || has_exiting_popups))
 }
 
 /// A screenshot temporarily takes keyboard focus without dismissing the
@@ -85,6 +86,14 @@ fn place_reply_click(
 }
 
 impl App {
+    pub(super) fn has_critical_unread_notification(&self) -> bool {
+        self.notify_snapshot
+            .history
+            .iter()
+            .take(self.notify_snapshot.unread_count as usize)
+            .any(|item| item.urgency == bwliss_shell::notify::Urgency::Critical)
+    }
+
     pub(super) fn notification_quiet_now(&self) -> bool {
         if !self.notification_prefs.quiet_hours {
             return false;
@@ -148,10 +157,10 @@ impl App {
         for popup in &new.popups {
             let previous = old.popups.iter().find(|item| item.id == popup.id);
             let is_new = previous.is_none();
-            let replaced = previous.is_some_and(|item| item != popup);
-            if is_new || replaced {
+            if is_new {
                 entering.push(popup.id);
                 surface.popup_arrivals.insert(popup.id, now);
+                surface.state.popup_enter.insert(popup.id, 0.0);
             }
         }
         if !entering.is_empty() {
@@ -170,7 +179,11 @@ impl App {
             {
                 continue;
             }
-            if let Some(rect) = surface.ui.as_ref().and_then(|ui| ui.popup_rect(leaving.id)) {
+            if let Some(rect) = surface
+                .popup_rects
+                .iter()
+                .find_map(|(id, rect)| (*id == leaving.id).then_some(*rect))
+            {
                 surface.popup_leaving.push(PopupLeaving {
                     notification: leaving.clone(),
                     started: now,
@@ -282,23 +295,35 @@ impl App {
         // The screenshot is another Overlay surface, created after this one.
         // Keep notifications mapped underneath it so the frozen capture sees
         // the current shell state and closing capture restores live popups.
+        let has_exiting_popups = !self.motion.reduced
+            && self.notification_prefs.toast_enabled
+            && self.notify_surface.as_ref().is_some_and(|surface| {
+                surface.closing_at.is_none() && !surface.popup_leaving.is_empty()
+            });
         let needed = notification_overlay_needed(
             self.notifications_open,
             self.control_centre.is_some(),
             !self.notify_snapshot.popups.is_empty(),
+            has_exiting_popups,
         );
         if needed && self.notify_surface.is_none() {
             if let Err(err) = self.ensure_notify_surface() {
                 eprintln!("Bwliss: could not create notification overlay: {err}");
+            } else if !self.notifications_open && !self.motion.reduced {
+                if let Some(surface) = self.notify_surface.as_mut() {
+                    let now = Instant::now();
+                    for popup in &self.notify_snapshot.popups {
+                        surface.popup_arrivals.insert(popup.id, now);
+                        surface.state.popup_enter.insert(popup.id, 0.0);
+                    }
+                }
             }
         }
         if needed {
             if let Some(surface) = self.notify_surface.as_mut() {
-                if surface.closing_at.is_some() {
+                if self.notifications_open && surface.closing_at.is_some() {
                     surface.closing_at = None;
-                    surface.closing_shade = false;
-                    surface.entry = None;
-                    surface.ui = None;
+                    surface.ui_stale = true;
                     surface.input_settled = false;
                     surface.pointer_pos = None;
                 }
@@ -323,7 +348,7 @@ impl App {
 
     pub(super) fn invalidate_notify_ui(&mut self) {
         if let Some(surface) = self.notify_surface.as_mut() {
-            surface.ui = None;
+            surface.ui_stale = true;
         }
         self.dirty_notifications = true;
     }
@@ -334,7 +359,20 @@ impl App {
         let reduced = self.motion.reduced;
         let mut rebuild = false;
         let mut redraw = false;
+        let mut finished_popups = false;
         if let Some(surface) = self.notify_surface.as_mut() {
+            let step = if reduced {
+                1.0
+            } else {
+                let seconds = (self.look.bar_ms(160.0) / 1000.0).max(0.001);
+                1.0 - (-dt.max(0.0) * 5.0 / seconds).exp()
+            };
+            rebuild |= surface.state.advance_controls(step);
+            surface.state.row_offsets.retain(|_, offset| {
+                *offset *= 1.0 - step;
+                rebuild = true;
+                offset.abs() > 0.1
+            });
             if surface.state.reply_open.is_some()
                 && surface.state.reply_history.tick_blink(unix_millis_now())
             {
@@ -345,6 +383,7 @@ impl App {
                     || !surface.popup_leaving.is_empty()
                     || !surface.state.popup_enter.is_empty()
                 {
+                    finished_popups = !surface.popup_leaving.is_empty();
                     surface.popup_arrivals.clear();
                     surface.popup_leaving.clear();
                     surface.state.popup_enter.clear();
@@ -380,6 +419,7 @@ impl App {
                 });
                 if surface.popup_leaving.len() != before {
                     rebuild = true;
+                    finished_popups = surface.popup_leaving.is_empty();
                 }
                 if surface.state.scroll_px != surface.scroll_target {
                     let diff = surface.scroll_target - surface.state.scroll_px;
@@ -402,9 +442,12 @@ impl App {
                 redraw = true;
             }
         }
+        if finished_popups {
+            self.sync_notify_surface_lifecycle();
+        }
         if rebuild {
             if let Some(surface) = self.notify_surface.as_mut() {
-                surface.ui = None;
+                surface.ui_stale = true;
             }
             self.dirty_notifications = true;
         } else if redraw {
@@ -466,9 +509,11 @@ impl App {
             scale: 1.0,
             configured: false,
             ui: None,
-            entry: None,
+            shade_motion: Default::default(),
+            row_targets: HashMap::new(),
+            popup_rects: Vec::new(),
+            ui_stale: true,
             closing_at: None,
-            closing_shade: false,
             keyboard_exclusive: false,
             input_settled: false,
             state: NotifyUiState::default(),
@@ -501,28 +546,14 @@ impl App {
             self.destroy_notify_surface();
             return;
         }
-        // Capture shade-vs-popup before clearing `notifications_open`:
-        // the cached UI may already be invalidated (a fast outside click
-        // press/release, a scroll tick, a store change), in which case the
-        // exit frame is rebuilt from this flag in `render_notifications`.
-        // The entry mode is the fallback for a surface whose UI was never
-        // cached as the shade.
-        let closing_shade = self.notifications_open
-            || self
-                .notify_surface
-                .as_ref()
-                .and_then(|surface| surface.entry)
-                .is_some_and(|(shade, _)| shade)
-            || self
-                .notify_surface
-                .as_ref()
-                .and_then(|surface| surface.ui.as_ref())
-                .is_some_and(|ui| ui.history_area.is_some());
+        if !self.notifications_open {
+            self.destroy_notify_surface();
+            return;
+        }
         self.notifications_open = false;
         if let Some(surface) = self.notify_surface.as_mut() {
             if surface.closing_at.is_none() {
                 surface.closing_at = Some(Instant::now());
-                surface.closing_shade = closing_shade;
                 surface.state.hover = None;
                 surface.state.pressed = None;
                 surface.state.clear_reply();
@@ -585,14 +616,20 @@ impl App {
         self.notifications_open = true;
         if !was_open {
             if let Some(surface) = self.notify_surface.as_mut() {
-                surface.state.scroll_px = 0.0;
-                surface.scroll_target = 0.0;
+                if surface.closing_at.is_none() {
+                    surface.state.scroll_px = 0.0;
+                    surface.scroll_target = 0.0;
+                }
                 surface.state.clear_reply();
                 surface.state.hover = None;
                 surface.state.pressed = None;
-                surface.entry = None;
+                surface.row_targets.clear();
+                surface.state.row_offsets.clear();
+                surface.popup_arrivals.clear();
+                surface.state.popup_enter.clear();
+                surface.popup_leaving.clear();
+                surface.popup_rects.clear();
                 surface.closing_at = None;
-                surface.closing_shade = false;
             }
             eprintln!("Bwliss: notification centre opened");
         }
@@ -1214,7 +1251,7 @@ impl App {
                 surface.configured,
                 surface.logical_w as f32,
                 surface.logical_h as f32,
-                surface.ui.is_none(),
+                surface.ui_stale,
             ),
             None => {
                 self.dirty_notifications = false;
@@ -1231,10 +1268,11 @@ impl App {
         // (shade vs popup stack), not the settled popup mode. Rebuilding
         // as popups after the shade suspended them yields an empty scene
         // whose exit frame is `None`, snapping the surface shut.
-        let build_open = match self.notify_surface.as_ref() {
-            Some(surface) if surface.closing_at.is_some() => surface.closing_shade,
-            _ => open,
-        };
+        let build_open = open
+            || self
+                .notify_surface
+                .as_ref()
+                .is_some_and(|s| s.closing_at.is_some());
         if needs_build {
             let snap = self.notify_snapshot.clone();
             let prefs = self.notification_prefs.clone();
@@ -1277,25 +1315,54 @@ impl App {
                 }
             }
             let quiet = self.notification_quiet_now();
-            let ui = build_notifications_ui_animated(
-                &snap,
-                &prefs,
-                build_open,
-                self.motion.theme(),
-                &self.look,
-                width,
-                height,
-                self.notify_top_offset(),
-                &icons,
-                &state_clone,
-                unix_millis_now(),
-                quiet,
-            );
+            let top_offset = self.notify_top_offset();
+            let build = |state: &NotifyUiState| {
+                build_notifications_ui_animated(
+                    &snap,
+                    &prefs,
+                    build_open,
+                    self.motion.theme(),
+                    &self.look,
+                    width,
+                    height,
+                    top_offset,
+                    &icons,
+                    state,
+                    unix_millis_now(),
+                    quiet,
+                )
+            };
+            let mut ui = build(&state_clone);
             let max_scroll = ui.max_scroll;
             if let Some(surface) = self.notify_surface.as_mut() {
+                let mut retargeted = false;
+                if !self.motion.reduced && surface.closing_at.is_none() {
+                    surface
+                        .state
+                        .row_offsets
+                        .retain(|key, _| ui.row_targets.contains_key(key));
+                    for (key, target) in &ui.row_targets {
+                        if let Some(old) = surface.row_targets.get(key) {
+                            let displacement = old - target;
+                            if displacement.abs() > 0.1 {
+                                *surface.state.row_offsets.entry(key.clone()).or_default() +=
+                                    displacement;
+                                retargeted = true;
+                            }
+                        }
+                    }
+                }
+                if retargeted {
+                    state_clone
+                        .row_offsets
+                        .clone_from(&surface.state.row_offsets);
+                    ui = build(&state_clone);
+                }
+                surface.row_targets.clone_from(&ui.row_targets);
                 surface.state.scroll_px = surface.state.scroll_px.clamp(0.0, max_scroll);
                 surface.scroll_target = surface.scroll_target.clamp(0.0, max_scroll);
                 surface.ui = Some(ui);
+                surface.ui_stale = false;
             }
         }
 
@@ -1307,67 +1374,34 @@ impl App {
         };
         let anchor = self.notify_anchor().unwrap_or(default_anchor);
 
-        let closing_at = self
+        let closing = self
             .notify_surface
             .as_ref()
-            .and_then(|surface| surface.closing_at);
-        if let Some(closing_at) = closing_at {
-            let elapsed = now.saturating_duration_since(closing_at).as_secs_f32() * 1000.0;
-            let closing_shade = self
-                .notify_surface
-                .as_ref()
-                .is_some_and(|surface| surface.closing_shade);
-            let exit_frame = self.notify_surface.as_ref().and_then(|surface| {
-                surface
-                    .ui
-                    .as_ref()
-                    .and_then(|ui| ui.exit_frame(anchor, closing_shade, elapsed, &self.look))
-            });
-            let Some(frame) = exit_frame else {
-                self.destroy_notify_surface();
-                return;
-            };
-            let outcome = {
-                let Some(surface) = self.notify_surface.as_mut() else {
-                    self.dirty_notifications = false;
-                    return;
-                };
-                let Some(target) = surface.target.as_mut() else {
-                    self.dirty_notifications = false;
-                    return;
-                };
-                self.renderer.render(target, &frame)
-            };
-            match outcome {
-                Ok(RenderOutcome::Presented) => {
-                    self.dirty_notifications = true;
-                    self.notify_error = None;
-                }
-                Ok(RenderOutcome::Deferred) => {}
-                Err(err) => {
-                    let message = err.to_string();
-                    if self.notify_error.as_deref() != Some(message.as_str()) {
-                        eprintln!("Bwliss: notifications render failed: {message}");
-                        self.notify_error = Some(message);
-                    }
-                    self.destroy_notify_surface();
-                }
-            }
+            .is_some_and(|surface| surface.closing_at.is_some());
+        let Some(surface) = self.notify_surface.as_ref() else {
+            return;
+        };
+        let mut shade_motion = surface.shade_motion.clone();
+        let (transition_frame, done) = surface
+            .ui
+            .as_ref()
+            .and_then(|ui| ui.background.as_ref())
+            .map(|background| {
+                shade_motion.frame(
+                    background,
+                    anchor,
+                    closing,
+                    now,
+                    &self.look,
+                    self.motion.reduced,
+                )
+            })
+            .unwrap_or((None, closing));
+        if done {
+            self.destroy_notify_surface();
+            self.sync_notify_surface_lifecycle();
             return;
         }
-
-        let entry_frame = (!self.motion.reduced)
-            .then(|| {
-                let surface = self.notify_surface.as_mut()?;
-                let ui = surface.ui.as_ref()?;
-                if surface.entry.is_none_or(|(shade, _)| shade != open) {
-                    surface.entry = Some((open, Instant::now()));
-                }
-                let (_, start) = surface.entry?;
-                let elapsed = start.elapsed().as_secs_f32() * 1000.0;
-                ui.entry_frame(anchor, open, elapsed, &self.look)
-            })
-            .flatten();
         let rects: Vec<[f32; 4]> = {
             let Some(surface) = self.notify_surface.as_ref() else {
                 return;
@@ -1375,15 +1409,10 @@ impl App {
             let Some(ui) = surface.ui.as_ref() else {
                 return;
             };
-            if open {
+            if closing {
+                Vec::new()
+            } else if open {
                 vec![[0.0, 0.0, width, height]]
-            } else if let Some(frame) = &entry_frame {
-                frame
-                    .rects
-                    .first()
-                    .map(|rect| [rect.x, rect.y, rect.w, rect.h])
-                    .into_iter()
-                    .collect()
             } else {
                 ui.hit_boxes()
                     .map(|(rect, _)| [rect.x, rect.y, rect.w, rect.h])
@@ -1409,17 +1438,7 @@ impl App {
                     .set_input_region(Some(region.wl_region()));
             }
         }
-        let entering = entry_frame.is_some();
-        let entry_frame = entry_frame.map(|scene| {
-            let elapsed = self
-                .notify_surface
-                .as_ref()
-                .and_then(|surface| surface.entry)
-                .map_or(0., |(_, start)| start.elapsed().as_secs_f32() * 1000.);
-            scene.blurred(
-                (1. - elapsed / self.look.bar_ms(200.).max(1.)).max(0.) * self.look.dp(16.),
-            )
-        });
+        let entering = transition_frame.is_some();
         let outcome = {
             let Some(surface) = self.notify_surface.as_mut() else {
                 self.dirty_notifications = false;
@@ -1433,19 +1452,60 @@ impl App {
                 self.dirty_notifications = false;
                 return;
             };
-            self.renderer
-                .render(target, entry_frame.as_ref().unwrap_or(&ui.scene))
+            match (&transition_frame, &ui.background, &ui.content, &ui.chrome) {
+                (Some((face, morph)), _, Some(content), Some(chrome)) => {
+                    let rect = morph.rect;
+                    let panel = HitBox {
+                        x: rect.x,
+                        y: rect.y,
+                        w: rect.w,
+                        h: rect.h,
+                    };
+                    let clip = crate::render::BlurClip {
+                        rect: [rect.x, rect.y, rect.w, rect.h],
+                        radius: morph.radius,
+                        feather: 0.0,
+                    };
+                    let fade = |source: &Scene, scissor: HitBox| {
+                        let mut layer = Scene::new([0.0; 4]);
+                        layer.append_transformed(source, (0.0, 0.0), morph.content_alpha);
+                        layer.clip = Some([scissor.x, scissor.y, scissor.w, scissor.h]);
+                        layer.clipped_rounded(morph.blur, clip)
+                    };
+                    if morph.content_alpha <= 0.0 {
+                        self.renderer.render(target, face)
+                    } else {
+                        let chrome = fade(chrome, panel);
+                        if let Some(history) = ui
+                            .content_clip
+                            .and_then(|viewport| viewport.intersect(panel))
+                        {
+                            let content = fade(content, history);
+                            self.renderer
+                                .render_layers(target, &[face, &content, &chrome])
+                        } else {
+                            self.renderer.render_layers(target, &[face, &chrome])
+                        }
+                    }
+                }
+                (_, Some(background), Some(content), Some(chrome)) => self
+                    .renderer
+                    .render_layers(target, &[background, content, chrome]),
+                _ => self.renderer.render(target, &ui.scene),
+            }
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
                 self.notify_error = None;
                 let mut keep_dirty = entering;
-                let was_settled = self
-                    .notify_surface
-                    .as_ref()
-                    .is_some_and(|surface| surface.input_settled);
                 if let Some(surface) = self.notify_surface.as_mut() {
+                    surface.shade_motion = shade_motion;
                     surface.input_settled = !entering;
+                    if !open && !closing {
+                        if let Some(ui) = &surface.ui {
+                            surface.popup_rects.clone_from(&ui.popup_rects);
+                        }
+                    }
                     if !surface.input_settled {
                         surface.state.pressed = None;
                     }
@@ -1457,10 +1517,8 @@ impl App {
                         eprintln!("Bwliss: notification overlay presented");
                     }
                 }
-                // The entry animation just finished accepting input: apply
-                // the pointer position collected during entry so a pointer
-                // resting on a card still highlights it and pauses expiry.
-                if !entering && !was_settled {
+                // Reflow and arrival can move a hit under a stationary pointer.
+                if !entering && !closing {
                     let hit = {
                         let surface = self.notify_surface.as_ref();
                         settle_entry_hover_hit(
@@ -1477,7 +1535,7 @@ impl App {
                     }
                     if changed {
                         if let Some(surface) = self.notify_surface.as_mut() {
-                            surface.ui = None;
+                            surface.ui_stale = true;
                         }
                         keep_dirty = true;
                     }
@@ -1509,7 +1567,7 @@ impl App {
             if let Some(target) = surface.target.as_mut() {
                 target.resize(device, w, h, scale);
             }
-            surface.ui = None;
+            surface.ui_stale = true;
             self.dirty_notifications = true;
         }
     }
@@ -1536,10 +1594,17 @@ mod tests {
 
     #[test]
     fn popup_surface_remains_needed_under_other_overlay_surfaces() {
-        assert!(notification_overlay_needed(false, false, true));
-        assert!(notification_overlay_needed(true, true, false));
-        assert!(!notification_overlay_needed(false, true, true));
-        assert!(!notification_overlay_needed(false, false, false));
+        assert!(notification_overlay_needed(false, false, true, false));
+        assert!(notification_overlay_needed(true, true, false, false));
+        assert!(!notification_overlay_needed(false, true, true, false));
+        assert!(!notification_overlay_needed(false, false, false, false));
+    }
+
+    #[test]
+    fn final_popup_keeps_layer_alive_only_during_its_exit() {
+        assert!(notification_overlay_needed(false, false, false, true));
+        assert!(!notification_overlay_needed(false, false, false, false));
+        assert!(!notification_overlay_needed(false, true, false, true));
     }
 
     #[test]

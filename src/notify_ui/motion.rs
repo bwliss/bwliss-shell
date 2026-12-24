@@ -1,166 +1,131 @@
-//! Notification pill entry geometry and timing.
 // SPDX-License-Identifier: LicenseRef-Unknown
+//! Notification center transition based on the shared bar panel geometry.
+
+use std::time::Instant;
 
 use bwliss_shell::look::LookConfig;
 
-use crate::render::paint::cubic_bezier_ease;
-use crate::render::Scene;
+use crate::render::{Rect, Scene};
+use crate::wayland::{paint_panel_rect_morph, panel_rect_morph, PanelRectMorph};
 
 use super::HitBox;
 
-pub(super) fn entry_frame(
-    settled: &Scene,
-    anchor: HitBox,
-    shade: bool,
-    elapsed_ms: f32,
-    look: &LookConfig,
-) -> Option<Scene> {
-    let face = settled.rects.first()?;
-    // The dynamic Control Centre morph: 360ms entry with a slight
-    // overshoot past the settled rect, content fading in behind a
-    // short delay (popups fade immediately).
-    let morph_ms = look.bar_ms(360.0);
-    let delay_ms = if shade { look.bar_ms(70.0) } else { 0.0 };
-    let fade_ms = look.bar_ms(180.0);
-    if elapsed_ms >= morph_ms.max(delay_ms + fade_ms) {
-        return None;
-    }
-
-    let morph = cubic_bezier_ease(fraction(elapsed_ms, morph_ms), 0.05, 0.7, 0.1, 1.12).max(0.0);
-    let opacity = 1.0 - (1.0 - fraction(elapsed_ms - delay_ms, fade_ms)).powi(3);
-    let mix = |from, to| from + (to - from) * morph;
-    let w = mix(anchor.w, face.w);
-    let h = mix(anchor.h, face.h);
-    let x = mix(anchor.x + anchor.w, face.x + face.w) - w;
-    let y = mix(anchor.y, face.y);
-    let radius = mix(anchor.h * 0.5, face.radii[0]);
-
-    let mut frame = Scene::new(settled.clear);
-    if let Some((width, ink)) = face.border {
-        frame.outlined_round_rect(x, y, w, h, radius, width, face.fill, ink);
-    } else {
-        frame.round_rect(x, y, w, h, radius, face.fill);
-    }
-    if opacity > 0.0 {
-        let mut content = settled.clone();
-        content.rects.remove(0);
-        frame.append_transformed(&content, (0.0, 0.0), opacity);
-    }
-    // Clip to the morphing rect for the whole flight, overshoot
-    // included, so unscaled content never spills past the panel.
-    frame.clip = Some([x, y, w, h]);
-    Some(frame)
+#[derive(Clone, Default)]
+pub struct ShadeMotion {
+    direction: Option<bool>,
+    started: Option<Instant>,
+    visible: Option<PanelRectMorph>,
+    interrupted: Option<PanelRectMorph>,
 }
 
-/// Close animation: blurred emphasized-accel shrink back toward the bar pill.
-/// Returns `None` once the exit timeline has finished.
-pub(super) fn exit_frame(
-    settled: &Scene,
-    anchor: HitBox,
-    shade: bool,
-    elapsed_ms: f32,
-    look: &LookConfig,
-) -> Option<Scene> {
-    let face = settled.rects.first()?;
-    let duration_ms = look.bar_ms(200.0);
-    if elapsed_ms >= duration_ms {
-        return None;
-    }
-    let t = fraction(elapsed_ms.max(0.0), duration_ms);
-    let accel = cubic_bezier_ease(t, 0.3, 0.0, 0.8, 0.15);
-    let mix = |from: f32, to: f32| from + (to - from) * accel;
-    let w = mix(face.w, anchor.w);
-    let h = mix(face.h, anchor.h);
-    let x = mix(face.x + face.w, anchor.x + anchor.w) - w;
-    let y = mix(face.y, anchor.y);
-    let radius = mix(face.radii[0], anchor.h * 0.5);
-    let alpha = (1.0 - accel).powf(1.4);
-
-    let mut frame = Scene::new(settled.clear);
-    if let Some((width, ink)) = face.border {
-        frame.outlined_round_rect(x, y, w, h, radius, width, face.fill, ink);
-    } else {
-        frame.round_rect(x, y, w, h, radius, face.fill);
-    }
-    if alpha > 0.0 {
-        let mut content = settled.clone();
-        if !content.rects.is_empty() {
-            content.rects.remove(0);
+impl ShadeMotion {
+    /// A retained sample lets closing during entry, or reopening during exit,
+    /// start at the geometry and opacity that were actually presented.
+    pub fn frame(
+        &mut self,
+        scene: &Scene,
+        anchor: HitBox,
+        closing: bool,
+        now: Instant,
+        look: &LookConfig,
+        reduced: bool,
+    ) -> (Option<(Scene, PanelRectMorph)>, bool) {
+        let Some(surface) = scene.rects.first() else {
+            return (None, closing);
+        };
+        let face = Rect::new(surface.x, surface.y, surface.w, surface.h);
+        let anchor = Rect::new(anchor.x, anchor.y, anchor.w, anchor.h);
+        if self.direction != Some(closing) {
+            self.interrupted = self.visible.filter(|frame| frame.animating);
+            self.direction = Some(closing);
+            self.started = Some(now);
         }
-        frame.append_transformed(&content, (0.0, 0.0), alpha);
+        let start = self.started.unwrap_or(now);
+        let radius = surface.radii[0];
+        let sample = |time| {
+            panel_rect_morph(
+                face,
+                radius,
+                Some(anchor),
+                start,
+                closing.then_some(start),
+                time,
+                look,
+                reduced,
+                false,
+            )
+        };
+        let mut morph = sample(now);
+        if let Some(from) = self.interrupted.filter(|_| morph.animating) {
+            let (destination, radius, progress) = if closing {
+                (anchor, (anchor.h * 0.5).min(radius), 1.0 - morph.openness)
+            } else {
+                (face, radius, morph.openness)
+            };
+            let mix = |start: f32, end: f32| start + (end - start) * progress;
+            let w = mix(from.rect.w, destination.w);
+            morph.rect = Rect::new(
+                mix(from.rect.right(), destination.right()) - w,
+                mix(from.rect.y, destination.y),
+                w,
+                mix(from.rect.h, destination.h),
+            );
+            morph.radius = mix(from.radius, radius);
+            let max_blur = look.dp(16.0);
+            if closing {
+                morph.content_alpha *= from.content_alpha;
+                morph.blur = mix(from.blur, max_blur);
+            } else {
+                morph.content_alpha += from.content_alpha * (1.0 - morph.content_alpha);
+                morph.blur *= from.blur / max_blur.max(f32::EPSILON);
+            }
+        }
+        self.visible = Some(morph);
+        if !morph.animating {
+            return (None, morph.done);
+        }
+        let (frame, blur, _, _) = paint_panel_rect_morph(scene.clone(), face, morph);
+        (Some((frame.blurred(blur), morph)), false)
     }
-    // Shade exit clips content to the shrinking panel, like the
-    // shared panel morphs; popup stacks keep their full-card fade.
-    if shade {
-        frame.clip = Some([x, y, w, h]);
-    }
-    let blur = look.dp(16.0) * accel;
-    if blur > 0.05 {
-        frame = frame.blurred(blur);
-    }
-    Some(frame)
-}
-
-fn fraction(elapsed: f32, duration: f32) -> f32 {
-    if duration <= 0.0 {
-        return if elapsed >= 0.0 { 1.0 } else { 0.0 };
-    }
-    (elapsed / duration).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::FontFamily;
+    use std::time::Duration;
 
     #[test]
-    fn shade_starts_at_the_pill_and_holds_content_until_its_delay() {
+    fn interrupted_shade_reuses_visible_geometry_in_both_directions() {
         let look = LookConfig::default();
-        let mut settled = Scene::default();
-        settled.round_rect(500.0, 40.0, 380.0, 200.0, 24.0, [1.0; 4]);
-        settled.text(
-            520.0,
-            60.0,
-            "Notifications",
-            16.0,
-            600,
-            [1.0; 4],
-            FontFamily::Sans,
-        );
+        let mut scene = Scene::default();
+        scene.round_rect(500.0, 40.0, 380.0, 200.0, 24.0, [1.0; 4]);
         let anchor = HitBox {
             x: 810.0,
             y: 4.0,
             w: 30.0,
             h: 28.0,
         };
+        let mut motion = ShadeMotion::default();
+        let now = Instant::now();
+        let (start, _) = motion.frame(&scene, anchor, false, now, &look, false);
+        assert_eq!(start.unwrap().0.clip, Some([810.0, 4.0, 30.0, 28.0]));
+        let mid = now + Duration::from_millis(85);
+        motion.frame(&scene, anchor, false, mid, &look, false);
+        let entering = motion.visible.unwrap();
+        motion.frame(&scene, anchor, true, mid, &look, false);
+        let closing = motion.visible.unwrap();
+        assert!((closing.rect.y - entering.rect.y).abs() < 0.001);
+        assert!((closing.rect.w - entering.rect.w).abs() < 0.001);
+        assert!((closing.content_alpha - entering.content_alpha).abs() < 0.001);
 
-        let start = entry_frame(&settled, anchor, true, 0.0, &look).unwrap();
-        assert_eq!(start.clip, Some([810.0, 4.0, 30.0, 28.0]));
-        assert_eq!(start.rects.len(), 1);
-        assert!(start.texts.is_empty());
-        let delayed = entry_frame(&settled, anchor, true, look.bar_ms(70.0), &look).unwrap();
-        assert!(delayed.texts.is_empty());
-        let entering = entry_frame(&settled, anchor, true, look.bar_ms(120.0), &look).unwrap();
-        assert!(entering.texts[0].color[3] > 0.0 && entering.texts[0].color[3] < 1.0);
-        assert!(entry_frame(&settled, anchor, true, 2_000.0, &look).is_none());
-    }
-
-    #[test]
-    fn exit_morphs_back_towards_the_pill_and_finishes() {
-        let look = LookConfig::default();
-        let mut settled = Scene::default();
-        settled.round_rect(500.0, 40.0, 380.0, 200.0, 24.0, [1.0; 4]);
-        let anchor = HitBox {
-            x: 810.0,
-            y: 4.0,
-            w: 30.0,
-            h: 28.0,
-        };
-        let start = exit_frame(&settled, anchor, true, 0.0, &look).unwrap();
-        assert_eq!(start.rects.len(), 1);
-        assert!((start.rects[0].w - 380.0).abs() < 0.01);
-        let mid = exit_frame(&settled, anchor, true, look.bar_ms(110.0), &look);
-        assert!(mid.is_some());
-        assert!(exit_frame(&settled, anchor, true, 2_000.0, &look).is_none());
+        let mid = mid + Duration::from_millis(35);
+        motion.frame(&scene, anchor, true, mid, &look, false);
+        let closing = motion.visible.unwrap();
+        assert!(closing.rect.w < entering.rect.w);
+        motion.frame(&scene, anchor, false, mid, &look, false);
+        let opening = motion.visible.unwrap();
+        assert!((opening.rect.h - closing.rect.h).abs() < 0.001);
+        assert!((opening.blur - closing.blur).abs() < 0.001);
+        assert!(motion.frame(&scene, anchor, true, mid, &look, true).1);
     }
 }

@@ -1731,7 +1731,7 @@ pub fn paint_full_bar(
             rect,
             hover_opacity(anim.notifications.layer),
         );
-        let icon = look.bar_dp(17.0);
+        let icon = look.bar_dp(17.0) * (1.0 - 0.08 * anim.notifications.press);
         let (glyph, ink) = if model.notif_dnd {
             ("notifications_off", palette.primary)
         } else {
@@ -1747,69 +1747,98 @@ pub fn paint_full_bar(
             FontFamily::Icons,
             TextAnchor::Center,
         );
-        if !model.notif_dnd && model.notif_unread > 0 {
-            let fill = if model.notif_critical {
-                palette.error
-            } else {
-                palette.primary
+        let paint_badge =
+            |scene: &mut Scene, count: u32, critical: bool, alpha: f32, scale: f32| {
+                if count == 0 || alpha <= 0.0 {
+                    return;
+                }
+                let mut badge = Scene::new([0.0; 4]);
+                let fill = if critical {
+                    palette.error
+                } else {
+                    palette.primary
+                };
+                if look.bar.notifications_style == "dot" {
+                    let dot = look.bar_dp(8.0).max(6.0);
+                    let badge_rect = Rect::new(
+                        rect.cx() + look.bar_dp(5.0) - dot * 0.5,
+                        rect.cy() - look.bar_dp(5.0) - dot * 0.5,
+                        dot,
+                        dot,
+                    );
+                    glint::feedback::paint_badge(
+                        &mut badge,
+                        badge_rect,
+                        &glint::feedback::BadgeSpec {
+                            kind: glint::feedback::BadgeKind::Dot,
+                            label: "",
+                            fill,
+                            ink: fill,
+                            font_size: dot * 0.7,
+                            size: dot,
+                            pad_x: 0.0,
+                        },
+                    );
+                } else {
+                    let label = if count > 9 {
+                        "9+".to_owned()
+                    } else {
+                        count.to_string()
+                    };
+                    let text_size = look.bar_fs(9.0).max(8.0);
+                    let badge_h = look.bar_dp(13.0).max(11.0);
+                    let fg = if critical {
+                        palette.fg_on_fill
+                    } else {
+                        palette.on_primary
+                    };
+                    let anchor = (rect.cx() + look.bar_dp(4.0), rect.y + look.bar_dp(3.0));
+                    let badge_rect = glint::feedback::badge_rect(
+                        anchor,
+                        &label,
+                        badge_h,
+                        text_size,
+                        look.bar_dp(3.0),
+                        glint::feedback::BadgeKind::Count,
+                    );
+                    glint::feedback::paint_badge(
+                        &mut badge,
+                        badge_rect,
+                        &glint::feedback::BadgeSpec {
+                            kind: glint::feedback::BadgeKind::Count,
+                            label: &label,
+                            fill,
+                            ink: fg,
+                            font_size: text_size,
+                            size: badge_h,
+                            pad_x: look.bar_dp(3.0),
+                        },
+                    );
+                }
+                scene.append_scaled_transformed(
+                    &badge,
+                    (rect.cx() + look.bar_dp(5.0), rect.y + look.bar_dp(6.0)),
+                    scale,
+                    (0.0, 0.0),
+                    alpha,
+                );
             };
-            if look.bar.notifications_style == "dot" {
-                let dot = look.bar_dp(8.0).max(6.0);
-                let badge_rect = Rect::new(
-                    rect.cx() + look.bar_dp(5.0) - dot * 0.5,
-                    rect.cy() - look.bar_dp(5.0) - dot * 0.5,
-                    dot,
-                    dot,
-                );
-                glint::feedback::paint_badge(
-                    scene,
-                    badge_rect,
-                    &glint::feedback::BadgeSpec {
-                        kind: glint::feedback::BadgeKind::Dot,
-                        label: "",
-                        fill,
-                        ink: fill,
-                        font_size: dot * 0.7,
-                        size: dot,
-                        pad_x: 0.0,
-                    },
-                );
-            } else {
-                let label = if model.notif_unread > 9 {
-                    "9+".to_owned()
-                } else {
-                    model.notif_unread.to_string()
-                };
-                let text_size = look.bar_fs(9.0).max(8.0);
-                let badge_h = look.bar_dp(13.0).max(11.0);
-                let fg = if model.notif_critical {
-                    palette.fg_on_fill
-                } else {
-                    palette.on_primary
-                };
-                let anchor = (rect.cx() + look.bar_dp(4.0), rect.y + look.bar_dp(3.0));
-                let badge_rect = glint::feedback::badge_rect(
-                    anchor,
-                    &label,
-                    badge_h,
-                    text_size,
-                    look.bar_dp(3.0),
-                    glint::feedback::BadgeKind::Count,
-                );
-                glint::feedback::paint_badge(
-                    scene,
-                    badge_rect,
-                    &glint::feedback::BadgeSpec {
-                        kind: glint::feedback::BadgeKind::Count,
-                        label: &label,
-                        fill,
-                        ink: fg,
-                        font_size: text_size,
-                        size: badge_h,
-                        pad_x: look.bar_dp(3.0),
-                    },
-                );
-            }
+        let count = if model.notif_dnd {
+            0
+        } else {
+            model.notif_unread
+        };
+        if let Some((previous, critical, phase)) = anim.notification_badge {
+            paint_badge(scene, previous, critical, 1.0 - phase, 1.0 - 0.18 * phase);
+            paint_badge(
+                scene,
+                count,
+                model.notif_critical,
+                phase,
+                0.82 + 0.18 * phase,
+            );
+        } else {
+            paint_badge(scene, count, model.notif_critical, 1.0, 1.0);
         }
     }
 

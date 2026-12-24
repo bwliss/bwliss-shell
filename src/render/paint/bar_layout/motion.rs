@@ -198,6 +198,7 @@ pub struct BarAnim {
     /// Animated Material Symbols FILL for the bar power/battery icon.
     pub battery_icon_fill: f32,
     pub notifications: PillAnim,
+    pub notification_badge: Option<(u32, bool, f32)>,
     pub system: PillAnim,
     pub tray: PillAnim,
     pub workspaces: Vec<WorkspaceAnim>,
@@ -373,6 +374,7 @@ impl BarAnim {
             media_marquee_segment: 0.0,
             battery_icon_fill: 0.0,
             notifications: pill(BarHit::Notifications),
+            notification_badge: None,
             system: pill(BarHit::System),
             tray: PillAnim {
                 layer: tray_layer,
@@ -787,6 +789,9 @@ pub struct BarMotion {
     pub media_marquee_active: bool,
     pub battery_icon_fill: EaseTween,
     pub notifications: PillSprings,
+    badge_current: (u32, bool),
+    badge_previous: (u32, bool),
+    badge_progress: EaseTween,
     pub system: PillSprings,
     pub tray: PillSprings,
     pub workspaces: Vec<(u32, WorkspaceSprings)>,
@@ -834,6 +839,9 @@ impl Default for BarMotion {
             media_marquee_active: false,
             battery_icon_fill: EaseTween::new(0.0),
             notifications: PillSprings::default(),
+            badge_current: (0, false),
+            badge_previous: (0, false),
+            badge_progress: EaseTween::new(1.0),
             system: PillSprings::default(),
             tray: PillSprings::default(),
             workspaces: Vec::new(),
@@ -1159,6 +1167,34 @@ impl BarMotion {
             .retarget_with_curve(target, duration, EaseCurve::EmphasizedDecel);
     }
 
+    pub fn sync_notification_badge(
+        &mut self,
+        unread: u32,
+        critical: bool,
+        dnd: bool,
+        look: &LookConfig,
+        reduced: bool,
+    ) {
+        let count = if dnd {
+            0
+        } else if look.bar.notifications_style == "dot" {
+            u32::from(unread > 0)
+        } else {
+            unread.min(10)
+        };
+        let next = (count, count > 0 && critical);
+        if next != self.badge_current {
+            self.badge_previous = self.badge_current;
+            self.badge_current = next;
+            self.badge_progress.set_value(0.0);
+            self.badge_progress
+                .retarget(1.0, look.bar_ms(180.0) / 1000.0);
+        }
+        if reduced {
+            self.badge_progress.snap();
+        }
+    }
+
     pub fn is_animating(&self) -> bool {
         self.module_growth.iter().any(EaseTween::is_animating)
             || self.launcher.is_animating()
@@ -1170,6 +1206,7 @@ impl BarMotion {
             || self.media_marquee_active
             || self.battery_icon_fill.is_animating()
             || self.notifications.is_animating()
+            || self.badge_progress.is_animating()
             || self.system.is_animating()
             || self.tray.is_animating()
             || self
@@ -1199,6 +1236,7 @@ impl BarMotion {
             self.media_delta.advance(dt);
             self.battery_icon_fill.advance(dt);
             self.notifications.step(dt);
+            self.badge_progress.advance(dt);
             self.system.step(dt);
             self.tray.step(dt);
             for (_, springs) in &mut self.workspaces {
@@ -1230,6 +1268,7 @@ impl BarMotion {
         self.media_delta.snap();
         self.battery_icon_fill.snap();
         self.notifications.snap();
+        self.badge_progress.snap();
         self.system.snap();
         self.tray.snap();
         for (_, springs) in &mut self.workspaces {
@@ -1288,6 +1327,11 @@ impl BarMotion {
             },
             battery_icon_fill: self.battery_icon_fill.value.clamp(0.0, 1.0),
             notifications: self.notifications.snapshot(),
+            notification_badge: self.badge_progress.is_animating().then_some((
+                self.badge_previous.0,
+                self.badge_previous.1,
+                self.badge_progress.value,
+            )),
             system: self.system.snapshot(),
             tray: self.tray.snapshot(),
             workspaces: self

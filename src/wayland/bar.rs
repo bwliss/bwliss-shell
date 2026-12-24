@@ -129,12 +129,7 @@ impl App {
         }
         model.tray = self.tray_items.clone();
         model.notif_unread = self.notify_snapshot.unread_count;
-        model.notif_critical = self
-            .notify_snapshot
-            .history
-            .iter()
-            .take(self.notify_snapshot.unread_count as usize)
-            .any(|notification| notification.urgency == bwliss_shell::notify::Urgency::Critical);
+        model.notif_critical = self.has_critical_unread_notification();
         model.notif_dnd = self.notify_snapshot.dnd;
         model.clock = Some(self.clock.clock.clone());
         model.weather = self.weather.clone();

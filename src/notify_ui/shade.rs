@@ -224,7 +224,7 @@ pub fn build_shade(
     let count_h = look.dp(22.0);
     let footer_h = look.dp(34.0);
     let column_gap = look.dp(8.0);
-    let title_size = look.fs(15.0).max(12.0);
+    let title_size = look.fs(16.0).max(12.0);
     let list_w = (panel_w - pad * 2.0).max(100.0);
     let section_h = look.dp(22.0);
     let expanded_heading_h = look.dp(28.0);
@@ -377,38 +377,30 @@ pub fn build_shade(
     let icon_sz = look.dp(17.0).max(13.0);
     let settings_x = right_icon_edge - button_h;
     let dnd_x = settings_x - look.dp(2.0) - button_h;
-    let draw_ghost = |scene: &mut Scene,
-                      cx: f32,
-                      cy: f32,
-                      icon: &str,
-                      active: bool,
-                      hovered: bool,
-                      pressed: bool| {
-        if active {
-            scene.circle(cx, cy, button_h * 0.5, accent(theme));
-        } else if hovered || pressed {
-            scene.circle(
-                cx,
-                cy,
-                button_h * 0.5,
-                state_layer(text_primary(theme), if pressed { 0.12 } else { 0.07 }),
-            );
-        }
-        scene.text_anchored(
-            cx,
-            icon_vcenter(cy, icon_sz),
-            icon,
-            icon_sz,
-            400,
-            if active {
-                on_accent(theme)
+    let draw_ghost =
+        |scene: &mut Scene, cx: f32, cy: f32, icon: &str, active: bool, motion: ControlMotion| {
+            let radius = button_h * 0.5 * motion.scale();
+            let icon_sz = icon_sz * motion.scale();
+            let (face, ink) = if active {
+                (accent(theme), on_accent(theme))
             } else {
-                text_secondary(theme)
-            },
-            FontFamily::Icons,
-            TextAnchor::Center,
-        );
-    };
+                (
+                    rgba(theme.surface_container_highest, 0.9),
+                    text_secondary(theme),
+                )
+            };
+            scene.circle(cx, cy, radius, mix(face, ink, motion.layer()));
+            scene.text_anchored(
+                cx,
+                icon_vcenter(cy, icon_sz),
+                icon,
+                icon_sz,
+                400,
+                ink,
+                FontFamily::Icons,
+                TextAnchor::Center,
+            );
+        };
     let dnd_hit = NotifyHit::ToggleDnd;
     draw_ghost(
         &mut chrome,
@@ -416,8 +408,7 @@ pub fn build_shade(
         header_cy,
         "bedtime",
         snapshot.dnd,
-        state.hover.as_ref() == Some(&dnd_hit),
-        state.pressed.as_ref() == Some(&dnd_hit),
+        state.control(&dnd_hit),
     );
     hits.push((
         HitBox {
@@ -435,8 +426,7 @@ pub fn build_shade(
         header_cy,
         "settings",
         false,
-        state.hover.as_ref() == Some(&settings_hit),
-        state.pressed.as_ref() == Some(&settings_hit),
+        state.control(&settings_hit),
     );
     hits.push((
         HitBox {
@@ -499,16 +489,15 @@ pub fn build_shade(
         let pill_h = look.dp(24.0).max(20.0);
         let pill_x = right_btn_edge - expand_w;
         let pill_y = count_cy - pill_h * 0.5;
-        let hover = state.hover.as_ref() == Some(&expand_all_hit);
-        let pressed = state.pressed.as_ref() == Some(&expand_all_hit);
-        if hover || pressed {
+        let motion = state.control(&expand_all_hit);
+        if motion.layer() > 0.0 {
             chrome.round_rect(
                 pill_x,
                 pill_y,
                 expand_w,
                 pill_h,
                 pill_h * 0.5,
-                state_layer(text_secondary(theme), if pressed { 0.14 } else { 0.08 }),
+                state_layer(text_secondary(theme), motion.layer()),
             );
         }
         chrome.text_anchored(
@@ -545,6 +534,7 @@ pub fn build_shade(
     let max_scroll = (list_content_needed - viewport_h).max(0.0);
     let scroll = state.scroll_px.clamp(0.0, max_scroll);
     let mut y = list_top - scroll;
+    let mut row_targets = HashMap::new();
 
     if rows.is_empty() {
         let cx = panel_x + panel_w * 0.5;
@@ -602,25 +592,11 @@ pub fn build_shade(
         );
     } else {
         let card_x = panel_x + pad;
-        let plate_tint_1 = if theme.is_light() {
-            mix(
-                card_surface(theme, look, true),
-                rgba(theme.outline_variant, 1.0),
-                0.16,
-            )
-        } else {
-            mix(card_surface(theme, look, true), text_primary(theme), 0.035)
-        };
-        let plate_tint_2 = if theme.is_light() {
-            mix(
-                card_surface(theme, look, true),
-                rgba(theme.outline_variant, 1.0),
-                0.28,
-            )
-        } else {
-            mix(card_surface(theme, look, true), text_primary(theme), 0.065)
-        };
-        let plate_border = color_alpha(rgba(theme.outline_variant, 1.0), 0.28);
+        // Static tonal sheets give the stack depth. Only the exposed
+        // edges show below the opaque front card.
+        let plate_tint_1 = rgba(theme.surface_container_high, 0.88);
+        let plate_tint_2 = rgba(theme.surface_container_highest, 0.72);
+        let plate_border = rgba(theme.outline_variant, 0.20);
 
         for (index, row) in rows.iter().enumerate() {
             if index > 0 {
@@ -630,9 +606,11 @@ pub fn build_shade(
             }
             match row {
                 ShadeRow::Header(section) => {
-                    if y + section_h > list_top && y < list_bottom {
+                    let painted_y =
+                        state.row_y(&mut row_targets, NotifyRow::Section(*section), y, scroll);
+                    if painted_y + section_h > list_top && painted_y < list_bottom {
                         let label_size = look.fs(10.0).max(9.0);
-                        let label_cy = y + section_h * 0.5 + look.dp(1.0);
+                        let label_cy = painted_y + section_h * 0.5 + look.dp(1.0);
                         content.text(
                             card_x + look.dp(4.0),
                             text_vcenter(label_cy, label_size),
@@ -648,8 +626,14 @@ pub fn build_shade(
                 ShadeRow::Group(group) => {
                     let expanded = group.expanded && group.count() > 1;
                     if expanded {
-                        if y + expanded_heading_h > list_top && y < list_bottom {
-                            let head_cy = y + expanded_heading_h * 0.5;
+                        let painted_y = state.row_y(
+                            &mut row_targets,
+                            NotifyRow::Group(group.key.clone()),
+                            y,
+                            scroll,
+                        );
+                        if painted_y + expanded_heading_h > list_top && painted_y < list_bottom {
+                            let head_cy = painted_y + expanded_heading_h * 0.5;
                             let avatar = look.dp(20.0).max(16.0);
                             let avatar_x = card_x + look.dp(4.0);
                             let first = group.items.first();
@@ -722,15 +706,16 @@ pub fn build_shade(
                             );
 
                             let collapse_hit = NotifyHit::ToggleGroup(group.key.clone());
-                            if state.hover.as_ref() == Some(&collapse_hit) {
+                            let motion = state.control(&collapse_hit);
+                            if motion.layer() > 0.0 {
                                 content.circle(
                                     ghost_x + ghost_size * 0.5,
                                     head_cy,
-                                    ghost_size * 0.5,
-                                    state_layer(text_primary(theme), 0.08),
+                                    ghost_size * 0.5 * motion.scale(),
+                                    state_layer(text_primary(theme), motion.layer()),
                                 );
                             }
-                            let chev_sz = look.dp(15.0).max(12.0);
+                            let chev_sz = look.dp(15.0).max(12.0) * motion.scale();
                             content.text_anchored(
                                 ghost_x + ghost_size * 0.5,
                                 icon_vcenter(head_cy, chev_sz),
@@ -752,14 +737,15 @@ pub fn build_shade(
                             )];
 
                             let clear_hit = NotifyHit::ClearGroup(group.key.clone());
-                            if state.hover.as_ref() == Some(&clear_hit) {
+                            let motion = state.control(&clear_hit);
+                            if motion.layer() > 0.0 {
                                 content.round_rect(
                                     clear_x,
                                     ghost_y,
                                     clear_w,
                                     ghost_size,
                                     ghost_size * 0.5,
-                                    state_layer(text_secondary(theme), 0.08),
+                                    state_layer(text_secondary(theme), motion.layer()),
                                 );
                             }
                             content.text_anchored(
@@ -785,6 +771,8 @@ pub fn build_shade(
                         }
                         y += expanded_heading_h + row_gap;
                         for (item_index, item) in group.items.iter().enumerate() {
+                            let painted_y =
+                                state.row_y(&mut row_targets, NotifyRow::Card(item.id), y, scroll);
                             let mut scratch = Scene::new([0.0; 4]);
                             let mut scratch_hits = Vec::new();
                             let options = CardOptions {
@@ -796,6 +784,7 @@ pub fn build_shade(
                                 group_key: None,
                                 hover: state.hover.as_ref(),
                                 pressed: state.pressed.as_ref(),
+                                controls: Some(&state.controls),
                                 inline_reply: prefs.notif_inline_reply,
                                 reply_open: state.reply_open == Some(item.id),
                                 reply_text: &state.reply_text,
@@ -810,7 +799,7 @@ pub fn build_shade(
                                 item,
                                 prefs,
                                 card_x,
-                                y,
+                                painted_y,
                                 list_w,
                                 options,
                                 theme,
@@ -818,7 +807,7 @@ pub fn build_shade(
                                 icons,
                                 now_ms,
                             );
-                            if y < list_bottom && y + paint.height > list_top {
+                            if painted_y < list_bottom && painted_y + paint.height > list_top {
                                 content.append_transformed(&scratch, (0.0, 0.0), 1.0);
                                 push_clipped_hits(&mut hits, scratch_hits, viewport);
                             }
@@ -838,12 +827,18 @@ pub fn build_shade(
                             now_ms,
                             prefs.notif_show_icons,
                         );
-                        if y < list_bottom && y + group_h > list_top {
+                        let painted_y = state.row_y(
+                            &mut row_targets,
+                            NotifyRow::Group(group.key.clone()),
+                            y,
+                            scroll,
+                        );
+                        if painted_y < list_bottom && painted_y + group_h > list_top {
                             let plate_radius = card_corner_radius(look, true, head_h);
                             if count > 2 {
                                 content.outlined_round_rect(
                                     card_x + look.dp(14.0),
-                                    y + look.dp(4.0),
+                                    painted_y + look.dp(4.0),
                                     (list_w - look.dp(28.0)).max(0.0),
                                     head_h + look.dp(6.0),
                                     plate_radius,
@@ -854,7 +849,7 @@ pub fn build_shade(
                             }
                             content.outlined_round_rect(
                                 card_x + look.dp(7.0),
-                                y + look.dp(2.0),
+                                painted_y + look.dp(2.0),
                                 (list_w - look.dp(14.0)).max(0.0),
                                 head_h + look.dp(3.0),
                                 plate_radius,
@@ -873,6 +868,7 @@ pub fn build_shade(
                                 group_key: Some(&group.key),
                                 hover: state.hover.as_ref(),
                                 pressed: state.pressed.as_ref(),
+                                controls: Some(&state.controls),
                                 inline_reply: prefs.notif_inline_reply,
                                 ..CardOptions::default()
                             };
@@ -883,7 +879,7 @@ pub fn build_shade(
                                     first,
                                     prefs,
                                     card_x,
-                                    y,
+                                    painted_y,
                                     list_w,
                                     options,
                                     theme,
@@ -900,6 +896,8 @@ pub fn build_shade(
                         let Some(first) = group.items.first() else {
                             continue;
                         };
+                        let painted_y =
+                            state.row_y(&mut row_targets, NotifyRow::Card(first.id), y, scroll);
                         let mut scratch = Scene::new([0.0; 4]);
                         let mut scratch_hits = Vec::new();
                         let options = CardOptions {
@@ -911,6 +909,7 @@ pub fn build_shade(
                             group_key: None,
                             hover: state.hover.as_ref(),
                             pressed: state.pressed.as_ref(),
+                            controls: Some(&state.controls),
                             inline_reply: prefs.notif_inline_reply,
                             reply_open: state.reply_open == Some(first.id),
                             reply_text: &state.reply_text,
@@ -925,7 +924,7 @@ pub fn build_shade(
                             first,
                             prefs,
                             card_x,
-                            y,
+                            painted_y,
                             list_w,
                             options,
                             theme,
@@ -933,7 +932,7 @@ pub fn build_shade(
                             icons,
                             now_ms,
                         );
-                        if y < list_bottom && y + paint.height > list_top {
+                        if painted_y < list_bottom && painted_y + paint.height > list_top {
                             content.append_transformed(&scratch, (0.0, 0.0), 1.0);
                             push_clipped_hits(&mut hits, scratch_hits, viewport);
                         }
@@ -998,18 +997,16 @@ pub fn build_shade(
     let can_clear = !snapshot.history.is_empty();
     let clear_hit = NotifyHit::ClearAll;
     if can_clear {
-        let hover = state.hover.as_ref() == Some(&clear_hit);
-        let pressed = state.pressed.as_ref() == Some(&clear_hit);
-        if hover || pressed {
-            chrome.round_rect(
-                clear_x,
-                clear_y,
-                clear_w,
-                clear_h,
-                clear_h * 0.5,
-                state_layer(text_secondary(theme), if pressed { 0.14 } else { 0.08 }),
-            );
-        }
+        let motion = state.control(&clear_hit);
+        let scale = motion.scale();
+        chrome.round_rect(
+            clear_x + clear_w * (1.0 - scale) * 0.5,
+            clear_cy - clear_h * scale * 0.5,
+            clear_w * scale,
+            clear_h * scale,
+            clear_h * scale * 0.5,
+            mix(chip_surface(theme), chip_ink(theme), motion.layer()),
+        );
         hits.push((
             HitBox {
                 x: clear_x,
@@ -1027,7 +1024,7 @@ pub fn build_shade(
         clear_size,
         640,
         if can_clear {
-            text_secondary(theme)
+            chip_ink(theme)
         } else {
             state_layer(text_secondary(theme), 0.38)
         },
@@ -1035,7 +1032,7 @@ pub fn build_shade(
         TextAnchor::Center,
     );
 
-    // Flattened scene for entry/exit frames and tests.
+    // Flattened scene for geometry tests. The renderer composites each layer separately.
     let mut scene = background.clone();
     let mut clipped_content = Scene::new([0.0; 4]);
     clipped_content.append_transformed(&content, (0.0, 0.0), 1.0);
@@ -1055,5 +1052,6 @@ pub fn build_shade(
         max_scroll,
         popup_overflow: 0,
         popup_rects: Vec::new(),
+        row_targets,
     }
 }
