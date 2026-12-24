@@ -118,6 +118,7 @@ pub enum LauncherHit {
     Home,
     Back,
     Clear,
+    ClipboardClear,
     PowerChip(PowerAction),
 }
 
@@ -190,6 +191,7 @@ pub struct LauncherLayout {
     pub search: Rect,
     pub back: Option<Rect>,
     pub clear: Option<Rect>,
+    pub clipboard_clear: Option<Rect>,
     pub power_chips: Vec<(PowerAction, Rect)>,
     pub header: Option<Rect>,
     pub row_rects: Vec<(usize, Rect)>,
@@ -1271,6 +1273,18 @@ pub fn launcher_layout_selected_look(
     } else {
         row_rects
     };
+    let clipboard_clear = if mode == LauncherMode::Clipboard && !row_entries.is_empty() && mode_bar.h > 0.0 {
+        let btn_h = (mode_bar.h - px(6.0)).clamp(px(28.0), px(34.0));
+        let btn_w = px(92.0);
+        Some(Rect {
+            x: mode_bar.right() - btn_w - px(2.0),
+            y: mode_bar.cy() - btn_h * 0.5,
+            w: btn_w,
+            h: btn_h,
+        })
+    } else {
+        None
+    };
     let shown = row_rects.len();
     LauncherLayout {
         panel,
@@ -1280,6 +1294,7 @@ pub fn launcher_layout_selected_look(
         search,
         back,
         clear,
+        clipboard_clear,
         power_chips,
         header,
         row_rects,
@@ -1403,6 +1418,11 @@ pub fn launcher_hit_look(model: &LauncherModel, x: f32, y: f32, look: &LookConfi
     if let Some(clear) = layout.clear {
         if clear.contains(x, y) {
             return LauncherHit::Clear;
+        }
+    }
+    if let Some(cb_clear) = layout.clipboard_clear {
+        if cb_clear.contains(x, y) {
+            return LauncherHit::ClipboardClear;
         }
     }
     for (action, rect) in &layout.power_chips {

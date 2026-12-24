@@ -224,6 +224,15 @@ impl FontDropdownState {
     }
 }
 
+pub struct ConfirmClearClipboardState {
+    pub popup: glint::modal::ModalDialogPopup,
+    pub state: glint::modal::ConfirmDialogState,
+    pub layout: glint::modal::ConfirmDialogLayout,
+    pub closing: bool,
+    pub close_alpha: f32,
+    pub last_tick: std::time::Instant,
+}
+
 pub struct LauncherSurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -238,6 +247,7 @@ pub struct LauncherSurface {
     pub pointer_pos: Option<(f32, f32)>,
     pub dock_origin: Option<(Rect, f32)>,
     pub closing: bool,
+    pub confirm_clear_clipboard: Option<ConfirmClearClipboardState>,
 }
 
 impl LauncherSurface {

@@ -188,6 +188,28 @@ pub(super) fn paint_launcher_mode_bar(
         );
     }
 
+    if let Some(cb_clear) = layout.clipboard_clear {
+        let mut btn_theme = ThemePalette::default();
+        btn_theme.error = palette.error_rgb;
+        btn_theme.on_error = palette.on_error_rgb;
+        let hovered = model.hover == Some(LauncherHit::ClipboardClear);
+        let pressed = model.pressed == Some(LauncherHit::ClipboardClear);
+        glint::widgets::destructive_button(
+            scene,
+            cb_clear,
+            Some("delete_sweep"),
+            "Clear",
+            &btn_theme,
+            glint::widgets::ControlState {
+                hovered,
+                pressed,
+                focused: false,
+                disabled: false,
+            },
+            scale * look.type_scale,
+        );
+    }
+
     if model.total_matches > 0 && model.wallpaper_picker.is_none() {
         let count = if model.mode == LauncherMode::Apps && model.query.is_empty() {
             format!("{} apps", model.total_matches)
@@ -199,8 +221,11 @@ pub(super) fn paint_launcher_mode_bar(
             )
         };
         let count_size = scaled(LABEL_SMALL);
+        let count_right = layout
+            .clipboard_clear
+            .map_or(bar.right() - px(6.0), |btn| btn.x - px(10.0));
         scene.text_anchored(
-            bar.right() - px(6.0),
+            count_right,
             text_vcenter(bar.cy(), count_size),
             count,
             count_size,

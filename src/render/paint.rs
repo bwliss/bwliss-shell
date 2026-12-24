@@ -105,6 +105,8 @@ pub struct Palette {
     secondary_container: Rgba,
     on_secondary_container: Rgba,
     error: Rgba,
+    error_rgb: Rgb,
+    on_error_rgb: Rgb,
     /* Lucid Theme.fs(): authored type sizes through fontScale * 0.9 * uiScale. */
     type_scale: f32,
     is_light: bool,
@@ -150,6 +152,8 @@ impl Palette {
             secondary_container: rgba(theme.secondary_container, 1.0),
             on_secondary_container: rgba(theme.on_secondary_container, 1.0),
             error: rgba(theme.error, 1.0),
+            error_rgb: theme.error,
+            on_error_rgb: theme.on_error,
             type_scale: 0.9,
             is_light: theme.is_light(),
         }

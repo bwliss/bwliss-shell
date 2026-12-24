@@ -410,6 +410,7 @@ impl App {
             pointer_pos: None,
             dock_origin,
             closing: false,
+            confirm_clear_clipboard: None,
         });
         self.raise_osd_above_launcher();
         self.dirty_launcher = false;
@@ -590,15 +591,92 @@ impl App {
         } else {
             launcher_scene_animated_with_look(&model, theme, &anim, &self.look)
         };
+        let mut modal_scene: Option<Scene> = None;
+        let mut modal_animating = false;
+        let mut drop_modal = false;
+        if let Some(launcher) = self.launcher.as_mut() {
+            let dock_rect = launcher.dock_rect();
+            if let Some(confirm) = launcher.confirm_clear_clipboard.as_mut() {
+                let now = Instant::now();
+                let dt = now
+                    .saturating_duration_since(confirm.last_tick)
+                    .as_secs_f32()
+                    .clamp(0.0, 0.05);
+                confirm.last_tick = now;
+                let (alpha, scale) = if confirm.closing {
+                    confirm.close_alpha = (confirm.close_alpha - dt * 7.5).clamp(0.0, 1.0);
+                    let a = confirm.close_alpha;
+                    let s = 0.94 + 0.06 * a;
+                    if a <= 0.01 {
+                        drop_modal = true;
+                    } else {
+                        modal_animating = true;
+                    }
+                    (a, s)
+                } else {
+                    modal_animating |= confirm.popup.advance(dt);
+                    let (a, s) = confirm.popup.transform();
+                    confirm.close_alpha = a;
+                    (a, s)
+                };
+                if !drop_modal {
+                    let layout = launcher_layout_for_model(&model, &self.look);
+                    let offset = dock_rect
+                        .map_or(0.0, |dock| docked_launcher_offset(&model, dock, &self.look));
+                    let panel = layout.panel;
+                    let viewport = glint::render::Rect::new(
+                        panel.x,
+                        panel.y + offset,
+                        panel.w,
+                        panel.h,
+                    );
+                    let style = glint::modal::ConfirmDialogStyle {
+                        icon: Some("delete_sweep"),
+                        destructive: true,
+                        ..Default::default()
+                    };
+                    let panel_radius = self.look.rad(28.0);
+                    let mut overlay = Scene::new([0.0; 4]);
+                    overlay.round_rect(
+                        viewport.x,
+                        viewport.y,
+                        viewport.w,
+                        viewport.h,
+                        panel_radius,
+                        [0.0, 0.0, 0.0, style.modal.scrim_alpha * alpha],
+                    );
+                    confirm.layout = glint::modal::paint_confirm_dialog(
+                        &mut overlay,
+                        viewport,
+                        "Clear clipboard?",
+                        "This removes all saved clipboard history. You can't undo this.",
+                        "Cancel",
+                        "Clear",
+                        &confirm.state,
+                        &style,
+                        theme,
+                        alpha,
+                        scale,
+                    );
+                    modal_scene = Some(overlay);
+                }
+            }
+            if drop_modal {
+                launcher.confirm_clear_clipboard = None;
+            }
+        }
         let outcome = self.launcher.as_mut().and_then(|launcher| {
-            launcher
-                .target
-                .as_mut()
-                .map(|target| self.renderer.render(target, &scene))
+            launcher.target.as_mut().map(|target| {
+                if let Some(overlay) = modal_scene.as_ref() {
+                    self.renderer.render_layers(target, &[&scene, overlay])
+                } else {
+                    self.renderer.render(target, &scene)
+                }
+            })
         });
         match outcome {
             Some(Ok(RenderOutcome::Presented)) => {
-                self.dirty_launcher = false;
+                self.dirty_launcher = modal_animating;
                 self.launcher_render_error = None;
             }
             Some(Ok(RenderOutcome::Deferred)) | None => {}
@@ -957,6 +1035,57 @@ impl App {
         }
     }
 
+    pub(super) fn open_confirm_clear_clipboard(&mut self) {
+        if let Some(launcher) = self.launcher.as_mut() {
+            let mut popup = glint::modal::ModalDialogPopup::default();
+            popup.set_reduced_motion(self.motion.reduced);
+            popup.open();
+            launcher.confirm_clear_clipboard = Some(ConfirmClearClipboardState {
+                popup,
+                state: glint::modal::ConfirmDialogState::default(),
+                layout: glint::modal::ConfirmDialogLayout::default(),
+                closing: false,
+                close_alpha: 0.0,
+                last_tick: Instant::now(),
+            });
+            launcher.hover = None;
+            launcher.pressed = None;
+        }
+        self.dirty_launcher = true;
+    }
+
+    pub(super) fn close_confirm_clear_clipboard(&mut self) {
+        if let Some(launcher) = self.launcher.as_mut() {
+            if self.motion.reduced {
+                launcher.confirm_clear_clipboard = None;
+            } else if let Some(confirm) = launcher.confirm_clear_clipboard.as_mut() {
+                confirm.closing = true;
+                confirm.last_tick = Instant::now();
+            }
+        }
+        self.dirty_launcher = true;
+    }
+
+    pub(super) fn launcher_clear_clipboard(&mut self) {
+        self.close_confirm_clear_clipboard();
+        let child = ProcessCommand::new("cliphist")
+            .arg("wipe")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match child {
+            Ok(child) => {
+                eprintln!("Bwliss: cleared clipboard history");
+                self.launched_children.push(child);
+                self.launcher_state.set_clipboard(Ok(Vec::new()));
+                self.spawn_launcher_clipboard();
+                self.dirty_launcher = true;
+            }
+            Err(err) => self.launcher_error(format!("Could not clear clipboard history: {err}")),
+        }
+    }
+
     pub(super) fn launcher_remove_clipboard(&mut self, id: &str) {
         if id.is_empty() || !id.chars().all(|ch| ch.is_ascii_digit()) {
             self.launcher_error("Could not remove clipboard entry: invalid id".to_owned());
@@ -1227,6 +1356,22 @@ impl App {
     }
 
     pub(super) fn launcher_key(&mut self, event: &KeyEvent) {
+        if let Some(closing) = self
+            .launcher
+            .as_ref()
+            .and_then(|l| l.confirm_clear_clipboard.as_ref().map(|c| c.closing))
+        {
+            if !closing {
+                match event.keysym {
+                    Keysym::Escape => self.close_confirm_clear_clipboard(),
+                    Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                        self.launcher_clear_clipboard();
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
         let mut changed = false;
         let mut handle_text = false;
         let raw = event.keysym.raw();
@@ -1363,6 +1508,7 @@ impl App {
             | LauncherHit::Home
             | LauncherHit::Back
             | LauncherHit::Clear
+            | LauncherHit::ClipboardClear
             | LauncherHit::PowerChip(_) => Some(hit),
             LauncherHit::Outside | LauncherHit::Panel => None,
         }
@@ -1413,6 +1559,64 @@ impl App {
 
     pub(super) fn launcher_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
         let (x, y) = (position.0 as f32, position.1 as f32);
+        if let Some(closing) = self
+            .launcher
+            .as_ref()
+            .and_then(|l| l.confirm_clear_clipboard.as_ref().map(|c| c.closing))
+        {
+            if closing {
+                return;
+            }
+            let mut action = None;
+            let mut changed = false;
+            if let Some(launcher) = self.launcher.as_mut() {
+                if let Some(confirm) = launcher.confirm_clear_clipboard.as_mut() {
+                    let over_confirm = confirm.layout.confirm.contains(x, y);
+                    let over_cancel = confirm.layout.cancel.contains(x, y);
+                    let over_card = confirm.layout.card.contains(x, y);
+                    match kind {
+                        PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                            changed |= confirm.state.hover_confirm != over_confirm
+                                || confirm.state.hover_cancel != over_cancel;
+                            confirm.state.hover_confirm = over_confirm;
+                            confirm.state.hover_cancel = over_cancel;
+                        }
+                        PointerEventKind::Leave { .. } => {
+                            confirm.state = glint::modal::ConfirmDialogState::default();
+                            changed = true;
+                        }
+                        PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                            confirm.state.pressed_confirm = over_confirm;
+                            confirm.state.pressed_cancel = over_cancel;
+                            if !over_card {
+                                action = Some(false);
+                            }
+                            changed = true;
+                        }
+                        PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                            if confirm.state.pressed_confirm && over_confirm {
+                                action = Some(true);
+                            } else if confirm.state.pressed_cancel && over_cancel {
+                                action = Some(false);
+                            }
+                            confirm.state.pressed_confirm = false;
+                            confirm.state.pressed_cancel = false;
+                            changed = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if changed {
+                self.dirty_launcher = true;
+            }
+            match action {
+                Some(true) => self.launcher_clear_clipboard(),
+                Some(false) => self.close_confirm_clear_clipboard(),
+                None => {}
+            }
+            return;
+        }
         let Some(model) = self.launcher_model() else {
             return;
         };
@@ -1668,6 +1872,7 @@ impl App {
                                 self.set_launcher_mode(LauncherMode::Apps);
                             }
                             LauncherHit::Clear => self.clear_launcher_query(),
+                            LauncherHit::ClipboardClear => self.open_confirm_clear_clipboard(),
                             LauncherHit::PowerChip(action) => self.launcher_power_action(action),
                         }
                     }
