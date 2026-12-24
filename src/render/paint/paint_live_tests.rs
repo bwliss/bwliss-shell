@@ -22,7 +22,7 @@ fn full_bar_live_geometry_matches_lucid_formulas() {
     assert_eq!(look.bar_ms(300.0), 456.0);
     assert!((look.glass_alpha - 0.235).abs() < 1e-6);
 
-    let metrics = bar_surface_metrics(&look, false);
+    let metrics = bar_surface_metrics(&look);
     assert_eq!(metrics.strip_height, 31.0);
     assert_eq!(metrics.layer_height, 46.0);
     assert_eq!(metrics.top_margin, 0.0);
@@ -88,7 +88,7 @@ fn full_bar_live_geometry_matches_lucid_formulas() {
 
     // Surface metrics preserve the shipped island fallback.
     let island = LookConfig::default();
-    let island_metrics = bar_surface_metrics(&island, false);
+    let island_metrics = bar_surface_metrics(&island);
     assert_eq!(island_metrics.strip_height, 35.0);
     assert_eq!(island_metrics.layer_height, 35.0);
     assert_eq!(island_metrics.top_margin, 22.0);
@@ -97,7 +97,7 @@ fn full_bar_live_geometry_matches_lucid_formulas() {
 #[test]
 fn island_geometry_joins_dividers_radii_and_outline_follow_live_settings() {
     let look = live_look_with_style("island");
-    let metrics = bar_surface_metrics(&look, false);
+    let metrics = bar_surface_metrics(&look);
     assert_eq!(metrics.strip_height, 31.0, "dp(36) at uiScale .85");
     assert_eq!(metrics.layer_height, 31.0);
     assert_eq!(metrics.top_margin, 5.0, "dp(barTopMargin 6)");
@@ -183,7 +183,7 @@ fn notch_flares_edge_meets_and_bridges_follow_live_settings() {
         "\"barStyle\": \"notch\", \"barNotchEdge\": true, \"barNotchFlare\": 14",
     );
     let look = LookConfig::from_json(json.as_bytes(), Some(LIVE_BLUR));
-    let metrics = bar_surface_metrics(&look, false);
+    let metrics = bar_surface_metrics(&look);
     assert_eq!(metrics.strip_height, 31.0);
     assert_eq!(metrics.layer_height, 43.0, "strip + dp(notchFlare 14)");
     assert_eq!(metrics.top_margin, 0.0, "notches sit flush");
@@ -410,7 +410,7 @@ fn bottom_bar_scene_mirrors_the_strip_to_the_surface_bottom() {
     let theme = ThemePalette::default();
     let anim = BarAnim::snap_with_look(&model, &look);
     let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
-    let metrics = bar_surface_metrics(&look, false);
+    let metrics = bar_surface_metrics(&look);
     let layout = full_bar_layout(&model, &look, 0.0, None);
     let start = layout.start.unwrap();
     let pill = scene
@@ -434,7 +434,7 @@ fn bottom_bar_scene_mirrors_the_strip_to_the_surface_bottom() {
 #[test]
 fn bar_surface_metrics_follow_style_auto_hide_and_enabled() {
     let island = LookConfig::default();
-    let metrics = bar_surface_metrics(&island, true);
+    let metrics = bar_surface_metrics(&island);
     assert_eq!(
         (
             metrics.strip_height,
@@ -447,10 +447,10 @@ fn bar_surface_metrics_follow_style_auto_hide_and_enabled() {
     assert_eq!(metrics.exclusive_zone, 35.0);
 
     let auto_hide = LookConfig::from_json(br#"{"barAutoHide":true}"#, None);
-    assert_eq!(bar_surface_metrics(&auto_hide, false).exclusive_zone, 0.0);
+    assert_eq!(bar_surface_metrics(&auto_hide).exclusive_zone, 0.0);
 
     let disabled = LookConfig::from_json(br#"{"barEnabled":false}"#, None);
-    assert_eq!(bar_surface_metrics(&disabled, false).exclusive_zone, 0.0);
+    assert_eq!(bar_surface_metrics(&disabled).exclusive_zone, 0.0);
 
     let none_on = LookConfig::from_json(
         br#"{"showWorkspaces":false,"showMedia":false,"showTray":false,
@@ -459,7 +459,7 @@ fn bar_surface_metrics_follow_style_auto_hide_and_enabled() {
             "showStart":false,"showApps":false}"#,
         None,
     );
-    assert_eq!(bar_surface_metrics(&none_on, false).exclusive_zone, 0.0);
+    assert_eq!(bar_surface_metrics(&none_on).exclusive_zone, 0.0);
 
     // A disabled bar paints nothing and answers no pointer.
     let mut model = sample_bar(1280.0, false);
@@ -763,7 +763,7 @@ fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
         look.bar.full_corner = corner_pref;
         let corner = look.full_corner_px();
         assert!(corner > 2.0 * lw, "variant corner {corner} vs lw {lw}");
-        let height = bar_surface_metrics(&look, false).strip_height;
+        let height = bar_surface_metrics(&look).strip_height;
         let model = live_full_model();
         let anim = BarAnim::snap_with_look(&model, &look);
         let theme = ThemePalette::default();
@@ -872,7 +872,7 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
     let mut look = live_full_look();
     look.bar.position = "bottom".to_owned();
     let corner = look.full_corner_px();
-    let height = bar_surface_metrics(&look, false).strip_height;
+    let height = bar_surface_metrics(&look).strip_height;
     let anim = BarAnim::snap_with_look(&model, &look);
     let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
     let outlines: Vec<_> = scene.shapes.iter().filter(|s| s.border.is_some()).collect();
@@ -1524,10 +1524,10 @@ fn full_bar_media_art_uses_rounded_image() {
 #[test]
 fn dock_preference_page_lays_out_and_routes_controls() {
     let mut model = SettingsModel::new(String::new());
-    model.page = SettingsPage::Bar;
+    model.page = SettingsPage::Dock;
     model.height = 8000.0;
     let layout = with_pref_layout(settings_layout(model.width, 8000.0, model.page), &model);
-    assert_eq!(layout.pref_page.map(|page| page.slug), Some("bar-layout"));
+    assert_eq!(layout.pref_page.map(|page| page.slug), Some("dock"));
     let row = |key: &str| {
         layout
             .pref_rows
@@ -1828,7 +1828,7 @@ fn declarative_settings_pages_render_their_controls() {
     for (page, expected) in [
         (SettingsPage::Appearance, "Interface size"),
         (SettingsPage::Bar, "Bar style"),
-        (SettingsPage::Bar, "Magnify on hover"),
+        (SettingsPage::Dock, "Magnify on hover"),
         (SettingsPage::Launcher, "Content size"),
     ] {
         model.page = page;
@@ -1880,7 +1880,6 @@ fn every_settings_page_has_slug_title_blurb_and_renderable_scene() {
         (SettingsPage::Colours, SettingsPage::Appearance),
         (SettingsPage::Palettes, SettingsPage::Appearance),
         (SettingsPage::Environment, SettingsPage::Appearance),
-        (SettingsPage::Dock, SettingsPage::Bar),
         (SettingsPage::Titlebar, SettingsPage::Windows),
         (SettingsPage::ContextMenus, SettingsPage::Windows),
         (SettingsPage::Genie, SettingsPage::Windows),
@@ -1929,6 +1928,7 @@ fn nav_scrolls_every_page_through_one_vertical_column() {
         SettingsPage::Windows
     );
     assert_eq!(SettingsPage::from_slug("bar-layout"), SettingsPage::Bar);
+    assert_eq!(SettingsPage::from_slug("dock"), SettingsPage::Dock);
     assert_eq!(
         SettingsPage::from_slug("unknown-page"),
         SettingsPage::Appearance
@@ -2090,7 +2090,7 @@ fn rail_fold_layout_interpolates_geometry_and_hits() {
 
 #[test]
 fn rail_fold_tween_matches_lucid_dur_long_out_cubic() {
-    let mut motion = SettingsMotion::new(false);
+    let mut motion = SettingsMotion::new();
     // First sync snaps (window opens at the saved fold state).
     motion.sync_rail(1.0, 0.45);
     assert_eq!(motion.rail_t(), 1.0);
@@ -2439,4 +2439,84 @@ fn tray_icons_mode_highlights_menu_open_and_anchors_two_line_tooltip() {
         .expect("tooltip title");
     assert!(hover_scene.texts.iter().any(|text| text.text == "Syncing"));
     assert!((title_text.x - layout.tray_slots[0].cx()).abs() < 2.0);
+}
+
+#[test]
+fn bar_and_dock_previews_reflect_live_style_and_position() {
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::Bar;
+    model.pref_look.bar.style = "full".to_owned();
+    model.pref_look.bar.position = "bottom".to_owned();
+    let bar_scene = settings_scene(&model);
+    assert!(bar_scene.texts.iter().any(|text| text.text == "PREVIEW"));
+    assert!(
+        bar_scene
+            .texts
+            .iter()
+            .any(|text| text.text == "Full bar · Bottom"),
+        "bar preview caption should describe the active style and edge"
+    );
+    assert!(
+        !bar_scene.compact_marks.is_empty() || !bar_scene.rects.is_empty(),
+        "bar preview should paint the real bar"
+    );
+
+    model.page = SettingsPage::Dock;
+    model.pref_look.dock.style = "split".to_owned();
+    let dock_scene = settings_scene(&model);
+    assert!(
+        dock_scene
+            .texts
+            .iter()
+            .any(|text| text.text == "Split · Magnify"),
+        "dock preview caption should describe the active style"
+    );
+    model.pref_look.dock.enabled = false;
+    let off_scene = settings_scene(&model);
+    assert!(off_scene
+        .texts
+        .iter()
+        .any(|text| text.text == "Dock is off"));
+}
+
+#[test]
+fn title_only_rows_and_search_results_use_compact_heights() {
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::Dock;
+    model.height = 8000.0;
+    let layout = with_pref_layout(settings_layout(model.width, 8000.0, model.page), &model);
+    let toggle_row = layout
+        .pref_rows
+        .iter()
+        .find(|row| row.key == "dockEnabled")
+        .expect("dock toggle row");
+    assert_eq!(toggle_row.rect.h, 60.0);
+    let number_row = layout
+        .pref_rows
+        .iter()
+        .find(|row| row.key == "dockRadius")
+        .expect("dock radius row");
+    assert_eq!(number_row.rect.h, 112.0);
+    // A row with a disabled reason keeps its subtitle line for the reason.
+    let gated = layout
+        .pref_rows
+        .iter()
+        .find(|row| row.key == "dockSplitGap")
+        .expect("split gap row");
+    assert!(!gated.enabled);
+    assert_eq!(gated.rect.h, 124.0);
+
+    model.page = SettingsPage::Search;
+    model.search_query = "dock style".to_owned();
+    let search_layout = with_pref_layout(
+        settings_layout(model.width, model.height, model.page),
+        &model,
+    );
+    let results = search_result_layouts(&model, &search_layout, model.height);
+    let row = results
+        .iter()
+        .find(|row| row.key == "dockStyle")
+        .expect("dock style search hit");
+    assert_eq!(row.description, "");
+    assert_eq!(row.rect.h, 52.0);
 }

@@ -5,15 +5,12 @@ use super::paint_test_support::*;
 use super::*;
 
 #[test]
-fn compact_row_is_hit_and_close_and_nav_work() {
+fn bar_preview_and_close_and_nav_work() {
     let mut model = SettingsModel::new("test adapter".to_owned());
     model.page = SettingsPage::Bar;
     let layout = settings_layout(model.width, model.height, model.page);
-    let row = layout.compact_row.unwrap();
-    assert_eq!(
-        settings_hit(&model, row.cx(), row.cy()),
-        Some(SettingsHit::CompactBar)
-    );
+    let preview = layout.preview.unwrap();
+    assert!(preview.w > 0.0 && preview.h > 0.0);
     let close = layout.close;
     assert_eq!(
         settings_hit(&model, close.cx(), close.cy()),
@@ -275,6 +272,7 @@ fn bar_compact_glyph_and_preview_follow_mark_tint() {
     let mut model = SettingsModel::new("adapter".to_owned());
     model.page = SettingsPage::Bar;
     model.mark_tint = Some(theme.secondary);
+    model.pref_look.bar.show_start = true;
     let preview = settings_scene_with_palette(&model, &theme);
     let glyph = preview
         .compact_marks
@@ -296,7 +294,7 @@ fn state_layers_use_m3_tokens_and_matching_content_colours() {
     );
 
     let mut model = SettingsModel::new("adapter".to_owned());
-    model.page = SettingsPage::Appearance;
+    model.page = SettingsPage::General;
     let layout = settings_layout(model.width, model.height, model.page);
     let wallpaper = layout.wallpaper.unwrap();
     model.hover = Some(SettingsHit::WallpaperNext);
@@ -307,6 +305,9 @@ fn state_layers_use_m3_tokens_and_matching_content_colours() {
             && item.fill == with_alpha(palette.on_primary, STATE_HOVER)
     }));
 
+    model.hover = None;
+    model.page = SettingsPage::Appearance;
+    let layout = settings_layout(model.width, model.height, model.page);
     let active_nav = layout
         .nav
         .iter()

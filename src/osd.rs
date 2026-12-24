@@ -819,6 +819,12 @@ impl OsdStatusTracker {
                     .zip(b.iter())
                     .all(|(left, right)| left.mac == right.mac)
         };
+        // The tracker is polled every UI tick so a settled event can mature
+        // without waiting for an unrelated status snapshot. Once announced,
+        // an unchanged device set must not schedule a fresh settle every tick.
+        if self.bt_pending.is_none() && same_macs(&self.bt_announced, &current) {
+            return Vec::new();
+        }
         if self
             .bt_pending
             .as_ref()
@@ -886,6 +892,9 @@ impl OsdStatusTracker {
         if now_ms.saturating_sub(seeded_at) < ARM_MS {
             self.wifi_announced = Some(live);
             self.wifi_pending = None;
+            return Vec::new();
+        }
+        if self.wifi_pending.is_none() && self.wifi_announced.as_ref() == Some(&live) {
             return Vec::new();
         }
         if self

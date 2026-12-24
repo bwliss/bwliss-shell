@@ -1435,8 +1435,7 @@ mod tests {
     #[test]
     fn preferences_extra_panel_studio_overrides_lucid_fallback() {
         let value = serde_json::json!({
-            "compact_bar": false,
-            "systemBlocks": "sliders,media",
+                        "systemBlocks": "sliders,media",
             "panelStudio": {
                 "blocks": ["tiles", "media"],
                 "tiles": []

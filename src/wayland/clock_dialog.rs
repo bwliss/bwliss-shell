@@ -10,7 +10,7 @@ impl App {
         if let Some(rect) = layout.clock {
             return Some(self.bar_rect_to_screen(rect));
         }
-        let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let metrics = bar_surface_metrics(&self.look);
         Some(self.bar_rect_to_screen(Rect {
             x: (model.width - 140.0) * 0.5,
             y: 0.0,
@@ -204,7 +204,7 @@ impl App {
         if !configured {
             return;
         }
-        let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let metrics = bar_surface_metrics(&self.look);
         let bar_offset = metrics.top_margin + metrics.strip_height + self.look.bar_popup_gap_px();
         let anchor = self.clock_dialog_anchor();
         let ui = build_clock_dialog(

@@ -456,7 +456,7 @@ impl App {
     }
 
     pub(super) fn notify_top_offset(&self) -> f32 {
-        let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let metrics = bar_surface_metrics(&self.look);
         metrics.top_margin + metrics.strip_height + self.look.bar_popup_gap_px()
     }
 

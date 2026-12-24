@@ -1145,12 +1145,12 @@ pub struct MotionState {
 }
 
 impl MotionState {
-    pub fn new(compact: bool, theme: &ThemePalette, reduced: bool) -> Self {
+    pub fn new(theme: &ThemePalette, reduced: bool) -> Self {
         let mut theme_mix = effects(1.0, MotionRole::DefaultEffects);
         theme_mix.snap();
         Self {
             bar: BarMotion::new(),
-            settings: SettingsMotion::new(compact),
+            settings: SettingsMotion::new(),
             launcher: LauncherMotion::new(),
             dock: DockMotion::new(),
             theme_mix,
@@ -1222,7 +1222,6 @@ impl MotionState {
         page: SettingsPage,
         hover: Option<&SettingsHit>,
         pressed: Option<&SettingsHit>,
-        compact: bool,
         logo_color: LogoColor,
         rail_target: f32,
         rail_duration: f32,
@@ -1235,7 +1234,6 @@ impl MotionState {
             page,
             hover,
             pressed,
-            compact,
             logo_color,
             rail_scroll,
         );

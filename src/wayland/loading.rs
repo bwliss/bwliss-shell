@@ -374,7 +374,7 @@ impl App {
             if !self.look.bar.enabled || !self.bar.configured {
                 return None;
             }
-            let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+            let metrics = bar_surface_metrics(&self.look);
             let bh = self.bar.logical_h as f32;
             let by = if self.look.bar.position == "bottom" {
                 hf - metrics.top_margin - bh
@@ -553,7 +553,7 @@ impl App {
                 } else {
                     let pose = crate::loading::reveal_motion_at(bake_t, bar_bottom);
                     let focal_px = self.look.dp(pose.focal_dp);
-                    let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+                    let metrics = bar_surface_metrics(&self.look);
                     let bar_anchor_y = if bar_bottom {
                         height - metrics.top_margin
                     } else {

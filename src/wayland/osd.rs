@@ -4,6 +4,44 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OsdArrival {
+    Show,
+    Queue,
+}
+
+fn osd_is_event(kind: OsdKind) -> bool {
+    matches!(kind, OsdKind::Bluetooth | OsdKind::Wifi)
+}
+
+/// Decides how an incoming OSD interacts with the currently active one.
+/// Connection events (Bluetooth/Wi-Fi) preempt a control OSD such as volume
+/// or brightness that happened to be showing when the event settled, while
+/// control changes wait behind an active event and events queue in order.
+fn osd_arrival(active: bool, current: Option<OsdModel>, incoming: OsdModel) -> OsdArrival {
+    if !active {
+        return OsdArrival::Show;
+    }
+    let Some(current) = current else {
+        return OsdArrival::Show;
+    };
+    let same_event = current.kind == incoming.kind
+        && current.custom_label() == incoming.custom_label()
+        && current.icon_name() == incoming.icon_name();
+    if same_event {
+        return OsdArrival::Show;
+    }
+    let incoming_event = osd_is_event(incoming.kind);
+    let current_event = osd_is_event(current.kind);
+    if incoming_event && !current_event {
+        return OsdArrival::Show;
+    }
+    if incoming_event || current_event {
+        return OsdArrival::Queue;
+    }
+    OsdArrival::Show
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LauncherOsdRestack {
     NoOsd,
     DropIdle,
@@ -57,25 +95,19 @@ impl App {
     }
 
     pub(super) fn show_osd(&mut self, model: OsdModel) {
-        // Event OSDs (Bluetooth/Wi-Fi) queue behind whatever is showing
-        // instead of replacing it mid-view; bursts play in order.
+        // Connection events preempt a volume/brightness OSD (a headphone
+        // connect often flips the default sink and volume at the same time);
+        // once an event is showing, later control changes queue behind it.
         if let Some(surface) = self.osd.as_ref() {
-            if surface.active {
-                let current = surface.model;
-                let same_event = current.kind == model.kind
-                    && current.custom_label() == model.custom_label()
-                    && current.icon_name() == model.icon_name();
-                let event_osd = matches!(model.kind, OsdKind::Bluetooth | OsdKind::Wifi)
-                    || matches!(current.kind, OsdKind::Bluetooth | OsdKind::Wifi);
-                if event_osd && !same_event {
-                    self.osd_queue
-                        .retain(|queued| queued.custom_label() != model.custom_label());
-                    if self.osd_queue.len() < 4 {
-                        self.osd_queue.push_back(model);
-                    }
-                    self.dirty_osd = true;
-                    return;
+            if surface.active && osd_arrival(true, Some(surface.model), model) == OsdArrival::Queue
+            {
+                self.osd_queue
+                    .retain(|queued| queued.custom_label() != model.custom_label());
+                if self.osd_queue.len() < 4 {
+                    self.osd_queue.push_back(model);
                 }
+                self.dirty_osd = true;
+                return;
             }
         }
         let now = Instant::now();
@@ -669,6 +701,33 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_events_preempt_control_osds() {
+        let volume = OsdModel::new(OsdKind::Volume, 40.0, false);
+        let mic = OsdModel::new(OsdKind::Microphone, 50.0, false);
+        let bt = OsdModel::new(OsdKind::Bluetooth, 100.0, false).with_custom_label("Headphones");
+        let bt2 = OsdModel::new(OsdKind::Bluetooth, 100.0, false).with_custom_label("Phone");
+        let wifi = OsdModel::new(OsdKind::Wifi, 100.0, false).with_custom_label("Home");
+
+        // An incoming connection event takes over from a volume/mic OSD.
+        assert_eq!(
+            osd_arrival(true, Some(volume), bt),
+            OsdArrival::Show,
+            "Bluetooth connect must preempt an active volume OSD"
+        );
+        assert_eq!(osd_arrival(true, Some(mic), bt), OsdArrival::Show);
+        // Later control changes wait behind a showing event.
+        assert_eq!(osd_arrival(true, Some(bt), volume), OsdArrival::Queue);
+        // Multiple connection events queue in order.
+        assert_eq!(osd_arrival(true, Some(bt), bt2), OsdArrival::Queue);
+        assert_eq!(osd_arrival(true, Some(bt), wifi), OsdArrival::Queue);
+        // The same event refreshes in place, and no active OSD shows directly.
+        assert_eq!(osd_arrival(true, Some(bt), bt), OsdArrival::Show);
+        assert_eq!(osd_arrival(false, Some(volume), bt), OsdArrival::Show);
+        // Ordinary control updates still replace each other immediately.
+        assert_eq!(osd_arrival(true, Some(volume), mic), OsdArrival::Show);
+    }
 
     #[test]
     fn launcher_mapping_recreates_only_an_active_osd() {

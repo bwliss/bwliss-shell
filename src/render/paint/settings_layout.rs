@@ -123,17 +123,18 @@ impl SettingsPage {
 
     pub fn from_slug(slug: &str) -> Self {
         // Folded pages (Glass, Theme, Colours, Palettes, Environment,
-        // Dock, Titlebar, ContextMenus, Genie, Workspaces, Bluetooth,
-        // Phone, Idle, Lock, General) have no rail entry of their own:
-        // their old slugs land on their host page, whose sections now
-        // carry their controls. Search hits use host slugs already.
+        // Titlebar, ContextMenus, Genie, Workspaces, Bluetooth, Phone,
+        // Idle, Lock, General) have no rail entry of their own: their
+        // old slugs land on their host page, whose sections now carry
+        // their controls. Search hits use host slugs already.
         match slug {
             "appearance" | "glass" | "environment" | "env" => Self::Appearance,
             "theme" => Self::Appearance,
             "general" | "wallpaper" | "wallpapers" => Self::General,
             "colours" | "colors" | "color" | "colour" => Self::Appearance,
             "palettes" | "palette" => Self::Appearance,
-            "bar" | "bar-layout" | "dock" => Self::Bar,
+            "bar" | "bar-layout" => Self::Bar,
+            "dock" => Self::Dock,
             "launcher" => Self::Launcher,
             "widgets" => Self::Widgets,
             "windows" | "window" => Self::Windows,
@@ -173,7 +174,7 @@ impl SettingsPage {
             Self::Colours => "Colours",
             Self::Palettes => "Palettes",
             Self::Environment => "Environment",
-            Self::Bar => "Bar & Dock",
+            Self::Bar => "Bar",
             Self::Dock => "Dock",
             Self::Launcher => "Launcher",
             Self::Widgets => "Widgets",
@@ -216,7 +217,7 @@ impl SettingsPage {
             Self::Colours => "How Matugen and Your colour build a palette, and which applications follow it.",
             Self::Palettes => "A gallery of colour schemes, and themes from a repo or a file.",
             Self::Environment => "Cursors, icons, fonts and application themes across GTK, Qt and the compositor.",
-            Self::Bar => "The status bar and dock, their modules and how they open.",
+            Self::Bar => "The status bar, its modules and how they open.",
             Self::Dock => "The floating dock, its magnification and how icons appear.",
             Self::Launcher => "The Spotlight launcher panel, its modes and results.",
             Self::Widgets => "Cards you place on the desktop and arrange yourself.",
@@ -298,15 +299,16 @@ pub const PAGES: [(SettingsPage, &str, &str); 35] = [
 /// a header, it just has no rail entry because something else on screen
 /// already leads to it — Users is reached from the account card above
 /// the search field, Search from typing in that field. Folded pages
-/// (Glass, Theme, Colours, Palettes, Environment into Appearance; Dock
-/// into Bar & Dock; Titlebar/Context Menus/Genie/Workspaces into
-/// Windows; Bluetooth/Phone into Network; Idle/Lock into Power & Lock)
-/// likewise have no entry: their sections live on their host page and
-/// their old slugs resolve to the host in [`SettingsPage::from_slug`].
-pub const NAV_PAGES: [(SettingsPage, &str, &str); 18] = [
+/// (Glass, Theme, Colours, Palettes, Environment into Appearance;
+/// Titlebar/Context Menus/Genie/Workspaces into Windows; Bluetooth/Phone
+/// into Network; Idle/Lock into Power & Lock) likewise have no entry:
+/// their sections live on their host page and their old slugs resolve to
+/// the host in [`SettingsPage::from_slug`].
+pub const NAV_PAGES: [(SettingsPage, &str, &str); 19] = [
     (SettingsPage::Appearance, "Appearance", "palette"),
     (SettingsPage::General, "Appearance", "wallpaper"),
     (SettingsPage::Bar, "Shell", "toolbar"),
+    (SettingsPage::Dock, "Shell", "dock_to_bottom"),
     (SettingsPage::Launcher, "Shell", "search"),
     (SettingsPage::Widgets, "Shell", "widgets"),
     (SettingsPage::Notifications, "Shell", "notifications"),
@@ -346,7 +348,7 @@ impl SettingsPage {
             Self::Colours => "Colours",
             Self::Palettes => "Palettes",
             Self::Environment => "Environment",
-            Self::Bar => "Bar & Dock",
+            Self::Bar => "Bar",
             Self::Dock => "Dock",
             Self::Launcher => "Launcher",
             Self::Widgets => "Widgets",
@@ -388,8 +390,6 @@ impl SettingsPage {
     }
 }
 
-pub const COMPACT_LABEL: &str = "Compact bar";
-pub const COMPACT_DESC: &str = "Shrinks the bar's islands and text so the desktop keeps more room. The bar stays floating at the top of the screen.";
 pub const LOGO_DESC: &str =
     "Tints the Bwliss mark on the bar and Configure System. Original keeps the full gradient.";
 pub const LOGO_CHIP_H: f32 = 32.0;
@@ -472,7 +472,6 @@ fn wallpaper_fixed_card_h(inner_w: f32) -> f32 {
 pub enum SettingsHit {
     Close,
     Nav(SettingsPage),
-    CompactBar,
     Logo(LogoColor),
     WallpaperPrev,
     WallpaperNext,
@@ -643,7 +642,6 @@ pub fn settings_hit_rect(
     );
     match hit {
         SettingsHit::SearchFocus => Some((settings_search_field_rect(&layout), false)),
-        SettingsHit::CompactBar => layout.compact_row.map(|rect| (rect, false)),
         SettingsHit::Logo(choice) => layout
             .logo_chips
             .iter()
@@ -752,9 +750,6 @@ pub struct SettingsModel {
     pub width: f32,
     pub height: f32,
     pub page: SettingsPage,
-    pub compact_bar: bool,
-    /// 0 = off, 1 = on; animated by the event loop.
-    pub switch_t: f32,
     pub hover: Option<SettingsHit>,
     pub pressed: Option<SettingsHit>,
     /// Hardware adapter description shown on General and About.
@@ -848,8 +843,6 @@ impl SettingsModel {
             width: SETTINGS_DEFAULT_W as f32,
             height: SETTINGS_DEFAULT_H as f32,
             page: SettingsPage::General,
-            compact_bar: false,
-            switch_t: 0.0,
             hover: None,
             pressed: None,
             adapter,
@@ -995,8 +988,6 @@ pub struct SettingsLayout {
     pub content_x: f32,
     pub content_w: f32,
     pub preview: Option<Rect>,
-    pub compact_row: Option<Rect>,
-    pub compact_switch: Option<Rect>,
     pub logo_card: Option<Rect>,
     pub logo_chips: Vec<(LogoColor, Rect)>,
     pub wallpaper: Option<WallpaperLayout>,
@@ -1107,11 +1098,6 @@ pub fn fit_text_lines(text: &str, max_width: f32, font_size: f32, max_lines: usi
 pub fn row_height_for(description: &str, text_width: f32) -> f32 {
     let lines = estimate_wrapped_lines(description, text_width, 13.5) as f32;
     (32.0 + 20.0 + 2.0 + lines * 18.0).max(72.0)
-}
-
-pub fn compact_row_height_for(description: &str, text_width: f32) -> f32 {
-    let lines = estimate_wrapped_lines(description, text_width, 13.5) as f32;
-    24.0 + 18.0 + 2.0 + lines * 17.0
 }
 
 pub fn wallpaper_desc_lines(inner_w: f32) -> usize {
@@ -1406,51 +1392,35 @@ pub fn settings_layout_with_rail_t(
     let content_x = pane.x + 34.0;
     let content_w = (pane.w - 68.0).max(1.0);
 
-    let (preview, compact_row, compact_switch) = if page == SettingsPage::Bar {
-        let preview = Rect {
+    let preview = match page {
+        SettingsPage::Bar => Some(Rect {
             x: content_x,
             y: pane.y + 108.0,
             w: content_w,
-            h: 132.0,
-        };
-        let desc_w = (content_w - 44.0 - 68.0).max(40.0);
-        let row_h = row_height_for(COMPACT_DESC, desc_w);
-        let heading_top = preview.bottom() + 24.0;
-        let row_y = heading_top + 20.0 + 12.0;
-        let row = Rect {
+            h: 148.0,
+        }),
+        SettingsPage::Dock => Some(Rect {
             x: content_x,
-            y: row_y,
+            y: pane.y + 108.0,
             w: content_w,
-            h: row_h,
-        };
-        let switch = Rect {
-            x: row.right() - 22.0 - 52.0,
-            y: row.cy() - 16.0,
-            w: 52.0,
-            h: 32.0,
-        };
-        (Some(preview), Some(row), Some(switch))
-    } else {
-        (None, None, None)
+            h: 184.0,
+        }),
+        _ => None,
     };
 
-    // The bespoke logo/wallpaper block hosts on General (legacy) and on
-    // the merged Appearance page that absorbed General's content.
-    let (logo_card, logo_chips) =
-        if matches!(page, SettingsPage::General | SettingsPage::Appearance) {
-            let (card, chips) = logo_section_geometry(pane.y, content_x, content_w);
-            (Some(card), chips)
-        } else {
-            (None, Vec::new())
-        };
+    // The bespoke logo/wallpaper block lives on the Wallpaper page.
+    let (logo_card, logo_chips) = if page == SettingsPage::General {
+        let (card, chips) = logo_section_geometry(pane.y, content_x, content_w);
+        (Some(card), chips)
+    } else {
+        (None, Vec::new())
+    };
 
     // Full-width stacked wallpaper card (no shell column beside it:
     // Renderer/Session duplicated the About page).
     let wallpaper = match logo_card {
-        Some(card) if matches!(page, SettingsPage::General | SettingsPage::Appearance) => {
-            Some(general_section_layout(pane, content_x, content_w, card))
-        }
-        _ => None,
+        Some(card) => Some(general_section_layout(pane, content_x, content_w, card)),
+        None => None,
     };
 
     let compositor_segments = if page == SettingsPage::Compositor {
@@ -1497,8 +1467,6 @@ pub fn settings_layout_with_rail_t(
         content_x,
         content_w,
         preview,
-        compact_row,
-        compact_switch,
         logo_card,
         logo_chips,
         wallpaper,
@@ -1521,6 +1489,9 @@ pub fn pref_page_for(page: SettingsPage) -> Option<&'static bwliss_shell::prefs_
     if page == SettingsPage::Bar {
         return Some(&bwliss_shell::prefs_schema::BAR_PAGE);
     }
+    if page == SettingsPage::Dock {
+        return Some(&bwliss_shell::prefs_schema::DOCK_PAGE);
+    }
     let slug = page.slug();
     bwliss_shell::prefs_schema::PAGES
         .iter()
@@ -1529,24 +1500,19 @@ pub fn pref_page_for(page: SettingsPage) -> Option<&'static bwliss_shell::prefs_
 }
 
 pub fn with_pref_layout(mut layout: SettingsLayout, model: &SettingsModel) -> SettingsLayout {
-    if model.fold_sections && model.page == SettingsPage::Appearance {
-        layout.logo_card = None;
-        layout.logo_chips.clear();
-        layout.wallpaper = None;
-    }
     if let Some(page) = layout.pref_page {
         let start_y = if model.page == SettingsPage::Compositor {
             // Below the hero + KitWM/Hyprland segment toggle, mirroring
-            // the Bar page's compact-row offset pattern.
+            // the preview card offset pattern.
             layout
                 .compositor_segments
                 .last()
                 .map_or(layout.pane.y + 108.0, |(_, rect)| rect.bottom() + 28.0)
-        } else if model.page == SettingsPage::Bar {
+        } else if matches!(model.page, SettingsPage::Bar | SettingsPage::Dock) {
             layout
-                .compact_row
-                .map_or(layout.pane.y + 108.0, |row| row.bottom() + 32.0)
-        } else if matches!(model.page, SettingsPage::General | SettingsPage::Appearance) {
+                .preview
+                .map_or(layout.pane.y + 108.0, |preview| preview.bottom() + 28.0)
+        } else if model.page == SettingsPage::General {
             // Below the bespoke logo/wallpaper block (and its inline
             // error room), mirroring the Bar/Compositor offsets.
             layout
@@ -1666,11 +1632,16 @@ pub fn search_result_layouts(
     let mut out = Vec::new();
     let mut y = layout.pane.y + 108.0 + 76.0;
     for hit in hits.into_iter().take(40) {
+        let h = if hit.description.trim().is_empty() {
+            52.0
+        } else {
+            68.0
+        };
         let rect = Rect {
             x: layout.content_x,
             y,
             w: layout.content_w,
-            h: 68.0,
+            h,
         };
         out.push(SearchResultLayout {
             page: SettingsPage::from_slug(hit.page_slug),
@@ -1901,11 +1872,6 @@ pub fn settings_hit_scrolled(
             }
         }
         return None;
-    }
-    if let Some(rect) = layout.compact_row {
-        if rect.contains(x, y) {
-            return Some(SettingsHit::CompactBar);
-        }
     }
     for (choice, rect) in &layout.logo_chips {
         if rect.contains(x, y) {

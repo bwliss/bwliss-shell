@@ -9,7 +9,8 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
     // Scene glass follows the model's (snapped, locked-level) look.
     let palette =
         Palette::from_theme_with_glass(&ThemePalette::default(), model.pref_look.glass_alpha);
-    model.page = SettingsPage::Appearance;
+    // Wallpaper page: bespoke logo and wallpaper blocks.
+    model.page = SettingsPage::General;
     let layout = settings_layout(model.width, model.height, model.page);
     let scene = settings_scene(&model);
     let card = layout.logo_card.unwrap();
@@ -50,33 +51,6 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
         .expect("unselected chip outline missing");
     assert!((unselected_rect.radii[0] - SHAPE_S).abs() < 0.01);
 
-    // The page header is the HeadlineMedium type role (not a hardcoded
-    // 24px/600), sized through the active palette's type scale.
-    let header_size = palette.role_size(TypeRole::HeadlineMedium);
-    let header = scene
-        .texts
-        .iter()
-        .find(|text| text.text == "Appearance" && (text.size - header_size).abs() < 1e-4)
-        .unwrap();
-    assert_eq!(header.weight, TypeRole::HeadlineMedium.weight());
-    let active_nav = scene
-        .texts
-        .iter()
-        .find(|text| text.text == "Appearance" && (text.size - 14.0).abs() < 1e-4)
-        .unwrap();
-    assert_eq!(active_nav.color, palette.secondary);
-
-    model.page = SettingsPage::About;
-    let about = settings_scene(&model);
-    let hero_size = palette.role_size(TypeRole::DisplayMedium);
-    let hero = about
-        .texts
-        .iter()
-        .find(|text| text.text == "Bwliss" && (text.size - hero_size).abs() < 1e-4)
-        .unwrap();
-    assert_eq!(hero.weight, TypeRole::DisplayMedium.weight());
-
-    model.page = SettingsPage::Appearance;
     model.keyboard_focus = true;
     let focused = settings_scene(&model);
     let wallpaper = layout.wallpaper.unwrap();
@@ -96,15 +70,42 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
             && rect.border == Some((2.0, palette.secondary))
     }));
 
+    // Appearance page header/nav use the shared type roles and accent ink.
+    model.keyboard_focus = false;
+    model.page = SettingsPage::Appearance;
+    let appearance_scene = settings_scene(&model);
+    let header_size = palette.role_size(TypeRole::HeadlineMedium);
+    let header = appearance_scene
+        .texts
+        .iter()
+        .find(|text| text.text == "Appearance" && (text.size - header_size).abs() < 1e-4)
+        .unwrap();
+    assert_eq!(header.weight, TypeRole::HeadlineMedium.weight());
+    let active_nav = appearance_scene
+        .texts
+        .iter()
+        .find(|text| text.text == "Appearance" && (text.size - 14.0).abs() < 1e-4)
+        .unwrap();
+    assert_eq!(active_nav.color, palette.secondary);
+
+    model.page = SettingsPage::About;
+    let about = settings_scene(&model);
+    let hero_size = palette.role_size(TypeRole::DisplayMedium);
+    let hero = about
+        .texts
+        .iter()
+        .find(|text| text.text == "Bwliss" && (text.size - hero_size).abs() < 1e-4)
+        .unwrap();
+    assert_eq!(hero.weight, TypeRole::DisplayMedium.weight());
+
     model.page = SettingsPage::Bar;
     let bar_scene = settings_scene(&model);
     let bar_layout = settings_layout(model.width, model.height, model.page);
-    let switch = bar_layout.compact_switch.unwrap();
-    assert!(bar_scene.rects.iter().any(|rect| {
-        (rect.x - (switch.x - 3.0)).abs() < 1e-4
-            && (rect.y - (switch.y - 3.0)).abs() < 1e-4
-            && rect.border == Some((2.0, palette.secondary))
-    }));
+    assert!(
+        bar_layout.preview.is_some(),
+        "bar page lost its preview card"
+    );
+    assert!(bar_scene.texts.iter().any(|text| text.text == "PREVIEW"));
 
     let mut rows_model = LauncherModel {
         width: 960.0,

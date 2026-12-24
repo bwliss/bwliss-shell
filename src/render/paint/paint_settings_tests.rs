@@ -25,14 +25,13 @@ fn settings_geometry_matches_reference() {
 fn page_slugs_round_trip_and_fold_to_hosts() {
     assert_eq!(SettingsPage::from_slug("bar"), SettingsPage::Bar);
     assert_eq!(SettingsPage::from_slug("about"), SettingsPage::About);
-    // Folded pages keep their slugs as aliases onto their hosts.
     assert_eq!(SettingsPage::from_slug("general"), SettingsPage::General);
     assert_eq!(SettingsPage::from_slug("glass"), SettingsPage::Appearance);
     assert_eq!(
         SettingsPage::from_slug("environment"),
         SettingsPage::Appearance
     );
-    assert_eq!(SettingsPage::from_slug("dock"), SettingsPage::Bar);
+    assert_eq!(SettingsPage::from_slug("dock"), SettingsPage::Dock);
     assert_eq!(
         SettingsPage::from_slug("contextmenus"),
         SettingsPage::Windows
@@ -539,7 +538,7 @@ fn long_adapter_and_error_fit_general_page_at_small_sizes() {
 
 #[test]
 fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
-    let mut motion = SettingsMotion::new(false);
+    let mut motion = SettingsMotion::new();
     let mut model = SettingsModel::new("adapter".to_owned());
     let general_layout = settings_layout(model.width, model.height, SettingsPage::Appearance);
     let about_layout = settings_layout(model.width, model.height, SettingsPage::About);
@@ -561,7 +560,6 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
         SettingsPage::Appearance,
         None,
         None,
-        false,
         model.logo_color,
     );
     assert!(!motion.is_animating());
@@ -577,7 +575,6 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
         SettingsPage::About,
         None,
         None,
-        false,
         model.logo_color,
     );
     assert_eq!(motion.snapshot().nav.y, general_nav.y);
@@ -630,28 +627,6 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
         motion.advance(1.0 / 120.0);
     }
 
-    // Switch position and colour settle on their fast springs.
-    motion.sync(
-        model.width,
-        model.height,
-        SettingsPage::General,
-        None,
-        None,
-        true,
-        model.logo_color,
-    );
-    assert!(motion.is_animating());
-    for _ in 0..600 {
-        if !motion.is_animating() {
-            break;
-        }
-        motion.advance(1.0 / 120.0);
-    }
-    let settled_switch = motion.snapshot();
-    assert!((settled_switch.switch_pos - 1.0).abs() < 1e-4);
-    assert!((settled_switch.switch_color - 1.0).abs() < 1e-4);
-    assert!(!motion.is_animating());
-
     // Hover/press layer fades with an effects spring and paints partial alpha.
     model.page = SettingsPage::General;
     let wallpaper = settings_layout(model.width, model.height, model.page)
@@ -666,7 +641,6 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
         model.page,
         model.hover.as_ref(),
         model.pressed.as_ref(),
-        true,
         model.logo_color,
     );
     motion.advance(1.0 / 120.0);
@@ -690,7 +664,6 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
         model.page,
         None,
         None,
-        true,
         model.logo_color,
     );
     assert!(motion.is_animating());
@@ -707,7 +680,7 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
 
 #[test]
 fn settings_nav_pill_animates_on_scrolled_rail_to_last_page() {
-    let mut motion = SettingsMotion::new(false);
+    let mut motion = SettingsMotion::new();
     let mut model = SettingsModel::new("adapter".to_owned());
     motion.sync(
         model.width,
@@ -715,7 +688,6 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_last_page() {
         SettingsPage::Appearance,
         None,
         None,
-        false,
         model.logo_color,
     );
     assert!(!motion.is_animating());
@@ -753,7 +725,6 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_last_page() {
         SettingsPage::About,
         None,
         None,
-        false,
         model.logo_color,
         Some(scroll),
     );
@@ -815,7 +786,6 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_last_page() {
         SettingsPage::Appearance,
         None,
         None,
-        false,
         model.logo_color,
         Some(scroll),
     );

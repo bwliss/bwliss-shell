@@ -104,7 +104,7 @@ fn reset_view_queries(surface: &mut ControlCentreSurface, now: Instant) {
 
 impl App {
     pub(super) fn bar_rect_to_screen(&self, rect: Rect) -> Rect {
-        let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let metrics = bar_surface_metrics(&self.look);
         if self.look.bar.position == "bottom" {
             let screen_h = self
                 .screen_logical_size()

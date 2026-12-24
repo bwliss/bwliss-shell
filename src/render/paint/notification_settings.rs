@@ -13,8 +13,8 @@ use bwliss_shell::notify::{
 };
 
 use super::{
-    overlay_for, paint_switch, FontFamily, Palette, Rect, Scene, SettingsAnim, SettingsHit,
-    SettingsLayout, SettingsModel, TypeRole, SHAPE_L_INC,
+    overlay_for, paint_switch, text_vcenter, FontFamily, Palette, Rect, Scene, SettingsAnim,
+    SettingsHit, SettingsLayout, SettingsModel, TypeRole, SHAPE_L_INC,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,75 +119,30 @@ impl NotificationSetting {
         }
     }
 
-    fn copy(self) -> (&'static str, &'static str) {
+    fn title(self) -> &'static str {
         match self {
-            Popups => (
-                "Show popups",
-                "Show incoming notifications above the desktop.",
-            ),
-            Count => ("How many at once", "Extra notifications wait in the list."),
-            Timeout => ("How long one stays", "Default popup duration in seconds."),
-            AppTimeout => (
-                "Let applications set their own",
-                "Use the duration requested by the application.",
-            ),
-            Urgent => (
-                "Keep urgent ones up",
-                "Urgent popups stay until you dismiss them.",
-            ),
-            Body => (
-                "Show the message",
-                "Include the message below the popup title.",
-            ),
-            BodyLines => ("Lines of message", "Maximum lines displayed in a popup."),
-            Actions => ("Show buttons", "Show application actions on popups."),
-            DoNotDisturb => (
-                "Do not disturb",
-                "Keep collecting notifications without showing popups.",
-            ),
-            AllowCritical => (
-                "Let urgent ones through",
-                "Critical notifications may still pop up while silenced.",
-            ),
-            DndFullscreen => (
-                "Silence in fullscreen",
-                "Hold popups back while a fullscreen window is active.",
-            ),
-            QuietHours => (
-                "Quiet hours",
-                "Automatically silence popups during a daily window.",
-            ),
-            QuietFrom => ("Quiet from", "Minutes after midnight when quiet starts."),
-            QuietTo => ("Quiet until", "Minutes after midnight when quiet ends."),
-            Sound => ("Play a sound", "Chime when a notification arrives."),
-            SoundUrgentOnly => (
-                "Only urgent sounds",
-                "Skip the chime for low and normal priority notifications.",
-            ),
-            Grouping => (
-                "Group by app",
-                "Stack notifications from the same application together.",
-            ),
-            InlineReply => (
-                "Inline replies",
-                "Reply directly from a notification card when supported.",
-            ),
-            ShowIcons => (
-                "Show app icons",
-                "Show each application's icon in the card header.",
-            ),
-            Timestamps => (
-                "Show timestamps",
-                "Show a relative age beside the application name.",
-            ),
-            Progress => (
-                "Show progress",
-                "Draw the linear progress bar applications provide.",
-            ),
-            History => (
-                "Notifications to keep",
-                "Limit how many notifications are kept in the list.",
-            ),
+            Popups => "Show popups",
+            Count => "How many at once",
+            Timeout => "How long one stays",
+            AppTimeout => "Let applications set their own",
+            Urgent => "Keep urgent ones up",
+            Body => "Show the message",
+            BodyLines => "Lines of message",
+            Actions => "Show buttons",
+            DoNotDisturb => "Do not disturb",
+            AllowCritical => "Let urgent ones through",
+            DndFullscreen => "Silence in fullscreen",
+            QuietHours => "Quiet hours",
+            QuietFrom => "Quiet from",
+            QuietTo => "Quiet until",
+            Sound => "Play a sound",
+            SoundUrgentOnly => "Only urgent sounds",
+            Grouping => "Group by app",
+            InlineReply => "Inline replies",
+            ShowIcons => "Show app icons",
+            Timestamps => "Show timestamps",
+            Progress => "Show progress",
+            History => "Notifications to keep",
         }
     }
 
@@ -272,12 +227,12 @@ fn rows(layout: &SettingsLayout) -> impl Iterator<Item = (NotificationSetting, R
             setting,
             DoNotDisturb | Sound | Grouping | ShowIcons | History
         ) {
-            y += 44.0;
+            y += 40.0;
         }
         let h = if setting.range().is_some() {
-            144.0
+            120.0
         } else {
-            72.0
+            60.0
         };
         let row = Rect {
             x: layout.content_x,
@@ -362,7 +317,7 @@ pub(super) fn paint(
             ) if *pressed == setting && *hover == setting => *value,
             _ => model.notification_value(setting),
         };
-        let (title, description) = setting.copy();
+        let title = setting.title();
         scene.round_rect(
             row.x,
             row.y,
@@ -384,28 +339,20 @@ pub(super) fn paint(
         } else {
             palette.on_surface_variant
         };
+        let title_size = palette.role_size(TypeRole::BodyLarge);
+        let title_y = if setting.range().is_some() {
+            row.y + 12.0
+        } else {
+            text_vcenter(row.cy(), title_size)
+        };
         scene.text(
             row.x + 16.0,
-            row.y + 12.0,
+            title_y,
             title,
-            palette.role_size(TypeRole::BodyLarge),
+            title_size,
             TypeRole::BodyLarge.weight(),
             title_ink,
             FontFamily::Sans,
-        );
-        let controls_w = if setting.range().is_some() {
-            16.0
-        } else {
-            78.0
-        };
-        scene.paragraph(
-            row.x + 16.0,
-            row.y + 33.0,
-            description,
-            palette.role_size(TypeRole::BodySmall),
-            TypeRole::BodySmall.weight(),
-            palette.on_surface_variant,
-            (row.w - controls_w - 16.0).max(40.0),
         );
 
         if let Some((min, max)) = setting.range() {

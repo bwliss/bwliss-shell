@@ -106,7 +106,6 @@ impl App {
         // Keep the rail responsive without stepping its labels and icons.
         let rail_duration = self.look.ms(300.0) / 1000.0;
         let page = self.page;
-        let compact = self.prefs.compact_bar;
         let logo_color = self.prefs.logo_color;
         self.tick_control_centre_system(now);
         self.motion.sync_bar_with_look(
@@ -172,7 +171,6 @@ impl App {
             page,
             settings_hover.as_ref(),
             settings_pressed.as_ref(),
-            compact,
             logo_color,
             rail_target,
             rail_duration,
@@ -1083,40 +1081,44 @@ impl App {
                 osd_trigger = Some(model);
             }
         }
-        // Bluetooth/Wi-Fi event OSDs (Lucid ToastEvents-style settling):
-        // queued behind any OSD already showing.
-        if updated {
-            self.osd_tracker.toast_bluetooth = self
-                .prefs
-                .extra
-                .get("toastOnBluetooth")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true);
-            self.osd_tracker.toast_wifi = self
-                .prefs
-                .extra
-                .get("toastOnWifi")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true);
-            let now_ms = unix_millis_now();
-            let mut events = self
-                .osd_tracker
-                .observe_bluetooth(self.status.bluetooth.as_ref(), now_ms);
-            events.extend(self.osd_tracker.observe_wifi(
-                self.status.network.as_ref(),
-                self.status.wifi_enabled,
-                now_ms,
-            ));
-            for model in events {
-                if osd_trigger.is_none() {
-                    osd_trigger = Some(model);
-                } else {
-                    self.show_osd(model);
-                }
+        // Bluetooth/Wi-Fi event OSDs (Lucid ToastEvents-style settling).
+        // Evaluate the tracker every tick: settled announcements must mature
+        // on their own, without waiting for another status snapshot to
+        // happen along (the worker only sends changed snapshots).
+        self.osd_tracker.toast_bluetooth = self
+            .prefs
+            .extra
+            .get("toastOnBluetooth")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        self.osd_tracker.toast_wifi = self
+            .prefs
+            .extra
+            .get("toastOnWifi")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        let now_ms = unix_millis_now();
+        let mut events = self
+            .osd_tracker
+            .observe_bluetooth(self.status.bluetooth.as_ref(), now_ms);
+        events.extend(self.osd_tracker.observe_wifi(
+            self.status.network.as_ref(),
+            self.status.wifi_enabled,
+            now_ms,
+        ));
+        if events.is_empty() {
+            if let Some(model) = osd_trigger {
+                self.show_osd(model);
             }
-        }
-        if let Some(model) = osd_trigger {
-            self.show_osd(model);
+        } else {
+            // Connection events outrank audio/brightness triggers from the
+            // same snapshot. Connecting Bluetooth headphones also switches
+            // PipeWire's default sink, which can flip the volume readout;
+            // the connection OSD must win instead of being overridden by
+            // that incidental volume change.
+            for model in events {
+                self.show_osd(model);
+            }
         }
         let media_active = self.status.media.is_some();
         let art_url = self

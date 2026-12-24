@@ -624,7 +624,7 @@ pub fn full_bar_layout_with_growth(
 ) -> FullBarLayout {
     let width = model.width.max(0.0);
     let height = look.full_strip_height();
-    let surface_height = bar_surface_metrics(look, false).layer_height;
+    let surface_height = bar_surface_metrics(look).layer_height;
     let side_margin = look.bar_side_margin_px();
     let spacing = look.bar_spacing_px();
     let zone_gap = look.bar_zone_gap_px();

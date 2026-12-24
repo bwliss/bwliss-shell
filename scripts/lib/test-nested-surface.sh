@@ -40,7 +40,8 @@ else
 fi
 case "$PAGE" in
   kit|kitwm|hyprland|glass|compositor|environment|theme|colours|palettes) presented_page=appearance ;;
-  dock|bar-layout) presented_page=bar ;;
+  dock) presented_page=dock ;;
+  bar-layout) presented_page=bar ;;
   wallpaper|wallpapers) presented_page=general ;;
   general|appearance|bar|launcher|notifications|about|widgets|windows|keybinds|input|displays|sound|network|startup|datetime|storage|power) presented_page=$PAGE ;;
   *) presented_page=general ;;

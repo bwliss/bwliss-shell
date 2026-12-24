@@ -36,7 +36,7 @@ pub fn bar_scene_animated_with_look(
         paint_full_bar(&mut scene, &palette, model, anim, look);
     }
     if look.bar.position == "bottom" {
-        let height = bar_surface_metrics(look, model.compact).layer_height;
+        let height = bar_surface_metrics(look).layer_height;
         scene = scene.mirrored_y(height);
     }
     scene
@@ -2203,43 +2203,4 @@ pub fn paint_full_bar(
             scene.outlined_round_rect(0.0, 0.0, width, height, 0.0, lw, [0.0; 4], color);
         }
     }
-}
-
-/// Settings-preview miniature only: the real bar paints through
-/// `bar_scene_animated_with_look` in every style. The preview keeps its
-/// Bwliss compact toggle as a synthetic island look (the toggle has no
-/// Lucid equivalent; Configure System owns retiring it) and draws the
-/// supplied sample model through the same settings-driven painter.
-#[allow(clippy::too_many_arguments)]
-pub fn paint_bar_pills(
-    scene: &mut Scene,
-    palette: &Palette,
-    origin_x: f32,
-    origin_y: f32,
-    width: f32,
-    compact: bool,
-    time: &str,
-    date: &str,
-    workspaces: &WorkspaceBar,
-    mark_tint: Option<Rgb>,
-    status: &BarStatus,
-    media: Option<&BarMedia>,
-    anim: &BarAnim,
-) {
-    let mut look = LookConfig::default();
-    look.bar.style = "island".to_owned();
-    look.bar.height = if compact { 28.0 } else { 35.0 };
-    look.bar.side_margin = 10.0;
-    look.bar.spacing = if compact { 6.0 } else { 8.0 };
-    look.bar.show_start = true;
-    let mut model = BarModel::new(width, compact);
-    model.time = time.to_owned();
-    model.date = date.to_owned();
-    model.workspaces = workspaces.clone();
-    model.mark_tint = mark_tint;
-    model.status = status.clone();
-    model.media = media.cloned();
-    let mut mini = Scene::new([0.0; 4]);
-    paint_full_bar(&mut mini, palette, &model, anim, &look);
-    scene.append_transformed(&mini, (origin_x, origin_y), 1.0);
 }

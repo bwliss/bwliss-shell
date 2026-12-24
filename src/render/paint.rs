@@ -49,7 +49,6 @@ pub use settings_layout::*;
 pub use settings_scene::*;
 
 pub const BAR_HEIGHT: f32 = 35.0;
-pub const BAR_COMPACT_HEIGHT: f32 = 28.0;
 
 pub const SETTINGS_DEFAULT_W: u32 = 1180;
 pub const SETTINGS_DEFAULT_H: u32 = 800;

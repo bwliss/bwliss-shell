@@ -366,14 +366,14 @@ else
   bad "grim launcher-toggle-closed missing or lacks central pixel delta from open"
 fi
 
-# Pointer path: the compact bar glyph opens the launcher; clicking the
+# Pointer path: the bar launcher glyph opens the launcher; clicking the
 # backdrop (outside the centered panel) closes it.
 if timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input move 20 15 \
   >>"$OUT/talkit.log" 2>&1 \
   && timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input click left \
   >>"$OUT/talkit.log" 2>&1; then
   if wait_surface_condition launcher-pointer-open changed shell-running; then
-    ok "clicking the compact bar glyph opened the launcher by pointer"
+    ok "clicking the bar launcher glyph opened the launcher by pointer"
     if timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input move 10 300 \
       >>"$OUT/talkit.log" 2>&1 \
       && timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input click left \
@@ -387,7 +387,7 @@ if timeout 5 env -i "${CLIENT_ENV[@]}" "$TALKIT_BIN" input move 20 15 \
       bad "nested pointer input injection failed for backdrop click"
     fi
   else
-    bad "clicking the compact bar glyph did not open the launcher"
+    bad "clicking the bar launcher glyph did not open the launcher"
   fi
 else
   bad "nested pointer input injection failed for launcher glyph click"

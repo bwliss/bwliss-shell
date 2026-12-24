@@ -478,8 +478,6 @@ impl App {
             width: settings.logical_w as f32,
             height: settings.logical_h as f32,
             page: self.page,
-            compact_bar: self.prefs.compact_bar,
-            switch_t: self.motion.settings.switch_position(),
             hover,
             pressed,
             adapter,
@@ -528,7 +526,7 @@ impl App {
             search_focus: settings.search_focus,
             caret_visible: self.caret_blink.visible(),
             font_scroll_rows: settings.font_scroll.map(|(current, _)| current),
-            fold_sections: true,
+            fold_sections: false,
             open_section: settings.open_section,
             font_dropdown: settings.font_dropdown.as_ref().map(|dropdown| {
                 crate::render::paint::FontDropdownModel {
@@ -1497,7 +1495,6 @@ impl App {
         match hit {
             SettingsHit::Close => self.close_settings(),
             SettingsHit::Nav(page) => self.change_page(page),
-            SettingsHit::CompactBar => self.toggle_compact_bar(),
             SettingsHit::Logo(choice) => self.set_logo_color(choice),
             SettingsHit::WallpaperPrev => self.cycle_wallpaper(-1),
             SettingsHit::WallpaperNext => self.cycle_wallpaper(1),
@@ -1799,24 +1796,6 @@ impl App {
             SettingsHit::PaneScrollbar | SettingsHit::RailScrollbar => {}
             SettingsHit::TextMenuItem(index) => self.activate_text_menu_item(index),
         }
-    }
-
-    pub(super) fn toggle_compact_bar(&mut self) {
-        let previous = self.prefs.compact_bar;
-        self.prefs.compact_bar = !previous;
-        if let Err(err) = self.prefs.save() {
-            self.prefs.compact_bar = previous;
-            eprintln!("Bwliss: could not save preferences: {err}");
-            return;
-        }
-        self.refresh_prefs_after_save();
-        if self.prefs.compact_bar != previous {
-            self.apply_compact_bar_state();
-        }
-        eprintln!(
-            "Bwliss: compact bar {} (saved)",
-            if self.prefs.compact_bar { "on" } else { "off" }
-        );
     }
 
     pub(super) fn save_look_preference(&mut self, key: &'static str, value: serde_json::Value) {
@@ -2320,7 +2299,6 @@ impl App {
             Ok(loaded) => self.prefs = loaded,
             Err(err) => {
                 eprintln!("Bwliss: could not reload preferences after save: {err}");
-                self.prefs.compact_bar_baseline = self.prefs.compact_bar;
                 self.prefs.logo_color_baseline = self.prefs.logo_color;
             }
         }
@@ -2361,7 +2339,7 @@ impl App {
                 .apply_preferences(&self.look, &self.prefs);
             return;
         }
-        let old_metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let old_metrics = bar_surface_metrics(&self.look);
         let old_look_bar_position = self.look.bar.position.clone();
         let old_look_bar_style = self.look.bar.style.clone();
         let old_look_bar_enabled = self.look.bar.enabled;
@@ -2386,7 +2364,7 @@ impl App {
         self.invalidate_notify_ui();
         self.sync_dock_visibility();
         self.sync_dock_visualiser();
-        let new_metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let new_metrics = bar_surface_metrics(&self.look);
         // Re-anchor whenever the surface geometry or the edge it hangs from
         // changes: a top/bottom (`barPosition`) flip keeps the same metrics
         // but must still move the layer anchor and margins.
@@ -2507,16 +2485,10 @@ impl App {
         }
     }
 
-    /// Applies the current `compact_bar` preference to the layer surface and
-    /// retargets the Configure System switch springs.
-    pub(super) fn apply_compact_bar_state(&mut self) {
-        self.apply_bar_look_state();
-    }
-
-    /// Re-applies layer-surface geometry after compact bar or Lucid look
-    /// changes (full-bar height, top margin, exclusive zone).
+    /// Re-applies layer-surface geometry after Lucid look changes (bar
+    /// height, top margin, exclusive zone).
     pub(super) fn apply_bar_look_state(&mut self) {
-        let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let metrics = bar_surface_metrics(&self.look);
         let height = metrics.layer_height;
         // Only a height change invalidates the configure handshake:
         // toggling `enabled` (or style flags) at the same size sends
@@ -2670,7 +2642,6 @@ impl App {
                                 &mut loaded.extra,
                             );
                         }
-                        let bar_changed = loaded.compact_bar != self.prefs.compact_bar;
                         let logo_changed = loaded.logo_color != self.prefs.logo_color;
                         extra_changed = loaded.extra != self.prefs.extra;
                         let previous_extra = self.prefs.extra.clone();
@@ -2689,9 +2660,6 @@ impl App {
                                 let look = LookConfig::load_with_extra(&self.prefs.extra);
                                 spawn_env_font_apply(&look, &self.prefs.extra);
                             }
-                        }
-                        if bar_changed {
-                            self.apply_compact_bar_state();
                         }
                         if logo_changed {
                             self.dirty_bar = true;

@@ -99,22 +99,49 @@ fn choice_columns(options: &[PrefChoice], width: f32) -> usize {
         .div_ceil(options.len().max(1).div_ceil(capacity))
 }
 
-fn row_height(control: PrefControl, width: f32) -> f32 {
+fn row_height(control: PrefControl, width: f32, has_description: bool) -> f32 {
     match control {
-        PrefControl::Toggle { .. } => 72.0,
-        PrefControl::Choice { options, .. } => {
-            112.0
-                + 44.0
-                    * options
-                        .len()
-                        .div_ceil(choice_columns(options, width))
-                        .saturating_sub(1) as f32
+        PrefControl::Toggle { .. } => {
+            if has_description {
+                72.0
+            } else {
+                60.0
+            }
         }
-        PrefControl::FontChoice { .. } | PrefControl::Action { .. } => 112.0,
+        PrefControl::Choice { options, .. } => {
+            let base = if has_description { 112.0 } else { 92.0 };
+            base + 44.0
+                * options
+                    .len()
+                    .div_ceil(choice_columns(options, width))
+                    .saturating_sub(1) as f32
+        }
+        PrefControl::FontChoice { .. } | PrefControl::Action { .. } => {
+            if has_description {
+                112.0
+            } else {
+                92.0
+            }
+        }
         PrefControl::Number {
             key: "glassAmount", ..
-        } => 144.0,
-        PrefControl::Number { .. } => 112.0,
+        } => {
+            // Level labels hang below the track; the value bubble floats
+            // above it. Leave room for both on every state.
+            if has_description {
+                156.0
+            } else {
+                144.0
+            }
+        }
+        PrefControl::Number { .. } => {
+            // The value bubble floats 26 px above the track bounds.
+            if has_description {
+                124.0
+            } else {
+                112.0
+            }
+        }
     }
 }
 
@@ -229,14 +256,15 @@ pub fn layout_page(
             y += ROW_GAP;
         }
         for row in section.rows {
-            let h = row_height(row.control, w);
-            let rect = Rect { x, y, w, h };
             let enabled = gate_open_with(&model.pref_look, &model.pref_extra, row.gate);
             let disabled_reason = if enabled {
                 None
             } else {
                 gate_reason_with(&model.pref_look, &model.pref_extra, row.gate)
             };
+            let has_description = !row.description.is_empty() || disabled_reason.is_some();
+            let h = row_height(row.control, w, has_description);
+            let rect = Rect { x, y, w, h };
             rows.push(PrefRowLayout {
                 key: row.control.key(),
                 control: row.control,
@@ -545,12 +573,14 @@ fn paint_row(
     };
     let description = match &row.disabled_reason {
         Some(reason) => reason.clone(),
+        None if meta.description.is_empty() => String::new(),
         None => capped_text(
             meta.description,
             (rect.w - ROW_PAD * 2.0 - control_w).max(32.0),
             palette.role_size(TypeRole::BodyMedium),
         ),
     };
+    let title_only = description.is_empty();
     let title_ink = if row.enabled {
         palette.on_surface
     } else {
@@ -562,10 +592,16 @@ fn paint_row(
     );
     let overlay =
         row_state_hit(model, row.key).and_then(|hit| overlay_for(model, anim, &hit, palette));
+    let title_size = palette.role_size(TypeRole::BodyLarge);
+    let pad_y = if title_only && matches!(row.control, PrefControl::Toggle { .. }) {
+        ((rect.h - title_size * 1.32) * 0.5).max(8.0)
+    } else {
+        14.0
+    };
     let tile_style = glint::views::ListTileStyle {
         pad_x: ROW_PAD,
-        pad_y: 14.0,
-        title_size: palette.role_size(TypeRole::BodyLarge),
+        pad_y,
+        title_size,
         title_weight: TypeRole::BodyLarge.weight(),
         desc_size: palette.role_size(TypeRole::BodyMedium),
         desc_weight: TypeRole::BodyMedium.weight(),

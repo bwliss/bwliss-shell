@@ -256,7 +256,7 @@ impl App {
                 &self.motion.bar.snapshot(),
                 &bar_look,
             );
-            let metrics = bar_surface_metrics(base_look, self.prefs.compact_bar);
+            let metrics = bar_surface_metrics(base_look);
             let slide = (1.0 - bar_enabled_val).max(if self.look.bar.auto_hide {
                 self.bar.hide_progress.clamp(0.0, 1.0)
             } else {
@@ -311,7 +311,7 @@ impl App {
             bar_look.bar.enabled = true;
             let layout =
                 full_bar_layout_animated(&self.bar_model(), &bar_look, &self.motion.bar.snapshot());
-            let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+            let metrics = bar_surface_metrics(&self.look);
             let slide = (1.0 - bar_enabled_val).max(if self.look.bar.auto_hide {
                 self.bar.hide_progress.clamp(0.0, 1.0)
             } else {

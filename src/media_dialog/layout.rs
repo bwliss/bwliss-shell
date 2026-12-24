@@ -1299,7 +1299,7 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
     let content_header_h = header_h + if hero { hero_h + gap } else { 0.0 };
     let panel_h = pad * 2.0 + content_header_h + viz_h + gap + progress_h + gap + transport_h;
 
-    let metrics = crate::render::paint::bar_surface_metrics(look, false);
+    let metrics = crate::render::paint::bar_surface_metrics(look);
     // The panel hangs off the pill by the configured pop-up gap (flush in
     // inline-expand and notched pop-up modes); on a bottom bar it stands
     // above the pill instead of below it.

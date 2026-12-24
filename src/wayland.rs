@@ -346,7 +346,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let wl_surface = compositor_state.create_surface(&qh);
     let layer =
         layer_shell.create_layer_surface(&qh, wl_surface, Layer::Top, Some("bwliss-bar"), None);
-    let initial_metrics = bar_surface_metrics(&look, prefs.compact_bar);
+    let initial_metrics = bar_surface_metrics(&look);
     let initial_height = initial_metrics.layer_height;
     let bar_bottom = look.bar.position == "bottom";
     layer.set_anchor(if bar_bottom {
@@ -383,11 +383,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let punched_theme = theme
         .with_accent_punch(look.accent_punch)
         .with_surface_tint_and_darkness(look.surface_tint, look.surface_darkness);
-    let motion = MotionState::new(
-        prefs.compact_bar,
-        &punched_theme,
-        reduced_motion_requested(),
-    );
+    let motion = MotionState::new(&punched_theme, reduced_motion_requested());
     let prefs_extra_for_capture = prefs.extra.clone();
     let idle_config = IdleConfig::load(&prefs.extra);
     let idle_caps = probe_idle_capabilities();
@@ -1353,7 +1349,7 @@ mod tests {
             tip: None,
             pointer_x: None,
         };
-        let mut motion = MotionState::new(false, &theme, false);
+        let mut motion = MotionState::new(&theme, false);
         motion.sync_dock(&model, &look);
         assert!(!motion.is_animating());
         assert_eq!(tick_delay(motion.is_animating()), IDLE_TICK);
@@ -1394,7 +1390,7 @@ mod tests {
         assert!(!motion.dock.is_animating());
 
         // Reduced motion snaps the energy instead of scheduling frames.
-        let mut reduced = MotionState::new(false, &theme, true);
+        let mut reduced = MotionState::new(&theme, true);
         model.hover = Some(0);
         reduced.sync_dock(&model, &look);
         assert!((reduced.dock_energy() - 1.0).abs() < 1e-5);
@@ -1411,7 +1407,7 @@ mod tests {
         assert!(IDLE_TICK > ANIM_TICK);
 
         let theme = ThemePalette::default();
-        let mut motion = MotionState::new(false, &theme, false);
+        let mut motion = MotionState::new(&theme, false);
         let workspaces = WorkspaceBar::default();
         motion.sync_bar(&workspaces, None, None);
         motion.sync_settings(
@@ -1420,7 +1416,6 @@ mod tests {
             SettingsPage::General,
             None,
             None,
-            false,
             LogoColor::Accent,
             1.0,
             0.45,
@@ -1444,34 +1439,6 @@ mod tests {
         }
         assert!(!motion.bar.is_animating());
         assert!(!motion.is_animating());
-
-        // Compact switch springs settle on their animated targets.
-        motion.sync_settings(
-            1180.0,
-            800.0,
-            SettingsPage::General,
-            None,
-            None,
-            true,
-            LogoColor::Accent,
-            1.0,
-            0.45,
-            None,
-        );
-        assert!(motion.settings.is_animating());
-        assert_eq!(tick_delay(motion.is_animating()), ANIM_TICK);
-        for _ in 0..600 {
-            if !motion.settings.is_animating() {
-                break;
-            }
-            motion.advance_settings(1.0 / 120.0);
-        }
-        assert!(!motion.settings.is_animating());
-        let settled = motion.settings.snapshot();
-        assert!(settled.switch_pos > 0.99 && settled.switch_pos < 1.01);
-        assert!((settled.switch_color - 1.0).abs() < 1e-4);
-        assert!(!motion.is_animating());
-        assert_eq!(tick_delay(motion.is_animating()), IDLE_TICK);
     }
 
     #[test]
@@ -1497,7 +1464,7 @@ mod tests {
     fn motion_state_theme_transition_interpolates_and_settles() {
         let theme = ThemePalette::default();
         let next = theme.overlay(&serde_json::json!({ "surface": "#405060" }));
-        let mut motion = MotionState::new(false, &theme, false);
+        let mut motion = MotionState::new(&theme, false);
         motion.start_theme(next);
         assert!(motion.is_animating());
         motion.advance_theme(1.0 / 120.0);
@@ -1515,7 +1482,7 @@ mod tests {
     #[test]
     fn reduced_motion_snaps_to_targets_without_animation() {
         let theme = ThemePalette::default();
-        let mut motion = MotionState::new(false, &theme, true);
+        let mut motion = MotionState::new(&theme, true);
         motion.sync_bar(
             &WorkspaceBar::default(),
             Some(BarHit::Launcher),
@@ -1531,14 +1498,12 @@ mod tests {
             SettingsPage::General,
             None,
             None,
-            true,
             LogoColor::Accent,
             0.0,
             0.45,
             None,
         );
         assert!(!motion.is_animating());
-        assert_eq!(motion.settings.snapshot().switch_pos, 1.0);
         assert_eq!(motion.settings.snapshot().rail_t, 0.0);
         motion.start_settings_enter(1.0);
         assert!(!motion.is_animating());

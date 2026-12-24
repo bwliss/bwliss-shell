@@ -7,14 +7,6 @@ use super::*;
 // Bar
 // ---------------------------------------------------------------------------
 
-pub fn bar_height(compact: bool) -> f32 {
-    if compact {
-        BAR_COMPACT_HEIGHT
-    } else {
-        BAR_HEIGHT
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarHit {
     Launcher,
@@ -137,7 +129,6 @@ impl PartialEq for BarTrayItem {
 pub struct BarModel {
     /// Logical width of the layer surface (the output width).
     pub width: f32,
-    pub compact: bool,
     pub hover: Option<BarHit>,
     pub pressed: Option<BarHit>,
     pub time: String,
@@ -186,10 +177,9 @@ pub struct BarTip {
 }
 
 impl BarModel {
-    pub fn new(width: f32, compact: bool) -> Self {
+    pub fn new(width: f32) -> Self {
         Self {
             width,
-            compact,
             hover: None,
             pressed: None,
             time: "--:--".to_owned(),
@@ -234,10 +224,8 @@ pub struct BarSurfaceMetrics {
 /// `shell.qml` anchors the bar flush for full and notch (`effectiveBarTopMargin`
 /// is 0), reserves `dp(barHeight) + shellGap` unless the bar auto-hides, is
 /// disabled, or has no module switched on, and gives the surface room for
-/// whatever hangs below the strip. The legacy Bwliss `compact` toggle no
-/// longer selects a fixed height: `barHeight` through `dp()` governs every
-/// style (the parameter stays for call-site compatibility).
-pub fn bar_surface_metrics(look: &LookConfig, _compact: bool) -> BarSurfaceMetrics {
+/// whatever hangs below the strip.
+pub fn bar_surface_metrics(look: &LookConfig) -> BarSurfaceMetrics {
     let strip = look.full_strip_height();
     let exclusive_zone =
         if !look.bar.enabled || look.bar.auto_hide || !look.bar.any_module_enabled() {

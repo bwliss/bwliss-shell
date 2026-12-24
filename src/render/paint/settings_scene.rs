@@ -7,8 +7,6 @@ use crate::render::icon_vcenter;
 /// Animated values consumed by the Configure System painter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsAnim {
-    pub switch_pos: f32,
-    pub switch_color: f32,
     /// Sliding active-navigation indicator in window coordinates.
     pub nav: Rect,
     /// Horizontal slide offset of incoming page content (px).
@@ -77,8 +75,6 @@ impl SettingsAnim {
                 h: 0.0,
             });
         Self {
-            switch_pos: model.switch_t,
-            switch_color: model.switch_t,
             nav,
             page_offset: 0.0,
             page_alpha: 1.0,
@@ -215,8 +211,6 @@ pub fn uses_press_shape(hit: &SettingsHit) -> bool {
 /// state layers, press shape morph and logo-chip selection radius.
 #[derive(Clone, Debug)]
 pub struct SettingsMotion {
-    pub switch_pos: Spring,
-    pub switch_color: Spring,
     pub nav_x: Spring,
     pub nav_y: Spring,
     pub nav_w: Spring,
@@ -253,11 +247,8 @@ pub struct SettingsMotion {
 }
 
 impl SettingsMotion {
-    pub fn new(compact: bool) -> Self {
-        let initial = if compact { 1.0 } else { 0.0 };
+    pub fn new() -> Self {
         Self {
-            switch_pos: spatial(initial * PROGRESS_SPRING_SCALE, MotionRole::FastSpatial),
-            switch_color: effects(initial, MotionRole::FastEffects),
             nav_x: spatial(0.0, MotionRole::FastSpatial),
             nav_y: spatial(0.0, MotionRole::FastSpatial),
             nav_w: spatial(0.0, MotionRole::FastSpatial),
@@ -337,10 +328,6 @@ impl SettingsMotion {
         self.rail_initialized = true;
     }
 
-    pub fn switch_position(&self) -> f32 {
-        self.switch_pos.value / PROGRESS_SPRING_SCALE
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
@@ -349,12 +336,9 @@ impl SettingsMotion {
         page: SettingsPage,
         hover: Option<&SettingsHit>,
         pressed: Option<&SettingsHit>,
-        compact: bool,
         logo_color: LogoColor,
     ) {
-        self.sync_with_rail_scroll(
-            width, height, page, hover, pressed, compact, logo_color, None,
-        );
+        self.sync_with_rail_scroll(width, height, page, hover, pressed, logo_color, None);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -365,14 +349,9 @@ impl SettingsMotion {
         page: SettingsPage,
         hover: Option<&SettingsHit>,
         pressed: Option<&SettingsHit>,
-        compact: bool,
         logo_color: LogoColor,
         rail_scroll: Option<f32>,
     ) {
-        let target = if compact { 1.0 } else { 0.0 };
-        self.switch_pos.retarget(target * PROGRESS_SPRING_SCALE);
-        self.switch_color.retarget(target);
-
         self.pane_sb.sync(
             hover == Some(&SettingsHit::PaneScrollbar),
             pressed == Some(&SettingsHit::PaneScrollbar),
@@ -579,9 +558,7 @@ impl SettingsMotion {
     }
 
     pub fn is_animating(&self) -> bool {
-        !self.switch_pos.is_settled()
-            || !self.switch_color.is_settled()
-            || !self.nav_x.is_settled()
+        !self.nav_x.is_settled()
             || !self.nav_y.is_settled()
             || !self.nav_w.is_settled()
             || !self.nav_h.is_settled()
@@ -622,8 +599,6 @@ impl SettingsMotion {
     pub fn advance(&mut self, dt: f32) -> bool {
         let was_animating = self.is_animating();
         if was_animating {
-            self.switch_pos.step(dt);
-            self.switch_color.step(dt);
             self.nav_x.step(dt);
             self.nav_y.step(dt);
             self.nav_w.step(dt);
@@ -669,8 +644,6 @@ impl SettingsMotion {
     }
 
     pub fn snap(&mut self) {
-        self.switch_pos.snap();
-        self.switch_color.snap();
         self.nav_x.snap();
         self.nav_y.snap();
         self.nav_w.snap();
@@ -710,8 +683,6 @@ impl SettingsMotion {
 
     pub fn snapshot(&self) -> SettingsAnim {
         SettingsAnim {
-            switch_pos: self.switch_pos.value / PROGRESS_SPRING_SCALE,
-            switch_color: self.switch_color.value,
             nav: Rect {
                 x: self.nav_x.value,
                 y: self.nav_y.value,
@@ -882,9 +853,9 @@ pub fn settings_scene_layers(
     let layout = &content_layout;
     paint_header_text(&mut content, &palette, model, &layout);
     match model.page {
-        SettingsPage::General | SettingsPage::Appearance => {
-            // Merged page: bespoke logo/wallpaper block on top (the old
-            // General content), declarative sections below it.
+        SettingsPage::General => {
+            // Wallpaper page: bespoke logo/wallpaper block on top,
+            // declarative wallpaper behaviour sections below it.
             paint_general_page(&mut content, &palette, model, &layout, anim);
             if allow_scroll {
                 pref_page::paint_body(&mut content, &palette, model, layout, anim);
@@ -892,8 +863,15 @@ pub fn settings_scene_layers(
                 pref_page::paint(&mut content, &palette, model, layout, anim);
             }
         }
-        SettingsPage::Bar => {
-            paint_bar_page(&mut content, &palette, model, &layout, anim);
+        SettingsPage::Appearance => {
+            if allow_scroll {
+                pref_page::paint_body(&mut content, &palette, model, layout, anim);
+            } else {
+                pref_page::paint(&mut content, &palette, model, layout, anim);
+            }
+        }
+        SettingsPage::Bar | SettingsPage::Dock => {
+            paint_settings_preview(&mut content, &palette, model, &layout, anim);
             if allow_scroll {
                 pref_page::paint_body(&mut content, &palette, model, layout, anim);
             } else {
@@ -1263,19 +1241,26 @@ pub fn paint_search_page(
             row.rect,
             [SHAPE_L_INC; 4],
         );
+        let title_size = palette.role_size(TypeRole::TitleSmall);
+        let has_description = !row.description.trim().is_empty();
+        let title_y = if has_description {
+            row.rect.y + 12.0
+        } else {
+            text_vcenter(row.rect.cy(), title_size)
+        };
         if row.key.is_empty() {
             scene.text(
                 row.rect.x + 20.0,
-                row.rect.y + 12.0,
+                title_y,
                 &row.title,
-                palette.role_size(TypeRole::TitleSmall),
+                title_size,
                 TypeRole::TitleSmall.weight(),
                 palette.on_surface,
                 FontFamily::Sans,
             );
             scene.text_anchored(
                 row.rect.right() - 18.0,
-                text_vcenter(row.rect.y + 24.0, palette.role_size(TypeRole::LabelSmall)),
+                text_vcenter(row.rect.cy(), palette.role_size(TypeRole::LabelSmall)),
                 "PAGE",
                 palette.role_size(TypeRole::LabelSmall),
                 TypeRole::LabelSmall.weight(),
@@ -1286,20 +1271,23 @@ pub fn paint_search_page(
         } else {
             scene.text(
                 row.rect.x + 20.0,
-                row.rect.y + 12.0,
-                &capped_text(
-                    &row.title,
-                    (row.rect.w - 128.0).max(40.0),
-                    palette.role_size(TypeRole::TitleSmall),
-                ),
-                palette.role_size(TypeRole::TitleSmall),
+                title_y,
+                &capped_text(&row.title, (row.rect.w - 128.0).max(40.0), title_size),
+                title_size,
                 TypeRole::TitleSmall.weight(),
                 palette.on_surface,
                 FontFamily::Sans,
             );
             scene.text_anchored(
                 row.rect.right() - 18.0,
-                text_vcenter(row.rect.y + 20.0, palette.role_size(TypeRole::LabelSmall)),
+                text_vcenter(
+                    if has_description {
+                        row.rect.y + 20.0
+                    } else {
+                        row.rect.cy()
+                    },
+                    palette.role_size(TypeRole::LabelSmall),
+                ),
                 row.page.title(),
                 palette.role_size(TypeRole::LabelSmall),
                 TypeRole::LabelSmall.weight(),
@@ -1308,19 +1296,21 @@ pub fn paint_search_page(
                 TextAnchor::End,
             );
         }
-        scene.text(
-            row.rect.x + 20.0,
-            row.rect.y + 36.0,
-            &capped_text(
-                &row.description,
-                (row.rect.w - 40.0).max(40.0),
+        if has_description {
+            scene.text(
+                row.rect.x + 20.0,
+                row.rect.y + 36.0,
+                &capped_text(
+                    &row.description,
+                    (row.rect.w - 40.0).max(40.0),
+                    palette.role_size(TypeRole::BodySmall),
+                ),
                 palette.role_size(TypeRole::BodySmall),
-            ),
-            palette.role_size(TypeRole::BodySmall),
-            TypeRole::BodySmall.weight(),
-            palette.on_surface_variant,
-            FontFamily::Sans,
-        );
+                TypeRole::BodySmall.weight(),
+                palette.on_surface_variant,
+                FontFamily::Sans,
+            );
+        }
     }
 }
 
@@ -1337,10 +1327,6 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
     order.push(SettingsHit::Nav(SettingsPage::Users));
     for (page, .., _) in &layout.nav {
         order.push(SettingsHit::Nav(*page));
-    }
-    if let Some(row) = layout.compact_row {
-        let _ = row;
-        order.push(SettingsHit::CompactBar);
     }
     for (choice, _) in &layout.logo_chips {
         order.push(SettingsHit::Logo(*choice));
@@ -2057,169 +2043,520 @@ pub fn paint_switch(scene: &mut Scene, palette: &Palette, switch: Rect, pos: f32
     );
 }
 
-pub fn preview_workspaces() -> WorkspaceBar {
+fn apply_preview_number(look: &mut LookConfig, key: &str, value: f32) {
+    match key {
+        "barHeight" => look.bar.height = value,
+        "barContentScale" => look.bar.content_scale = value,
+        "barTopMargin" => look.bar.top_margin = value,
+        "barSideMargin" => look.bar.side_margin = value,
+        "barSpacing" => look.bar.spacing = value,
+        "barHoverGrow" => look.bar.hover_grow = value,
+        "barZoneGap" => look.bar.zone_gap = value,
+        "barPopupGap" => look.bar.popup_gap = value,
+        "barOutlineWidth" => look.bar.outline_width = value,
+        "barOutlineOpacity" => look.bar.outline_opacity = value,
+        "barNotchFlare" => look.bar.notch_flare = value,
+        "barFullCorner" => look.bar.full_corner = value,
+        "barMotionScale" => look.bar_motion_scale = value,
+        "workspacesShown" => look.bar.workspaces_shown = value.round().clamp(1.0, 32.0) as usize,
+        "mediaTitleWidth" => look.bar.media_title_width = value,
+        "dockIconSize" => look.dock.icon_size = value,
+        "dockIconPadding" => look.dock.icon_padding = value,
+        "dockSpacing" => look.dock.spacing = value,
+        "dockRadius" => look.dock.radius = value,
+        "dockBottomMargin" => look.dock.bottom_margin = value,
+        "dockHoverEffect" => look.dock.hover_effect = value,
+        "dockMagnifyScale" => look.dock.magnify_scale = value,
+        "dockMagnifyWidth" => look.dock.magnify_width = value,
+        "dockNotchFlare" => look.dock.notch_flare = value,
+        "dockSplitGap" => look.dock.split_gap = value,
+        "dockIconTintAmount" => look.dock.icon_tint_amount = value,
+        "dockVisualiserHeight" => look.dock.visualiser.height = value,
+        _ => {}
+    }
+}
+
+/// Look used by the live preview: the saved look, overridden by the
+/// slider value under an active drag so the preview tracks the pointer
+/// frame by frame before the release commits the preference.
+fn preview_look(model: &SettingsModel) -> LookConfig {
+    let mut look = model.pref_look.clone();
+    if let (
+        Some(SettingsHit::PrefValue(pressed_key, _)),
+        Some(SettingsHit::PrefValue(hover_key, value)),
+    ) = (&model.pressed, &model.hover)
+    {
+        if pressed_key == hover_key {
+            apply_preview_number(&mut look, pressed_key, *value);
+        }
+    }
+    look
+}
+
+fn preview_workspaces(shown: usize) -> WorkspaceBar {
+    let count = shown.clamp(1, 32) as u32;
+    let workspaces = (1..=count)
+        .map(|id| BarWorkspace {
+            id,
+            focused: id == 1,
+            occupied: matches!(id, 1 | 2 | 4 | 6),
+        })
+        .collect();
     WorkspaceBar {
-        workspaces: vec![
-            BarWorkspace {
-                id: 1,
-                focused: true,
-                occupied: true,
-            },
-            BarWorkspace {
-                id: 2,
-                focused: false,
-                occupied: true,
-            },
-            BarWorkspace {
-                id: 3,
-                focused: false,
-                occupied: false,
-            },
-            BarWorkspace {
-                id: 4,
-                focused: false,
-                occupied: true,
-            },
-        ],
+        workspaces,
         hidden: 0,
     }
 }
 
-pub fn paint_bar_page(
+fn preview_clock(look: &LookConfig) -> BarClock {
+    let (hour, ampm) = if look.bar.clock_24h {
+        ("14", "")
+    } else {
+        ("2", "PM")
+    };
+    let (day, date) = match look.bar.clock_date_format.as_str() {
+        "short" => ("Fri", "18"),
+        "long" => ("Fri", "18 Dec"),
+        "numeric" => ("", "12/18/26"),
+        _ => ("Fri", "18/12"),
+    };
+    BarClock {
+        hour: hour.to_owned(),
+        minute: "30".to_owned(),
+        second: "45".to_owned(),
+        ampm: ampm.to_owned(),
+        day: day.to_owned(),
+        date: date.to_owned(),
+        second_odd: false,
+    }
+}
+
+fn preview_weather() -> WeatherInfo {
+    WeatherInfo {
+        code: 0,
+        temp_c: 18,
+        temp_f: 64,
+        is_day: true,
+        sunrise_minute: None,
+        sunset_minute: None,
+        pop: 0,
+        feels_c: 18,
+        feels_f: 64,
+        humidity: 55,
+        wind_kmph: 8.0,
+        wind_mph: 5.0,
+        wind_dir: "N".to_owned(),
+        uv: 2,
+        precip: 0.0,
+        pressure: 1013,
+        place: "Preview".to_owned(),
+        days: Vec::new(),
+        hours: Vec::new(),
+    }
+}
+
+fn preview_bar_model(look: &LookConfig, mark_tint: Option<[u8; 3]>) -> BarModel {
+    let mut model = BarModel::new(1000.0);
+    model.mark_tint = mark_tint;
+    model.workspaces = preview_workspaces(look.bar.workspaces_shown);
+    model.clock = Some(preview_clock(look));
+    model.weather = look.bar.clock_show_weather.then(preview_weather);
+    model.time = "2:30".to_owned();
+    model.date = "Fri 18 Dec".to_owned();
+    model.status = BarStatus {
+        network_connected: Some(true),
+        network_signal: Some(84),
+        bluetooth: Some(BarBluetooth::Connected),
+        audio: Some(BarAudio::Normal),
+        audio_percent: Some(62),
+        mic_percent: Some(48),
+        mic_muted: false,
+        battery: Some(BarBattery::High),
+        battery_percent: Some(78),
+    };
+    model.media = look.bar.show_media.then(|| BarMedia {
+        player: "preview".to_owned(),
+        status: PlaybackState::Playing,
+        title: "Under Your Spell".to_owned(),
+        artist: "Desire".to_owned(),
+    });
+    model.media_progress = 0.58;
+    model.media_can_previous = true;
+    model.media_can_next = true;
+    if look.bar.show_tray {
+        model.tray = [("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")]
+            .into_iter()
+            .map(|(key, title)| BarTrayItem {
+                key: key.to_owned(),
+                title: title.to_owned(),
+                detail: String::new(),
+                asset: None,
+                attention: false,
+                has_menu: true,
+                menu_open: false,
+            })
+            .collect();
+    }
+    model.notif_unread = 3;
+    model.keyboard_layout = look.bar.show_kb_layout.then(|| "US".to_owned());
+    model.active_window = look.bar.show_window.then(|| "Files — Documents".to_owned());
+    model.privacy_active = look.bar.show_privacy;
+    model
+}
+
+fn bar_preview_caption(look: &LookConfig) -> String {
+    let style = match look.bar.style.as_str() {
+        "notch" => "Notches",
+        "full" => "Full bar",
+        _ => "Islands",
+    };
+    let mut caption = format!(
+        "{style} · {}",
+        if look.bar.position == "bottom" {
+            "Bottom"
+        } else {
+            "Top"
+        }
+    );
+    if look.bar.auto_hide {
+        caption.push_str(" · Auto-hide");
+    }
+    if !look.bar.enabled {
+        caption.push_str(" · Off");
+    }
+    caption
+}
+
+thread_local! {
+    static PREVIEW_ICON_CACHE: std::cell::RefCell<Option<crate::icons::IconCache>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn preview_dock_icon(names: &[&str]) -> Option<std::sync::Arc<crate::icons::IconAsset>> {
+    PREVIEW_ICON_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let cache = guard.get_or_insert_with(|| {
+            crate::icons::IconCache::new(vec![
+                "MacTahoe-dark".to_owned(),
+                "MacTahoe".to_owned(),
+                "hicolor".to_owned(),
+                "Adwaita".to_owned(),
+            ])
+        });
+        names.iter().find_map(|name| cache.load(name, 96))
+    })
+}
+
+fn preview_dock_entries(look: &LookConfig) -> Vec<DockEntry> {
+    let mut entries = Vec::new();
+    if !look.dock.hide_launcher {
+        entries.push(DockEntry {
+            key: "launcher".to_owned(),
+            name: "Launcher".to_owned(),
+            pinned: true,
+            running: false,
+            focused: false,
+            window_count: 0,
+            icon: preview_dock_icon(&["view-app-grid-symbolic", "view-app-grid", "start-here"]),
+        });
+    }
+    for (key, name, running, focused, count, icons) in [
+        (
+            "files",
+            "Files",
+            true,
+            true,
+            1,
+            &["system-file-manager", "folder", "org.gnome.Nautilus"][..],
+        ),
+        (
+            "web",
+            "Web",
+            true,
+            false,
+            2,
+            &["web-browser", "internet-web-browser", "org.mozilla.firefox"][..],
+        ),
+        (
+            "music",
+            "Music",
+            false,
+            false,
+            0,
+            &["audio-x-generic", "multimedia-player", "rhythmbox"][..],
+        ),
+        (
+            "terminal",
+            "Terminal",
+            true,
+            false,
+            1,
+            &["utilities-terminal", "org.gnome.Console"][..],
+        ),
+    ] {
+        entries.push(DockEntry {
+            key: key.to_owned(),
+            name: name.to_owned(),
+            pinned: true,
+            running,
+            focused,
+            window_count: count,
+            icon: preview_dock_icon(icons),
+        });
+    }
+    if look.dock.show_running {
+        entries.push(DockEntry {
+            key: "notes".to_owned(),
+            name: "Notes".to_owned(),
+            pinned: false,
+            running: true,
+            focused: false,
+            window_count: 1,
+            icon: preview_dock_icon(&[
+                "accessories-text-editor",
+                "org.gnome.TextEditor",
+                "text-editor",
+            ]),
+        });
+    }
+    entries
+}
+
+fn dock_preview_caption(look: &LookConfig) -> String {
+    let style = match look.dock.style.as_str() {
+        "notch" => "Notch",
+        "split" => "Split",
+        _ => "Island",
+    };
+    let mut caption = style.to_owned();
+    if look.dock.magnify {
+        caption.push_str(" · Magnify");
+    }
+    if look.dock.auto_hide {
+        caption.push_str(if look.dock.dynamic_hide {
+            " · Smart hide"
+        } else {
+            " · Auto-hide"
+        });
+    }
+    if !look.dock.enabled {
+        caption.push_str(" · Off");
+    }
+    caption
+}
+
+struct PreviewFrame {
+    card: Rect,
+    viewport: Rect,
+}
+
+fn paint_preview_frame(
     scene: &mut Scene,
     palette: &Palette,
-    model: &SettingsModel,
-    layout: &SettingsLayout,
-    anim: &SettingsAnim,
-) {
-    let (Some(preview), Some(row), Some(switch)) =
-        (layout.preview, layout.compact_row, layout.compact_switch)
-    else {
-        return;
-    };
-
-    // Preview card.
+    preview: Rect,
+    caption: &str,
+) -> PreviewFrame {
     scene.round_rect(
         preview.x,
         preview.y,
         preview.w,
         preview.h,
         SHAPE_L_INC,
-        palette.container_high,
+        palette.with_blur(palette.container_high),
     );
+    let label_size = 11.5;
     scene.text(
         preview.x + 22.0,
-        text_vcenter(preview.y + 24.0, 11.5),
+        text_vcenter(preview.y + 24.0, label_size),
         "PREVIEW",
-        11.5,
+        label_size,
         600,
         palette.primary,
         FontFamily::Sans,
     );
-    let area = Rect {
+    let caption_size = palette.role_size(TypeRole::LabelMedium);
+    let caption = capped_text(caption, (preview.w - 44.0 - 110.0).max(60.0), caption_size);
+    scene.text_anchored(
+        preview.right() - 22.0,
+        text_vcenter(preview.y + 24.0, caption_size),
+        &caption,
+        caption_size,
+        TypeRole::LabelMedium.weight(),
+        palette.on_surface_variant,
+        FontFamily::Sans,
+        TextAnchor::End,
+    );
+    let viewport = Rect {
         x: preview.x + 22.0,
         y: preview.y + 42.0,
         w: (preview.w - 44.0).max(1.0),
-        h: 74.0,
+        h: (preview.h - 42.0 - 16.0).max(1.0),
     };
-    scene.outlined_round_rect(
-        area.x,
-        area.y,
-        area.w,
-        area.h,
-        SHAPE_M,
-        1.0,
-        palette.container_lowest,
-        with_alpha(palette.outline_variant, 0.45),
-    );
-    let mini_w = (area.w - 40.0).clamp(220.0, 480.0);
-    let mini_h = bar_height(model.compact_bar);
-    let mini_x = area.cx() - mini_w * 0.5;
-    let mini_y = area.cy() - mini_h * 0.5;
-    let preview_ws = preview_workspaces();
-    let preview_anim = BarAnim::snap_parts(None, None, &preview_ws);
-    paint_bar_pills(
-        scene,
-        palette,
-        mini_x,
-        mini_y,
-        mini_w,
-        model.compact_bar,
-        "12:00",
-        "Sat 18 Dec",
-        &preview_ws,
-        model.mark_tint,
-        &BarStatus::default(),
-        None,
-        &preview_anim,
-    );
-
-    // Section heading.
-    let heading_top = preview.bottom() + 24.0;
-    scene.text(
-        layout.content_x + 22.0,
-        heading_top,
-        "STYLE",
-        13.5,
-        600,
-        palette.primary,
-        FontFamily::Sans,
-    );
-
-    // Compact bar row (Lucid SettingRow: withBlur(bgTile)).
+    let radius = 14.0;
     scene.round_rect(
-        row.x,
-        row.y,
-        row.w,
-        row.h,
-        SHAPE_L_INC,
-        palette.with_blur(palette.container_high),
+        viewport.x,
+        viewport.y,
+        viewport.w,
+        viewport.h,
+        radius,
+        palette.container_lowest,
     );
-    let hit = SettingsHit::CompactBar;
-    if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
-        scene.round_rect(row.x, row.y, row.w, row.h, SHAPE_L_INC, overlay);
+    scene.vertical_fade_rect(
+        viewport.x,
+        viewport.y,
+        viewport.w,
+        viewport.h,
+        [radius; 4],
+        palette.primary,
+        0.15,
+        0.06,
+        0.02,
+    );
+    PreviewFrame {
+        card: preview,
+        viewport,
     }
-    paint_hit_ripple(
-        scene,
-        anim,
-        palette,
-        &hit,
-        RippleSurface::Content,
-        row,
-        [SHAPE_L_INC; 4],
-    );
+}
 
-    scene.text(
-        row.x + 22.0,
-        row.y + 16.0,
-        COMPACT_LABEL,
-        15.0,
-        600,
-        palette.on_surface,
-        FontFamily::Sans,
+fn paint_preview_outline(scene: &mut Scene, palette: &Palette, frame: &PreviewFrame) {
+    let _ = frame.card;
+    scene.outlined_round_rect(
+        frame.viewport.x,
+        frame.viewport.y,
+        frame.viewport.w,
+        frame.viewport.h,
+        14.0,
+        1.0,
+        [0.0; 4],
+        with_alpha(palette.outline_variant, 0.5),
     );
-    let desc_w = (row.w - 44.0 - 68.0).max(40.0);
-    scene.paragraph(
-        row.x + 22.0,
-        row.y + 38.0,
-        COMPACT_DESC,
-        13.5,
-        400,
+}
+
+fn paint_preview_off(scene: &mut Scene, palette: &Palette, viewport: Rect, label: &str) {
+    let size = palette.role_size(TypeRole::TitleSmall);
+    scene.text_anchored(
+        viewport.cx(),
+        text_vcenter(viewport.cy(), size),
+        label,
+        size,
+        TypeRole::TitleSmall.weight(),
         palette.on_surface_variant,
-        desc_w,
+        FontFamily::Sans,
+        TextAnchor::Center,
     );
-    paint_switch(scene, palette, switch, anim.switch_pos, anim.switch_color);
-    if model.keyboard_focus {
-        scene.outlined_round_rect(
-            switch.x - 3.0,
-            switch.y - 3.0,
-            switch.w + 6.0,
-            switch.h + 6.0,
-            switch.h * 0.5 + 3.0,
-            2.0,
-            [0.0; 4],
-            palette.secondary,
+}
+
+fn paint_bar_preview(scene: &mut Scene, palette: &Palette, model: &SettingsModel, preview: Rect) {
+    let look = preview_look(model);
+    let frame = paint_preview_frame(scene, palette, preview, &bar_preview_caption(&look));
+    let area = frame.viewport;
+    if !look.bar.enabled || !look.bar.any_module_enabled() {
+        paint_preview_outline(scene, palette, &frame);
+        paint_preview_off(
+            scene,
+            palette,
+            area,
+            if look.bar.enabled {
+                "No bar modules shown"
+            } else {
+                "Bar is off"
+            },
         );
+        return;
+    }
+
+    let metrics = bar_surface_metrics(&look);
+    let margin = if look.bar.style == "island" {
+        look.bar_top_margin_px()
+    } else {
+        0.0
+    };
+    let logical_w = 1000.0;
+    let logical_h = metrics.layer_height.max(1.0);
+    let needed_h = logical_h + margin * 2.0;
+    let inset = 4.0;
+    let scale = (area.w / logical_w)
+        .min(((area.h - inset * 2.0).max(1.0)) / needed_h.max(1.0))
+        .max(0.01);
+    let draw_w = logical_w * scale;
+    let draw_h = logical_h * scale;
+    let x = area.cx() - draw_w * 0.5;
+    let y = if look.bar.position == "bottom" {
+        area.bottom() - inset - margin * scale - draw_h
+    } else {
+        area.y + inset + margin * scale
+    };
+
+    let bar_model = preview_bar_model(&look, model.mark_tint);
+    let anim = BarAnim::snap_with_look(&bar_model, &look);
+    let mut bar_scene = Scene::new([0.0; 4]);
+    paint_full_bar(&mut bar_scene, palette, &bar_model, &anim, &look);
+    if look.bar.position == "bottom" {
+        bar_scene = bar_scene.mirrored_y(metrics.layer_height);
+    }
+    scene.append_scaled_transformed(&bar_scene, (0.0, 0.0), scale, (x, y), 1.0);
+    paint_preview_outline(scene, palette, &frame);
+}
+
+fn paint_dock_preview(scene: &mut Scene, palette: &Palette, model: &SettingsModel, preview: Rect) {
+    let look = preview_look(model);
+    let frame = paint_preview_frame(scene, palette, preview, &dock_preview_caption(&look));
+    let area = frame.viewport;
+    if !look.dock.enabled {
+        paint_preview_outline(scene, palette, &frame);
+        paint_preview_off(scene, palette, area, "Dock is off");
+        return;
+    }
+
+    let entries = preview_dock_entries(&look);
+    let needed_h = dock_surface_height(&look).max(look.dock_shell_height() + look.dp(28.0));
+    let inset = 4.0;
+    let content = Rect {
+        x: area.x + inset,
+        y: area.y + inset,
+        w: (area.w - inset * 2.0).max(1.0),
+        h: (area.h - inset * 2.0).max(1.0),
+    };
+    let scale = (content.w / 720.0)
+        .min(content.h / needed_h.max(1.0))
+        .max(0.01);
+    let mock_w = content.w / scale;
+    let mock_h = content.h / scale;
+    let pointer_x = look.dock.magnify.then_some(mock_w * 0.5);
+    let hover = pointer_x.map(|_| {
+        let pinned_center = entries.len().saturating_sub(1) / 2;
+        pinned_center.min(entries.len().saturating_sub(1))
+    });
+    let dock_model = DockModel {
+        width: mock_w,
+        height: mock_h,
+        entries,
+        hover,
+        pressed: None,
+        tip: None,
+        pointer_x,
+    };
+    let anim = DockAnim::snap_with_look(&dock_model, &look);
+    let rows = dock_legacy_row_energies(&dock_model, &look, anim.energy);
+    let dock_scene = dock_scene_in(&dock_model, palette, &anim, &look, rows);
+    scene.append_scaled_transformed(&dock_scene, (0.0, 0.0), scale, (content.x, content.y), 1.0);
+    paint_preview_outline(scene, palette, &frame);
+}
+
+pub fn paint_settings_preview(
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &SettingsModel,
+    layout: &SettingsLayout,
+    _anim: &SettingsAnim,
+) {
+    let Some(preview) = layout.preview else {
+        return;
+    };
+    match model.page {
+        SettingsPage::Bar => paint_bar_preview(scene, palette, model, preview),
+        SettingsPage::Dock => paint_dock_preview(scene, palette, model, preview),
+        _ => {}
     }
 }
 

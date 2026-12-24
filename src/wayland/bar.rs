@@ -102,7 +102,7 @@ impl App {
     }
 
     pub(super) fn bar_hover_model(&self) -> BarModel {
-        let mut model = BarModel::new(self.bar.logical_w as f32, self.prefs.compact_bar);
+        let mut model = BarModel::new(self.bar.logical_w as f32);
         model.workspaces = self.workspace_bar.clone();
         model.status = bar_status_from(&self.status);
         model.media = bar_media_from(&self.status);
@@ -273,7 +273,7 @@ impl App {
         let Some((screen_w, screen_h)) = self.screen_logical_size() else {
             return (SETTINGS_DEFAULT_W, SETTINGS_DEFAULT_H);
         };
-        let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+        let metrics = bar_surface_metrics(&self.look);
         let bar_reserved = (metrics.top_margin + metrics.exclusive_zone).ceil() as u32;
         let decor = 40u32;
         let avail_w = screen_w.saturating_sub(24);
@@ -446,7 +446,7 @@ impl App {
         }
         if self.look.bar.auto_hide {
             let w = self.bar.logical_w.max(1) as i32;
-            let metrics = bar_surface_metrics(&self.look, self.prefs.compact_bar);
+            let metrics = bar_surface_metrics(&self.look);
             let h = metrics.strip_height.ceil().max(1.0) as i32;
             let y = if bar_bottom {
                 (self.bar.logical_h as i32 - h).max(0)

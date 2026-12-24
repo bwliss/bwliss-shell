@@ -31,10 +31,9 @@ pub(super) fn sample_workspaces() -> WorkspaceBar {
     }
 }
 
-pub(super) fn sample_bar(width: f32, compact: bool) -> BarModel {
+pub(super) fn sample_bar(width: f32, _compact: bool) -> BarModel {
     BarModel {
         width,
-        compact,
         hover: None,
         pressed: None,
         time: "09:41".to_owned(),
@@ -192,7 +191,7 @@ pub(super) fn live_look_with_style(style: &str) -> LookConfig {
 }
 
 pub(super) fn live_full_model() -> BarModel {
-    let mut model = BarModel::new(1920.0, false);
+    let mut model = BarModel::new(1920.0);
     model.workspaces = WorkspaceBar {
         workspaces: (1..=10)
             .map(|id| BarWorkspace {

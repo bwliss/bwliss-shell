@@ -1620,9 +1620,6 @@ impl KeyboardHandler for App {
             Keysym::Return | Keysym::space if self.page == SettingsPage::General => {
                 self.cycle_wallpaper(1);
             }
-            Keysym::Return | Keysym::space if self.page == SettingsPage::Bar => {
-                self.toggle_compact_bar();
-            }
             _ => {}
         }
     }
