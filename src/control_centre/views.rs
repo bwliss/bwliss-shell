@@ -829,7 +829,15 @@ pub fn hit_target(
         if layout.media.next.contains(x, y) {
             return ControlCentreTarget::Main(ControlCentreHit::MediaNext);
         }
-        if layout.media.card.contains(x, y) {
+        let hit_half = (layout.media.progress.h * 2.75).max(10.0);
+        if layout.media.progress.w > 4.0
+            && x >= layout.media.progress.x
+            && x <= layout.media.progress.right()
+            && (y - layout.media.progress.cy()).abs() <= hit_half
+        {
+            return ControlCentreTarget::Main(ControlCentreHit::MediaSeek);
+        }
+        if layout.media.bg.contains(x, y) {
             return ControlCentreTarget::Main(ControlCentreHit::MediaOpen);
         }
     }
@@ -984,7 +992,8 @@ pub fn ripple_rect_candidates(
                 let rect = layout.media.next;
                 push_ripple_rect(&mut out, rect, rect.h * 0.5);
             }
-            ControlCentreHit::MediaOpen => push_ripple_rect(&mut out, layout.media.card, look.rad(16.0)),
+            ControlCentreHit::MediaSeek => {}
+            ControlCentreHit::MediaOpen => push_ripple_rect(&mut out, layout.media.bg, look.rad(20.0).max(12.0)),
             ControlCentreHit::Quick(action) => {
                 if let Some(quick) = layout.quick.iter().find(|quick| quick.action == *action) {
                     let rect = quick.rect;
@@ -1213,7 +1222,15 @@ fn hit_custom_main(
                         if media.next.contains(x, y) {
                             return ControlCentreTarget::Main(ControlCentreHit::MediaNext);
                         }
-                        if media.card.contains(x, y) {
+                        let hit_half = (media.progress.h * 2.75).max(10.0);
+                        if media.progress.w > 4.0
+                            && x >= media.progress.x
+                            && x <= media.progress.right()
+                            && (y - media.progress.cy()).abs() <= hit_half
+                        {
+                            return ControlCentreTarget::Main(ControlCentreHit::MediaSeek);
+                        }
+                        if media.bg.contains(x, y) {
                             return ControlCentreTarget::Main(ControlCentreHit::MediaOpen);
                         }
                     }

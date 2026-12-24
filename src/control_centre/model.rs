@@ -81,6 +81,7 @@ pub enum ControlCentreHit {
     MediaPrevious,
     MediaPlayPause,
     MediaNext,
+    MediaSeek,
     MediaOpen,
     Quick(QuickAction),
 }
@@ -96,6 +97,7 @@ impl ControlCentreHit {
                 | Self::MediaPrevious
                 | Self::MediaPlayPause
                 | Self::MediaNext
+                | Self::MediaSeek
                 | Self::MediaOpen
                 | Self::Quick(_)
         )

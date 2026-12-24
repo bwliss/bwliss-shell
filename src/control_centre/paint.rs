@@ -520,17 +520,25 @@ pub fn draw_media(
         let position = media.position_ms.unwrap_or(0);
         let length = media.length_ms.unwrap_or(0);
         if length > 0 {
-            let progress = (position as f32 / length as f32).clamp(0.0, 1.0);
-            let wave_h = look.dp(4.0).max(2.0);
+            let progress = anim
+                .media_scrub
+                .unwrap_or_else(|| position as f32 / length as f32)
+                .clamp(0.0, 1.0);
+            let hot = anim.media_seek_hot.clamp(0.0, 1.0);
+            let wave_h = look.dp(4.0 + 2.0 * hot).max(2.0);
             let track = Rect {
                 y: layout.progress.cy() - wave_h * 0.5,
                 h: wave_h,
                 ..layout.progress
             };
+            let handle_w = look
+                .dp(4.0 + 2.0 * hot - if anim.media_scrub.is_some() { 2.0 } else { 0.0 })
+                .max(2.0);
+            let handle_h = look.dp(14.0 + 4.0 * hot).max(8.0);
             crate::render::slider::Slider {
                 track,
-                handle_w: look.dp(4.0).max(2.0),
-                handle_h: look.dp(14.0).max(8.0),
+                handle_w,
+                handle_h,
                 gap: look.dp(5.0).max(2.0),
                 active: rgba(theme.primary, 1.0),
                 inactive: color_alpha(rgba(theme.surface_container_highest, 1.0), 0.95),
@@ -540,9 +548,9 @@ pub fn draw_media(
                 progress,
                 Some(crate::render::slider::WaveSpec {
                     phase: anim.wave_phase,
-                    amplitude: look.dp(anim.wave_amp),
+                    amplitude: look.dp(anim.wave_amp + hot * 0.8),
                     wavelength: look.dp(26.0).max(12.0),
-                    stop: Some((look.dp(4.0).max(2.0), 0.55)),
+                    stop: Some((look.dp(4.0 + 1.0 * hot).max(2.0), 0.55)),
                 }),
             );
         }
@@ -552,50 +560,90 @@ pub fn draw_media(
     let disabled_ink = color_alpha(enabled_ink, 0.38);
     let previous_hover = state_layer(model, ControlCentreHit::MediaPrevious);
     let next_hover = state_layer(model, ControlCentreHit::MediaNext);
-    for (rect, glyph, layer) in [
-        (layout.previous, "skip_previous", previous_hover),
-        (layout.next, "skip_next", next_hover),
+    for (idx, rect, glyph, layer) in [
+        (0usize, layout.previous, "skip_previous", previous_hover),
+        (2usize, layout.next, "skip_next", next_hover),
     ] {
+        let press_t = anim.media_btn_press[idx].clamp(0.0, 1.0);
+        let scale = anim.media_btn_scale[idx].clamp(0.7, 1.25);
+        let sz = rect.w * scale;
+        let btn_rect = Rect {
+            x: rect.cx() - sz * 0.5,
+            y: rect.cy() - sz * 0.5,
+            w: sz,
+            h: sz,
+        };
+        let radius = sz * (0.5 - 0.22 * press_t);
         if let Some(alpha) = layer {
-            scene.circle(rect.cx(), rect.cy(), rect.w * 0.5, rgba(theme.on_surface, alpha));
+            scene.round_rect(
+                btn_rect.x,
+                btn_rect.y,
+                btn_rect.w,
+                btn_rect.h,
+                radius,
+                rgba(theme.on_surface, alpha),
+            );
         }
         let glyph_size = look.dp(18.0).max(14.0).min(rect.w * 0.8);
+        let oversample = 1.15f32;
         draw_icon(
             scene,
             rect,
             glyph,
-            glyph_size,
+            glyph_size * oversample,
             if has_media { enabled_ink } else { disabled_ink },
         );
+        scene.scale_last_text(scale / oversample);
     }
     let play_layer = state_layer(model, ControlCentreHit::MediaPlayPause);
+    let play_press_t = anim.media_btn_press[1].clamp(0.0, 1.0);
+    let play_scale = anim.media_btn_scale[1].clamp(0.7, 1.25);
+    let play_sz = layout.play.w * play_scale;
+    let play_rect = Rect {
+        x: layout.play.cx() - play_sz * 0.5,
+        y: layout.play.cy() - play_sz * 0.5,
+        w: play_sz,
+        h: play_sz,
+    };
+    let play_radius = play_sz * (0.5 - 0.22 * play_press_t);
     let play_fill = if has_media {
         rgba(theme.primary, 1.0)
     } else {
         color_alpha(rgba(theme.primary, 1.0), 0.38)
     };
-    scene.circle(layout.play.cx(), layout.play.cy(), layout.play.w * 0.5, play_fill);
+    scene.round_rect(
+        play_rect.x,
+        play_rect.y,
+        play_rect.w,
+        play_rect.h,
+        play_radius,
+        play_fill,
+    );
     if let Some(alpha) = play_layer {
-        scene.circle(
-            layout.play.cx(),
-            layout.play.cy(),
-            layout.play.w * 0.5,
+        scene.round_rect(
+            play_rect.x,
+            play_rect.y,
+            play_rect.w,
+            play_rect.h,
+            play_radius,
             rgba(theme.on_primary, alpha),
         );
     }
     let play_glyph = if playing { "pause" } else { "play_arrow" };
     let play_size = (layout.play.w * 0.5).max(15.0);
+    let play_oversample = 1.15f32;
     draw_icon(
         scene,
         layout.play,
         play_glyph,
-        play_size,
+        play_size * play_oversample,
         if has_media {
             rgba(theme.on_primary, 1.0)
         } else {
             color_alpha(rgba(theme.on_primary, 1.0), 0.45)
         },
     );
+    scene.scale_last_text(play_scale / play_oversample);
 }
 
 pub struct GaugeReading {

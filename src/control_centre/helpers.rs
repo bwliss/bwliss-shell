@@ -633,6 +633,14 @@ pub fn hit_control_centre(layout: &ControlCentreLayout, x: f32, y: f32) -> Contr
         if layout.media.next.contains(x, y) {
             return ControlCentreHit::MediaNext;
         }
+        let hit_half = (layout.media.progress.h * 2.75).max(10.0);
+        if layout.media.progress.w > 4.0
+            && x >= layout.media.progress.x
+            && x <= layout.media.progress.right()
+            && (y - layout.media.progress.cy()).abs() <= hit_half
+        {
+            return ControlCentreHit::MediaSeek;
+        }
     }
     for quick in &layout.quick {
         if quick.rect.contains(x, y) {

@@ -299,6 +299,16 @@ pub struct ControlCentreAnim {
     /// Per-profile selection blend 0..1 for the segmented power control
     /// (drives corner-radius + fill morphs between segments).
     pub power_sel: Vec<(PowerProfile, f32)>,
+    /// Press-morph blend `0..=1` for media widget `[previous, play, next]`.
+    pub media_btn_press: [f32; 3],
+    /// Scale factor for media widget `[previous, play, next]`.
+    pub media_btn_scale: [f32; 3],
+    media_btn_press_vel: [f32; 3],
+    media_btn_scale_vel: [f32; 3],
+    /// Hover/drag grow blend `0..=1` for the media widget progress slider.
+    pub media_seek_hot: f32,
+    /// Live seek fraction while the user is dragging the control centre media slider.
+    pub media_scrub: Option<f32>,
 }
 
 impl ControlCentreAnim {
@@ -351,6 +361,12 @@ impl ControlCentreAnim {
                     )
                 })
                 .collect(),
+            media_btn_press: [0.0; 3],
+            media_btn_scale: [1.0; 3],
+            media_btn_press_vel: [0.0; 3],
+            media_btn_scale_vel: [0.0; 3],
+            media_seek_hot: 0.0,
+            media_scrub: None,
         }
     }
 
@@ -534,6 +550,80 @@ impl ControlCentreAnim {
                 }
             };
             active |= cc_step(&mut self.power_sel[index].1, target, dt, tile_dur);
+        }
+        let seek_hot_target = if self.media_scrub.is_some()
+            || matches!(
+                model.hover_target,
+                Some(ControlCentreTarget::Main(ControlCentreHit::MediaSeek))
+            )
+            || matches!(
+                model.pressed_target,
+                Some(ControlCentreTarget::Main(ControlCentreHit::MediaSeek))
+            )
+        {
+            1.0
+        } else {
+            0.0
+        };
+        let quick_dur = (look.ms(140.0) / 1000.0).max(0.0);
+        active |= cc_step(&mut self.media_seek_hot, seek_hot_target, dt, quick_dur);
+        let media_hits = [
+            ControlCentreHit::MediaPrevious,
+            ControlCentreHit::MediaPlayPause,
+            ControlCentreHit::MediaNext,
+        ];
+        for (i, hit) in media_hits.into_iter().enumerate() {
+            let pressed = model.pressed_target
+                == Some(ControlCentreTarget::Main(hit))
+                || model.pressed == Some(hit);
+            let hovered = model.hover_target
+                == Some(ControlCentreTarget::Main(hit))
+                || model.hover == Some(hit);
+            let press_target = if pressed { 1.0 } else { 0.0 };
+            // Size-based press dip: smaller prev/next buttons dip slightly
+            // more (0.87) than the larger play button (0.91) so all three
+            // feel equally weighted under spring rebound.
+            let dip = if i == 1 { 0.91 } else { 0.87 };
+            let scale_target = if pressed {
+                dip
+            } else if hovered {
+                if i == 1 { 1.04 } else { 1.06 }
+            } else {
+                1.0
+            };
+            let step_spring = |val: &mut f32, vel: &mut f32, target: f32, k: f32, zeta: f32| -> bool {
+                let dt_s = dt.clamp(0.0, 0.05);
+                if dt_s <= 0.0 {
+                    return false;
+                }
+                let disp = *val - target;
+                if disp.abs() < 0.001 && vel.abs() < 0.001 {
+                    *val = target;
+                    *vel = 0.0;
+                    return false;
+                }
+                let c = 2.0 * zeta * k.sqrt();
+                let accel = -k * disp - c * *vel;
+                *vel += accel * dt_s;
+                *val += *vel * dt_s;
+                true
+            };
+            active |= step_spring(
+                &mut self.media_btn_press[i],
+                &mut self.media_btn_press_vel[i],
+                press_target,
+                380.0,
+                0.72,
+            );
+            active |= step_spring(
+                &mut self.media_btn_scale[i],
+                &mut self.media_btn_scale_vel[i],
+                scale_target,
+                320.0,
+                0.55,
+            );
+            self.media_btn_press[i] = self.media_btn_press[i].clamp(0.0, 1.2);
+            self.media_btn_scale[i] = self.media_btn_scale[i].clamp(0.75, 1.2);
         }
         // Press-ripple tween advances with the frame clock; paint reads
         // the same tween inside the parent element's current rect.

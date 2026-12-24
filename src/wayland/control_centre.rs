@@ -156,8 +156,13 @@ impl App {
         let media = self.status.media.clone();
         let media_art = self.media_art_asset.clone();
         let media_palette = if self.pref_bool("mediaArtTint", true) {
-            self.media_accent_rgb
-                .map(|seed| bwliss_shell::media_art::media_palette(self.motion.theme(), seed))
+            self.media_accent_rgb.map(|seed| {
+                bwliss_shell::media_art::media_palette_for_asset(
+                    self.motion.theme(),
+                    seed,
+                    self.media_art_asset.as_deref(),
+                )
+            })
         } else {
             None
         };
@@ -2069,6 +2074,28 @@ impl App {
                     self.set_control_centre_hover(Some(ControlCentreTarget::WifiPasswordField));
                     return;
                 }
+                let media_scrubbing = self
+                    .control_centre
+                    .as_ref()
+                    .and_then(|s| s.anim.as_ref())
+                    .is_some_and(|a| a.media_scrub.is_some());
+                if media_scrubbing {
+                    let frac = crate::render::slider::fraction_at(
+                        layout.media.progress,
+                        self.look.dp(4.0),
+                        x,
+                    );
+                    if let Some(surface) = self.control_centre.as_mut() {
+                        if let Some(anim) = surface.anim.as_mut() {
+                            anim.media_scrub = Some(frac);
+                        }
+                    }
+                    self.set_control_centre_hover(Some(ControlCentreTarget::Main(
+                        ControlCentreHit::MediaSeek,
+                    )));
+                    self.dirty_control_centre = true;
+                    return;
+                }
                 let dragging = self
                     .control_centre
                     .as_ref()
@@ -2083,6 +2110,24 @@ impl App {
             PointerEventKind::Leave { .. } => {
                 if let Some(surface) = self.control_centre.as_mut() {
                     surface.password_text_drag = false;
+                }
+                let media_scrub_finish = self
+                    .control_centre
+                    .as_mut()
+                    .and_then(|s| s.anim.as_mut())
+                    .and_then(|a| a.media_scrub.take());
+                if let Some(frac) = media_scrub_finish {
+                    if let Some(length) = self
+                        .status
+                        .media
+                        .as_ref()
+                        .and_then(|m| m.length_ms)
+                        .filter(|l| *l > 0)
+                    {
+                        let target_ms = (frac.clamp(0.0, 1.0) as f64 * length as f64).round() as u64;
+                        self.status_service.seek(target_ms as f64 / 1000.0);
+                    }
+                    self.dirty_control_centre = true;
                 }
                 let dragging = self
                     .control_centre
@@ -2104,6 +2149,23 @@ impl App {
                     self.set_control_centre_hover(Some(target.clone()));
                     self.set_control_centre_pressed(Some(target));
                     self.control_centre_drag_start(slider, x, y, &layout, now);
+                    return;
+                }
+                if target == ControlCentreTarget::Main(ControlCentreHit::MediaSeek) {
+                    let frac = crate::render::slider::fraction_at(
+                        layout.media.progress,
+                        self.look.dp(4.0),
+                        x,
+                    );
+                    if let Some(surface) = self.control_centre.as_mut() {
+                        let anim = surface
+                            .anim
+                            .get_or_insert_with(|| ControlCentreAnim::snap(&model));
+                        anim.media_scrub = Some(frac);
+                    }
+                    self.set_control_centre_hover(Some(target.clone()));
+                    self.set_control_centre_pressed(Some(target));
+                    self.dirty_control_centre = true;
                     return;
                 }
                 if !self.motion.reduced {
@@ -2136,6 +2198,34 @@ impl App {
                     }
                     self.set_control_centre_pressed(None);
                     self.set_control_centre_hover(Some(ControlCentreTarget::WifiPasswordField));
+                    return;
+                }
+                let media_scrub_finish = self
+                    .control_centre
+                    .as_mut()
+                    .and_then(|s| s.anim.as_mut())
+                    .and_then(|a| a.media_scrub.take());
+                if media_scrub_finish.is_some() {
+                    let frac = crate::render::slider::fraction_at(
+                        layout.media.progress,
+                        self.look.dp(4.0),
+                        x,
+                    );
+                    if let Some(length) = self
+                        .status
+                        .media
+                        .as_ref()
+                        .and_then(|m| m.length_ms)
+                        .filter(|l| *l > 0)
+                    {
+                        let target_ms = (frac.clamp(0.0, 1.0) as f64 * length as f64).round() as u64;
+                        self.status_service.seek(target_ms as f64 / 1000.0);
+                    }
+                    self.set_control_centre_pressed(None);
+                    self.set_control_centre_hover(Some(ControlCentreTarget::Main(
+                        ControlCentreHit::MediaSeek,
+                    )));
+                    self.dirty_control_centre = true;
                     return;
                 }
                 let dragging = self
