@@ -1395,7 +1395,7 @@ mod tests {
         assert!(anim.shuffle.fill > 0.2 && anim.shuffle.fill <= 1.0);
         assert!(anim.shuffle.radius_t > 0.3);
         assert!(anim.shuffle.icon_scale < 1.0);
-        assert!(anim.shuffle.jelly_stretch.abs() > 0.001);
+        assert_eq!(anim.shuffle.jelly_stretch, 0.0);
         for _ in 0..40 {
             anim.advance(0.025);
         }

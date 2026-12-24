@@ -330,15 +330,13 @@ impl App {
             cover_open_with: None,
             eq_sheet_open: false,
             eq_sheet_t: 0.0,
-            eq_worker: status::equalizer::EqWorker::spawn(),
-            eq_state: status::equalizer::EqState::default(),
-            eq_display_bands: [0.0; status::equalizer::EQ_BANDS],
-            eq_display_preamp: 0.0,
+            eq_display_bands: self.eq_state.bands,
+            eq_display_preamp: self.eq_state.preamp_db,
             eq_band_hover_t: [0.0; status::equalizer::EQ_BANDS],
             eq_band_drag_t: [0.0; status::equalizer::EQ_BANDS],
             eq_preamp_hover_t: 0.0,
             eq_preamp_drag_t: 0.0,
-            eq_enabled_t: 1.0,
+            eq_enabled_t: f32::from(self.eq_state.enabled),
             eq_intro_t: 1.0,
             eq_dragging_band: None,
             eq_dragging_preamp: false,
@@ -537,7 +535,7 @@ impl App {
         extras.lyrics_line_active_t = dialog.lyrics_line_active_t.clone();
         extras.eq_sheet_t = dialog.eq_sheet_t;
         extras.hover_extra = dialog.hover_extra;
-        extras.eq = dialog.eq_state.clone();
+        extras.eq = self.eq_state.clone();
         extras.eq_display_bands = dialog.eq_display_bands;
         extras.eq_display_preamp = dialog.eq_display_preamp;
         extras.eq_band_hover_t = dialog.eq_band_hover_t;
@@ -1396,28 +1394,26 @@ impl App {
             if step.abs() < 0.05 {
                 return;
             }
-            if let Some(dialog) = self.media_dialog.as_mut() {
+            if self.media_dialog.is_some() {
                 if let Some(band_idx) = eq_layout.band_slots.iter().position(|r| r.contains(x, y)) {
-                    let next = (dialog.eq_state.bands[band_idx] + step)
+                    let next = (self.eq_state.bands[band_idx] + step)
                         .clamp(status::equalizer::EQ_MIN_DB, status::equalizer::EQ_MAX_DB);
-                    dialog.eq_state.bands[band_idx] = (next * 2.0).round() * 0.5;
-                    dialog.eq_state.preset = dialog.eq_state.matched_preset_name().to_owned();
-                    dialog
-                        .eq_worker
+                    self.eq_state.bands[band_idx] = (next * 2.0).round() * 0.5;
+                    self.eq_state.preset = self.eq_state.matched_preset_name().to_owned();
+                    self.eq_worker
                         .send(status::equalizer::EqCommand::ApplyDebounced(
-                            dialog.eq_state.clone(),
+                            self.eq_state.clone(),
                         ));
                     self.dirty_media_dialog = true;
                     return;
                 }
                 if eq_layout.preamp_hit.contains(x, y) || eq_layout.preamp_row.contains(x, y) {
-                    let next = (dialog.eq_state.preamp_db + step)
+                    let next = (self.eq_state.preamp_db + step)
                         .clamp(status::equalizer::EQ_MIN_DB, status::equalizer::EQ_MAX_DB);
-                    dialog.eq_state.preamp_db = (next * 2.0).round() * 0.5;
-                    dialog
-                        .eq_worker
+                    self.eq_state.preamp_db = (next * 2.0).round() * 0.5;
+                    self.eq_worker
                         .send(status::equalizer::EqCommand::ApplyDebounced(
-                            dialog.eq_state.clone(),
+                            self.eq_state.clone(),
                         ));
                     self.dirty_media_dialog = true;
                 }
@@ -1598,52 +1594,43 @@ impl App {
                 if let Some(dialog) = self.media_dialog.as_mut() {
                     dialog.eq_sheet_open = true;
                     dialog.eq_intro_t = if self.motion.reduced { 1.0 } else { 0.0 };
-                    dialog
-                        .eq_worker
+                    self.eq_worker
                         .send(status::equalizer::EqCommand::EnsureRunning);
                 }
                 self.dirty_media_dialog = true;
             }
             MediaDialogExtraAction::EqToggleEnabled => {
-                if let Some(dialog) = self.media_dialog.as_mut() {
-                    dialog.eq_state.enabled = !dialog.eq_state.enabled;
-                    dialog
-                        .eq_worker
-                        .send(status::equalizer::EqCommand::ApplyNow(
-                            dialog.eq_state.clone(),
-                        ));
+                if self.media_dialog.is_some() {
+                    self.eq_state.enabled = !self.eq_state.enabled;
+                    self.eq_worker.send(status::equalizer::EqCommand::ApplyNow(
+                        self.eq_state.clone(),
+                    ));
                 }
                 self.dirty_media_dialog = true;
             }
             MediaDialogExtraAction::EqReset => {
-                if let Some(dialog) = self.media_dialog.as_mut() {
-                    dialog
-                        .eq_state
+                if self.media_dialog.is_some() {
+                    self.eq_state
                         .apply_preset(&status::equalizer::BUILTIN_PRESETS[0]);
-                    dialog
-                        .eq_worker
-                        .send(status::equalizer::EqCommand::ApplyNow(
-                            dialog.eq_state.clone(),
-                        ));
+                    self.eq_worker.send(status::equalizer::EqCommand::ApplyNow(
+                        self.eq_state.clone(),
+                    ));
                 }
                 self.dirty_media_dialog = true;
             }
             MediaDialogExtraAction::EqOpenEasyEffects => {
-                if let Some(dialog) = self.media_dialog.as_mut() {
-                    dialog
-                        .eq_worker
+                if self.media_dialog.is_some() {
+                    self.eq_worker
                         .send(status::equalizer::EqCommand::OpenEasyEffectsUi);
                 }
             }
             MediaDialogExtraAction::EqPreset(idx) => {
                 if let Some(preset) = status::equalizer::BUILTIN_PRESETS.get(idx) {
-                    if let Some(dialog) = self.media_dialog.as_mut() {
-                        dialog.eq_state.apply_preset(preset);
-                        dialog
-                            .eq_worker
-                            .send(status::equalizer::EqCommand::ApplyNow(
-                                dialog.eq_state.clone(),
-                            ));
+                    if self.media_dialog.is_some() {
+                        self.eq_state.apply_preset(preset);
+                        self.eq_worker.send(status::equalizer::EqCommand::ApplyNow(
+                            self.eq_state.clone(),
+                        ));
                     }
                     self.dirty_media_dialog = true;
                 }
@@ -1882,30 +1869,28 @@ impl App {
                         if let Some(band_idx) = dialog.eq_dragging_band {
                             let db =
                                 crate::media_dialog::eq_db_at_y(eq_layout.band_tracks[band_idx], y);
-                            if (dialog.eq_state.bands[band_idx] - db).abs() > 0.01 {
-                                dialog.eq_state.bands[band_idx] = db;
+                            if (self.eq_state.bands[band_idx] - db).abs() > 0.01 {
+                                self.eq_state.bands[band_idx] = db;
                                 dialog.eq_display_bands[band_idx] = db;
-                                dialog.eq_state.preset =
-                                    dialog.eq_state.matched_preset_name().to_owned();
-                                dialog.eq_worker.send(
-                                    status::equalizer::EqCommand::ApplyDebounced(
-                                        dialog.eq_state.clone(),
-                                    ),
-                                );
+                                self.eq_state.preset =
+                                    self.eq_state.matched_preset_name().to_owned();
+                                self.eq_worker
+                                    .send(status::equalizer::EqCommand::ApplyDebounced(
+                                        self.eq_state.clone(),
+                                    ));
                             }
                             self.dirty_media_dialog = true;
                             return;
                         }
                         if dialog.eq_dragging_preamp {
                             let db = crate::media_dialog::eq_preamp_at_x(eq_layout.preamp_track, x);
-                            if (dialog.eq_state.preamp_db - db).abs() > 0.01 {
-                                dialog.eq_state.preamp_db = db;
+                            if (self.eq_state.preamp_db - db).abs() > 0.01 {
+                                self.eq_state.preamp_db = db;
                                 dialog.eq_display_preamp = db;
-                                dialog.eq_worker.send(
-                                    status::equalizer::EqCommand::ApplyDebounced(
-                                        dialog.eq_state.clone(),
-                                    ),
-                                );
+                                self.eq_worker
+                                    .send(status::equalizer::EqCommand::ApplyDebounced(
+                                        self.eq_state.clone(),
+                                    ));
                             }
                             self.dirty_media_dialog = true;
                             return;
@@ -1977,11 +1962,9 @@ impl App {
                 if let Some(dialog) = self.media_dialog.as_mut() {
                     if dialog.eq_dragging_band.take().is_some() || dialog.eq_dragging_preamp {
                         dialog.eq_dragging_preamp = false;
-                        dialog
-                            .eq_worker
-                            .send(status::equalizer::EqCommand::ApplyNow(
-                                dialog.eq_state.clone(),
-                            ));
+                        self.eq_worker.send(status::equalizer::EqCommand::ApplyNow(
+                            self.eq_state.clone(),
+                        ));
                     }
                     dialog.scrub = None;
                     dialog.vol_scrub = None;
@@ -2019,14 +2002,12 @@ impl App {
                                 });
                             if is_dbl {
                                 dialog.last_eq_band_click = None;
-                                dialog.eq_state.bands[band_idx] = 0.0;
-                                dialog.eq_state.preset =
-                                    dialog.eq_state.matched_preset_name().to_owned();
-                                dialog
-                                    .eq_worker
-                                    .send(status::equalizer::EqCommand::ApplyNow(
-                                        dialog.eq_state.clone(),
-                                    ));
+                                self.eq_state.bands[band_idx] = 0.0;
+                                self.eq_state.preset =
+                                    self.eq_state.matched_preset_name().to_owned();
+                                self.eq_worker.send(status::equalizer::EqCommand::ApplyNow(
+                                    self.eq_state.clone(),
+                                ));
                             } else {
                                 dialog.last_eq_band_click = Some((band_idx, now));
                                 let db = crate::media_dialog::eq_db_at_y(
@@ -2034,15 +2015,14 @@ impl App {
                                     y,
                                 );
                                 dialog.eq_dragging_band = Some(band_idx);
-                                dialog.eq_state.bands[band_idx] = db;
+                                self.eq_state.bands[band_idx] = db;
                                 dialog.eq_display_bands[band_idx] = db;
-                                dialog.eq_state.preset =
-                                    dialog.eq_state.matched_preset_name().to_owned();
-                                dialog.eq_worker.send(
-                                    status::equalizer::EqCommand::ApplyDebounced(
-                                        dialog.eq_state.clone(),
-                                    ),
-                                );
+                                self.eq_state.preset =
+                                    self.eq_state.matched_preset_name().to_owned();
+                                self.eq_worker
+                                    .send(status::equalizer::EqCommand::ApplyDebounced(
+                                        self.eq_state.clone(),
+                                    ));
                             }
                             self.dirty_media_dialog = true;
                         }
@@ -2052,12 +2032,11 @@ impl App {
                         if let Some(dialog) = self.media_dialog.as_mut() {
                             let db = crate::media_dialog::eq_preamp_at_x(eq_layout.preamp_track, x);
                             dialog.eq_dragging_preamp = true;
-                            dialog.eq_state.preamp_db = db;
+                            self.eq_state.preamp_db = db;
                             dialog.eq_display_preamp = db;
-                            dialog
-                                .eq_worker
+                            self.eq_worker
                                 .send(status::equalizer::EqCommand::ApplyDebounced(
-                                    dialog.eq_state.clone(),
+                                    self.eq_state.clone(),
                                 ));
                             self.dirty_media_dialog = true;
                         }
@@ -2185,11 +2164,9 @@ impl App {
                 if let Some(dialog) = self.media_dialog.as_mut() {
                     if dialog.eq_dragging_band.take().is_some() || dialog.eq_dragging_preamp {
                         dialog.eq_dragging_preamp = false;
-                        dialog
-                            .eq_worker
-                            .send(status::equalizer::EqCommand::ApplyNow(
-                                dialog.eq_state.clone(),
-                            ));
+                        self.eq_worker.send(status::equalizer::EqCommand::ApplyNow(
+                            self.eq_state.clone(),
+                        ));
                         self.dirty_media_dialog = true;
                         return;
                     }
@@ -2288,23 +2265,10 @@ impl App {
         self.refresh_media_dialog_extras();
         let mut eq_animating = false;
         if let Some(dialog) = self.media_dialog.as_mut() {
-            while let Some(evt) = dialog.eq_worker.poll() {
-                match evt {
-                    status::equalizer::EqEvent::Status(st) => {
-                        dialog.eq_state.status = st;
-                    }
-                    status::equalizer::EqEvent::LoadedState(loaded) => {
-                        dialog.eq_state = loaded;
-                        dialog.eq_display_bands = dialog.eq_state.bands;
-                        dialog.eq_display_preamp = dialog.eq_state.preamp_db;
-                        dialog.eq_enabled_t = if dialog.eq_state.enabled { 1.0 } else { 0.0 };
-                    }
-                }
-            }
             let ease = if self.motion.reduced { 1.0 } else { 0.24 };
             let glow_ease = if self.motion.reduced { 1.0 } else { 0.28 };
             for i in 0..status::equalizer::EQ_BANDS {
-                let target_db = dialog.eq_state.bands[i];
+                let target_db = self.eq_state.bands[i];
                 let diff = target_db - dialog.eq_display_bands[i];
                 if diff.abs() > 0.01 && dialog.eq_dragging_band != Some(i) {
                     dialog.eq_display_bands[i] += diff * ease;
@@ -2337,12 +2301,12 @@ impl App {
                     dialog.eq_band_drag_t[i] = d_tgt;
                 }
             }
-            let p_diff = dialog.eq_state.preamp_db - dialog.eq_display_preamp;
+            let p_diff = self.eq_state.preamp_db - dialog.eq_display_preamp;
             if p_diff.abs() > 0.01 && !dialog.eq_dragging_preamp {
                 dialog.eq_display_preamp += p_diff * ease;
                 eq_animating = true;
             } else {
-                dialog.eq_display_preamp = dialog.eq_state.preamp_db;
+                dialog.eq_display_preamp = self.eq_state.preamp_db;
             }
             let ph_tgt = if dialog.hover_extra == Some(MediaDialogExtraAction::EqPreamp)
                 || dialog.eq_dragging_preamp
@@ -2364,7 +2328,7 @@ impl App {
             } else {
                 dialog.eq_preamp_drag_t = pd_tgt;
             }
-            let en_tgt = if dialog.eq_state.enabled { 1.0 } else { 0.0 };
+            let en_tgt = if self.eq_state.enabled { 1.0 } else { 0.0 };
             if (en_tgt - dialog.eq_enabled_t).abs() > 0.005 {
                 dialog.eq_enabled_t += (en_tgt - dialog.eq_enabled_t) * ease;
                 eq_animating = true;
@@ -2604,6 +2568,21 @@ impl App {
             morph_clip_rect.w,
             morph_clip_rect.h,
         ];
+        let radii = self.look.bar_panel_radii(
+            morph.radius,
+            (morph_clip_rect.x, morph_clip_rect.right()),
+            model.anchor.map(|r| (r.x, r.right())),
+        );
+        if !entering {
+            if let Some(face) = content_scene.rects.iter_mut().find(|rect| {
+                (rect.x - panel_face.x).abs() < 1.0
+                    && (rect.y - panel_face.y).abs() < 1.0
+                    && (rect.w - panel_face.w).abs() < 1.0
+                    && (rect.h - panel_face.h).abs() < 1.0
+            }) {
+                face.radii = radii;
+            }
+        }
         if entering {
             content_scene.clip = Some(morph_clip);
             // The helper redraws the panel face (and its border) at
@@ -2623,7 +2602,7 @@ impl App {
                 face_rect.y = morph_clip_rect.y;
                 face_rect.w = morph_clip_rect.w;
                 face_rect.h = morph_clip_rect.h;
-                face_rect.radii = [morph.radius; 4];
+                face_rect.radii = radii;
             }
         }
         let backdrop_scene = backdrop_raw.map(|raw| {
@@ -2679,7 +2658,10 @@ impl App {
         // panel's corner cutouts. Skipped while a page slide is
         // being appended into this same scene (its own panel clip
         // applies then).
-        let rounded_clip = entering && sliding.is_none();
+        let rounded_clip = entering
+            && sliding.is_none()
+            && self.look.bar.popup_mode
+            && !self.look.bar.popup_notched;
         let blur_clip = glint::render::BlurClip {
             rect: morph_clip,
             radius: morph.radius,

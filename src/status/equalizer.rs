@@ -484,6 +484,10 @@ fn apply_state_to_easyeffects(state: &EqState, evt_tx: &Sender<EqEvent>) {
         let _ = evt_tx.send(EqEvent::Status(EqStatus::Error(err.to_string())));
         return;
     }
+    let _ = load_saved_preset(evt_tx);
+}
+
+fn load_saved_preset(evt_tx: &Sender<EqEvent>) -> bool {
     let ok = Command::new("easyeffects")
         .args(["-l", PRESET_NAME])
         .stdin(Stdio::null())
@@ -498,6 +502,7 @@ fn apply_state_to_easyeffects(state: &EqState, evt_tx: &Sender<EqEvent>) {
             "Failed to load EQ preset".to_owned(),
         )));
     }
+    ok
 }
 
 fn worker_loop(cmd_rx: Receiver<EqCommand>, evt_tx: Sender<EqEvent>) {
@@ -512,11 +517,39 @@ fn worker_loop(cmd_rx: Receiver<EqCommand>, evt_tx: Sender<EqEvent>) {
     let _ = evt_tx.send(EqEvent::LoadedState(initial));
 
     let mut pending: Option<(EqState, Instant)> = None;
+    let mut playback_poll = Instant::now();
+    let mut was_playing = false;
     loop {
-        let timeout = match pending.as_ref() {
-            Some((_, due)) => due.saturating_duration_since(Instant::now()),
-            None => Duration::from_secs(3600),
-        };
+        let now = Instant::now();
+        if now >= playback_poll {
+            // The player selected by the bar can be paused while another plays.
+            let playing = Command::new("playerctl")
+                .args(["--all-players", "status"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .is_ok_and(|output| {
+                    output.status.success()
+                        && String::from_utf8_lossy(&output.stdout)
+                            .lines()
+                            .any(|line| line == "Playing")
+                });
+            if playing
+                && !was_playing
+                && ensure_easyeffects_running(&evt_tx) == EqStatus::Active
+                && pending.is_none()
+                && easyeffects_preset_path().is_some_and(|path| path.is_file())
+                && load_saved_preset(&evt_tx)
+            {
+                eprintln!("Bwliss: EasyEffects preset restored for playback");
+            }
+            was_playing = playing;
+            playback_poll = Instant::now() + Duration::from_secs(2);
+        }
+        let deadline = pending
+            .as_ref()
+            .map_or(playback_poll, |(_, due)| (*due).min(playback_poll));
+        let timeout = deadline.saturating_duration_since(Instant::now());
         match cmd_rx.recv_timeout(timeout) {
             Ok(EqCommand::EnsureRunning) => {
                 let _ = ensure_easyeffects_running(&evt_tx);
@@ -536,8 +569,13 @@ fn worker_loop(cmd_rx: Receiver<EqCommand>, evt_tx: Sender<EqEvent>) {
                     .spawn();
             }
             Err(RecvTimeoutError::Timeout) => {
-                if let Some((state, _)) = pending.take() {
-                    apply_state_to_easyeffects(&state, &evt_tx);
+                if pending
+                    .as_ref()
+                    .is_some_and(|(_, due)| Instant::now() >= *due)
+                {
+                    if let Some((state, _)) = pending.take() {
+                        apply_state_to_easyeffects(&state, &evt_tx);
+                    }
                 }
             }
             Err(RecvTimeoutError::Disconnected) => break,
