@@ -553,13 +553,12 @@ impl App {
         for ev in events {
             match ev.kind {
                 k::VOLUME_DELTA => {
-                    let (cur, muted) = self
+                    let (cur, _muted) = self
                         .osd_tracker
                         .current_audio(OsdKind::Volume)
                         .unwrap_or((50, false));
                     let next = (i32::from(cur) + i32::from(ev.delta)).clamp(0, 100) as u8;
-                    let next_muted = if ev.delta > 0 { false } else { muted };
-                    self.show_audio_osd(OsdKind::Volume, next, next_muted);
+                    self.show_audio_osd(OsdKind::Volume, next, false);
                 }
                 k::VOLUME_MUTE_TOGGLE => {
                     let (cur, muted) = self
