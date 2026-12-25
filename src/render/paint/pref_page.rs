@@ -821,6 +821,7 @@ pub fn layout_page(
                         ("dockIndicatorMode", "chooseIndicatorColor")
                             | ("barOutlineMode", "chooseOutlineColor")
                             | ("cursorSize", "envCursorTheme")
+                            | ("compositorBlurNoise", "compositorBlurNoiseMono")
                     );
                 if paired {
                     let right_row = &section.rows[i + 1];
