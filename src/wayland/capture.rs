@@ -194,24 +194,47 @@ impl App {
         state.set_theme_primary(self.motion.theme().primary);
         state.snap_radius = self.look.dp(10.0);
         state.snap_icon_fills();
+        let titlebar_extra = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .map(|home| configure_system::kit_apply::load_titlebar_state(&home))
+            .filter(|state| state.enabled)
+            .map(|state| {
+                let gap = if state.attached {
+                    0
+                } else {
+                    state.gap.max(0)
+                };
+                (state.tb_height.max(0) + gap) as f32
+            })
+            .unwrap_or(0.0);
         let mut windows: Vec<screenshot::CaptureWindow> = self
             .kit_windows
             .iter()
             .filter(|client| !client.minimized && client.width > 0 && client.height > 0)
-            .map(|client| screenshot::CaptureWindow {
-                id: client.id,
-                title: client.title.clone().unwrap_or_default(),
-                class: client.app_id.clone().unwrap_or_default(),
-                monitor: client.monitor.clone(),
-                x: client.x as f32,
-                y: client.y as f32,
-                width: client.width as f32,
-                height: client.height as f32,
-                floating: client.floating,
-                fullscreen: client.fullscreen,
-                focused: client.focused,
-                minimized: client.minimized,
-                tags: client.tags.clone(),
+            .map(|client| {
+                let pad_top = if client.fullscreen {
+                    0.0
+                } else {
+                    titlebar_extra
+                };
+                let raw_y = client.y as f32;
+                let top = (raw_y - pad_top).max(0.0);
+                let added = (raw_y - top).max(0.0);
+                screenshot::CaptureWindow {
+                    id: client.id,
+                    title: client.title.clone().unwrap_or_default(),
+                    class: client.app_id.clone().unwrap_or_default(),
+                    monitor: client.monitor.clone(),
+                    x: client.x as f32,
+                    y: top,
+                    width: client.width as f32,
+                    height: client.height as f32 + added,
+                    floating: client.floating,
+                    fullscreen: client.fullscreen,
+                    focused: client.focused,
+                    minimized: client.minimized,
+                    tags: client.tags.clone(),
+                }
             })
             .collect();
         screenshot::sort_capture_windows(&mut windows);
