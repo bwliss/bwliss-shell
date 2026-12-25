@@ -464,8 +464,9 @@ pub fn build_black_scene() -> Scene {
 }
 
 /// Builds the full-screen loading scene for one output. The background stays
-/// forced opaque black throughout enter, hold and exit so the live desktop is
-/// never exposed before the post-exit reveal begins.
+/// forced opaque (pure black in dark mode, almost-white neutral gray in light
+/// mode) throughout enter, hold and exit so the live desktop is never exposed
+/// before the post-exit reveal begins.
 pub fn build_loading_scene(
     state: &LoadingState,
     theme: &ThemePalette,
@@ -475,7 +476,12 @@ pub fn build_loading_scene(
     now_ms: u64,
 ) -> Scene {
     let frame = state.frame_at(now_ms, look);
-    let mut scene = Scene::new([0.0, 0.0, 0.0, 1.0]);
+    let bg = if theme.is_light() {
+        [0.96, 0.96, 0.96, 1.0]
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    };
+    let mut scene = Scene::new(bg);
     if frame.dim > 0.001 {
         scene.rect(
             0.0,

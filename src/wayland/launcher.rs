@@ -733,8 +733,7 @@ impl App {
                 let target = tab.as_deref().and_then(|name| match name {
                     "emoji" => Some(bwliss_shell::emoji::EmojiTab::Emoji),
                     "kaomoji" => Some(bwliss_shell::emoji::EmojiTab::Kaomoji),
-                    "tenor" => Some(bwliss_shell::emoji::EmojiTab::Tenor),
-                    "klipy" => Some(bwliss_shell::emoji::EmojiTab::Klipy),
+                    "gifs" => Some(bwliss_shell::emoji::EmojiTab::Gifs),
                     _ => None,
                 });
                 self.close_launcher();

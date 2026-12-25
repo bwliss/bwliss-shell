@@ -66,8 +66,7 @@ pub enum EmojiTab {
     #[default]
     Emoji,
     Kaomoji,
-    Tenor,
-    Klipy,
+    Gifs,
 }
 
 impl EmojiTab {
@@ -76,21 +75,28 @@ impl EmojiTab {
         match self {
             Self::Emoji => "Emoji",
             Self::Kaomoji => "Kaomoji",
-            Self::Tenor => "Tenor",
-            Self::Klipy => "Klipy",
+            Self::Gifs => "GIFs",
+        }
+    }
+
+    #[must_use]
+    pub const fn icon(self) -> &'static str {
+        match self {
+            Self::Emoji => "mood",
+            Self::Kaomoji => "face",
+            Self::Gifs => "gif_box",
         }
     }
 
     #[must_use]
     pub const fn is_gif(self) -> bool {
-        matches!(self, Self::Tenor | Self::Klipy)
+        matches!(self, Self::Gifs)
     }
 
     #[must_use]
     pub const fn gif_provider(self) -> Option<crate::gif::GifProvider> {
         match self {
-            Self::Tenor => Some(crate::gif::GifProvider::Tenor),
-            Self::Klipy => Some(crate::gif::GifProvider::Klipy),
+            Self::Gifs => Some(crate::gif::GifProvider::Tenor),
             _ => None,
         }
     }
@@ -98,9 +104,9 @@ impl EmojiTab {
     #[must_use]
     pub fn visible_tabs(has_kaomoji: bool) -> Vec<Self> {
         if has_kaomoji {
-            vec![Self::Emoji, Self::Kaomoji, Self::Tenor, Self::Klipy]
+            vec![Self::Emoji, Self::Kaomoji, Self::Gifs]
         } else {
-            vec![Self::Emoji, Self::Tenor, Self::Klipy]
+            vec![Self::Emoji, Self::Gifs]
         }
     }
 
@@ -116,9 +122,8 @@ impl EmojiTab {
     pub const fn toggled(self) -> Self {
         match self {
             Self::Emoji => Self::Kaomoji,
-            Self::Kaomoji => Self::Tenor,
-            Self::Tenor => Self::Klipy,
-            Self::Klipy => Self::Emoji,
+            Self::Kaomoji => Self::Gifs,
+            Self::Gifs => Self::Emoji,
         }
     }
 }
@@ -748,7 +753,7 @@ impl EmojiPrefs {
         match tab {
             EmojiTab::Emoji => push_capped(&mut self.recent_emoji, value, MAX_RECENT),
             EmojiTab::Kaomoji => push_capped(&mut self.recent_kaomoji, value, MAX_RECENT),
-            EmojiTab::Tenor | EmojiTab::Klipy => {}
+            EmojiTab::Gifs => {}
         }
     }
 
@@ -756,7 +761,7 @@ impl EmojiPrefs {
         match tab {
             EmojiTab::Emoji => self.recent_emoji.clear(),
             EmojiTab::Kaomoji => self.recent_kaomoji.clear(),
-            EmojiTab::Tenor | EmojiTab::Klipy => self.recent_gifs.clear(),
+            EmojiTab::Gifs => self.recent_gifs.clear(),
         }
     }
 
@@ -765,9 +770,7 @@ impl EmojiPrefs {
         match tab {
             EmojiTab::Emoji => self.fav_emoji.iter().any(|item| item == value),
             EmojiTab::Kaomoji => self.fav_kaomoji.iter().any(|item| item == value),
-            EmojiTab::Tenor | EmojiTab::Klipy => {
-                self.fav_gifs.iter().any(|item| item.key() == value)
-            }
+            EmojiTab::Gifs => self.fav_gifs.iter().any(|item| item.key() == value),
         }
     }
 
@@ -775,7 +778,7 @@ impl EmojiPrefs {
         match tab {
             EmojiTab::Emoji => toggle_item(&mut self.fav_emoji, value),
             EmojiTab::Kaomoji => toggle_item(&mut self.fav_kaomoji, value),
-            EmojiTab::Tenor | EmojiTab::Klipy => false,
+            EmojiTab::Gifs => false,
         }
     }
 
@@ -868,7 +871,7 @@ impl EmojiPickerState {
         let has_recents = match self.tab {
             EmojiTab::Emoji => !self.prefs.recent_emoji.is_empty(),
             EmojiTab::Kaomoji => !self.prefs.recent_kaomoji.is_empty(),
-            EmojiTab::Tenor | EmojiTab::Klipy => false,
+            EmojiTab::Gifs => false,
         };
         if has_recents {
             0
@@ -887,7 +890,7 @@ impl EmojiPickerState {
         2 + match self.tab {
             EmojiTab::Emoji => self.registry.groups.len(),
             EmojiTab::Kaomoji => self.registry.kaomoji_groups.len(),
-            EmojiTab::Tenor | EmojiTab::Klipy => 0,
+            EmojiTab::Gifs => 0,
         }
     }
 
@@ -911,8 +914,7 @@ impl EmojiPickerState {
                         .get(g)
                         .map(String::as_str)
                         .unwrap_or("Kaomoji"),
-                    EmojiTab::Tenor => "Tenor",
-                    EmojiTab::Klipy => "Klipy",
+                    EmojiTab::Gifs => "GIFs",
                 }
             }
         }
@@ -1102,7 +1104,7 @@ impl EmojiPickerState {
                     }
                 }
             }
-            EmojiTab::Tenor | EmojiTab::Klipy => Vec::new(),
+            EmojiTab::Gifs => Vec::new(),
         }
     }
 
@@ -1199,9 +1201,6 @@ impl EmojiPickerState {
 
     pub fn record_gif_copy(&mut self, entry: crate::gif::GifEntry, label: &'static str) {
         let key = entry.key().to_owned();
-        if entry.provider == "klipy" && !entry.slug.is_empty() {
-            self.gifs.fire_klipy_share_analytics(&entry.slug);
-        }
         crate::gif::push_recent_gif(&mut self.prefs.recent_gifs, entry);
         self.last_copied = Some((key, Instant::now()));
         self.last_copied_label = label;

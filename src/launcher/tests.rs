@@ -418,14 +418,13 @@ fn web_run_and_emoji_modes_build_actions() {
     launcher.set_mode(LauncherMode::Commands);
     launcher.insert_text("gif");
     let found = actions(&launcher);
-    assert!(found.contains(&LauncherAction::OpenEmoji(Some("klipy".to_owned()))));
-    assert!(found.contains(&LauncherAction::OpenEmoji(Some("tenor".to_owned()))));
+    assert!(found.contains(&LauncherAction::OpenEmoji(Some("gifs".to_owned()))));
 
     launcher.clear_query();
     launcher.set_mode(LauncherMode::Apps);
     launcher.apply_index(index());
-    launcher.insert_text("klipy");
-    assert!(actions(&launcher).contains(&LauncherAction::OpenEmoji(Some("klipy".to_owned()))));
+    launcher.insert_text("tenor");
+    assert!(actions(&launcher).contains(&LauncherAction::OpenEmoji(Some("gifs".to_owned()))));
 }
 
 #[test]

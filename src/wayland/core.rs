@@ -945,8 +945,7 @@ impl App {
                 let target = match tab.as_str() {
                     "emoji" => Some(bwliss_shell::emoji::EmojiTab::Emoji),
                     "kaomoji" => Some(bwliss_shell::emoji::EmojiTab::Kaomoji),
-                    "tenor" => Some(bwliss_shell::emoji::EmojiTab::Tenor),
-                    "klipy" => Some(bwliss_shell::emoji::EmojiTab::Klipy),
+                    "gifs" => Some(bwliss_shell::emoji::EmojiTab::Gifs),
                     _ => None,
                 };
                 self.open_emoji_picker_on(target);

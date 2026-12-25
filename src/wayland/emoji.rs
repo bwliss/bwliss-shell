@@ -26,6 +26,11 @@ pub struct EmojiSurface {
     pub motion: EmojiMotion,
     pub shimmer_phase: f32,
     pub last_anim_frame: Instant,
+    pub open_progress: f32,
+    pub closing: bool,
+    pub last_modal_tick: Instant,
+    pub gif_selection_active: bool,
+    pub scrollbar_drag: Option<(f32, f32)>,
 }
 
 impl App {
@@ -34,7 +39,7 @@ impl App {
     }
 
     pub(super) fn toggle_emoji_picker(&mut self) {
-        if self.emoji_surface.is_some() {
+        if self.emoji_surface.as_ref().is_some_and(|s| !s.closing) {
             self.close_emoji_picker();
         } else {
             self.open_emoji_picker();
@@ -71,6 +76,11 @@ impl App {
             surface.motion = EmojiMotion::new();
             surface.shimmer_phase = 0.0;
             surface.last_anim_frame = Instant::now();
+            surface.closing = false;
+            surface.open_progress = if self.motion.reduced { 1.0 } else { 0.0 };
+            surface.last_modal_tick = Instant::now();
+            surface.gif_selection_active = false;
+            surface.scrollbar_drag = None;
         }
         self.sync_emoji_motion(self.emoji_state.tab);
         self.dirty_emoji = true;
@@ -81,9 +91,23 @@ impl App {
     }
 
     pub(super) fn close_emoji_picker(&mut self) {
-        // Cancel any in-flight provider searches on close.
-        self.emoji_state.gifs.tenor.cancel_inflight();
-        self.emoji_state.gifs.klipy.cancel_inflight();
+        self.emoji_state.gifs.ddg.cancel_inflight();
+        if self.motion.reduced {
+            self.destroy_emoji_surface();
+            return;
+        }
+        if let Some(surface) = self.emoji_surface.as_mut() {
+            if !surface.closing {
+                surface.closing = true;
+                surface.pressed = None;
+                surface.last_modal_tick = Instant::now();
+                self.dirty_emoji = true;
+            }
+        }
+    }
+
+    fn destroy_emoji_surface(&mut self) {
+        self.emoji_state.gifs.ddg.cancel_inflight();
         if let Some(mut surface) = self.emoji_surface.take() {
             drop(surface.target.take());
             drop(surface.layer);
@@ -136,6 +160,11 @@ impl App {
             motion: EmojiMotion::new(),
             shimmer_phase: 0.0,
             last_anim_frame: Instant::now(),
+            open_progress: 0.0,
+            closing: false,
+            last_modal_tick: Instant::now(),
+            gif_selection_active: false,
+            scrollbar_drag: None,
         });
         Ok(())
     }
@@ -232,7 +261,16 @@ impl App {
     }
 
     pub(super) fn emoji_model(&mut self) -> Option<EmojiPickerModel> {
-        let (width, height, hover_hit, shimmer_phase, motion_snap) = {
+        let (
+            width,
+            height,
+            hover_hit,
+            shimmer_phase,
+            motion_snap,
+            open_progress,
+            gif_selection_active,
+            results_elapsed,
+        ) = {
             let s = self.emoji_surface.as_ref()?;
             (
                 s.logical_w as f32,
@@ -242,6 +280,9 @@ impl App {
                 s.motion
                     .initialized
                     .then(|| EmojiMotionSnapshot::from(&s.motion)),
+                s.open_progress,
+                s.gif_selection_active,
+                s.motion.gif_results_elapsed,
             )
         };
         let elapsed_ms = self.emoji_state.gifs.anim_epoch.elapsed().as_millis() as u64;
@@ -256,7 +297,6 @@ impl App {
         let has_kaomoji = !state.registry.kaomoji.is_empty();
 
         let gif = tab.gif_provider().map(|provider| {
-            let has_key = state.gifs.config.has_key(provider);
             let pst = state.gifs.state(provider);
             let lane = pst.lane;
             let entries = pst
@@ -276,9 +316,37 @@ impl App {
                         .map(|p| p.frame_at(elapsed_ms, reduced))
                 })
                 .collect();
-            let fav_flags = entries
+            let fav_flags: Vec<bool> = entries
                 .iter()
                 .map(|e| is_fav_gif(&state.prefs.fav_gifs, e))
+                .collect();
+            let fav_progress: Vec<f32> = entries
+                .iter()
+                .zip(fav_flags.iter().copied())
+                .map(|(e, is_fav)| {
+                    self.emoji_surface
+                        .as_ref()
+                        .map(|s| s.motion.fav_progress(e.key(), is_fav))
+                        .unwrap_or(if is_fav { 1.0 } else { 0.0 })
+                })
+                .collect();
+            let fav_hover: Vec<f32> = entries
+                .iter()
+                .map(|e| {
+                    self.emoji_surface
+                        .as_ref()
+                        .map(|s| s.motion.star_hover_progress(e.key()))
+                        .unwrap_or(0.0)
+                })
+                .collect();
+            let fav_press: Vec<f32> = entries
+                .iter()
+                .map(|e| {
+                    self.emoji_surface
+                        .as_ref()
+                        .map(|s| s.motion.star_press_progress(e.key()))
+                        .unwrap_or(0.0)
+                })
                 .collect();
 
             let preview_for = |url: &str| {
@@ -304,7 +372,7 @@ impl App {
                     lane: GifLane::Trending,
                     label: "Trending GIFs".to_owned(),
                     search_term: None,
-                    count: has_key.then_some(pst.trending.len()),
+                    count: (!pst.trending.is_empty()).then_some(pst.trending.len()),
                     preview: pst
                         .trending
                         .first()
@@ -346,18 +414,22 @@ impl App {
             GifTabModel {
                 provider,
                 lane,
-                has_key,
                 loading: pst.loading,
                 error: pst.error.clone(),
                 entries,
                 previews,
                 fav_flags,
+                fav_progress,
+                fav_hover,
+                fav_press,
                 browse_tiles,
                 categories: pst.categories.clone(),
                 selected: pst.selected,
+                selected_active: gif_selection_active,
                 scroll_offset: pst.scroll_offset,
                 gif_dir_label: state.gifs.config.gif_dir.to_string_lossy().into_owned(),
                 shimmer_phase,
+                results_elapsed,
             }
         });
 
@@ -384,7 +456,24 @@ impl App {
         let current_is_fav = current
             .as_ref()
             .is_some_and(|item| state.prefs.is_fav(tab, &item.glyph));
+        let current_has_tones = tab == EmojiTab::Emoji
+            && current.as_ref().is_some_and(|item| {
+                state
+                    .registry
+                    .find_by_glyph(&item.glyph)
+                    .is_some_and(|rec| rec.tones.is_some())
+            });
         let hover = hover_hit.or_else(|| state.hover.map(EmojiHit::Cell));
+        let (footer_fav_hover, footer_fav_press) = self
+            .emoji_surface
+            .as_ref()
+            .map(|s| {
+                (
+                    s.motion.star_hover_progress("__footer__"),
+                    s.motion.star_press_progress("__footer__"),
+                )
+            })
+            .unwrap_or((0.0, 0.0));
 
         Some(EmojiPickerModel {
             width,
@@ -406,11 +495,15 @@ impl App {
             scroll_offset: state.scroll_offset,
             current,
             current_is_fav,
+            current_has_tones,
+            footer_fav_hover,
+            footer_fav_press,
             skin_tone: state.prefs.skin_tone,
             last_copied_glyph,
             last_copied_label,
             gif,
             motion: motion_snap,
+            open_progress,
         })
     }
 
@@ -419,6 +512,7 @@ impl App {
             return;
         }
         if self.emoji_state.gifs.tick(now) {
+            self.sync_gif_results_reveal();
             self.dirty_emoji = true;
         }
         if let Some(provider) = self.emoji_state.tab.gif_provider() {
@@ -442,7 +536,24 @@ impl App {
         let gif_anim = !reduced
             && self.emoji_state.tab.is_gif()
             && self.emoji_state.gifs.has_animating_previews();
+        let mut should_destroy = false;
         if let Some(surface) = self.emoji_surface.as_mut() {
+            let modal_dt = glint::modal::modal_dt(
+                now.saturating_duration_since(surface.last_modal_tick)
+                    .as_secs_f32(),
+                self.look.motion_scale,
+                reduced,
+            );
+            surface.last_modal_tick = now;
+            let open = !surface.closing;
+            let next_progress = glint::modal::advance_modal(surface.open_progress, open, modal_dt);
+            if (next_progress - surface.open_progress).abs() > f32::EPSILON {
+                surface.open_progress = next_progress;
+                self.dirty_emoji = true;
+            }
+            if surface.closing && surface.open_progress == 0.0 {
+                should_destroy = true;
+            }
             if surface.motion.step(dt) {
                 self.dirty_emoji = true;
             }
@@ -457,6 +568,9 @@ impl App {
                 surface.last_anim_frame = now;
                 self.dirty_emoji = true;
             }
+        }
+        if should_destroy {
+            self.destroy_emoji_surface();
         }
     }
 
@@ -556,6 +670,75 @@ impl App {
             layout.scroll_for_index(self.emoji_state.selected, self.emoji_state.scroll_offset);
     }
 
+    fn sync_gif_star_interaction(&mut self) {
+        let (hover_hit, pressed_hit, dragging_sb) = match self.emoji_surface.as_ref() {
+            Some(s) => (s.hover_hit, s.pressed, s.scrollbar_drag.is_some()),
+            None => return,
+        };
+        let key_for = |hit: Option<EmojiHit>| -> Option<String> {
+            match hit {
+                Some(EmojiHit::FavToggle) => Some("__footer__".to_owned()),
+                Some(EmojiHit::GifItemFav(idx)) => {
+                    let provider = self.emoji_state.tab.gif_provider()?;
+                    self.emoji_state
+                        .gifs
+                        .state(provider)
+                        .active_entries(
+                            &self.emoji_state.prefs.fav_gifs,
+                            &self.emoji_state.prefs.recent_gifs,
+                            &self.emoji_state.gifs.local_gifs,
+                        )
+                        .get(idx)
+                        .map(|e| e.key().to_owned())
+                }
+                _ => None,
+            }
+        };
+        let hover_key = key_for(hover_hit);
+        let press_key = key_for(pressed_hit);
+        let sb_hover = hover_hit == Some(EmojiHit::Scrollbar);
+        let reduced = self.motion.reduced;
+        if let Some(surface) = self.emoji_surface.as_mut() {
+            surface
+                .motion
+                .sync_star_interaction(hover_key.as_deref(), press_key.as_deref(), reduced);
+            surface
+                .motion
+                .sync_scrollbar_interaction(sb_hover, dragging_sb, reduced);
+        }
+    }
+
+    fn toggle_gif_fav_animated(&mut self, entry: bwliss_shell::gif::GifEntry) {
+        let key = entry.key().to_owned();
+        let now_fav = self.emoji_state.toggle_gif_fav(&entry);
+        let reduced = self.motion.reduced;
+        if let Some(surface) = self.emoji_surface.as_mut() {
+            surface.motion.set_gif_fav_target(&key, now_fav, reduced);
+        }
+        self.dirty_emoji = true;
+    }
+
+    fn sync_gif_results_reveal(&mut self) {
+        let Some(provider) = self.emoji_state.tab.gif_provider() else {
+            return;
+        };
+        let pst = self.emoji_state.gifs.state(provider);
+        let lane = pst.lane;
+        let entries = pst.active_entries(
+            &self.emoji_state.prefs.fav_gifs,
+            &self.emoji_state.prefs.recent_gifs,
+            &self.emoji_state.gifs.local_gifs,
+        );
+        let count = entries.len();
+        let first_key = entries.first().map(|e| e.key().to_owned()).unwrap_or_default();
+        let reduced = self.motion.reduced;
+        if let Some(surface) = self.emoji_surface.as_mut() {
+            surface
+                .motion
+                .sync_gif_results_sig(lane, count, &first_key, reduced);
+        }
+    }
+
     fn gif_ensure_selected_visible(&mut self, provider: GifProvider) {
         let Some(model) = self.emoji_model() else {
             return;
@@ -577,6 +760,9 @@ impl App {
     }
 
     pub(super) fn emoji_key(&mut self, event: &KeyEvent) {
+        if self.emoji_surface.as_ref().is_some_and(|s| s.closing) {
+            return;
+        }
         let has_kaomoji = !self.emoji_state.registry.kaomoji.is_empty();
         if let Some(provider) = self.emoji_state.tab.gif_provider() {
             self.gif_key(provider, event, has_kaomoji);
@@ -679,6 +865,12 @@ impl App {
                     st.cancel_inflight();
                     st.lane = GifLane::Browse;
                     st.scroll_offset = 0.0;
+                    let reduced = self.motion.reduced;
+                    if let Some(surface) = self.emoji_surface.as_mut() {
+                        surface.gif_selection_active = false;
+                        surface.motion.trigger_lane_slide(false, reduced);
+                    }
+                    self.sync_gif_results_reveal();
                     self.dirty_emoji = true;
                 } else {
                     self.close_emoji_picker();
@@ -741,6 +933,9 @@ impl App {
                     let st = self.emoji_state.gifs.state_mut(provider);
                     st.selected =
                         (st.selected as isize + delta).clamp(0, count as isize - 1) as usize;
+                    if let Some(surface) = self.emoji_surface.as_mut() {
+                        surface.gif_selection_active = true;
+                    }
                     self.gif_ensure_selected_visible(provider);
                     self.dirty_emoji = true;
                     return;
@@ -759,8 +954,7 @@ impl App {
                     .get(self.emoji_state.gifs.state(provider).selected)
                     .cloned();
                 if let Some(entry) = entry {
-                    self.emoji_state.toggle_gif_fav(&entry);
-                    self.dirty_emoji = true;
+                    self.toggle_gif_fav_animated(entry);
                 }
                 return;
             }
@@ -782,7 +976,11 @@ impl App {
                 self.emoji_state
                     .sync_query_edit(text.clone(), cursor, anchor);
                 if changed {
+                    if let Some(surface) = self.emoji_surface.as_mut() {
+                        surface.gif_selection_active = false;
+                    }
                     self.emoji_state.gifs.schedule_search(provider, text);
+                    self.sync_gif_results_reveal();
                 }
                 self.dirty_emoji = true;
             }
@@ -790,6 +988,9 @@ impl App {
     }
 
     pub(super) fn emoji_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
+        if self.emoji_surface.as_ref().is_some_and(|s| s.closing) {
+            return;
+        }
         let (x, y) = (position.0 as f32, position.1 as f32);
         let Some(model) = self.emoji_model() else {
             return;
@@ -797,6 +998,26 @@ impl App {
         let hit = emoji_picker_hit(&model, x, y);
         match kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                if let Some((start_y, start_scroll)) =
+                    self.emoji_surface.as_ref().and_then(|s| s.scrollbar_drag)
+                {
+                    let layout = emoji_picker_layout(&model);
+                    if let (Some(track), Some(thumb)) = (
+                        crate::render::paint::scrollbar_track(&layout),
+                        crate::render::paint::scrollbar_thumb(&layout, start_scroll),
+                    ) {
+                        let travel = (track.h - thumb.h).max(1.0);
+                        let next_scroll = (start_scroll + (y - start_y) * (layout.max_scroll / travel))
+                            .clamp(0.0, layout.max_scroll);
+                        if let Some(provider) = self.emoji_state.tab.gif_provider() {
+                            self.emoji_state.gifs.state_mut(provider).scroll_offset = next_scroll;
+                        } else {
+                            self.emoji_state.scroll_offset = next_scroll;
+                        }
+                        self.dirty_emoji = true;
+                    }
+                    return;
+                }
                 let next_cell = match hit {
                     EmojiHit::Cell(idx) => Some(idx),
                     _ => None,
@@ -804,6 +1025,9 @@ impl App {
                 let mut changed = false;
                 if let Some(surface) = self.emoji_surface.as_mut() {
                     surface.pointer_pos = Some((x, y));
+                    if matches!(hit, EmojiHit::GifItem(_) | EmojiHit::GifItemFav(_)) {
+                        surface.gif_selection_active = false;
+                    }
                     if surface.hover_hit != Some(hit) {
                         surface.hover_hit = Some(hit);
                         changed = true;
@@ -814,6 +1038,7 @@ impl App {
                     changed = true;
                 }
                 if changed {
+                    self.sync_gif_star_interaction();
                     self.dirty_emoji = true;
                 }
             }
@@ -823,12 +1048,54 @@ impl App {
                     changed |= surface.hover_hit.take().is_some();
                 }
                 if changed {
+                    self.sync_gif_star_interaction();
                     self.dirty_emoji = true;
                 }
             }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                if hit == EmojiHit::Scrollbar {
+                    let layout = emoji_picker_layout(&model);
+                    let cur_scroll = if let Some(provider) = self.emoji_state.tab.gif_provider() {
+                        self.emoji_state.gifs.state(provider).scroll_offset
+                    } else {
+                        self.emoji_state.scroll_offset
+                    }
+                    .clamp(0.0, layout.max_scroll);
+                    let start_scroll = if let (Some(track), Some(thumb)) = (
+                        crate::render::paint::scrollbar_track(&layout),
+                        crate::render::paint::scrollbar_thumb(&layout, cur_scroll),
+                    ) {
+                        if thumb.contains(x, y) {
+                            cur_scroll
+                        } else {
+                            let travel = (track.h - thumb.h).max(1.0);
+                            let jumped = (((y - thumb.h * 0.5) - track.y) / travel)
+                                .clamp(0.0, 1.0)
+                                * layout.max_scroll;
+                            if let Some(provider) = self.emoji_state.tab.gif_provider() {
+                                self.emoji_state.gifs.state_mut(provider).scroll_offset = jumped;
+                            } else {
+                                self.emoji_state.scroll_offset = jumped;
+                            }
+                            jumped
+                        }
+                    } else {
+                        cur_scroll
+                    };
+                    if let Some(surface) = self.emoji_surface.as_mut() {
+                        surface.pressed = Some(hit);
+                        surface.scrollbar_drag = Some((y, start_scroll));
+                    }
+                    self.sync_gif_star_interaction();
+                    self.dirty_emoji = true;
+                    return;
+                }
                 if let Some(surface) = self.emoji_surface.as_mut() {
                     surface.pressed = Some(hit);
+                }
+                self.sync_gif_star_interaction();
+                if matches!(hit, EmojiHit::GifItemFav(_) | EmojiHit::FavToggle) {
+                    self.dirty_emoji = true;
                 }
             }
             PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => match hit {
@@ -852,8 +1119,7 @@ impl App {
                             .get(idx)
                             .cloned();
                         if let Some(entry) = entry {
-                            self.emoji_state.toggle_gif_fav(&entry);
-                            self.dirty_emoji = true;
+                            self.toggle_gif_fav_animated(entry);
                         }
                     }
                 }
@@ -864,7 +1130,17 @@ impl App {
                 _ => {}
             },
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                let was_dragging = self
+                    .emoji_surface
+                    .as_mut()
+                    .and_then(|s| s.scrollbar_drag.take())
+                    .is_some();
                 let pressed = self.emoji_surface.as_mut().and_then(|s| s.pressed.take());
+                self.sync_gif_star_interaction();
+                if was_dragging {
+                    self.dirty_emoji = true;
+                    return;
+                }
                 if pressed == Some(hit) {
                     match hit {
                         EmojiHit::Outside | EmojiHit::Close => self.close_emoji_picker(),
@@ -907,8 +1183,7 @@ impl App {
                                     .get(sel)
                                     .cloned();
                                 if let Some(entry) = entry {
-                                    self.emoji_state.toggle_gif_fav(&entry);
-                                    self.dirty_emoji = true;
+                                    self.toggle_gif_fav_animated(entry);
                                 }
                             } else if let Some(item) = self.emoji_state.current_item() {
                                 self.emoji_state.toggle_fav(&item.glyph);
@@ -922,11 +1197,18 @@ impl App {
                                 st.cancel_inflight();
                                 st.lane = GifLane::Browse;
                                 st.scroll_offset = 0.0;
+                                let reduced = self.motion.reduced;
+                                if let Some(surface) = self.emoji_surface.as_mut() {
+                                    surface.gif_selection_active = false;
+                                    surface.motion.trigger_lane_slide(false, reduced);
+                                }
+                                self.sync_gif_results_reveal();
                                 self.dirty_emoji = true;
                             }
                         }
                         EmojiHit::GifLane(lane) => {
                             if let Some(provider) = self.emoji_state.tab.gif_provider() {
+                                let prev_lane = self.emoji_state.gifs.state(provider).lane;
                                 let st = self.emoji_state.gifs.state_mut(provider);
                                 st.lane = lane;
                                 st.selected = 0;
@@ -935,11 +1217,19 @@ impl App {
                                 if lane == GifLane::Local {
                                     self.emoji_state.gifs.spawn_local_scan();
                                 } else if lane == GifLane::Trending
-                                    && self.emoji_state.gifs.config.has_key(provider)
                                     && !self.emoji_state.gifs.state(provider).trending_loaded
                                 {
                                     self.emoji_state.gifs.spawn_trending(provider);
                                 }
+                                if prev_lane != lane {
+                                    let forward = lane != GifLane::Browse;
+                                    let reduced = self.motion.reduced;
+                                    if let Some(surface) = self.emoji_surface.as_mut() {
+                                        surface.gif_selection_active = false;
+                                        surface.motion.trigger_lane_slide(forward, reduced);
+                                    }
+                                }
+                                self.sync_gif_results_reveal();
                                 self.dirty_emoji = true;
                             }
                         }
@@ -973,7 +1263,6 @@ impl App {
                                         if tile.lane == GifLane::Local {
                                             self.emoji_state.gifs.spawn_local_scan();
                                         } else if tile.lane == GifLane::Trending
-                                            && self.emoji_state.gifs.config.has_key(provider)
                                             && !self
                                                 .emoji_state
                                                 .gifs
@@ -983,6 +1272,12 @@ impl App {
                                             self.emoji_state.gifs.spawn_trending(provider);
                                         }
                                     }
+                                    let reduced = self.motion.reduced;
+                                    if let Some(surface) = self.emoji_surface.as_mut() {
+                                        surface.gif_selection_active = false;
+                                        surface.motion.trigger_lane_slide(true, reduced);
+                                    }
+                                    self.sync_gif_results_reveal();
                                     self.dirty_emoji = true;
                                 }
                             }
@@ -1001,8 +1296,7 @@ impl App {
                                     .get(idx)
                                     .cloned();
                                 if let Some(entry) = entry {
-                                    self.emoji_state.toggle_gif_fav(&entry);
-                                    self.dirty_emoji = true;
+                                    self.toggle_gif_fav_animated(entry);
                                 }
                             }
                         }
@@ -1012,7 +1306,7 @@ impl App {
                                 self.gif_activate(provider, idx, true);
                             }
                         }
-                        EmojiHit::Panel => {}
+                        EmojiHit::Panel | EmojiHit::Scrollbar => {}
                     }
                 }
             }

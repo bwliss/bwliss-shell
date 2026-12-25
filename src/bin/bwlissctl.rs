@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use bwliss_shell::ipc::{self, Command};
 
-const USAGE: &str = "usage: bwlissctl settings toggle|open|close|show <page> | bwlissctl launcher toggle|open|close|clipboard | bwlissctl emoji toggle|open [emoji|kaomoji|tenor|klipy]|close | bwlissctl wallpaper next|prev | bwlissctl screenshot | bwlissctl files open|close | bwlissctl overview toggle|close | bwlissctl session toggle|open|close | bwlissctl switcher next|prev | bwlissctl lock|unlock | bwlissctl clock [today|calendar|timer|stopwatch|world] | bwlissctl notifications toggle|open|close";
+const USAGE: &str = "usage: bwlissctl settings toggle|open|close|show <page> | bwlissctl launcher toggle|open|close|clipboard | bwlissctl emoji toggle|open [emoji|kaomoji|gifs]|close | bwlissctl wallpaper next|prev | bwlissctl screenshot | bwlissctl files open|close | bwlissctl overview toggle|close | bwlissctl session toggle|open|close | bwlissctl switcher next|prev | bwlissctl lock|unlock | bwlissctl clock [today|calendar|timer|stopwatch|world] | bwlissctl notifications toggle|open|close";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
@@ -93,9 +93,9 @@ where
                 let tab = args[2]
                     .to_str()
                     .ok_or_else(|| "emoji tab must be valid UTF-8".to_owned())?;
-                if !matches!(tab, "emoji" | "kaomoji" | "tenor" | "klipy") {
+                if !matches!(tab, "emoji" | "kaomoji" | "gifs") {
                     return Err(format!(
-                        "unknown emoji tab `{}` (expected emoji, kaomoji, tenor or klipy)",
+                        "unknown emoji tab `{}` (expected emoji, kaomoji or gifs)",
                         tab.escape_debug()
                     ));
                 }
@@ -107,7 +107,7 @@ where
             }
             if args.len() != 2 {
                 return Err(
-                    "`emoji` takes toggle, close, or open [emoji|kaomoji|tenor|klipy]".to_owned(),
+                    "`emoji` takes toggle, close, or open [emoji|kaomoji|gifs]".to_owned(),
                 );
             }
             let command = match args[1].to_str() {
@@ -340,7 +340,7 @@ mod tests {
                 Ok(Action::Send(command))
             );
         }
-        for tab in ["emoji", "kaomoji", "tenor", "klipy"] {
+        for tab in ["emoji", "kaomoji", "gifs"] {
             assert_eq!(
                 parse_args(args(&["emoji", "open", tab])),
                 Ok(Action::Send(Command::EmojiOpenTab(tab.to_owned())))
@@ -349,7 +349,7 @@ mod tests {
         for bad in [
             vec!["emoji"],
             vec!["emoji", "open", "extra"],
-            vec!["emoji", "open", "tenor", "extra"],
+            vec!["emoji", "open", "gifs", "extra"],
             vec!["emoji", "unknown"],
             vec!["emoji", "bad\nline"],
         ] {

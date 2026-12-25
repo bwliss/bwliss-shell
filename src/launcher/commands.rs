@@ -358,24 +358,10 @@ pub fn launcher_commands() -> Vec<LauncherCommand> {
         },
         LauncherCommand {
             name: "GIFs",
-            description: "Browse and search animated GIFs in Klipy or Tenor",
-            keywords: "gif gifs animated reaction meme klipy tenor",
-            glyph: "gif",
-            action: LauncherAction::OpenEmoji(Some("klipy".to_owned())),
-        },
-        LauncherCommand {
-            name: "Klipy GIFs",
-            description: "Open the GIF picker on the Klipy tab",
-            keywords: "klipy gif gifs animated reaction meme",
-            glyph: "gif",
-            action: LauncherAction::OpenEmoji(Some("klipy".to_owned())),
-        },
-        LauncherCommand {
-            name: "Tenor GIFs",
-            description: "Open the GIF picker on the Tenor tab",
-            keywords: "tenor gif gifs animated reaction meme",
-            glyph: "gif",
-            action: LauncherAction::OpenEmoji(Some("tenor".to_owned())),
+            description: "Browse and search animated GIFs",
+            keywords: "gif gifs animated reaction meme tenor",
+            glyph: "gif_box",
+            action: LauncherAction::OpenEmoji(Some("gifs".to_owned())),
         },
         LauncherCommand {
             name: "Settings",

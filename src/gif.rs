@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Unknown
-//! GIF picker providers (Tenor & Klipy), URL verification, caching and async fetching.
+//! GIF picker provider (Tenor public web catalog), URL verification, caching and async fetching.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -24,16 +24,25 @@ pub const PREVIEW_MAX_FRAMES: usize = 24;
 const CACHE_TTL_SECS: u64 = 14 * 24 * 60 * 60;
 const MAX_CONFIG_BYTES: u64 = 128 * 1024;
 
-pub const TENOR_SHUTDOWN_NOTE: &str =
-    "Tenor API v2 shut down June 30, 2026 — use Klipy or Local GIFs.";
-pub const KLIPY_SETUP_HINT: &str =
-    "Key from klipy.com (100 req/hr test) → KLIPY_API_KEY or \"klipyKey\"";
-pub const TENOR_SETUP_HINT: &str = "Legacy key: TENOR_API_KEY or \"tenorKey\" in emoji-config.json";
+const TENOR_USER_AGENT: &str =
+    "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0";
+const DEFAULT_CATEGORIES: &[(&str, &str)] = &[
+    ("reactions", "Reactions"),
+    ("laughing", "Laughing"),
+    ("applause", "Applause"),
+    ("shrug", "Shrug"),
+    ("happy", "Happy"),
+    ("sad", "Sad"),
+    ("dancing", "Dancing"),
+    ("thumbs up", "Thumbs up"),
+    ("facepalm", "Facepalm"),
+    ("cats", "Cats"),
+];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GifProvider {
+    #[default]
     Tenor,
-    Klipy,
 }
 
 impl GifProvider {
@@ -41,7 +50,6 @@ impl GifProvider {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Tenor => "tenor",
-            Self::Klipy => "klipy",
         }
     }
 
@@ -49,23 +57,6 @@ impl GifProvider {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Tenor => "Tenor",
-            Self::Klipy => "Klipy",
-        }
-    }
-
-    #[must_use]
-    pub const fn key_env_var(self) -> &'static str {
-        match self {
-            Self::Tenor => "TENOR_API_KEY",
-            Self::Klipy => "KLIPY_API_KEY",
-        }
-    }
-
-    #[must_use]
-    pub const fn config_key_name(self) -> &'static str {
-        match self {
-            Self::Tenor => "tenorKey",
-            Self::Klipy => "klipyKey",
         }
     }
 }
@@ -148,11 +139,9 @@ impl GifEntry {
     #[must_use]
     pub fn provider_badge(&self) -> &'static str {
         match self.provider.as_str() {
-            "klipy" => "KLIPY",
             "tenor" => "TENOR",
             "local" => "LOCAL",
             _ if self.is_local() => "LOCAL",
-            _ if self.share_url.contains("klipy") => "KLIPY",
             _ if self.share_url.contains("tenor") => "TENOR",
             _ => "GIF",
         }
@@ -177,10 +166,7 @@ pub struct GifCategory {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GifConfig {
-    pub klipy_key: String,
-    pub tenor_key: String,
     pub gif_dir: PathBuf,
-    pub customer_id: String,
     pub locale: String,
     pub content_filter: String,
 }
@@ -188,10 +174,7 @@ pub struct GifConfig {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct RawGifConfig {
-    klipy_key: String,
-    tenor_key: String,
     gif_dir: String,
-    customer_id: String,
     locale: String,
     content_filter: String,
 }
@@ -289,8 +272,6 @@ impl GifConfig {
             String::new()
         };
 
-        let klipy_key = pick("KLIPY_API_KEY", |c| &c.klipy_key);
-        let tenor_key = pick("TENOR_API_KEY", |c| &c.tenor_key);
         let raw_dir = pick("BWLISS_GIF_DIR", |c| &c.gif_dir);
         let gif_dir = if !raw_dir.is_empty() {
             PathBuf::from(raw_dir)
@@ -299,12 +280,6 @@ impl GifConfig {
                 .map(|h| h.join("Pictures").join("GIFs"))
                 .unwrap_or_else(|| PathBuf::from("Pictures/GIFs"))
         };
-        let customer_id = bwliss_cfg
-            .as_ref()
-            .map(|c| c.customer_id.trim())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("bwliss-desktop")
-            .to_owned();
         let locale = bwliss_cfg
             .as_ref()
             .map(|c| c.locale.trim())
@@ -319,26 +294,32 @@ impl GifConfig {
             .to_owned();
 
         Self {
-            klipy_key,
-            tenor_key,
             gif_dir,
-            customer_id,
             locale,
             content_filter,
         }
     }
 
     #[must_use]
-    pub fn key_for(&self, provider: GifProvider) -> &str {
-        match provider {
-            GifProvider::Tenor => &self.tenor_key,
-            GifProvider::Klipy => &self.klipy_key,
+    pub fn ddg_locale(&self) -> String {
+        let lower = self.locale.to_ascii_lowercase();
+        let mut parts = lower.split(['_', '-']);
+        let lang = parts.next().unwrap_or("en");
+        let region = parts.next().unwrap_or("us");
+        if lang.is_empty() || region.is_empty() {
+            "us-en".to_owned()
+        } else {
+            format!("{region}-{lang}")
         }
     }
 
     #[must_use]
-    pub fn has_key(&self, provider: GifProvider) -> bool {
-        !self.key_for(provider).trim().is_empty()
+    pub fn ddg_safesearch(&self) -> &'static str {
+        match self.content_filter.as_str() {
+            "off" => "-2",
+            "low" => "-1",
+            _ => "1",
+        }
     }
 }
 
@@ -394,11 +375,7 @@ pub fn is_valid_share_url(url: &str) -> bool {
         return false;
     };
     let host_lower = host.to_ascii_lowercase();
-    if host_lower == "api.klipy.com"
-        || host_lower == "tenor.googleapis.com"
-        || host_lower == "api.giphy.com"
-        || host_lower.starts_with("api.")
-    {
+    if host_lower == "api.giphy.com" || host_lower.starts_with("api.") {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -457,216 +434,84 @@ fn str_at<'a>(val: &'a Value, path: &[&str]) -> &'a str {
     cur.as_str().unwrap_or("")
 }
 
-fn u32_at(val: &Value, path: &[&str]) -> u32 {
-    let mut cur = val;
-    for key in path {
-        let Some(next) = cur.get(*key) else {
-            return 0;
-        };
-        cur = next;
-    }
-    cur.as_u64()
-        .or_else(|| cur.as_str().and_then(|s| s.parse().ok()))
-        .unwrap_or(0) as u32
+#[must_use]
+pub fn default_gif_categories() -> Vec<GifCategory> {
+    DEFAULT_CATEGORIES
+        .iter()
+        .map(|(term, label)| GifCategory {
+            term: (*term).to_owned(),
+            label: (*label).to_owned(),
+            preview_url: String::new(),
+        })
+        .collect()
 }
 
 #[must_use]
-pub fn build_klipy_url(cfg: &GifConfig, kind: &str, query: &str, page: u32) -> String {
-    let key = url_encode(&cfg.klipy_key);
-    let locale = url_encode(&cfg.locale);
-    let filter = url_encode(&cfg.content_filter);
-    let cid = url_encode(&cfg.customer_id);
-    let page = page.max(1);
-    match kind {
-        "categories" => {
-            format!("https://api.klipy.com/api/v1/{key}/gifs/categories?locale={locale}")
+pub fn build_tenor_search_page_url(query: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in query.trim().chars() {
+        if ch.is_alphanumeric() {
+            for lower in ch.to_lowercase() {
+                slug.push(lower);
+            }
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
         }
-        "trending" => format!(
-            "https://api.klipy.com/api/v1/{key}/gifs/trending?page={page}&per_page={MAX_GIF_RESULTS}&customer_id={cid}&locale={locale}&content_filter={filter}"
-        ),
-        _ => format!(
-            "https://api.klipy.com/api/v1/{key}/gifs/search?page={page}&per_page={MAX_GIF_RESULTS}&q={}&customer_id={cid}&locale={locale}&content_filter={filter}",
-            url_encode(query)
-        ),
+    }
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() {
+        "https://tenor.com/".to_owned()
+    } else {
+        format!("https://tenor.com/search/{}-gifs", url_encode(slug))
     }
 }
 
 #[must_use]
-pub fn build_klipy_share_url(cfg: &GifConfig, slug: &str) -> Option<String> {
-    if cfg.klipy_key.trim().is_empty() || slug.trim().is_empty() {
-        return None;
-    }
-    Some(format!(
-        "https://api.klipy.com/api/v1/{}/gifs/share/{}",
-        url_encode(&cfg.klipy_key),
-        url_encode(slug)
-    ))
+pub fn extract_tenor_store_cache(html: &str) -> Option<&str> {
+    let marker = "id=\"store-cache\"";
+    let start = html.find(marker)?;
+    let after_marker = &html[start + marker.len()..];
+    let gt = after_marker.find('>')?;
+    let body = &after_marker[gt + 1..];
+    let end = body.find("</script>")?;
+    let json = body[..end].trim();
+    (!json.is_empty()).then_some(json)
 }
 
-#[must_use]
-pub fn build_tenor_url(cfg: &GifConfig, kind: &str, query: &str) -> String {
-    let key = url_encode(&cfg.tenor_key);
-    let locale = url_encode(&cfg.locale);
-    let filter = url_encode(&cfg.content_filter);
-    match kind {
-        "categories" => format!(
-            "https://tenor.googleapis.com/v2/categories?key={key}&client_key=bwliss&locale={locale}&type=featured&contentfilter={filter}"
-        ),
-        "trending" => format!(
-            "https://tenor.googleapis.com/v2/featured?key={key}&client_key=bwliss&locale={locale}&limit={MAX_GIF_RESULTS}&media_filter=tinygif,mediumgif,gif&contentfilter={filter}"
-        ),
-        _ => format!(
-            "https://tenor.googleapis.com/v2/search?key={key}&client_key=bwliss&locale={locale}&q={}&limit={MAX_GIF_RESULTS}&media_filter=tinygif,mediumgif,gif&contentfilter={filter}",
-            url_encode(query)
-        ),
-    }
-}
-
-pub fn parse_klipy_gifs_json(text: &str) -> Result<Vec<GifEntry>, String> {
+pub fn parse_tenor_store_cache_json(text: &str) -> Result<Vec<GifEntry>, String> {
     let root: Value =
-        serde_json::from_str(text).map_err(|_| "Klipy returned invalid JSON".to_owned())?;
+        serde_json::from_str(text).map_err(|_| "Tenor returned invalid data".to_owned())?;
     let list = root
-        .get("data")
-        .and_then(|d| d.get("data"))
+        .get("gifs")
+        .and_then(|g| g.get("featured"))
+        .and_then(|f| f.get("results"))
         .and_then(Value::as_array)
-        .or_else(|| root.get("data").and_then(Value::as_array))
-        .ok_or_else(|| "Klipy response missing GIF list".to_owned())?;
-
-    let mut out = Vec::with_capacity(list.len());
-    for item in list {
-        let slug = str_at(item, &["slug"]).to_owned();
-        let raw_page = str_at(item, &["url"]);
-        let derived_page = if !slug.is_empty() {
-            format!("https://klipy.com/gifs/{slug}")
-        } else {
-            String::new()
-        };
-        let page_url = if is_valid_share_url(raw_page) {
-            raw_page.to_owned()
-        } else if is_valid_share_url(&derived_page) {
-            derived_page
-        } else {
-            String::new()
-        };
-
-        let hd_gif = str_at(item, &["file", "hd", "gif", "url"]);
-        let md_gif = str_at(item, &["file", "md", "gif", "url"]);
-        let sm_gif = str_at(item, &["file", "sm", "gif", "url"]);
-        let xs_gif = str_at(item, &["file", "xs", "gif", "url"]);
-        let hd_webp = str_at(item, &["file", "hd", "webp", "url"]);
-
-        // Prefer direct HD GIF asset for inline chat/Discord embedding, falling
-        // back to MD GIF or canonical https://klipy.com/gifs/<slug> page link.
-        let Some(share_url) = first_valid_share(&[hd_gif, md_gif, &page_url, hd_webp]) else {
-            continue;
-        };
-        let preview_url = first_valid_preview(&[sm_gif, md_gif, xs_gif, hd_gif]);
-        if preview_url.is_empty() {
-            continue;
-        }
-        let (width, height) = {
-            let sm_w = u32_at(item, &["file", "sm", "gif", "width"]);
-            let sm_h = u32_at(item, &["file", "sm", "gif", "height"]);
-            if sm_w > 0 && sm_h > 0 {
-                (sm_w, sm_h)
-            } else {
-                let md_w = u32_at(item, &["file", "md", "gif", "width"]);
-                let md_h = u32_at(item, &["file", "md", "gif", "height"]);
-                if md_w > 0 && md_h > 0 {
-                    (md_w, md_h)
-                } else {
-                    (
-                        u32_at(item, &["file", "hd", "gif", "width"]),
-                        u32_at(item, &["file", "hd", "gif", "height"]),
-                    )
-                }
-            }
-        };
-        let id = item
-            .get("id")
-            .map(|v| match v {
-                Value::String(s) => s.clone(),
-                other => other.to_string(),
-            })
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| share_url.clone());
-        let title = {
-            let t = str_at(item, &["title"]).trim();
-            if !t.is_empty() {
-                t.to_owned()
-            } else if !slug.is_empty() {
-                slug.replace('-', " ")
-            } else {
-                "Klipy GIF".to_owned()
-            }
-        };
-
-        out.push(GifEntry {
-            id,
-            provider: "klipy".to_owned(),
-            title,
-            share_url,
-            page_url,
-            preview_url,
-            local_path: None,
-            width,
-            height,
-            slug,
-            local: false,
-        });
-    }
-    Ok(out)
-}
-
-pub fn parse_klipy_categories_json(text: &str) -> Result<Vec<GifCategory>, String> {
-    let root: Value =
-        serde_json::from_str(text).map_err(|_| "Klipy returned invalid JSON".to_owned())?;
-    let list = root
-        .get("data")
-        .and_then(|d| d.get("categories"))
-        .and_then(Value::as_array)
-        .ok_or_else(|| "Klipy response missing categories".to_owned())?;
-    let mut out = Vec::with_capacity(list.len());
-    for item in list {
-        let term = {
-            let q = str_at(item, &["query"]).trim();
-            if !q.is_empty() {
-                q
-            } else {
-                str_at(item, &["category"]).trim()
-            }
-        };
-        let label = {
-            let c = str_at(item, &["category"]).trim();
-            if !c.is_empty() {
-                c
-            } else {
-                term
-            }
-        };
-        if term.is_empty() {
-            continue;
-        }
-        let preview_url = first_valid_preview(&[str_at(item, &["preview_url"])]);
-        out.push(GifCategory {
-            term: term.to_owned(),
-            label: label.to_owned(),
-            preview_url,
-        });
-    }
-    Ok(out)
-}
-
-pub fn parse_tenor_gifs_json(text: &str) -> Result<Vec<GifEntry>, String> {
-    let root: Value =
-        serde_json::from_str(text).map_err(|_| "Tenor returned invalid JSON".to_owned())?;
-    let list = root
-        .get("results")
-        .and_then(Value::as_array)
+        .or_else(|| {
+            root.get("universal")
+                .and_then(|u| u.get("search"))
+                .and_then(Value::as_object)
+                .and_then(|map| map.values().next())
+                .and_then(|v| v.get("results"))
+                .and_then(Value::as_array)
+        })
+        .or_else(|| {
+            root.get("gifs")
+                .and_then(|g| g.get("search"))
+                .and_then(Value::as_object)
+                .and_then(|map| map.values().next())
+                .and_then(|v| v.get("results"))
+                .and_then(Value::as_array)
+        })
         .ok_or_else(|| "Tenor response missing results".to_owned())?;
 
-    let mut out = Vec::with_capacity(list.len());
+    let mut out = Vec::with_capacity(list.len().min(MAX_GIF_RESULTS));
     for item in list {
+        if out.len() >= MAX_GIF_RESULTS {
+            break;
+        }
         let item_url = str_at(item, &["itemurl"]);
         let root_url = str_at(item, &["url"]);
         let full_gif = str_at(item, &["media_formats", "gif", "url"]);
@@ -674,8 +519,6 @@ pub fn parse_tenor_gifs_json(text: &str) -> Result<Vec<GifEntry>, String> {
         let tiny_gif = str_at(item, &["media_formats", "tinygif", "url"]);
         let nano_gif = str_at(item, &["media_formats", "nanogif", "url"]);
 
-        // Prefer direct full/medium GIF URL for inline embedding; fall back to
-        // canonical https://tenor.com/view/... page link (never tinygif/API URL).
         let Some(share_url) = first_valid_share(&[full_gif, med_gif, item_url, root_url]) else {
             continue;
         };
@@ -724,47 +567,14 @@ pub fn parse_tenor_gifs_json(text: &str) -> Result<Vec<GifEntry>, String> {
     Ok(out)
 }
 
-pub fn parse_tenor_categories_json(text: &str) -> Result<Vec<GifCategory>, String> {
-    let root: Value =
-        serde_json::from_str(text).map_err(|_| "Tenor returned invalid JSON".to_owned())?;
-    let list = root
-        .get("tags")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "Tenor response missing tags".to_owned())?;
-    let mut out = Vec::with_capacity(list.len());
-    for item in list {
-        let term = str_at(item, &["searchterm"]).trim();
-        let raw_name = str_at(item, &["name"]).trim().trim_start_matches('#');
-        let chosen = if !term.is_empty() { term } else { raw_name };
-        if chosen.is_empty() {
-            continue;
-        }
-        let preview_url = first_valid_preview(&[str_at(item, &["image"])]);
-        out.push(GifCategory {
-            term: chosen.to_owned(),
-            label: if !raw_name.is_empty() {
-                raw_name.to_owned()
-            } else {
-                chosen.to_owned()
-            },
-            preview_url,
-        });
-    }
-    Ok(out)
-}
-
 #[must_use]
 pub fn format_http_error(provider: GifProvider, status_code: u16) -> String {
     let name = provider.label();
     match status_code {
         0 => format!("No connection to {name} — check network and retry"),
-        401 | 403 => format!("{name} rejected API key (HTTP {status_code}) — check your key"),
-        404 | 410 if provider == GifProvider::Tenor => {
-            format!("Tenor API v2 is shut down (HTTP {status_code}) — sunset June 30, 2026")
-        }
-        429 => format!("{name} rate limit reached (HTTP 429) — wait and retry"),
+        403 | 429 => format!("{name} rate limit reached (HTTP {status_code}) — wait and retry"),
         500..=599 => format!("{name} server error (HTTP {status_code}) — retry shortly"),
-        other => format!("{name} returned HTTP {other} — check key or try again"),
+        other => format!("{name} returned HTTP {other} — try again"),
     }
 }
 
@@ -981,8 +791,7 @@ impl GifProviderState {
 
 pub struct GifManager {
     pub config: GifConfig,
-    pub tenor: GifProviderState,
-    pub klipy: GifProviderState,
+    pub ddg: GifProviderState,
     pub local_gifs: Vec<GifEntry>,
     pub local_loaded: bool,
     pub previews: HashMap<String, DecodedPreview>,
@@ -999,10 +808,12 @@ impl GifManager {
     #[must_use]
     pub fn load_default() -> Self {
         let (tx, rx) = mpsc::channel();
+        let mut ddg = GifProviderState::new(GifProvider::Tenor);
+        ddg.categories = default_gif_categories();
+        ddg.categories_loaded = true;
         Self {
             config: GifConfig::load_default(),
-            tenor: GifProviderState::new(GifProvider::Tenor),
-            klipy: GifProviderState::new(GifProvider::Klipy),
+            ddg,
             local_gifs: Vec::new(),
             local_loaded: false,
             previews: HashMap::new(),
@@ -1020,18 +831,12 @@ impl GifManager {
         self.config = GifConfig::load_default();
     }
 
-    pub fn state(&self, provider: GifProvider) -> &GifProviderState {
-        match provider {
-            GifProvider::Tenor => &self.tenor,
-            GifProvider::Klipy => &self.klipy,
-        }
+    pub fn state(&self, _provider: GifProvider) -> &GifProviderState {
+        &self.ddg
     }
 
-    pub fn state_mut(&mut self, provider: GifProvider) -> &mut GifProviderState {
-        match provider {
-            GifProvider::Tenor => &mut self.tenor,
-            GifProvider::Klipy => &mut self.klipy,
-        }
+    pub fn state_mut(&mut self, _provider: GifProvider) -> &mut GifProviderState {
+        &mut self.ddg
     }
 
     pub fn ensure_loaded(&mut self, provider: GifProvider) {
@@ -1045,19 +850,10 @@ impl GifManager {
         if !self.local_loaded {
             self.spawn_local_scan();
         }
-        if !self.config.has_key(provider) {
-            return;
-        }
-        let (need_cats, need_trending) = {
+        let need_trending = {
             let st = self.state(provider);
-            (
-                !st.categories_loaded && !st.loading,
-                !st.trending_loaded && !st.loading,
-            )
+            !st.trending_loaded && !st.loading
         };
-        if need_cats {
-            self.spawn_categories(provider);
-        }
         if need_trending {
             self.spawn_trending(provider);
         }
@@ -1081,48 +877,7 @@ impl GifManager {
             });
     }
 
-    pub fn spawn_categories(&mut self, provider: GifProvider) {
-        if !self.config.has_key(provider) {
-            return;
-        }
-        let url = match provider {
-            GifProvider::Klipy => build_klipy_url(&self.config, "categories", "", 1),
-            GifProvider::Tenor => build_tenor_url(&self.config, "categories", ""),
-        };
-        let gen = self.state(provider).generation.load(Ordering::SeqCst);
-        let gen_ref = Arc::clone(&self.state(provider).generation);
-        let tx = self.tx.clone();
-        let _ = thread::Builder::new()
-            .name(format!("bwliss-gif-cats-{}", provider.id()))
-            .spawn(move || {
-                let result = curl_get(&url).and_then(|(code, body)| {
-                    if code == 200 {
-                        match provider {
-                            GifProvider::Klipy => parse_klipy_categories_json(&body),
-                            GifProvider::Tenor => parse_tenor_categories_json(&body),
-                        }
-                    } else {
-                        Err(format_http_error(provider, code))
-                    }
-                });
-                if gen_ref.load(Ordering::SeqCst) == gen {
-                    let _ = tx.send(GifEvent::ApiCategories {
-                        provider,
-                        generation: gen,
-                        result,
-                    });
-                }
-            });
-    }
-
     pub fn spawn_trending(&mut self, provider: GifProvider) {
-        if !self.config.has_key(provider) {
-            return;
-        }
-        let url = match provider {
-            GifProvider::Klipy => build_klipy_url(&self.config, "trending", "", 1),
-            GifProvider::Tenor => build_tenor_url(&self.config, "trending", ""),
-        };
         let st = self.state_mut(provider);
         st.loading = true;
         st.error = None;
@@ -1130,18 +885,9 @@ impl GifManager {
         let gen_ref = Arc::clone(&st.generation);
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
-            .name(format!("bwliss-gif-trend-{}", provider.id()))
+            .name("bwliss-gif-trend-tenor".to_owned())
             .spawn(move || {
-                let result = curl_get(&url).and_then(|(code, body)| {
-                    if code == 200 {
-                        match provider {
-                            GifProvider::Klipy => parse_klipy_gifs_json(&body),
-                            GifProvider::Tenor => parse_tenor_gifs_json(&body),
-                        }
-                    } else {
-                        Err(format_http_error(provider, code))
-                    }
-                });
+                let result = tenor_fetch_gifs("https://tenor.com/");
                 if gen_ref.load(Ordering::SeqCst) == gen {
                     let _ = tx.send(GifEvent::ApiGifs {
                         provider,
@@ -1156,7 +902,6 @@ impl GifManager {
 
     pub fn schedule_search(&mut self, provider: GifProvider, query: String) {
         let trimmed = query.trim().to_owned();
-        let has_key = self.config.has_key(provider);
         let st = self.state_mut(provider);
         if trimmed.is_empty() {
             st.cancel_inflight();
@@ -1174,24 +919,15 @@ impl GifManager {
         st.selected = 0;
         st.hover = None;
         st.scroll_offset = 0.0;
-        if !has_key {
-            st.pending_search = None;
-            st.loading = false;
-            return;
-        }
         st.loading = true;
         st.pending_search = Some((trimmed, Instant::now() + Duration::from_millis(320)));
     }
 
     pub fn spawn_search_now(&mut self, provider: GifProvider, query: String) {
         let trimmed = query.trim().to_owned();
-        if trimmed.is_empty() || !self.config.has_key(provider) {
+        if trimmed.is_empty() {
             return;
         }
-        let url = match provider {
-            GifProvider::Klipy => build_klipy_url(&self.config, "search", &trimmed, 1),
-            GifProvider::Tenor => build_tenor_url(&self.config, "search", &trimmed),
-        };
         let st = self.state_mut(provider);
         let gen = st.next_gen();
         st.pending_search = None;
@@ -1201,19 +937,11 @@ impl GifManager {
         st.lane = GifLane::Search;
         let gen_ref = Arc::clone(&st.generation);
         let tx = self.tx.clone();
+        let url = build_tenor_search_page_url(&trimmed);
         let _ = thread::Builder::new()
-            .name(format!("bwliss-gif-search-{}", provider.id()))
+            .name("bwliss-gif-search-tenor".to_owned())
             .spawn(move || {
-                let result = curl_get(&url).and_then(|(code, body)| {
-                    if code == 200 {
-                        match provider {
-                            GifProvider::Klipy => parse_klipy_gifs_json(&body),
-                            GifProvider::Tenor => parse_tenor_gifs_json(&body),
-                        }
-                    } else {
-                        Err(format_http_error(provider, code))
-                    }
-                });
+                let result = tenor_fetch_gifs(&url);
                 if gen_ref.load(Ordering::SeqCst) == gen {
                     let _ = tx.send(GifEvent::ApiGifs {
                         provider,
@@ -1223,22 +951,6 @@ impl GifManager {
                         result,
                     });
                 }
-            });
-    }
-
-    pub fn fire_klipy_share_analytics(&self, slug: &str) {
-        let Some(url) = build_klipy_share_url(&self.config, slug) else {
-            return;
-        };
-        let _ = thread::Builder::new()
-            .name("bwliss-gif-share".to_owned())
-            .spawn(move || {
-                let _ = Command::new("curl")
-                    .args(["-s", "--max-time", "5", "-X", "POST", &url])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
             });
     }
 
@@ -1275,7 +987,7 @@ impl GifManager {
 
     pub fn tick(&mut self, now: Instant) -> bool {
         let mut dirty = false;
-        for provider in [GifProvider::Tenor, GifProvider::Klipy] {
+        for provider in [GifProvider::Tenor] {
             let due = self
                 .state(provider)
                 .pending_search
@@ -1425,9 +1137,24 @@ fn fetch_cached_preview(url: &str) -> Result<Vec<u8>, String> {
     Err("preview cache unavailable".to_owned())
 }
 
-fn curl_get(url: &str) -> Result<(u16, String), String> {
-    let output = Command::new("curl")
-        .args(["-sL", "--max-time", "15", "-w", "\n%{http_code}", url])
+fn tenor_fetch_gifs(url: &str) -> Result<Vec<GifEntry>, String> {
+    let (code, html) = curl_get(url, Some("https://tenor.com/"))?;
+    if code != 200 {
+        return Err(format_http_error(GifProvider::Tenor, code));
+    }
+    let json = extract_tenor_store_cache(&html)
+        .ok_or_else(|| "Tenor page did not contain GIF data — retry shortly".to_owned())?;
+    parse_tenor_store_cache_json(json)
+}
+
+fn curl_get(url: &str, referer: Option<&str>) -> Result<(u16, String), String> {
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sL", "--max-time", "15", "-A", TENOR_USER_AGENT]);
+    if let Some(r) = referer {
+        cmd.args(["-e", r]);
+    }
+    let output = cmd
+        .args(["-w", "\n%{http_code}", url])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -1516,121 +1243,87 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_klipy_gifs_and_selects_shareable_hd_url_not_thumbnail() {
-        let json = r#"{
-            "result": true,
-            "data": {
-                "current_page": 1,
-                "per_page": 24,
-                "has_next": true,
-                "data": [
-                    {
-                        "id": 8041071659142944,
-                        "slug": "hello-hi-662",
-                        "title": "Hello Wave",
-                        "url": "https://klipy.com/gifs/hello-hi-662",
-                        "file": {
-                            "hd": { "gif": { "url": "https://static.klipy.com/ii/abc/hello-hd.gif", "width": 498, "height": 320 } },
-                            "sm": { "gif": { "url": "https://static.klipy.com/ii/abc/hello-sm.gif", "width": 220, "height": 141 } },
-                            "xs": { "gif": { "url": "https://static.klipy.com/ii/abc/xsmall.gif", "width": 100, "height": 64 } }
+    fn builds_tenor_search_url_and_extracts_store_cache() {
+        assert_eq!(
+            build_tenor_search_page_url("Cat Jam!"),
+            "https://tenor.com/search/cat-jam-gifs"
+        );
+        assert_eq!(build_tenor_search_page_url("   "), "https://tenor.com/");
+        let html = r#"<html><script id="store-cache" type="application/json">{"gifs":{}}</script></html>"#;
+        assert_eq!(extract_tenor_store_cache(html), Some(r#"{"gifs":{}}"#));
+        assert_eq!(extract_tenor_store_cache("<html></html>"), None);
+    }
+
+    #[test]
+    fn parses_tenor_store_cache_featured_and_search_results() {
+        let featured = r#"{
+            "gifs": {
+                "featured": {
+                    "results": [
+                        {
+                            "id": "11665503269781078884",
+                            "content_description": "Snoopy lights",
+                            "itemurl": "https://tenor.com/view/snoopy-11665503269781078884",
+                            "media_formats": {
+                                "gif": { "url": "https://media1.tenor.com/m/oeQxatl1g2QAAAAC/snoopy.gif", "dims": [498, 498] },
+                                "tinygif": { "url": "https://media.tenor.com/oeQxatl1g2QAAAAM/snoopy.gif", "dims": [220, 220] }
+                            }
                         }
-                    }
-                ]
+                    ]
+                }
             }
         }"#;
-        let items = parse_klipy_gifs_json(json).expect("parse klipy");
+        let items = parse_tenor_store_cache_json(featured).expect("parse featured");
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0].provider, "klipy");
+        assert_eq!(items[0].provider, "tenor");
+        assert_eq!(items[0].provider_badge(), "TENOR");
+        assert_eq!(items[0].title, "Snoopy lights");
         assert_eq!(
             items[0].share_url,
-            "https://static.klipy.com/ii/abc/hello-hd.gif"
+            "https://media1.tenor.com/m/oeQxatl1g2QAAAAC/snoopy.gif"
         );
-        assert_eq!(items[0].page_url, "https://klipy.com/gifs/hello-hi-662");
         assert_eq!(
             items[0].preview_url,
-            "https://static.klipy.com/ii/abc/hello-sm.gif"
+            "https://media.tenor.com/oeQxatl1g2QAAAAM/snoopy.gif"
         );
-        assert_eq!(items[0].share_domain(), "static.klipy.com");
-        assert!(is_valid_share_url(&items[0].share_url));
-    }
+        assert_eq!(items[0].width, 220);
+        assert_eq!(items[0].height, 220);
 
-    #[test]
-    fn klipy_falls_back_to_canonical_page_url_when_hd_missing() {
-        let json = r#"{
-            "result": true,
-            "data": {
-                "data": [
-                    {
-                        "id": "42",
-                        "slug": "cat-vibe-42",
-                        "title": "Cat Vibe",
-                        "file": {
-                            "xs": { "gif": { "url": "https://static.klipy.com/ii/abc/xsmall.gif", "width": 100, "height": 100 } }
-                        }
-                    }
-                ]
-            }
-        }"#;
-        let items = parse_klipy_gifs_json(json).expect("parse klipy fallback");
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].share_url, "https://klipy.com/gifs/cat-vibe-42");
-        assert_ne!(items[0].share_url, items[0].preview_url);
-    }
-
-    #[test]
-    fn parses_tenor_gifs_and_rejects_tinygif_as_share_url() {
-        let json = r#"{
-            "results": [
-                {
-                    "id": "18362005",
-                    "content_description": "Riding GIF",
-                    "itemurl": "https://tenor.com/view/riding-gif-18362005",
-                    "url": "https://tenor.com/bpcXx.gif",
-                    "media_formats": {
-                        "gif": { "url": "https://media.tenor.com/abcAAAAC/riding.gif", "dims": [498, 373] },
-                        "tinygif": { "url": "https://media.tenor.com/abcAAAAD/tinygif.gif", "dims": [220, 165] }
+        let search = r#"{
+            "gifs": {
+                "search": {
+                    "cat-low-all": {
+                        "results": [
+                            {
+                                "id": "42",
+                                "content_description": "Cat dance",
+                                "itemurl": "https://tenor.com/view/cat-dance-42",
+                                "media_formats": {
+                                    "gif": { "url": "https://media1.tenor.com/m/abc/cat.gif", "dims": [320, 240] },
+                                    "tinygif": { "url": "https://media.tenor.com/abc/cat-sm.gif", "dims": [220, 165] }
+                                }
+                            }
+                        ]
                     }
                 }
-            ]
+            }
         }"#;
-        let items = parse_tenor_gifs_json(json).expect("parse tenor");
-        assert_eq!(items.len(), 1);
-        assert_eq!(
-            items[0].share_url,
-            "https://media.tenor.com/abcAAAAC/riding.gif"
-        );
-        assert_eq!(
-            items[0].page_url,
-            "https://tenor.com/view/riding-gif-18362005"
-        );
-        assert_eq!(
-            items[0].preview_url,
-            "https://media.tenor.com/abcAAAAD/tinygif.gif"
-        );
-        assert!(!is_valid_share_url(
-            "https://media.tenor.com/abcAAAAD/tinygif.gif"
-        ));
-        assert!(!is_valid_share_url(
-            "https://tenor.googleapis.com/v2/search?q=cat&key=abc"
-        ));
-        assert!(!is_valid_share_url(
-            "https://api.klipy.com/api/v1/secret/gifs/search?q=cat"
-        ));
-        assert!(!is_valid_share_url("http://insecure.example/a.gif"));
+        let search_items = parse_tenor_store_cache_json(search).expect("parse search");
+        assert_eq!(search_items.len(), 1);
+        assert_eq!(search_items[0].title, "Cat dance");
     }
 
     #[test]
     fn encodes_urls_and_classifies_http_errors() {
         assert_eq!(url_encode("happy cat & dog!"), "happy%20cat%20%26%20dog%21");
-        assert!(format_http_error(GifProvider::Tenor, 410).contains("shut down"));
-        assert!(format_http_error(GifProvider::Klipy, 429).contains("rate limit"));
-        assert!(format_http_error(GifProvider::Klipy, 401).contains("API key"));
-        assert!(format_http_error(GifProvider::Klipy, 0).contains("No connection"));
+        assert!(format_http_error(GifProvider::Tenor, 429).contains("rate limit"));
+        assert!(format_http_error(GifProvider::Tenor, 403).contains("rate limit"));
+        assert!(format_http_error(GifProvider::Tenor, 0).contains("No connection"));
     }
 
     #[test]
     fn cancels_stale_search_generation_on_new_query() {
-        let mut st = GifProviderState::new(GifProvider::Klipy);
+        let mut st = GifProviderState::new(GifProvider::Tenor);
         let g1 = st.next_gen();
         let g2 = st.next_gen();
         assert!(g2 > g1);
@@ -1643,11 +1336,11 @@ mod tests {
     fn fav_and_recent_gif_helpers_dedupe_and_cap() {
         let mk = |i: usize| GifEntry {
             id: format!("{i}"),
-            provider: "klipy".into(),
+            provider: "tenor".into(),
             title: format!("GIF {i}"),
-            share_url: format!("https://klipy.com/gifs/g-{i}"),
-            page_url: format!("https://klipy.com/gifs/g-{i}"),
-            preview_url: format!("https://static.klipy.com/ii/g-{i}.gif"),
+            share_url: format!("https://media.tenor.com/g-{i}.gif"),
+            page_url: format!("https://tenor.com/view/g-{i}"),
+            preview_url: format!("https://media.tenor.com/g-{i}.gif"),
             ..Default::default()
         };
         let mut recents = Vec::new();
