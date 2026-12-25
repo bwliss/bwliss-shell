@@ -116,6 +116,7 @@ enum Action {
     ColorPlane,
     ColorHue,
     Swatch([u8; 3]),
+    PickFromScreen,
     Copy,
     Apply,
 }
@@ -1303,6 +1304,7 @@ impl App {
                                 | Action::ColorPlane
                                 | Action::ColorHue
                                 | Action::Swatch(_)
+                                | Action::PickFromScreen
                                 | Action::Copy
                                 | Action::Apply
                         )
@@ -1545,6 +1547,12 @@ impl App {
                         color.field = None;
                         color.error = false;
                         sheet.copied = false;
+                    }
+                    Action::PickFromScreen => {
+                        self.pending_screenshot_mode = Some(screenshot::OverlayMode::Colour);
+                        self.pending_colour_pick = Some(ColourPickTarget::BarEdit);
+                        self.open_screenshot();
+                        return;
                     }
                     Action::Copy if color.commit_field() => {
                         let value = match color.format {
@@ -2714,6 +2722,9 @@ pub(in crate::wayland) struct SettingsColour {
     pressed: Option<Action>,
     hover: Option<Action>,
     copied: bool,
+    closing: bool,
+    progress: f32,
+    last_tick: Instant,
 }
 
 impl App {
@@ -2738,6 +2749,9 @@ impl App {
                 pressed: None,
                 hover: None,
                 copied: false,
+                closing: false,
+                progress: 0.0,
+                last_tick: Instant::now(),
             });
         }
         self.dirty_settings = true;
@@ -2745,6 +2759,11 @@ impl App {
 
     pub(in crate::wayland) fn settings_colour_scene(&mut self, w: f32, h: f32) -> Scene {
         let mut scene = Scene::new([0.0; 4]);
+        let now = Instant::now();
+        let motion_scale = self.look.motion_scale;
+        let reduced = self.motion.reduced;
+        let mut drop_picker = false;
+        let mut keep_animating = false;
         let Some(picker) = self
             .settings
             .as_mut()
@@ -2752,66 +2771,83 @@ impl App {
         else {
             return scene;
         };
+        let dt = glint::modal::modal_dt(
+            now.saturating_duration_since(picker.last_tick)
+                .as_secs_f32(),
+            motion_scale,
+            reduced,
+        );
+        picker.last_tick = now;
+        picker.progress = glint::modal::advance_modal(picker.progress, !picker.closing, dt);
+        let target = if picker.closing { 0.0 } else { 1.0 };
+        if (picker.progress - target).abs() > 0.001 {
+            keep_animating = true;
+        }
+        if picker.closing && picker.progress <= 0.001 {
+            drop_picker = true;
+        }
+        let frame = glint::modal::ModalFrame::new(picker.progress);
         let theme = self.motion.theme();
         let mut look = self.look.clone();
-        let s = ((h - 24.0) / 600.0).clamp(0.6, 1.0);
+        let s = ((h - 24.0) / 520.0).clamp(0.6, 0.94);
         look.ui_scale = s;
         let dp = |value| look.dp(value);
-        let card_w = dp(416.0).min(w - 24.0);
-        let card_h = dp(580.0);
+        let card_w = dp(388.0).min(w - 24.0);
+        let card_h = dp(500.0).min(h - 24.0);
         let card = Rect::new((w - card_w) * 0.5, (h - card_h) * 0.5, card_w, card_h);
         picker.card = card;
         picker.hits.clear();
-        scene.round_rect(0.0, 0.0, w, h, 0.0, ink(theme.scrim, 0.55));
+        scene.round_rect(0.0, 0.0, w, h, 0.0, ink(theme.scrim, 0.52 * frame.scrim));
+        let mut card_scene = Scene::new([0.0; 4]);
         chip(
-            &mut scene,
+            &mut card_scene,
             card,
-            dp(25.0),
-            ink(theme.surface_container, 1.0),
+            dp(24.0),
+            ink(theme.surface_container, frame.alpha),
         );
         label(
-            &mut scene,
+            &mut card_scene,
             card.x + dp(16.0),
-            card.y + dp(25.0),
+            card.y + dp(24.0),
             if picker.editor.outline {
                 "Outline colour"
             } else {
-                "My colour"
+                "Choose a colour"
             },
-            dp(19.0),
+            dp(18.0),
             650,
-            ink(theme.on_surface, 1.0),
+            ink(theme.on_surface, frame.alpha),
             card.w - dp(72.0),
         );
         let close = Rect::new(
-            card.right() - dp(44.0),
+            card.right() - dp(42.0),
             card.y + dp(8.0),
-            dp(36.0),
-            dp(36.0),
+            dp(34.0),
+            dp(34.0),
         );
         if picker.hover.as_ref() == Some(&Action::Close) {
             chip(
-                &mut scene,
+                &mut card_scene,
                 close,
                 close.h * 0.5,
-                ink(theme.surface_container_highest, 1.0),
+                ink(theme.surface_container_highest, frame.alpha),
             );
         }
         glyph(
-            &mut scene,
+            &mut card_scene,
             close,
             "close",
-            dp(19.0),
-            ink(theme.on_surface_variant, 1.0),
+            dp(18.0),
+            ink(theme.on_surface_variant, frame.alpha),
         );
         picker.hits.push((close, Action::Close));
-        let viewport = Rect::new(card.x, card.y + dp(46.0), card.w, card.h - dp(46.0));
+        let viewport = Rect::new(card.x, card.y + dp(44.0), card.w, card.h - dp(44.0));
         Form {
-            scene: &mut scene,
+            scene: &mut card_scene,
             theme,
             look: &look,
             prefs: &self.prefs.extra,
-            alpha: 1.0,
+            alpha: frame.alpha,
             x: card.x + dp(16.0),
             y: viewport.y,
             width: card.w - dp(32.0),
@@ -2828,6 +2864,20 @@ impl App {
             group: None,
         }
         .color(&picker.editor, picker.copied);
+        let pivot = (card.cx(), card.cy());
+        let scaled_offset = (
+            pivot.0 * (1.0 - frame.scale),
+            pivot.1 * (1.0 - frame.scale),
+        );
+        scene.append_scaled_transformed(&card_scene, (0.0, 0.0), frame.scale, scaled_offset, 1.0);
+        if drop_picker {
+            if let Some(settings) = self.settings.as_mut() {
+                settings.colour = None;
+            }
+        }
+        if keep_animating {
+            self.dirty_settings = true;
+        }
         scene
     }
 
@@ -2896,7 +2946,46 @@ impl App {
         true
     }
 
+    pub(in crate::wayland) fn apply_picked_colour(
+        &mut self,
+        rgb: [u8; 3],
+        target: ColourPickTarget,
+    ) {
+        match target {
+            ColourPickTarget::SettingsColour => {
+                if let Some(picker) = self.settings.as_mut().and_then(|s| s.colour.as_mut()) {
+                    picker.editor.hsl = rgb_to_hsl(rgb);
+                    picker.editor.field = None;
+                    picker.editor.error = false;
+                    picker.copied = false;
+                }
+                self.dirty_settings = true;
+            }
+            ColourPickTarget::BarEdit => {
+                let sheet = &mut self.surface_edit.sheet;
+                if let Some(popup) = sheet.color_popup.as_mut() {
+                    popup.editor.hsl = rgb_to_hsl(rgb);
+                    popup.editor.field = None;
+                    popup.editor.error = false;
+                    sheet.copied = false;
+                } else if let View::Color(color) = &mut sheet.view {
+                    color.hsl = rgb_to_hsl(rgb);
+                    color.field = None;
+                    color.error = false;
+                    sheet.copied = false;
+                }
+                self.mark_widgets_dirty();
+            }
+        }
+    }
+
     fn activate_settings_colour(&mut self, action: Action) {
+        if action == Action::PickFromScreen {
+            self.pending_screenshot_mode = Some(screenshot::OverlayMode::Colour);
+            self.pending_colour_pick = Some(ColourPickTarget::SettingsColour);
+            self.open_screenshot();
+            return;
+        }
         let Some(settings) = self.settings.as_mut() else {
             return;
         };
@@ -2904,7 +2993,7 @@ impl App {
             return;
         };
         if action == Action::Close {
-            settings.colour = None;
+            picker.closing = true;
             return;
         }
         let editor = &mut picker.editor;
@@ -2925,7 +3014,7 @@ impl App {
             Action::Apply if editor.commit_field() => {
                 let value = hex(editor.rgb());
                 let outline = editor.outline;
-                settings.colour = None;
+                picker.closing = true;
                 if outline {
                     let mut prefs = self.prefs.clone();
                     prefs.extra.insert("barOutlineColor".into(), value.into());

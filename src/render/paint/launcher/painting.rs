@@ -681,24 +681,35 @@ pub(super) fn paint_wallpaper_picker(
                 h,
             };
         }
+        // Cinematic 3D perspective tilt ONLY when the explicit "3d" style is selected.
+        let is_3d = picker.config.style == "3d";
+        let is_vertical = picker.config.scroll_axis == "vertical";
+        let (norm_signed, depth_dim) = if is_3d {
+            let norm = if is_vertical {
+                ((rect.cy() - layout.panel.cy()) / (layout.panel.h * 0.36).max(1.0))
+                    .clamp(-1.5, 1.5)
+            } else {
+                ((rect.cx() - layout.panel.cx()) / (layout.panel.w * 0.36).max(1.0))
+                    .clamp(-1.5, 1.5)
+            };
+            let dim = if is_current {
+                0.0
+            } else {
+                (norm.abs() * 0.30).clamp(0.0, 0.54)
+            };
+            opacity = opacity.max(0.96);
+            (norm, dim)
+        } else {
+            (0.0, 0.0)
+        };
         if opacity <= 0.01 {
             continue;
         }
-        scene.round_rect(
-            rect.x,
-            rect.y,
-            rect.w,
-            rect.h,
-            radius.min(rect.w.min(rect.h) * 0.5),
-            with_alpha(palette.container_highest, opacity),
-        );
-        // Selection ring: the renderer draws every rect below every image,
-        // so a border rect over the card would be covered by its photo.
-        // Draw it outset instead — the image then leaves a 3dp accent
-        // frame visible on all sides (Lucid's 3dp current-card border).
+        let r = radius.min(rect.w.min(rect.h) * 0.5);
+        // Selection ring: outset 3dp accent frame (drawn behind the image).
         if is_current {
             let bw = look.dp(3.0).max(2.5);
-            let outer_r = radius.min(rect.w.min(rect.h) * 0.5) + bw;
+            let outer_r = r + bw;
             scene.round_rect(
                 rect.x - bw,
                 rect.y - bw,
@@ -709,17 +720,39 @@ pub(super) fn paint_wallpaper_picker(
             );
         }
         if let Some(asset) = &item.thumb {
-            scene.image_rounded(
+            if is_3d {
+                paint_3d_cover_card(
+                    scene,
+                    rect,
+                    r,
+                    Arc::clone(asset),
+                    norm_signed,
+                    is_vertical,
+                    opacity,
+                    depth_dim,
+                    None,
+                );
+            } else {
+                scene.round_rect(
+                    rect.x,
+                    rect.y,
+                    rect.w,
+                    rect.h,
+                    r,
+                    with_alpha(palette.container_highest, opacity),
+                );
+                scene.image_rounded(rect.x, rect.y, rect.w, rect.h, r, Arc::clone(asset), opacity);
+                scene.cover_crop_last_image();
+            }
+        } else {
+            scene.round_rect(
                 rect.x,
                 rect.y,
                 rect.w,
                 rect.h,
-                radius.min(rect.w.min(rect.h) * 0.5),
-                Arc::clone(asset),
-                opacity,
+                r,
+                with_alpha(palette.container_highest, opacity),
             );
-            scene.cover_crop_last_image();
-        } else {
             let icon_size = px(28.0).min(rect.w.min(rect.h) * 0.5);
             if icon_size > 4.0 {
                 scene.text_anchored(

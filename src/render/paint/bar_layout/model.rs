@@ -535,14 +535,12 @@ pub fn media_capped_text(text: &str, max_width: f32, size: f32) -> String {
 
 pub fn full_media_spec(look: &LookConfig, media: &BarMedia) -> FullMediaSpec {
     let style = look.bar.media_style.as_str();
-    let cover = style == "cover";
-    let compact_face = style == "compact";
     let controls = style == "controls";
+    let cover = style == "cover" || controls;
+    let compact_face = style == "compact";
     let progress_pill = style == "progress";
     let disc = style == "disc";
-    let icon_size = if controls {
-        0.0
-    } else if cover {
+    let icon_size = if cover {
         look.bar_dp(22.0)
     } else {
         look.bar_dp(26.0)
@@ -568,14 +566,16 @@ pub fn full_media_spec(look: &LookConfig, media: &BarMedia) -> FullMediaSpec {
     let spacing = look.bar_dp(8.0);
     let skip_w = look.bar_dp(24.0);
     let skip_gap = look.bar_dp(2.0);
-    let lead_w = if controls {
-        button_w + 2.0 * (skip_w + skip_gap)
-    } else {
-        icon_size
-    };
-    let row_w = lead_w
+    let controls_w = button_w + 2.0 * (skip_w + skip_gap);
+    let row_w = icon_size
         + if show_title { spacing + title_w } else { 0.0 }
-        + if show_play { spacing + button_w } else { 0.0 };
+        + if controls {
+            spacing + controls_w
+        } else if show_play {
+            spacing + button_w
+        } else {
+            0.0
+        };
     FullMediaSpec {
         cover,
         controls,

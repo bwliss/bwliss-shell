@@ -40,6 +40,7 @@ mod dock;
 mod dock_preview;
 mod settings_layout;
 mod settings_scene;
+mod wallpaper_strip;
 mod weather_icon;
 pub use bar_layout::*;
 pub use bar_scene::*;
@@ -47,6 +48,7 @@ pub use dock::*;
 pub use dock_preview::*;
 pub use settings_layout::*;
 pub use settings_scene::*;
+pub use wallpaper_strip::*;
 
 pub const BAR_HEIGHT: f32 = 35.0;
 

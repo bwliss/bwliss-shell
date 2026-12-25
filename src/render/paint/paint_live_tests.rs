@@ -1562,7 +1562,7 @@ fn dock_preference_page_lays_out_and_routes_controls() {
     ));
 
     let scene = settings_scene(&model);
-    assert!(scene.texts.iter().any(|text| text.text == "Dock style"));
+    assert!(scene.texts.iter().any(|text| text.text == "Style"));
     assert!(scene
         .texts
         .iter()
@@ -1598,7 +1598,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         .map(|s| s.to_string())
         .collect();
     let mut model = SettingsModel::new(String::new());
-    model.page = SettingsPage::Appearance;
+    model.page = SettingsPage::Environment;
     model.height = 8000.0;
     // A saved value naming a font that is not installed.
     model.pref_look.font_family = "Fira Code".to_owned();
@@ -1607,7 +1607,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
 
     // Closed: the trigger shows the saved name verbatim and is clickable.
     let layout = with_pref_layout(
-        settings_layout_for(&model, 8000.0, SettingsPage::Appearance),
+        settings_layout_for(&model, 8000.0, SettingsPage::Environment),
         &model,
     );
     let row = layout
@@ -1644,7 +1644,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         families: std::sync::Arc::new(families.clone()),
     });
     let layout = with_pref_layout(
-        settings_layout_for(&model, 8000.0, SettingsPage::Appearance),
+        settings_layout_for(&model, 8000.0, SettingsPage::Environment),
         &model,
     );
     let row = layout
@@ -1713,7 +1713,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         families: std::sync::Arc::new(families.clone()),
     });
     let layout = with_pref_layout(
-        settings_layout_for(&model, 8000.0, SettingsPage::Appearance),
+        settings_layout_for(&model, 8000.0, SettingsPage::Environment),
         &model,
     );
     let panel = layout
@@ -1736,13 +1736,11 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
 
 #[test]
 fn environment_reread_action_hits_and_arms() {
-    // Lucid THIS MACHINE: "Re-read from the system" button. First
-    // click arms (label becomes Confirm), second click runs.
     let mut model = SettingsModel::new(String::new());
-    model.page = SettingsPage::Appearance;
+    model.page = SettingsPage::Environment;
     model.height = 8000.0;
     let layout = with_pref_layout(
-        settings_layout_for(&model, 8000.0, SettingsPage::Appearance),
+        settings_layout_for(&model, 8000.0, SettingsPage::Environment),
         &model,
     );
     let row = layout
@@ -1765,8 +1763,8 @@ fn environment_reread_action_hits_and_arms() {
     assert!(scene
         .texts
         .iter()
-        .any(|text| text.text == "Re-read from the system"));
-    assert!(scene.texts.iter().any(|text| text.text == "Re-read"));
+        .any(|text| text.text == "Reload system defaults"));
+    assert!(scene.texts.iter().any(|text| text.text == "Reload"));
     model.armed_action = Some("envReRead");
     let armed_scene = settings_scene(&model);
     assert!(armed_scene.texts.iter().any(|text| text.text == "Confirm"));
@@ -1776,7 +1774,7 @@ fn environment_reread_action_hits_and_arms() {
 fn environment_font_dropdown_flips_above_trigger_near_pane_bottom() {
     let installed: Vec<String> = (0..12).map(|index| format!("Font {index:02}")).collect();
     let mut model = SettingsModel::new(String::new());
-    model.page = SettingsPage::Appearance;
+    model.page = SettingsPage::Environment;
     model.height = 520.0;
     model.font_dropdown = Some(FontDropdownModel {
         key: "envMonoFont",
@@ -1788,7 +1786,7 @@ fn environment_font_dropdown_flips_above_trigger_near_pane_bottom() {
         families: std::sync::Arc::new(installed),
     });
     let layout = with_pref_layout(
-        settings_layout_for(&model, 1600.0, SettingsPage::Appearance),
+        settings_layout_for(&model, 1600.0, SettingsPage::Environment),
         &model,
     );
     let row = layout
@@ -1826,8 +1824,8 @@ fn environment_font_dropdown_flips_above_trigger_near_pane_bottom() {
 fn declarative_settings_pages_render_their_controls() {
     let mut model = SettingsModel::new(String::new());
     for (page, expected) in [
-        (SettingsPage::Appearance, "Interface size"),
-        (SettingsPage::Bar, "Bar style"),
+        (SettingsPage::Appearance, "Interface scale"),
+        (SettingsPage::Bar, "Style"),
         (SettingsPage::Dock, "Magnify on hover"),
         (SettingsPage::Launcher, "Content size"),
     ] {
@@ -1879,11 +1877,10 @@ fn every_settings_page_has_slug_title_blurb_and_renderable_scene() {
         (SettingsPage::Theme, SettingsPage::Appearance),
         (SettingsPage::Colours, SettingsPage::Appearance),
         (SettingsPage::Palettes, SettingsPage::Appearance),
-        (SettingsPage::Environment, SettingsPage::Appearance),
-        (SettingsPage::Titlebar, SettingsPage::Windows),
-        (SettingsPage::ContextMenus, SettingsPage::Windows),
-        (SettingsPage::Genie, SettingsPage::Windows),
+        (SettingsPage::ContextMenus, SettingsPage::Titlebar),
+        (SettingsPage::Genie, SettingsPage::Titlebar),
         (SettingsPage::Workspaces, SettingsPage::Windows),
+        (SettingsPage::Keybinds, SettingsPage::Input),
         (SettingsPage::Bluetooth, SettingsPage::Network),
         (SettingsPage::KdeConnect, SettingsPage::Network),
         (SettingsPage::Idle, SettingsPage::Power),
@@ -1929,7 +1926,7 @@ fn nav_scrolls_every_page_through_one_vertical_column() {
     assert_eq!(SettingsPage::from_slug("phone"), SettingsPage::Network);
     assert_eq!(
         SettingsPage::from_slug("contextmenus"),
-        SettingsPage::Windows
+        SettingsPage::Titlebar
     );
     assert_eq!(SettingsPage::from_slug("bar-layout"), SettingsPage::Bar);
     assert_eq!(SettingsPage::from_slug("dock"), SettingsPage::Dock);
@@ -1961,7 +1958,7 @@ fn rail_hides_users_and_search_and_labels_stay_short() {
     assert_eq!(SettingsPage::Bluetooth.rail_label(), "Bluetooth");
     assert_eq!(SettingsPage::Workspaces.rail_label(), "Workspaces");
     assert_eq!(SettingsPage::Monitors.rail_label(), "Displays");
-    assert_eq!(SettingsPage::DateTime.rail_label(), "Date & Time");
+    assert_eq!(SettingsPage::DateTime.rail_label(), "Locale");
     assert_eq!(SettingsPage::Theme.group(), "Appearance");
     assert_eq!(SettingsPage::Search.group(), "");
 
@@ -2182,14 +2179,14 @@ fn rail_fold_scene_fades_labels_by_threshold() {
 fn search_page_filters_settings_and_routes_to_matching_controls() {
     let mut model = SettingsModel::new("adapter".to_owned());
     model.page = SettingsPage::Search;
-    model.search_query = "accent intensity".to_owned();
+    model.search_query = "accent strength".to_owned();
     model.height = 900.0;
     let layout = with_pref_layout(settings_layout_for(&model, 900.0, model.page), &model);
     let rows = search_result_layouts(&model, &layout, 900.0);
     let accent = rows
         .iter()
         .find(|row| row.key == "accentPunch")
-        .expect("accent intensity result missing");
+        .expect("accent strength result missing");
     assert_eq!(
         settings_hit(&model, accent.rect.cx(), accent.rect.cy()),
         Some(SettingsHit::SearchResult(
@@ -2201,11 +2198,11 @@ fn search_page_filters_settings_and_routes_to_matching_controls() {
     assert!(scene
         .texts
         .iter()
-        .any(|text| text.text.contains("accent intensity")));
+        .any(|text| text.text.contains("accent strength")));
     assert!(scene
         .texts
         .iter()
-        .any(|text| text.text.contains("Accent intensity")));
+        .any(|text| text.text.contains("Accent strength")));
 
     model.search_query = "zzzz-nothing".to_owned();
     let empty = settings_scene(&model);
@@ -2327,10 +2324,10 @@ fn only_the_open_settings_section_exposes_controls() {
         settings_layout_for(&model, model.height, model.page),
         &model,
     );
-    assert!(layout.pref_sections.len() > 5);
+    assert_eq!(layout.pref_sections.len(), 4);
     assert!(layout.pref_rows.iter().any(|row| row.key == "themeId"));
     assert!(!layout.pref_rows.iter().any(|row| row.key == "glassAmount"));
-    let (index, rect) = layout.pref_sections[3];
+    let (index, rect) = layout.pref_sections[1];
     assert_eq!(
         settings_hit(&model, rect.cx(), rect.cy()),
         Some(SettingsHit::SectionToggle(index))
@@ -2346,33 +2343,9 @@ fn only_the_open_settings_section_exposes_controls() {
 
 #[test]
 fn glass_actions_and_search_reveal_are_reachable() {
-    let mut model = SettingsModel::new("adapter".to_owned());
-    model.page = SettingsPage::Appearance;
-    model.height = 8000.0;
-    let layout = with_pref_layout(settings_layout_for(&model, 8000.0, model.page), &model);
-    let actions = pref_page::glass_action_layouts(&model, &layout);
-    assert_eq!(actions.len(), 1);
-    assert!(actions
-        .iter()
-        .any(|(hit, ..)| *hit == SettingsHit::ResetPref("glassAmount")));
-    let (_, rect, _) = actions
-        .iter()
-        .find(|(hit, ..)| *hit == SettingsHit::ResetPref("glassAmount"))
-        .unwrap();
-    assert_eq!(
-        settings_hit(&model, rect.cx(), rect.cy()),
-        Some(SettingsHit::ResetPref("glassAmount"))
-    );
-    let scene = settings_scene(&model);
-    assert!(scene.texts.iter().any(|text| text.text == "Reset Glass"));
-    assert!(!scene
-        .texts
-        .iter()
-        .any(|text| text.text.contains("Files follow Glass")));
-
     let mut small = SettingsModel::new("adapter".to_owned());
     let scroll = settings_reveal_scroll(&small, SettingsPage::Appearance, "surfaceTint")
-        .expect("accent row scroll target");
+        .expect("surfaceTint row scroll target");
     assert!(scroll > 0.0);
     assert_eq!(
         settings_reveal_scroll(&small, SettingsPage::Appearance, ""),
@@ -2536,13 +2509,20 @@ fn title_only_rows_and_search_results_use_compact_heights() {
         .iter()
         .find(|row| row.key == "dockEnabled")
         .expect("dock toggle row");
-    assert_eq!(toggle_row.rect.h, 60.0);
+    assert_eq!(toggle_row.rect.h, 58.0);
+    let inline_choice_row = layout
+        .pref_rows
+        .iter()
+        .find(|row| row.key == "dockStyle")
+        .expect("dock style row");
+    assert!(inline_choice_row.inline_choice);
+    assert_eq!(inline_choice_row.rect.h, 60.0);
     let number_row = layout
         .pref_rows
         .iter()
         .find(|row| row.key == "dockRadius")
         .expect("dock radius row");
-    assert_eq!(number_row.rect.h, 112.0);
+    assert_eq!(number_row.rect.h, 82.0);
     // A row with a disabled reason keeps its subtitle line for the reason.
     let gated = layout
         .pref_rows
@@ -2550,7 +2530,60 @@ fn title_only_rows_and_search_results_use_compact_heights() {
         .find(|row| row.key == "dockSplitGap")
         .expect("split gap row");
     assert!(!gated.enabled);
-    assert_eq!(gated.rect.h, 124.0);
+    assert_eq!(gated.rect.h, 98.0);
+
+    // 2-column ToggleGrid and Stepper widgets on Bar.
+    model.page = SettingsPage::Bar;
+    let bar_layout = with_pref_layout(settings_layout(model.width, 8000.0, model.page), &model);
+    let start_mod = bar_layout
+        .pref_rows
+        .iter()
+        .find(|row| row.key == "showStart")
+        .expect("showStart module tile");
+    let ws_mod = bar_layout
+        .pref_rows
+        .iter()
+        .find(|row| row.key == "showWorkspaces")
+        .expect("showWorkspaces module tile");
+    assert_eq!(start_mod.rect.y, ws_mod.rect.y);
+    assert!(start_mod.rect.right() < ws_mod.rect.x);
+    assert!(start_mod.module_open.is_some());
+    assert!(ws_mod.module_open.is_some());
+    assert!(!bar_layout.section_chips.is_empty());
+
+    // Inside the Workspaces module view, its stepper controls live cleanly under the breadcrumb.
+    model.bar_widget = Some(1);
+    let ws_layout = with_pref_layout(settings_layout(model.width, 8000.0, model.page), &model);
+    let ws_stepper = ws_layout
+        .pref_rows
+        .iter()
+        .find(|row| row.key == "workspacesShown")
+        .expect("workspacesShown stepper");
+    let plus = ws_stepper.stepper_plus.expect("stepper plus button");
+    let minus = ws_stepper.stepper_minus.expect("stepper minus button");
+    assert_eq!(
+        settings_hit(&model, plus.cx(), plus.cy()),
+        Some(SettingsHit::PrefValue("workspacesShown", 7.0))
+    );
+    assert_eq!(
+        settings_hit(&model, minus.cx(), minus.cy()),
+        Some(SettingsHit::PrefValue("workspacesShown", 5.0))
+    );
+    model.bar_widget = None;
+
+    // Collapsible Animation curves starts collapsed on Windows and expands on toggle.
+    model.page = SettingsPage::Windows;
+    let win_collapsed = with_pref_layout(settings_layout_for(&model, 8000.0, model.page), &model);
+    assert!(!win_collapsed
+        .pref_rows
+        .iter()
+        .any(|row| row.key == "animOpenEasing"));
+    model.expanded_sections.push(4);
+    let win_open = with_pref_layout(settings_layout_for(&model, 8000.0, model.page), &model);
+    assert!(win_open
+        .pref_rows
+        .iter()
+        .any(|row| row.key == "animOpenEasing"));
 
     model.page = SettingsPage::Search;
     model.search_query = "dock style".to_owned();

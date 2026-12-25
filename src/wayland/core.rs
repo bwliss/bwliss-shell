@@ -237,7 +237,7 @@ impl App {
                         settings.rail_scroll_current = rail_target;
                     }
                 }
-                // An armed action button stands down after 10s.
+                // An armed action or page-reset button stands down after 10s.
                 if settings
                     .armed_action
                     .is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(10))
@@ -245,9 +245,36 @@ impl App {
                     settings.armed_action = None;
                     self.dirty_settings = true;
                 }
+                if settings
+                    .armed_reset
+                    .is_some_and(|at| at.elapsed() >= Duration::from_secs(8))
+                {
+                    settings.armed_reset = None;
+                    self.dirty_settings = true;
+                }
             }
             if let Some(pref_page) = crate::render::paint::pref_page_for(page) {
-                for section in pref_page.sections {
+                let expanded = self
+                    .settings
+                    .as_ref()
+                    .map(|s| s.expanded_sections.clone())
+                    .unwrap_or_default();
+                let open_section = self.settings.as_ref().and_then(|s| s.open_section);
+                let fold_sections = self
+                    .settings
+                    .as_ref()
+                    .is_some_and(|s| s.logical_h < 680);
+                for (section_index, section) in pref_page.sections.iter().enumerate() {
+                    if section.collapsed || fold_sections {
+                        let open = if fold_sections {
+                            open_section == Some(section_index)
+                        } else {
+                            expanded.contains(&section_index)
+                        };
+                        self.motion
+                            .settings
+                            .sync_section_fold(pref_page.slug, section_index, open);
+                    }
                     for row in section.rows {
                         match row.control {
                             bwliss_shell::prefs_schema::PrefControl::Toggle { key } => {
@@ -316,6 +343,19 @@ impl App {
         }
         if self.motion.advance_settings(dt) && self.settings_is_visible() {
             self.dirty_settings = true;
+        }
+        if let Some(settings) = self.settings.as_mut() {
+            if settings.bar_widget_slides.is_animating() {
+                settings.bar_widget_slides.advance(dt);
+                if !settings.bar_widget_slides.is_animating()
+                    && settings.bar_widget_slides.page() == 0
+                {
+                    settings.bar_widget = None;
+                    settings.scroll = settings.bar_overview_scroll;
+                    settings.scroll_target = settings.bar_overview_scroll;
+                }
+                self.dirty_settings = true;
+            }
         }
         // While the rail folds, its rows slide under a stationary pointer:
         // re-hit-test hover at the animation's current geometry (Lucid's
@@ -895,10 +935,23 @@ impl App {
             settings.font_scroll = None;
             settings.font_thumb_grab = None;
             settings.open_section = Some(0);
+            settings.expanded_sections.clear();
+            settings.bar_widget = None;
+            settings.bar_widget_slides.snap_to(0);
+            settings.bar_overview_scroll = 0.0;
+            settings.armed_reset = None;
             settings.colour = None;
             settings.font_focus_key = None;
             settings.focused_control = None;
             settings.armed_action = None;
+            if crate::render::paint::page_shows_status_strip(next) {
+                settings.status_cards =
+                    bwliss_shell::prefs_schema::system::info_cards(next.slug());
+                settings.status_cards_page = Some(next);
+            } else {
+                settings.status_cards.clear();
+                settings.status_cards_page = Some(next);
+            }
             if !visible_in_rail {
                 settings.rail_scroll = None;
             }

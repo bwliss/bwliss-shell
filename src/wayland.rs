@@ -198,6 +198,7 @@ mod overview;
 mod polkit;
 mod session;
 mod settings;
+mod settings_modals;
 mod settings_popup;
 mod surface_edit;
 mod switcher;
@@ -698,6 +699,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         last_pointer: None,
         screenshot_freeze: None,
         pending_screenshot_mode: None,
+        pending_colour_pick: None,
         dirty_screenshot: false,
         screenshot_error: None,
         screenshot_settings: screenshot::CaptureSettings::from_prefs_json(
@@ -892,6 +894,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     // disconnect otherwise calls into libwayland with freed proxies.
     app.release_gpu_surfaces();
     Ok(())
+}
+
+/// Destination for an eyedropper pick initiated from a colour editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::wayland) enum ColourPickTarget {
+    SettingsColour,
+    BarEdit,
 }
 
 pub struct App {
@@ -1156,6 +1165,7 @@ pub struct App {
     last_pointer: Option<(f32, f32)>,
     screenshot_freeze: Option<PendingScreenshot>,
     pending_screenshot_mode: Option<screenshot::OverlayMode>,
+    pending_colour_pick: Option<ColourPickTarget>,
     dirty_screenshot: bool,
     screenshot_error: Option<String>,
     screenshot_settings: screenshot::CaptureSettings,

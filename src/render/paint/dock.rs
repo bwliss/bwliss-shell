@@ -1224,7 +1224,7 @@ pub fn dock_scene_animated_rows_with_look(
     row_energy: [f32; 2],
     look: &LookConfig,
 ) -> Scene {
-    let palette = Palette::from_theme_with_glass(palette, look.glass_alpha);
+    let palette = Palette::from_theme_with_glass(palette, look.glass_alpha.max(0.84));
     dock_scene_in(model, &palette, anim, look, row_energy)
 }
 
@@ -1683,16 +1683,6 @@ pub fn dock_scene_in(
             h: (box_rect.h - inset * 2.0).max(1.0),
         };
 
-        if look.dock.icon_tiles {
-            scene.round_rect(
-                box_rect.x,
-                box_rect.y,
-                box_rect.w,
-                box_rect.h,
-                radius,
-                with_alpha(palette.container_high, palette.glass_alpha),
-            );
-        }
         let layer = item_anim.layer.max(0.0);
         if layer > 0.0005 {
             scene.round_rect(

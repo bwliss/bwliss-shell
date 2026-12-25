@@ -636,6 +636,8 @@ pub fn wallpaper_picker_metrics(
     // area inside this reservation.
     let viewport_h = if config.is_tiles() {
         rows * tile + px(74.0)
+    } else if config.scroll_axis == "vertical" {
+        (hero_h * 1.45).clamp(px(280.0), px(380.0)) + px(80.0)
     } else {
         hero_h + px(80.0)
     };
@@ -944,6 +946,43 @@ pub fn wallpaper_picker_slots(
                 rect,
                 radius: look.rad(16.0 * scale),
                 opacity: 1.0,
+            });
+        }
+        return slots;
+    }
+    if config.scroll_axis == "vertical" && !config.is_tiles() {
+        let gap = px(12.0);
+        let tile_h = ((area.h - gap * 2.0) / 3.0).clamp(px(72.0), px(132.0));
+        let tile_w = (tile_h * (16.0 / 9.0)).min((area.w - px(48.0)).max(px(120.0)));
+        let step = tile_h + gap;
+        let center_y = area.cy();
+        for (index, item) in picker.items.iter().enumerate() {
+            let offset = (index as f32) - (current as f32);
+            let abs = offset.abs();
+            let scale_f = if abs < 0.01 {
+                1.0
+            } else {
+                (1.0 - abs * 0.12).clamp(0.76, 0.96)
+            };
+            let w = tile_w * scale_f;
+            let h = tile_h * scale_f;
+            let cy = center_y + offset * step;
+            let rect = Rect {
+                x: area.cx() - w * 0.5,
+                y: cy - h * 0.5,
+                w,
+                h,
+            };
+            if rect.bottom() <= area.y - px(24.0) || rect.y >= area.bottom() + px(24.0) {
+                continue;
+            }
+            let opacity = (1.0 - (abs - 1.0).max(0.0) * 0.45).clamp(0.0, 1.0);
+            slots.push(WallpaperSlot {
+                result_index: item.result_index,
+                item_index: index,
+                rect,
+                radius: look.rad(16.0 * scale),
+                opacity,
             });
         }
         return slots;

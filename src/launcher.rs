@@ -228,7 +228,7 @@ impl WallpaperPickerConfig {
                 })
         };
         if let Some(style) = choice("wallpaperPickerStyle") {
-            if ["strip", "pills", "tiles", "bento"].contains(&style.as_str()) {
+            if ["strip", "pills", "tiles", "bento", "3d"].contains(&style.as_str()) {
                 config.style = style;
             }
         }

@@ -22,6 +22,7 @@ pub struct SettingsAnim {
     pub slider_drag: Vec<(String, f32)>,
     pub toggle_pos: Vec<(String, f32)>,
     pub choice_sel: Vec<(String, f32)>,
+    pub section_fold: Vec<(String, f32)>,
     /// Animated scrollbar hover/press progress (pane, rail, font list).
     pub pane_sb_hot: f32,
     pub pane_sb_press: f32,
@@ -89,6 +90,7 @@ impl SettingsAnim {
             slider_drag: Vec::new(),
             toggle_pos: Vec::new(),
             choice_sel: Vec::new(),
+            section_fold: Vec::new(),
             pane_sb_hot: if model.hover == Some(SettingsHit::PaneScrollbar)
                 || model.pressed == Some(SettingsHit::PaneScrollbar)
             {
@@ -229,6 +231,7 @@ pub struct SettingsMotion {
     pub slider_drag: Vec<(String, Spring)>,
     pub toggle_pos: Vec<(String, Spring)>,
     pub choice_sel: Vec<(String, Spring)>,
+    pub section_fold: Vec<(String, Spring)>,
     pub nav_initialized: bool,
     /// Rail fold tween (Lucid `Behavior on rail.width`, durLong OutCubic).
     pub rail: EaseTween,
@@ -273,6 +276,7 @@ impl SettingsMotion {
             slider_drag: Vec::new(),
             toggle_pos: Vec::new(),
             choice_sel: Vec::new(),
+            section_fold: Vec::new(),
             nav_initialized: false,
             rail: EaseTween::new(1.0),
             rail_initialized: false,
@@ -575,6 +579,17 @@ impl SettingsMotion {
         }
     }
 
+    pub fn sync_section_fold(&mut self, page_slug: &str, index: usize, open: bool) {
+        let id = format!("{page_slug}:{index}");
+        let target = if open { 1.0 } else { 0.0 };
+        if let Some((_, spring)) = self.section_fold.iter_mut().find(|(k, _)| k == &id) {
+            spring.retarget(target);
+        } else {
+            self.section_fold
+                .push((id, spatial(target, MotionRole::DefaultSpatial)));
+        }
+    }
+
     pub fn is_animating(&self) -> bool {
         !self.nav_x.is_settled()
             || !self.nav_y.is_settled()
@@ -602,6 +617,10 @@ impl SettingsMotion {
                 .any(|(_, spring)| !spring.is_settled())
             || self
                 .choice_sel
+                .iter()
+                .any(|(_, spring)| !spring.is_settled())
+            || self
+                .section_fold
                 .iter()
                 .any(|(_, spring)| !spring.is_settled())
             || self.rail.is_animating()
@@ -647,6 +666,9 @@ impl SettingsMotion {
                 spring.step(dt);
             }
             for (_, spring) in &mut self.choice_sel {
+                spring.step(dt);
+            }
+            for (_, spring) in &mut self.section_fold {
                 spring.step(dt);
             }
             self.pane_sb.advance(dt);
@@ -746,6 +768,11 @@ impl SettingsMotion {
                 .collect(),
             choice_sel: self
                 .choice_sel
+                .iter()
+                .map(|(key, spring)| (key.clone(), spring.value))
+                .collect(),
+            section_fold: self
+                .section_fold
                 .iter()
                 .map(|(key, spring)| (key.clone(), spring.value))
                 .collect(),
@@ -881,9 +908,8 @@ pub fn settings_scene_layers(
     paint_header_text(&mut content, &palette, model, &layout);
     match model.page {
         SettingsPage::General => {
-            // Wallpaper page: bespoke logo/wallpaper block on top,
-            // declarative wallpaper behaviour sections below it.
             paint_general_page(&mut content, &palette, model, &layout, anim);
+            paint_section_chips(&mut content, &palette, model, &layout, anim, scroll);
             if allow_scroll {
                 pref_page::paint_body(&mut content, &palette, model, layout, anim);
             } else {
@@ -891,6 +917,8 @@ pub fn settings_scene_layers(
             }
         }
         SettingsPage::Appearance => {
+            paint_appearance_hero(&mut content, &palette, model, &layout, anim);
+            paint_section_chips(&mut content, &palette, model, &layout, anim, scroll);
             if allow_scroll {
                 pref_page::paint_body(&mut content, &palette, model, layout, anim);
             } else {
@@ -899,16 +927,101 @@ pub fn settings_scene_layers(
         }
         SettingsPage::Bar | SettingsPage::Dock => {
             paint_settings_preview(&mut content, &palette, model, &layout, anim);
-            if allow_scroll {
-                pref_page::paint_body(&mut content, &palette, model, layout, anim);
+            if model.page == SettingsPage::Bar {
+                let slide = model.bar_widget_slide.clamp(0.0, 1.0);
+                let slide_dx = 44.0_f32;
+                let show_detail = model.bar_widget.is_some() && slide > 0.001;
+                let show_overview = slide < 0.999;
+                if show_overview && !show_detail {
+                    paint_section_chips(&mut content, &palette, model, &layout, anim, scroll);
+                    if allow_scroll {
+                        pref_page::paint_body(&mut content, &palette, model, layout, anim);
+                    } else {
+                        pref_page::paint(&mut content, &palette, model, layout, anim);
+                    }
+                } else {
+                    if show_overview {
+                        let overview_alpha = (1.0 - slide * 1.8).clamp(0.0, 1.0);
+                        if overview_alpha > 0.005 {
+                            let mut overview_model = model.clone();
+                            overview_model.bar_widget = None;
+                            overview_model.content_scroll = model.bar_overview_scroll;
+                            let overview_layout = with_pref_layout(
+                                settings_layout_for(
+                                    &overview_model,
+                                    model.height,
+                                    SettingsPage::Bar,
+                                ),
+                                &overview_model,
+                            );
+                            let mut overview_scene = Scene::new([0.0; 4]);
+                            paint_section_chips(
+                                &mut overview_scene,
+                                &palette,
+                                &overview_model,
+                                &overview_layout,
+                                anim,
+                                model.bar_overview_scroll,
+                            );
+                            if allow_scroll {
+                                pref_page::paint_body(
+                                    &mut overview_scene,
+                                    &palette,
+                                    &overview_model,
+                                    &overview_layout,
+                                    anim,
+                                );
+                            } else {
+                                pref_page::paint(
+                                    &mut overview_scene,
+                                    &palette,
+                                    &overview_model,
+                                    &overview_layout,
+                                    anim,
+                                );
+                            }
+                            content.append_transformed(
+                                &overview_scene,
+                                (-slide * slide_dx, scroll - model.bar_overview_scroll),
+                                overview_alpha,
+                            );
+                        }
+                    }
+                    if show_detail {
+                        let detail_alpha = ((slide - 0.12) / 0.88).clamp(0.0, 1.0);
+                        if detail_alpha > 0.005 {
+                            let mut detail_scene = Scene::new([0.0; 4]);
+                            paint_bar_breadcrumb(&mut detail_scene, &palette, model, &layout, anim);
+                            if allow_scroll {
+                                pref_page::paint_body(
+                                    &mut detail_scene,
+                                    &palette,
+                                    model,
+                                    layout,
+                                    anim,
+                                );
+                            } else {
+                                pref_page::paint(&mut detail_scene, &palette, model, layout, anim);
+                            }
+                            content.append_transformed(
+                                &detail_scene,
+                                ((1.0 - slide) * slide_dx, 0.0),
+                                detail_alpha,
+                            );
+                        }
+                    }
+                }
             } else {
-                pref_page::paint(&mut content, &palette, model, layout, anim);
+                paint_section_chips(&mut content, &palette, model, &layout, anim, scroll);
+                if allow_scroll {
+                    pref_page::paint_body(&mut content, &palette, model, layout, anim);
+                } else {
+                    pref_page::paint(&mut content, &palette, model, layout, anim);
+                }
             }
         }
         SettingsPage::Compositor => {
             compositor_settings::paint(&mut content, &palette, model, &layout, anim);
-            // Declarative rows below the hero/segments on the KitWM tab;
-            // the Hyprland tab paints info text in that space instead.
             if !model.hyprland_tab {
                 if allow_scroll {
                     pref_page::paint_body(&mut content, &palette, model, layout, anim);
@@ -923,10 +1036,9 @@ pub fn settings_scene_layers(
         SettingsPage::Search => paint_search_page(&mut content, &palette, model, layout, anim),
         SettingsPage::About => paint_about_page(&mut content, &palette, model, &layout, anim),
         _ => {
+            paint_status_strip(&mut content, &palette, model, &layout);
+            paint_section_chips(&mut content, &palette, model, &layout, anim, scroll);
             if allow_scroll {
-                // Live windows render the open pick list on its own
-                // xdg_popup surface (glint ComboBox/Menu core); only
-                // snapshot/test scenes paint it inline.
                 pref_page::paint_body(&mut content, &palette, model, layout, anim);
             } else {
                 pref_page::paint(&mut content, &palette, model, layout, anim);
@@ -999,17 +1111,115 @@ pub fn settings_scene_layers(
         );
     }
     if collapse > 0.01 {
-        let bar_w = (layout.reset.x - 12.0 - layout.content_x).max(40.0);
-        overlay.round_rect(
-            layout.content_x - 8.0,
-            layout.pane.y + 8.0,
-            bar_w,
-            48.0,
-            SHAPE_L_INC,
-            with_alpha(palette.container_low, 0.94 * collapse),
-        );
-        // Section icon + larger, bolder title, inset from the bar's
-        // left edge (Lucid's collapsed app-bar header).
+        let bar_x = layout.content_x - 8.0;
+        let bar_w = (layout.pane.right() - 10.0 - bar_x).max(40.0);
+        let opaque_header = [
+            palette.container_low[0],
+            palette.container_low[1],
+            palette.container_low[2],
+            collapse.clamp(0.0, 1.0),
+        ];
+        overlay.rect(bar_x, layout.pane.y + 1.0, bar_w, 56.0, opaque_header);
+    }
+    // Keep section jump-chip shortcuts pinned right below the sticky header
+    // bar once scrolled past their natural position so they are always at hand.
+    if allow_scroll && !layout.section_chips.is_empty() {
+        let pinned_y = layout.pane.y + 62.0;
+        let chips_top = layout
+            .section_chips
+            .iter()
+            .map(|(_, _, r)| r.y)
+            .fold(f32::INFINITY, f32::min);
+        let chips_bottom = layout
+            .section_chips
+            .iter()
+            .map(|(_, _, r)| r.bottom())
+            .fold(f32::NEG_INFINITY, f32::max);
+        if chips_top - scroll < pinned_y {
+            let shift_y = pinned_y - chips_top;
+            let bar_h = (chips_bottom - chips_top) + 12.0;
+            let opaque_bg = [
+                palette.container_low[0],
+                palette.container_low[1],
+                palette.container_low[2],
+                1.0,
+            ];
+            overlay.rect(
+                fade_x,
+                pinned_y - 6.0,
+                fade_w,
+                bar_h,
+                opaque_bg,
+            );
+            overlay.vertical_fade_rect(
+                fade_x,
+                pinned_y - 6.0 + bar_h,
+                fade_w,
+                18.0,
+                [0.0; 4],
+                opaque_bg,
+                1.0,
+                0.45,
+                0.0,
+            );
+            let anchor_y = layout.pane.y + scroll + 160.0;
+            let active_idx = layout
+                .pref_sections
+                .iter()
+                .rev()
+                .find(|(_, rect)| rect.y <= anchor_y)
+                .map(|(index, _)| *index)
+                .unwrap_or(0);
+            for &(index, label, orig_rect) in &layout.section_chips {
+                let rect = Rect::new(orig_rect.x, orig_rect.y + shift_y, orig_rect.w, orig_rect.h);
+                let hit = SettingsHit::SectionJump(index);
+                let active = index == active_idx;
+                let radius = rect.h * 0.5;
+                if active {
+                    overlay.round_rect(
+                        rect.x,
+                        rect.y,
+                        rect.w,
+                        rect.h,
+                        radius,
+                        palette.secondary_container,
+                    );
+                } else {
+                    overlay.outlined_round_rect(
+                        rect.x,
+                        rect.y,
+                        rect.w,
+                        rect.h,
+                        radius,
+                        1.0,
+                        palette.with_blur(palette.container_high),
+                        with_alpha(palette.outline_variant, 0.55),
+                    );
+                }
+                if let Some(hl) = overlay_for(model, anim, &hit, &palette) {
+                    overlay.round_rect(rect.x, rect.y, rect.w, rect.h, radius, hl);
+                }
+                let ink = if active {
+                    palette.on_secondary_container
+                } else if is_hot(model, &hit) {
+                    palette.on_surface
+                } else {
+                    palette.on_surface_variant
+                };
+                overlay.text_anchored(
+                    rect.cx(),
+                    text_vcenter(rect.cy(), 12.0),
+                    label,
+                    12.0,
+                    if active { 600 } else { 500 },
+                    ink,
+                    FontFamily::Sans,
+                    TextAnchor::Center,
+                );
+            }
+        }
+    }
+    if collapse > 0.01 {
         let sticky_size = palette.role_size(TypeRole::HeadlineSmall);
         let bar_cy = layout.pane.y + 32.0;
         let icon_size = 22.0;
@@ -1347,8 +1557,12 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
     let mut order = Vec::new();
     order.push(SettingsHit::ToggleRail);
     order.push(SettingsHit::SearchFocus);
-    order.push(SettingsHit::ResetPage(model.page));
-    order.push(SettingsHit::Close);
+    if layout.reset.w > 0.0 {
+        order.push(SettingsHit::ResetPage(model.page));
+    }
+    if layout.close.w > 0.0 {
+        order.push(SettingsHit::Close);
+    }
     // The account card is the way into Users (no rail row for it), so it
     // keeps its tab stop here ahead of the rail destinations.
     order.push(SettingsHit::Nav(SettingsPage::Users));
@@ -1362,22 +1576,19 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
         order.push(SettingsHit::WallpaperPrev);
         order.push(SettingsHit::WallpaperNext);
     }
+    for &(index, _, _) in &layout.section_chips {
+        order.push(SettingsHit::SectionJump(index));
+    }
     for (hyprland, _) in &layout.compositor_segments {
         order.push(SettingsHit::CompositorKind(*hyprland));
     }
-    // Compositor rows are hidden on the Hyprland tab (see the dispatch
-    // in settings_scene_layers); keep them out of the tab order too.
     let pref_rows_hidden = model.page == SettingsPage::Compositor && model.hyprland_tab;
-    if layout
-        .pref_page
-        .is_some_and(|page| pref_page::folds_sections(page, model))
-    {
-        order.extend(
-            layout
-                .pref_sections
-                .iter()
-                .map(|(index, _)| SettingsHit::SectionToggle(*index)),
-        );
+    if let Some(page) = layout.pref_page {
+        for &(index, _) in &layout.pref_sections {
+            if pref_page::section_is_collapsible(&page.sections[index], page, model) {
+                order.push(SettingsHit::SectionToggle(index));
+            }
+        }
     }
     for row in &layout.pref_rows {
         if !row.enabled || pref_rows_hidden {
@@ -1422,6 +1633,17 @@ pub fn settings_reveal_scroll(model: &SettingsModel, page: SettingsPage, key: &s
     }
     let mut probe = model.clone();
     probe.page = page;
+    if let Some(pref_page) = pref_page_for(page) {
+        if let Some(idx) = pref_page
+            .sections
+            .iter()
+            .position(|s| s.rows.iter().any(|r| r.control.key() == key))
+        {
+            if !probe.expanded_sections.contains(&idx) {
+                probe.expanded_sections.push(idx);
+            }
+        }
+    }
     let layout = with_pref_layout(
         settings_layout_with_rail(
             model.width,
@@ -2007,10 +2229,11 @@ pub fn paint_header_text(
     layout: &SettingsLayout,
 ) {
     let title_size = palette.role_size(TypeRole::HeadlineMedium);
+    let max_title_w = (layout.content_w - 144.0).max(80.0);
     scene.text(
         layout.content_x,
-        text_vcenter(layout.pane.y + 60.0, title_size),
-        &capped_text(model.page.title(), layout.content_w, title_size),
+        text_vcenter(layout.pane.y + 56.0, title_size),
+        &capped_text(model.page.title(), max_title_w, title_size),
         title_size,
         TypeRole::HeadlineMedium.weight(),
         palette.on_surface,
@@ -2025,42 +2248,84 @@ pub fn paint_header_close(
     layout: &SettingsLayout,
     anim: &SettingsAnim,
 ) {
-    let reset_hit = SettingsHit::ResetPage(model.page);
-    let reset_full = layout.reset.h * 0.5;
-    let reset_radius = pressed_radius(reset_full, press_progress(anim, model, &reset_hit));
-    if let Some(overlay) = overlay_for(model, anim, &reset_hit, palette) {
-        scene.round_rect(
-            layout.reset.x,
-            layout.reset.y,
-            layout.reset.w,
-            layout.reset.h,
-            reset_radius,
-            overlay,
+    if layout.reset.w > 0.0 {
+        let reset_hit = SettingsHit::ResetPage(model.page);
+        let reset_full = layout.reset.h * 0.5;
+        let reset_radius = pressed_radius(reset_full, press_progress(anim, model, &reset_hit));
+        let armed = model.reset_armed;
+        if armed {
+            scene.round_rect(
+                layout.reset.x,
+                layout.reset.y,
+                layout.reset.w,
+                layout.reset.h,
+                reset_radius,
+                palette.error,
+            );
+        } else {
+            scene.outlined_round_rect(
+                layout.reset.x,
+                layout.reset.y,
+                layout.reset.w,
+                layout.reset.h,
+                reset_radius,
+                1.0,
+                palette.with_blur(palette.container_high),
+                with_alpha(palette.outline_variant, 0.7),
+            );
+        }
+        if let Some(overlay) = overlay_for(model, anim, &reset_hit, palette) {
+            scene.round_rect(
+                layout.reset.x,
+                layout.reset.y,
+                layout.reset.w,
+                layout.reset.h,
+                reset_radius,
+                overlay,
+            );
+        }
+        paint_hit_ripple(
+            scene,
+            anim,
+            palette,
+            &reset_hit,
+            RippleSurface::Window,
+            layout.reset,
+            [reset_radius; 4],
         );
-    }
-    paint_hit_ripple(
-        scene,
-        anim,
-        palette,
-        &reset_hit,
-        RippleSurface::Window,
-        layout.reset,
-        [reset_radius; 4],
-    );
-    scene.text_anchored(
-        layout.reset.cx(),
-        icon_vcenter(layout.reset.cy(), 19.0),
-        "restart_alt",
-        19.0,
-        400,
-        if is_hot(model, &reset_hit) {
+        let fg = if armed {
+            rgba(palette.on_error_rgb, 1.0)
+        } else if is_hot(model, &reset_hit) {
             palette.on_surface
         } else {
             palette.on_surface_variant
-        },
-        FontFamily::Icons,
-        TextAnchor::Center,
-    );
+        };
+        let label = if armed { "Reset?" } else { "Reset" };
+        let icon_w = 16.0;
+        let gap = 5.0;
+        let text_w = label.chars().count() as f32 * 6.8;
+        let group_x = layout.reset.cx() - (icon_w + gap + text_w) * 0.5;
+        let icon_x = group_x + icon_w * 0.5;
+        scene.text_anchored(
+            icon_x,
+            icon_vcenter(layout.reset.cy(), icon_w),
+            "restart_alt",
+            icon_w,
+            500,
+            fg,
+            FontFamily::Icons,
+            TextAnchor::Center,
+        );
+        scene.text(
+            group_x + icon_w + gap,
+            text_vcenter(layout.reset.cy(), 12.5),
+            label,
+            12.5,
+            if armed { 600 } else { 500 },
+            fg,
+            FontFamily::Sans,
+        );
+    }
 
     if !model.show_close || layout.close.w <= 0.0 {
         return;
@@ -2270,25 +2535,42 @@ fn preview_bar_model(look: &LookConfig, mark_tint: Option<[u8; 3]>) -> BarModel 
     model.media = look.bar.show_media.then(|| BarMedia {
         player: "preview".to_owned(),
         status: PlaybackState::Playing,
-        title: "Under Your Spell".to_owned(),
-        artist: "Desire".to_owned(),
+        title: "Mine".to_owned(),
+        artist: "Slayyyter".to_owned(),
     });
+    model.media_art = look.bar.show_media.then(preview_media_cover).flatten();
     model.media_progress = 0.58;
     model.media_can_previous = true;
     model.media_can_next = true;
     if look.bar.show_tray {
-        model.tray = [("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")]
-            .into_iter()
-            .map(|(key, title)| BarTrayItem {
-                key: key.to_owned(),
-                title: title.to_owned(),
-                detail: String::new(),
-                asset: None,
-                attention: false,
-                has_menu: true,
-                menu_open: false,
-            })
-            .collect();
+        model.tray = [
+            (
+                "discord",
+                "Discord",
+                &["discord", "chat", "internet-chat"][..],
+            ),
+            (
+                "steam",
+                "Steam",
+                &["steam", "applications-games", "input-gaming"][..],
+            ),
+            (
+                "network",
+                "Network",
+                &["network-wireless", "nm-device-wireless", "preferences-system-network"][..],
+            ),
+        ]
+        .into_iter()
+        .map(|(key, title, icons)| BarTrayItem {
+            key: key.to_owned(),
+            title: title.to_owned(),
+            detail: String::new(),
+            asset: preview_dock_icon(icons),
+            attention: false,
+            has_menu: true,
+            menu_open: false,
+        })
+        .collect();
     }
     model.notif_unread = 3;
     model.keyboard_layout = look.bar.show_kb_layout.then(|| "US".to_owned());
@@ -2323,6 +2605,29 @@ fn bar_preview_caption(look: &LookConfig) -> String {
 thread_local! {
     static PREVIEW_ICON_CACHE: std::cell::RefCell<Option<crate::icons::IconCache>> =
         const { std::cell::RefCell::new(None) };
+}
+
+fn preview_media_cover() -> Option<std::sync::Arc<crate::icons::IconAsset>> {
+    static COVER: std::sync::OnceLock<Option<std::sync::Arc<crate::icons::IconAsset>>> =
+        std::sync::OnceLock::new();
+    COVER
+        .get_or_init(|| {
+            const BYTES: &[u8] =
+                include_bytes!("../../../assets/branding/preview-cover-mine.jpg");
+            let img = image::load_from_memory(BYTES).ok()?.to_rgba8();
+            let (w, h) = img.dimensions();
+            let mut pixels = img.into_raw();
+            for chunk in pixels.chunks_exact_mut(4) {
+                let a = u16::from(chunk[3]);
+                chunk[0] = ((u16::from(chunk[0]) * a + 127) / 255) as u8;
+                chunk[1] = ((u16::from(chunk[1]) * a + 127) / 255) as u8;
+                chunk[2] = ((u16::from(chunk[2]) * a + 127) / 255) as u8;
+            }
+            crate::icons::IconAsset::from_premultiplied_rgba(w, h, pixels)
+                .ok()
+                .map(std::sync::Arc::new)
+        })
+        .clone()
 }
 
 fn preview_dock_icon(names: &[&str]) -> Option<std::sync::Arc<crate::icons::IconAsset>> {
@@ -2879,47 +3184,102 @@ pub fn paint_wallpaper_section(
                 TextAnchor::Center,
             );
         }
+        let vertical_mode = model
+            .pref_extra
+            .get("wallpaperScrollAxis")
+            .and_then(serde_json::Value::as_str)
+            == Some("vertical");
+        let strip_center_x = strip.cx();
+        let strip_center_y = strip.cy();
+        let tile_w_v = VERTICAL_TILE_W_SETTINGS.min((strip.w - 40.0).max(120.0));
+        let step_v = VERTICAL_TILE_H_SETTINGS + VERTICAL_TILE_GAP;
+        let scroll_y = anim.wallpaper_scroll * (step_v / (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP));
         for (index, path) in model.wallpaper_candidates.iter().enumerate() {
-            let rect = wallpaper_tile_rect(strip, index, anim.wallpaper_scroll);
-            if rect.right() <= strip.x || rect.x >= strip.right() {
+            let rect = if vertical_mode {
+                let y = strip.y + index as f32 * step_v - scroll_y;
+                if y + VERTICAL_TILE_H_SETTINGS <= strip.y || y >= strip.bottom() {
+                    continue;
+                }
+                Rect::new(
+                    strip.cx() - tile_w_v * 0.5,
+                    y,
+                    tile_w_v,
+                    VERTICAL_TILE_H_SETTINGS,
+                )
+            } else {
+                let base_rect = wallpaper_tile_rect(strip, index, anim.wallpaper_scroll);
+                if base_rect.right() <= strip.x || base_rect.x >= strip.right() {
+                    continue;
+                }
+                base_rect
+            };
+            // Signed normalised distance from the strip centre: drives true
+            // CoverFlow 3D tilt (sides face the centre) and darkening toward black.
+            let norm_signed = if vertical_mode {
+                ((rect.cy() - strip_center_y) / (strip.h * 0.45).max(1.0)).clamp(-1.5, 1.5)
+            } else {
+                ((rect.cx() - strip_center_x) / (strip.w * 0.45).max(1.0)).clamp(-1.5, 1.5)
+            };
+            let norm_dist = norm_signed.abs();
+            let depth_scale = (1.0 - norm_dist * 0.08).clamp(0.84, 1.0);
+            let scaled_w = rect.w * depth_scale;
+            let scaled_h = rect.h * depth_scale;
+            let rect3d = Rect::new(
+                rect.cx() - scaled_w * 0.5,
+                rect.cy() - scaled_h * 0.5,
+                scaled_w,
+                scaled_h,
+            );
+            // Geometry-clip the tile to the strip viewport.
+            let vx0 = rect3d.x.max(strip.x);
+            let vx1 = rect3d.right().min(strip.right());
+            let vy0 = rect3d.y.max(strip.y);
+            let vy1 = rect3d.bottom().min(strip.bottom());
+            if vx1 <= vx0 || vy1 <= vy0 {
                 continue;
             }
-            // Geometry-clip the tile to the strip viewport: the tiles
-            // sub-scene is appended into the pane content scene, which
-            // drops sub-scene clips, so partial tiles must be clipped by
-            // construction — no tile paint may cross either strip edge
-            // (the strip already insets by the card padding on both sides,
-            // matching the LOGO COLOUR card above).
             let vis = Rect {
-                x: rect.x.max(strip.x),
-                y: rect.y,
-                w: rect.right().min(strip.right()) - rect.x.max(strip.x),
-                h: rect.h,
+                x: vx0,
+                y: vy0,
+                w: vx1 - vx0,
+                h: vy1 - vy0,
             };
             let r = WALLPAPER_TILE_RADIUS;
             let radii = [
-                if rect.x < strip.x { 0.0 } else { r },
-                if rect.right() > strip.right() { 0.0 } else { r },
-                if rect.right() > strip.right() { 0.0 } else { r },
-                if rect.x < strip.x { 0.0 } else { r },
+                if rect3d.x < strip.x || rect3d.y < strip.y { 0.0 } else { r },
+                if rect3d.right() > strip.right() || rect3d.y < strip.y { 0.0 } else { r },
+                if rect3d.right() > strip.right() || rect3d.bottom() > strip.bottom() { 0.0 } else { r },
+                if rect3d.x < strip.x || rect3d.bottom() > strip.bottom() { 0.0 } else { r },
             ];
-            tiles.round_rect_radii(vis.x, vis.y, vis.w, vis.h, radii, palette.container_highest);
+            let selected = model.wallpaper_current.as_deref() == Some(path.as_path());
+            let base_dim = if selected {
+                0.0
+            } else {
+                (norm_dist * 0.24).clamp(0.0, 0.42)
+            };
             match model.wallpaper_thumbs.get(index).and_then(|t| t.as_ref()) {
                 Some(asset) => {
-                    tiles.image_rounded(
+                    paint_3d_cover_card(
+                        &mut tiles,
+                        rect3d,
+                        WALLPAPER_TILE_RADIUS,
+                        std::sync::Arc::clone(asset),
+                        norm_signed,
+                        vertical_mode,
+                        1.0,
+                        base_dim,
+                        Some(strip),
+                    );
+                }
+                None => {
+                    tiles.round_rect_radii(
                         vis.x,
                         vis.y,
                         vis.w,
                         vis.h,
-                        WALLPAPER_TILE_RADIUS,
-                        std::sync::Arc::clone(asset),
-                        1.0,
+                        radii,
+                        palette.container_highest,
                     );
-                    // Show the visible slice of the full tile's cover crop
-                    // (correct at any strip height / scroll offset).
-                    tiles.cover_crop_last_image_in(rect);
-                }
-                None => {
                     tiles.text_anchored(
                         vis.cx(),
                         icon_vcenter(vis.cy(), 26.0),
@@ -2984,7 +3344,6 @@ pub fn paint_wallpaper_section(
                     palette.on_surface,
                 );
             }
-            let selected = model.wallpaper_current.as_deref() == Some(path.as_path());
             let hovered = model.hover == Some(hit);
             if selected || hovered {
                 let (width, color) = if selected {
@@ -3005,11 +3364,36 @@ pub fn paint_wallpaper_section(
             }
         }
         scene.append_transformed(&tiles, (0.0, 0.0), 1.0);
-        // Bottom scrollbar (Lucid slim thumb: idle thin/translucent,
-        // hover wider, pressed accent).
-        if wallpaper_strip_content_width(model.wallpaper_candidates.len()) > strip.w {
-            let mut tip_theme = palette.to_tooltip_theme();
-            tip_theme.primary = palette.primary_rgb;
+        // Scrollbar matches the active scroll axis (vertical beside the column,
+        // horizontal underneath the strip).
+        let mut tip_theme = palette.to_tooltip_theme();
+        tip_theme.primary = palette.primary_rgb;
+        if vertical_mode {
+            let content_h = vertical_content_height(
+                model.wallpaper_candidates.len(),
+                VERTICAL_TILE_H_SETTINGS,
+                VERTICAL_TILE_GAP,
+            );
+            if content_h > strip.h {
+                if let Some(metrics) = glint::widgets::scrollbar_metrics(
+                    wallpaper.scrollbar,
+                    strip.h,
+                    content_h,
+                    scroll_y,
+                    VERTICAL_SCROLLBAR_MIN_THUMB,
+                ) {
+                    glint::widgets::scrollbar_animated(
+                        scene,
+                        metrics,
+                        &tip_theme,
+                        anim.wallpaper_sb_hot,
+                        anim.wallpaper_sb_press,
+                        4.0,
+                        8.0,
+                    );
+                }
+            }
+        } else if wallpaper_strip_content_width(model.wallpaper_candidates.len()) > strip.w {
             if let Some(metrics) = glint::widgets::scrollbar_metrics_h(
                 wallpaper.scrollbar,
                 strip.w,
@@ -3076,24 +3460,355 @@ pub fn paint_wallpaper_section(
     }
 }
 
-pub fn paint_general_page(
+pub fn paint_bar_breadcrumb(
     scene: &mut Scene,
     palette: &Palette,
     model: &SettingsModel,
     layout: &SettingsLayout,
     anim: &SettingsAnim,
 ) {
-    let top = layout.pane.y + 108.0;
-    if let Some(card) = layout.logo_card {
+    let Some(widget_idx) = model.bar_widget else {
+        return;
+    };
+    let Some(back) = bar_breadcrumb_back_rect(layout) else {
+        return;
+    };
+    let (title, subtitle) = bwliss_shell::prefs_schema::BAR_MODULE_PAGES
+        .get(widget_idx)
+        .map_or(("Module", "Bar module"), |p| (p.title, p.blurb));
+    let hit = SettingsHit::BarWidgetBack;
+    let press_t = anim.press(&hit).unwrap_or(0.0).clamp(0.0, 1.0);
+    // Exact match to Edit Mode's 46×46 back badge (`r = 17` -> `12` on press).
+    let radius = (17.0 + (12.0 - 17.0) * press_t).max(8.0);
+    scene.outlined_round_rect(
+        back.x,
+        back.y,
+        back.w,
+        back.h,
+        radius,
+        1.0,
+        palette.with_blur(palette.container_high),
+        with_alpha(palette.outline_variant, 0.55),
+    );
+    if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
+        scene.round_rect(back.x, back.y, back.w, back.h, radius, overlay);
+    }
+    paint_hit_ripple(
+        scene,
+        anim,
+        palette,
+        &hit,
+        RippleSurface::Content,
+        back,
+        [radius; 4],
+    );
+    let ink = if is_hot(model, &hit) {
+        palette.on_surface
+    } else {
+        palette.on_surface_variant
+    };
+    scene.text_anchored(
+        back.cx(),
+        icon_vcenter(back.cy(), 20.0),
+        "arrow_back",
+        20.0,
+        400,
+        ink,
+        FontFamily::Icons,
+        TextAnchor::Center,
+    );
+    let text_x = back.right() + 14.0;
+    scene.text_anchored(
+        text_x,
+        text_vcenter(back.y + 15.0, 18.0),
+        title,
+        18.0,
+        650,
+        palette.on_surface,
+        FontFamily::Sans,
+        TextAnchor::Start,
+    );
+    scene.text_anchored(
+        text_x,
+        text_vcenter(back.y + 34.0, 12.5),
+        subtitle,
+        12.5,
+        450,
+        palette.on_surface_variant,
+        FontFamily::Sans,
+        TextAnchor::Start,
+    );
+}
+
+pub fn paint_section_chips(
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &SettingsModel,
+    layout: &SettingsLayout,
+    anim: &SettingsAnim,
+    scroll: f32,
+) {
+    if layout.section_chips.is_empty() {
+        return;
+    }
+    let anchor_y = layout.pane.y + scroll + 160.0;
+    let active_idx = layout
+        .pref_sections
+        .iter()
+        .rev()
+        .find(|(_, rect)| rect.y <= anchor_y)
+        .map(|(index, _)| *index)
+        .unwrap_or(0);
+    for &(index, label, rect) in &layout.section_chips {
+        let hit = SettingsHit::SectionJump(index);
+        let active = index == active_idx;
+        let radius = rect.h * 0.5;
+        if active {
+            scene.round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                radius,
+                palette.secondary_container,
+            );
+        } else {
+            scene.outlined_round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                radius,
+                1.0,
+                palette.with_blur(palette.container_high),
+                with_alpha(palette.outline_variant, 0.55),
+            );
+        }
+        if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
+            scene.round_rect(rect.x, rect.y, rect.w, rect.h, radius, overlay);
+        }
+        paint_hit_ripple(
+            scene,
+            anim,
+            palette,
+            &hit,
+            RippleSurface::Content,
+            rect,
+            [radius; 4],
+        );
+        let ink = if active {
+            palette.on_secondary_container
+        } else if is_hot(model, &hit) {
+            palette.on_surface
+        } else {
+            palette.on_surface_variant
+        };
+        scene.text_anchored(
+            rect.cx(),
+            text_vcenter(rect.cy(), 12.0),
+            label,
+            12.0,
+            if active { 600 } else { 500 },
+            ink,
+            FontFamily::Sans,
+            TextAnchor::Center,
+        );
+    }
+}
+
+fn status_card_icon(title: &str, fallback: &'static str) -> &'static str {
+    let lower = title.to_ascii_lowercase();
+    if lower.contains("battery") {
+        "battery_full"
+    } else if lower.contains("power") {
+        "bolt"
+    } else if lower.contains("memory") {
+        "memory"
+    } else if lower.contains("sound") || lower.contains("audio") || lower.contains("pcm") {
+        "volume_up"
+    } else if lower.contains("bluetooth") || lower.contains("adapter") {
+        "bluetooth"
+    } else if lower.contains("host") {
+        "dns"
+    } else if lower.contains("shell") || lower.contains("environment") {
+        "terminal"
+    } else if lower.contains("login") {
+        "rocket_launch"
+    } else if lower.contains("mount") || lower.starts_with("/dev/") {
+        "hard_drive"
+    } else {
+        fallback
+    }
+}
+
+fn clean_status_value<'a>(title: &str, value: &'a str) -> &'a str {
+    if let Some(rest) = value.strip_prefix(title) {
+        let rest = rest.trim_start();
+        if !rest.is_empty() {
+            return rest;
+        }
+    }
+    value
+}
+
+pub fn paint_status_strip(
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &SettingsModel,
+    layout: &SettingsLayout,
+) {
+    let Some(strip) = layout.status_strip else {
+        return;
+    };
+    let count = model.status_cards.len().min(4);
+    if count == 0 {
+        return;
+    }
+    let cols = if strip.w >= 460.0 && count > 1 { 2 } else { 1 };
+    let gap = 8.0;
+    let tile_w = (strip.w - gap * (cols - 1) as f32) / cols as f32;
+    let tile_h = 56.0;
+    let fallback_icon = model.page.icon();
+    for (i, (title, value)) in model.status_cards.iter().take(4).enumerate() {
+        let row = i / cols;
+        let col = i % cols;
+        let span_full = cols == 2 && i + 1 == count && count % 2 == 1;
+        let x = if span_full {
+            strip.x
+        } else {
+            strip.x + col as f32 * (tile_w + gap)
+        };
+        let w = if span_full { strip.w } else { tile_w };
+        let y = strip.y + row as f32 * (tile_h + gap);
+        scene.outlined_round_rect(
+            x,
+            y,
+            w,
+            tile_h,
+            16.0,
+            1.0,
+            palette.with_blur(palette.container_high),
+            with_alpha(palette.outline_variant, 0.45),
+        );
+        let icon_cx = x + 26.0;
+        scene.circle(
+            icon_cx,
+            y + tile_h * 0.5,
+            14.0,
+            with_alpha(palette.secondary_container, 0.85),
+        );
+        scene.text_anchored(
+            icon_cx,
+            icon_vcenter(y + tile_h * 0.5, 16.0),
+            status_card_icon(title, fallback_icon),
+            16.0,
+            400,
+            palette.on_secondary_container,
+            FontFamily::Icons,
+            TextAnchor::Center,
+        );
+        let text_x = x + 48.0;
+        let max_w = (w - 64.0).max(40.0);
+        let value = clean_status_value(title, value);
         scene.text(
-            layout.content_x + 22.0,
-            top,
-            "LOGO COLOUR",
+            text_x,
+            text_vcenter(y + 19.0, 11.5),
+            &capped_text(title, max_w, 11.5),
+            11.5,
+            600,
+            palette.on_surface_variant,
+            FontFamily::Sans,
+        );
+        scene.text(
+            text_x,
+            text_vcenter(y + 38.0, 13.5),
+            &capped_text(value, max_w, 13.5),
             13.5,
+            500,
+            palette.on_surface,
+            FontFamily::Sans,
+        );
+    }
+}
+
+pub fn paint_appearance_hero(
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &SettingsModel,
+    layout: &SettingsLayout,
+    anim: &SettingsAnim,
+) {
+    if let Some(hero) = layout.appearance_preview {
+        scene.round_rect(
+            hero.x,
+            hero.y,
+            hero.w,
+            hero.h,
+            SHAPE_L_INC,
+            palette.with_blur(palette.container_high),
+        );
+        scene.text(
+            hero.x + 22.0,
+            text_vcenter(hero.y + 22.0, 11.5),
+            "LIVE PALETTE",
+            11.5,
             600,
             palette.primary,
             FontFamily::Sans,
         );
+        let mode_label = if palette.is_light { "Light" } else { "Dark" };
+        let glass_label =
+            bwliss_shell::prefs_schema::glass::level_label(model.pref_look.blur);
+        scene.text_anchored(
+            hero.right() - 22.0,
+            text_vcenter(hero.y + 22.0, 11.5),
+            format!("{mode_label} · Glass {glass_label}"),
+            11.5,
+            500,
+            palette.on_surface_variant,
+            FontFamily::Sans,
+            TextAnchor::End,
+        );
+
+        let swatches: [(&str, Rgba, Rgba); 5] = [
+            ("Accent", palette.primary, palette.on_primary),
+            ("Tonal", palette.secondary_container, palette.on_secondary_container),
+            ("Surface", palette.container_lowest, palette.on_surface),
+            ("Card", palette.container_highest, palette.on_surface),
+            ("Outline", palette.outline, palette.container_lowest),
+        ];
+        let gap = 8.0;
+        let inner_w = (hero.w - 44.0).max(40.0);
+        let sw_w = ((inner_w - gap * (swatches.len() - 1) as f32) / swatches.len() as f32).max(36.0);
+        let sw_h = 44.0;
+        let sw_y = hero.y + 38.0;
+        let sw_r = (12.0 * model.pref_look.corner_scale.clamp(0.0, 1.5)).clamp(2.0, 20.0);
+        for (i, (name, fill, ink)) in swatches.iter().enumerate() {
+            let sx = hero.x + 22.0 + i as f32 * (sw_w + gap);
+            scene.outlined_round_rect(
+                sx,
+                sw_y,
+                sw_w,
+                sw_h,
+                sw_r,
+                1.0,
+                *fill,
+                with_alpha(palette.outline_variant, 0.45),
+            );
+            scene.text_anchored(
+                sx + sw_w * 0.5,
+                text_vcenter(sw_y + sw_h * 0.5, 12.0),
+                *name,
+                12.0,
+                600,
+                *ink,
+                FontFamily::Sans,
+                TextAnchor::Center,
+            );
+        }
+    }
+
+    if let Some(card) = layout.logo_card {
         scene.round_rect(
             card.x,
             card.y,
@@ -3111,19 +3826,19 @@ pub fn paint_general_page(
         );
         scene.text(
             card.x + 22.0,
-            card.y + 16.0,
+            card.y + 15.0,
             "Bwliss mark",
             15.0,
             600,
             palette.on_surface,
             FontFamily::Sans,
         );
-        let desc_w = (card.w - 44.0).max(40.0);
+        let desc_w = (card.w - 80.0).max(40.0);
         scene.paragraph(
             card.x + 22.0,
-            card.y + 38.0,
+            card.y + 37.0,
             LOGO_DESC,
-            13.5,
+            13.0,
             400,
             palette.on_surface_variant,
             desc_w,
@@ -3213,7 +3928,15 @@ pub fn paint_general_page(
             );
         }
     }
+}
 
+pub fn paint_general_page(
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &SettingsModel,
+    layout: &SettingsLayout,
+    anim: &SettingsAnim,
+) {
     if let Some(wallpaper) = &layout.wallpaper {
         paint_wallpaper_section(scene, palette, model, anim, wallpaper);
     }

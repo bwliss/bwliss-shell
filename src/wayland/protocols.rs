@@ -1829,6 +1829,9 @@ impl KeyboardHandler for App {
         if !self.settings_is_visible() {
             return;
         }
+        if self.settings_modal_key(&event) {
+            return;
+        }
         if self.settings_colour_key(&event) {
             return;
         }

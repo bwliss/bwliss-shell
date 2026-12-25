@@ -190,7 +190,7 @@ impl App {
             .theme
             .with_accent_punch(self.look.accent_punch)
             .with_surface_tint_and_darkness(self.look.surface_tint, self.look.surface_darkness);
-        let glass = self.look.glass_alpha.clamp(0.0, 1.0);
+        let glass = self.look.glass_alpha.clamp(0.94, 1.0);
         let mut scene = Scene::new([0.0; 4]);
         // Build a glint ComboBox view from the live Bwliss font-dropdown
         // state; its popup painter draws the card, search field and rows

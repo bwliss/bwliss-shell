@@ -284,3 +284,52 @@ fn write_easing_editor_proofs_when_requested() {
         let _ = image.save_png(dir.join(format!("settings-windows-easing-{name}.png")));
     }
 }
+
+#[test]
+fn write_settings_overhaul_proofs_when_requested() {
+    let Some(dir) = std::env::var_os("BWLISS_PROOF_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let mut renderer = match Renderer::new_embedded() {
+        Ok(renderer) => renderer,
+        Err(err) => {
+            eprintln!("skip settings proof capture: renderer unavailable: {err}");
+            return;
+        }
+    };
+    renderer.set_font_family("Allo Variable");
+    let theme = ThemePalette::default();
+    let look = LookConfig::default();
+
+    for (slug, page, scroll) in [
+        ("appearance", SettingsPage::Appearance, 0.0f32),
+        ("bar", SettingsPage::Bar, 0.0),
+        ("bar-scrolled", SettingsPage::Bar, 520.0),
+        ("windows", SettingsPage::Windows, 0.0),
+        ("power", SettingsPage::Power, 0.0),
+    ] {
+        let mut model = SettingsModel::new("adapter".to_owned());
+        model.page = page;
+        model.width = 1180.0;
+        model.height = 800.0;
+        model.user_display = "Miles".to_owned();
+        model.user_subtitle = "Local account".to_owned();
+        model.user_initials = "M".to_owned();
+        if page_shows_status_strip(page) {
+            model.status_cards = bwliss_shell::prefs_schema::system::info_cards(page.slug());
+        }
+        let anim = SettingsAnim::snap(&model);
+        let (base, content, chrome, _, _) =
+            settings_scene_layers(&model, &theme, &anim, &look, true, scroll);
+        let mut composed = Scene::new([0.08, 0.07, 0.09, 1.0]);
+        composed.append_transformed(&base, (0.0, 0.0), 1.0);
+        composed.append_transformed(&content, (0.0, 0.0), 1.0);
+        composed.append_transformed(&chrome, (0.0, 0.0), 1.0);
+        let image = renderer
+            .render_to_image(&composed, 1180, 800)
+            .expect("settings overhaul offscreen render");
+        let _ = image.save_png(dir.join(format!("settings-{slug}.png")));
+    }
+}

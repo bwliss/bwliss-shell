@@ -543,13 +543,39 @@ impl Form<'_> {
         let foot = self.take(43.0, 8.0);
         if self.visible(foot) {
             let gap = self.dp(8.0);
-            let copy = rect(foot.x, foot.y, (foot.w - gap) * 0.41, foot.h);
+            let pick_w = foot.h;
+            let pick_rect = rect(foot.x, foot.y, pick_w, foot.h);
+            let rest_x = pick_rect.right() + gap;
+            let rest_w = (foot.right() - rest_x).max(0.0);
+            let copy = rect(rest_x, foot.y, (rest_w - gap) * 0.44, foot.h);
             let apply = rect(
                 copy.right() + gap,
                 foot.y,
                 foot.right() - copy.right() - gap,
                 foot.h,
             );
+            chip(
+                self.scene,
+                pick_rect,
+                pick_rect.h * 0.5,
+                ink(self.theme.surface_container_highest, self.alpha),
+            );
+            if self.hover == Some(&Action::PickFromScreen) {
+                chip(
+                    self.scene,
+                    pick_rect,
+                    pick_rect.h * 0.5,
+                    ink(self.theme.on_surface, self.alpha * 0.12),
+                );
+            }
+            glyph(
+                self.scene,
+                pick_rect,
+                "colorize",
+                self.dp(18.0),
+                ink(self.theme.on_surface, self.alpha),
+            );
+            self.interactive(pick_rect, Action::PickFromScreen);
             for (r, title, action, fill, text) in [
                 (
                     copy,

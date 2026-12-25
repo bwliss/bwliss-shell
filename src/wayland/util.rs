@@ -15,7 +15,7 @@ pub const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 pub const WEATHER_INTERVAL: Duration = Duration::from_secs(30);
 pub const KEYBOARD_LAYOUT_INTERVAL: Duration = Duration::from_millis(250);
 pub const BRIGHTNESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
-pub const OSD_DRAG_SEND_INTERVAL: Duration = Duration::from_millis(45);
+pub const OSD_DRAG_SEND_INTERVAL: Duration = Duration::from_millis(16);
 pub const DOCK_LAUNCHER_KEY: &str = "__bwliss_launcher__";
 pub static SCREENSHOT_TEMP_SERIAL: AtomicU64 = AtomicU64::new(0);
 

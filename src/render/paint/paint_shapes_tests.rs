@@ -9,8 +9,8 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
     // Scene glass follows the model's (snapped, locked-level) look.
     let palette =
         Palette::from_theme_with_glass(&ThemePalette::default(), model.pref_look.glass_alpha);
-    // Wallpaper page: bespoke logo and wallpaper blocks.
-    model.page = SettingsPage::General;
+    // Appearance page owns the logo chips; General owns the wallpaper picker.
+    model.page = SettingsPage::Appearance;
     let layout = settings_layout(model.width, model.height, model.page);
     let scene = settings_scene(&model);
     let card = layout.logo_card.unwrap();
@@ -52,8 +52,17 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
     assert!((unselected_rect.radii[0] - SHAPE_S).abs() < 0.01);
 
     model.keyboard_focus = true;
+    let focused_app = settings_scene(&model);
+    assert!(focused_app.rects.iter().any(|rect| {
+        (rect.x - (selected_chip.x - 2.0)).abs() < 1e-4
+            && (rect.y - (selected_chip.y - 2.0)).abs() < 1e-4
+            && rect.border == Some((2.0, palette.secondary))
+    }));
+
+    model.page = SettingsPage::General;
+    let wp_layout = settings_layout(model.width, model.height, model.page);
     let focused = settings_scene(&model);
-    let wallpaper = layout.wallpaper.unwrap();
+    let wallpaper = wp_layout.wallpaper.unwrap();
     assert!(focused.rects.iter().any(|rect| {
         (rect.x - (wallpaper.next.x - 2.0)).abs() < 1e-4
             && (rect.y - (wallpaper.next.y - 2.0)).abs() < 1e-4
@@ -63,11 +72,6 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
         (rect.x - wallpaper.next.x).abs() < 1e-4
             && (rect.y - wallpaper.next.y).abs() < 1e-4
             && rect.fill == with_alpha(palette.on_primary, STATE_FOCUS)
-    }));
-    assert!(focused.rects.iter().any(|rect| {
-        (rect.x - (selected_chip.x - 2.0)).abs() < 1e-4
-            && (rect.y - (selected_chip.y - 2.0)).abs() < 1e-4
-            && rect.border == Some((2.0, palette.secondary))
     }));
 
     // Appearance page header/nav use the shared type roles and accent ink.

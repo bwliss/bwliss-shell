@@ -708,10 +708,18 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
     );
 
     assert_eq!(scene.clear, hex(0x000000, 0.0));
-    // Theme.bg glass shell at .32 alpha, notch top radii only.
+    // Frosted glass shell keeps an opaque-enough tint floor over dark wallpapers.
     let shell = &scene.rects[0];
-    assert_eq!(shell.fill, palette.container);
-    assert!((shell.fill[3] - 0.235).abs() < 1e-6);
+    assert_eq!(
+        shell.fill,
+        [
+            palette.container[0],
+            palette.container[1],
+            palette.container[2],
+            0.84
+        ]
+    );
+    assert!((shell.fill[3] - 0.84).abs() < 1e-6);
     assert!((shell.fill[0] - 0x21 as f32 / 255.0).abs() < 1e-6);
     assert_eq!(shell.radii, [14.0, 14.0, 0.0, 0.0]);
     assert_eq!(shell.border, None, "outline width 0 draws no border");

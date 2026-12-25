@@ -13,8 +13,8 @@ use bwliss_shell::notify::{
 };
 
 use super::{
-    overlay_for, paint_switch, text_vcenter, FontFamily, Palette, Rect, Scene, SettingsAnim,
-    SettingsHit, SettingsLayout, SettingsModel, TypeRole, SHAPE_L_INC,
+    overlay_for, paint_switch, pref_page, text_vcenter, FontFamily, Palette, Rect, Scene,
+    SettingsAnim, SettingsHit, SettingsLayout, SettingsModel, TypeRole,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,27 +122,27 @@ impl NotificationSetting {
     fn title(self) -> &'static str {
         match self {
             Popups => "Show popups",
-            Count => "How many at once",
-            Timeout => "How long one stays",
-            AppTimeout => "Let applications set their own",
-            Urgent => "Keep urgent ones up",
-            Body => "Show the message",
-            BodyLines => "Lines of message",
-            Actions => "Show buttons",
+            Count => "Max visible at once",
+            Timeout => "Display duration",
+            AppTimeout => "Use app timeout",
+            Urgent => "Keep urgent notifications visible",
+            Body => "Show message text",
+            BodyLines => "Message lines",
+            Actions => "Show action buttons",
             DoNotDisturb => "Do not disturb",
-            AllowCritical => "Let urgent ones through",
+            AllowCritical => "Allow urgent notifications",
             DndFullscreen => "Silence in fullscreen",
             QuietHours => "Quiet hours",
-            QuietFrom => "Quiet from",
-            QuietTo => "Quiet until",
-            Sound => "Play a sound",
-            SoundUrgentOnly => "Only urgent sounds",
+            QuietFrom => "Start time",
+            QuietTo => "End time",
+            Sound => "Notification sound",
+            SoundUrgentOnly => "Urgent notifications only",
             Grouping => "Group by app",
-            InlineReply => "Inline replies",
+            InlineReply => "Quick replies",
             ShowIcons => "Show app icons",
             Timestamps => "Show timestamps",
-            Progress => "Show progress",
-            History => "Notifications to keep",
+            Progress => "Show progress bars",
+            History => "History limit",
         }
     }
 
@@ -220,19 +220,38 @@ mod tests {
     }
 }
 
+fn section_start(setting: NotificationSetting) -> Option<&'static str> {
+    match setting {
+        Popups => Some("Popups"),
+        DoNotDisturb => Some("Focus & quiet hours"),
+        Sound => Some("Sound"),
+        Grouping => Some("Behaviour"),
+        ShowIcons => Some("Appearance"),
+        History => Some("History"),
+        _ => None,
+    }
+}
+
+fn section_end(setting: NotificationSetting) -> bool {
+    matches!(
+        setting,
+        Actions | QuietTo | SoundUrgentOnly | InlineReply | Progress | History
+    )
+}
+
 fn rows(layout: &SettingsLayout) -> impl Iterator<Item = (NotificationSetting, Rect)> + '_ {
-    let mut y = layout.pane.y + 138.0;
+    let mut y = layout.pane.y + 134.0;
     ROWS.into_iter().map(move |setting| {
         if matches!(
             setting,
             DoNotDisturb | Sound | Grouping | ShowIcons | History
         ) {
-            y += 40.0;
+            y += 38.0;
         }
         let h = if setting.range().is_some() {
-            120.0
+            82.0
         } else {
-            60.0
+            58.0
         };
         let row = Rect {
             x: layout.content_x,
@@ -247,10 +266,10 @@ fn rows(layout: &SettingsLayout) -> impl Iterator<Item = (NotificationSetting, R
 
 fn slider_bounds(row: Rect) -> Rect {
     Rect {
-        x: row.x + 16.0,
-        y: row.bottom() - 58.0,
-        w: (row.w - 32.0).max(1.0),
-        h: 44.0,
+        x: row.x + 22.0,
+        y: row.bottom() - 40.0,
+        w: (row.w - 44.0).max(1.0),
+        h: 32.0,
     }
 }
 
@@ -289,22 +308,14 @@ pub(super) fn paint(
     anim: &SettingsAnim,
 ) {
     for (setting, row) in rows(layout) {
-        let heading = match setting {
-            Popups => Some("POPUPS"),
-            DoNotDisturb => Some("QUIET AND FOCUS"),
-            Sound => Some("SOUND"),
-            Grouping => Some("BEHAVIOUR"),
-            ShowIcons => Some("APPEARANCE"),
-            History => Some("HISTORY"),
-            _ => None,
-        };
+        let heading = section_start(setting);
         if let Some(heading) = heading {
             scene.text(
-                row.x + 16.0,
-                row.y - 25.0,
+                row.x + 22.0,
+                row.y - 24.0,
                 heading,
-                palette.role_size(TypeRole::LabelLarge),
-                TypeRole::LabelLarge.weight(),
+                13.5,
+                600,
                 palette.primary,
                 FontFamily::Sans,
             );
@@ -318,21 +329,26 @@ pub(super) fn paint(
             _ => model.notification_value(setting),
         };
         let title = setting.title();
-        scene.round_rect(
+        let top = if heading.is_some() { 16.0 } else { 6.0 };
+        let bottom = if section_end(setting) { 16.0 } else { 6.0 };
+        let radii = [top, top, bottom, bottom];
+        scene.round_rect_radii(
             row.x,
             row.y,
             row.w,
             row.h,
-            SHAPE_L_INC,
+            radii,
             palette.with_blur(palette.container_high),
         );
-        if let Some(overlay) = overlay_for(
-            model,
-            anim,
-            &SettingsHit::NotificationToggle(setting),
-            palette,
-        ) {
-            scene.round_rect(row.x, row.y, row.w, row.h, SHAPE_L_INC, overlay);
+        if setting.range().is_none() {
+            if let Some(overlay) = overlay_for(
+                model,
+                anim,
+                &SettingsHit::NotificationToggle(setting),
+                palette,
+            ) {
+                scene.round_rect_radii(row.x, row.y, row.w, row.h, radii, overlay);
+            }
         }
         let title_ink = if enabled {
             palette.on_surface
@@ -341,12 +357,12 @@ pub(super) fn paint(
         };
         let title_size = palette.role_size(TypeRole::BodyLarge);
         let title_y = if setting.range().is_some() {
-            row.y + 12.0
+            row.y + 13.0
         } else {
             text_vcenter(row.cy(), title_size)
         };
         scene.text(
-            row.x + 16.0,
+            row.x + 22.0,
             title_y,
             title,
             title_size,
@@ -363,12 +379,13 @@ pub(super) fn paint(
                 QuietFrom | QuietTo => format!("{:02}:{:02}", value / 60, value % 60),
                 _ => value.to_string(),
             };
-            super::settings_slider(
+            pref_page::paint_compact_slider(
                 scene,
                 palette,
                 model,
                 anim,
                 setting.key(),
+                row,
                 track,
                 t,
                 (max - min) / setting.step(),
@@ -377,7 +394,7 @@ pub(super) fn paint(
             );
         } else {
             let switch = Rect {
-                x: row.right() - 68.0,
+                x: row.right() - 22.0 - 52.0,
                 y: row.cy() - 16.0,
                 w: 52.0,
                 h: 32.0,

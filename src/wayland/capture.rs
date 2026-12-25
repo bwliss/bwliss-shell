@@ -1888,6 +1888,8 @@ impl App {
                         }
                     }
                 } else {
+                    let mut close_colour_overlay = false;
+                    let mut picked_colour: Option<[u8; 3]> = None;
                     let colour_or_text = {
                         let Some(surface) = self.screenshot.as_mut() else {
                             return;
@@ -1895,7 +1897,14 @@ impl App {
                         if surface.state.mode == screenshot::OverlayMode::Colour {
                             let image = surface.image.clone();
                             let picked = surface.state.pick_colour_at(&image, x, y, mods.shift);
-                            if picked.is_none() {
+                            if let Some(sample) = picked {
+                                picked_colour = Some(sample.rgb);
+                                // Always dismiss the colour picker overlay on click when
+                                // not holding Shift to accumulate a palette (or always when
+                                // picking into a colour editor).
+                                close_colour_overlay =
+                                    !mods.shift || self.pending_colour_pick.is_some();
+                            } else {
                                 surface.state.notify_error("No colour under the pointer");
                             }
                         } else {
@@ -1905,6 +1914,15 @@ impl App {
                             && surface.state.has_selection()
                             && surface.state.phase == screenshot::OverlayPhase::Selected
                     };
+                    if let Some(rgb) = picked_colour {
+                        if let Some(target) = self.pending_colour_pick.take() {
+                            self.apply_picked_colour(rgb, target);
+                        }
+                    }
+                    if close_colour_overlay {
+                        self.destroy_screenshot_surface();
+                        return;
+                    }
                     if colour_or_text {
                         self.ocr_screenshot();
                     }

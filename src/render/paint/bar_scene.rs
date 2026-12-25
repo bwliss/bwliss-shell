@@ -1309,41 +1309,7 @@ pub fn paint_full_bar(
             w: spec.icon_size,
             h: spec.icon_size,
         };
-        if spec.controls {
-            let play = Rect {
-                x: x + spec.skip_w + spec.skip_gap,
-                y: cy - spec.button_h * 0.5,
-                w: spec.button_w,
-                h: spec.button_h,
-            };
-            paint_media_play(scene, palette, look, anim, play, media.status);
-            for (centre, glyph, enabled) in [
-                (
-                    x + spec.skip_w * 0.5,
-                    "skip_previous",
-                    model.media_can_previous,
-                ),
-                (
-                    play.right() + spec.skip_gap + spec.skip_w * 0.5,
-                    "skip_next",
-                    model.media_can_next,
-                ),
-            ] {
-                let size = look.bar_dp(16.0);
-                scene.text_anchored(
-                    centre,
-                    icon_vcenter(cy, size),
-                    glyph,
-                    size,
-                    400,
-                    with_alpha(palette.on_surface, if enabled { 1.0 } else { 0.38 }),
-                    FontFamily::Icons,
-                    TextAnchor::Center,
-                );
-                scene.icon_fill(1.0);
-            }
-            x += spec.button_w + 2.0 * (spec.skip_w + spec.skip_gap);
-        } else if spec.cover {
+        if spec.cover {
             if let Some(art) = model.media_art.as_ref() {
                 scene.image_rounded(
                     icon_rect.x,
@@ -1493,7 +1459,41 @@ pub fn paint_full_bar(
             }
             x += spec.title_w;
         }
-        if spec.show_play {
+        if spec.controls {
+            x += spec.spacing;
+            let play = Rect {
+                x: x + spec.skip_w + spec.skip_gap,
+                y: cy - spec.button_h * 0.5,
+                w: spec.button_w,
+                h: spec.button_h,
+            };
+            paint_media_play(scene, palette, look, anim, play, media.status);
+            for (centre, glyph, enabled) in [
+                (
+                    x + spec.skip_w * 0.5,
+                    "skip_previous",
+                    model.media_can_previous,
+                ),
+                (
+                    play.right() + spec.skip_gap + spec.skip_w * 0.5,
+                    "skip_next",
+                    model.media_can_next,
+                ),
+            ] {
+                let size = look.bar_dp(16.0);
+                scene.text_anchored(
+                    centre,
+                    icon_vcenter(cy, size),
+                    glyph,
+                    size,
+                    400,
+                    with_alpha(palette.on_surface, if enabled { 1.0 } else { 0.38 }),
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
+                scene.icon_fill(1.0);
+            }
+        } else if spec.show_play {
             x += spec.spacing;
             let button = Rect {
                 x,

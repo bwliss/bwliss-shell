@@ -85,6 +85,19 @@ pub struct SettingsState {
     pub presented_page: Option<SettingsPage>,
     pub font_dropdown: Option<FontDropdownState>,
     pub open_section: Option<usize>,
+    pub expanded_sections: Vec<usize>,
+    /// Focused bar widget section open in breadcrumb full-view on `SettingsPage::Bar`.
+    pub bar_widget: Option<usize>,
+    /// Horizontal slide transition between Bar overview (page 0) and a
+    /// focused bar module view (page 1).
+    pub bar_widget_slides: glint::SlideView,
+    /// Saved Bar overview scroll offset restored when sliding back.
+    pub bar_overview_scroll: f32,
+    pub armed_reset: Option<Instant>,
+    pub(super) reset_modal: Option<super::settings_modals::ResetModalState>,
+    pub(super) tz_picker: Option<super::settings_modals::TimezonePickerState>,
+    pub status_cards: Vec<(String, String)>,
+    pub status_cards_page: Option<SettingsPage>,
     pub(super) colour: Option<super::surface_edit::SettingsColour>,
     pub font_focus_key: Option<&'static str>,
     pub focused_control: Option<SettingsHit>,

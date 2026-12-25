@@ -29,13 +29,14 @@ fn page_slugs_round_trip_and_fold_to_hosts() {
     assert_eq!(SettingsPage::from_slug("glass"), SettingsPage::Appearance);
     assert_eq!(
         SettingsPage::from_slug("environment"),
-        SettingsPage::Appearance
+        SettingsPage::Environment
     );
     assert_eq!(SettingsPage::from_slug("dock"), SettingsPage::Dock);
     assert_eq!(
         SettingsPage::from_slug("contextmenus"),
-        SettingsPage::Windows
+        SettingsPage::Titlebar
     );
+    assert_eq!(SettingsPage::from_slug("keybinds"), SettingsPage::Input);
     assert_eq!(SettingsPage::from_slug("idle"), SettingsPage::Power);
     assert_eq!(
         SettingsPage::from_slug("notifications"),
@@ -85,17 +86,11 @@ fn wallpaper_section_fits_general_page_at_configured_sizes() {
         (720.0, 520.0),
     ] {
         let layout = settings_layout(width, height, SettingsPage::General);
-        let logo = layout.logo_card.expect("general logo card missing");
         let wallpaper = layout.wallpaper.expect("general wallpaper section missing");
         let pane = layout.pane;
         assert!(wallpaper.card.x >= pane.x && wallpaper.card.right() <= pane.right());
-        // Full-width stacked card (the old SHELL side column is gone).
         assert_eq!(wallpaper.card.w, layout.content_w, "{width}x{height}");
         assert_eq!(wallpaper.card.x, layout.content_x, "{width}x{height}");
-        assert!(
-            wallpaper.card.y >= logo.bottom(),
-            "wallpaper overlaps logo at {width}x{height}"
-        );
         assert!(wallpaper.prev.w >= 84.0 && wallpaper.next.w >= 84.0);
         assert!(wallpaper.prev.right() < wallpaper.next.x);
         assert_eq!(wallpaper.prev.y, wallpaper.next.y);
@@ -137,9 +132,12 @@ fn wallpaper_buttons_are_hit_testable_and_do_not_steal_other_hits() {
             settings_hit(&model, close.cx(), close.cy()),
             Some(SettingsHit::Close)
         );
-        let first_logo = layout.logo_chips[0].1;
+        let mut app_model = model.clone();
+        app_model.page = SettingsPage::Appearance;
+        let app_layout = settings_layout(width, height, SettingsPage::Appearance);
+        let first_logo = app_layout.logo_chips[0].1;
         assert_eq!(
-            settings_hit(&model, first_logo.cx(), first_logo.cy()),
+            settings_hit(&app_model, first_logo.cx(), first_logo.cy()),
             Some(SettingsHit::Logo(LogoColor::ALL[0]))
         );
     }
@@ -199,13 +197,18 @@ fn wallpaper_strip_hit_testing_paint_and_scroll() {
             < 0.01
     );
 
-    // Paint: one real thumbnail image, placeholders for the rest, and a
-    // selected ring on the current wallpaper's tile.
+    // Paint: only the decoded thumb paints as images (1 flat centre card or
+    // 22 perspective-tilted slices for an off-centre 3D card), placeholders
+    // for the rest, and a selected ring on the current wallpaper's tile.
     let scene = settings_scene(&model0);
-    assert_eq!(
-        scene.images.len(),
-        1,
-        "only the decoded thumb paints as an image"
+    assert!(
+        !scene.images.is_empty(),
+        "the decoded thumb must paint as image(s)"
+    );
+    let first_asset = &scene.images[0].asset;
+    assert!(
+        scene.images.iter().all(|img| std::sync::Arc::ptr_eq(&img.asset, first_asset)),
+        "only the decoded thumb asset may paint as images"
     );
     assert!(
         scene.rects.iter().any(|r| r.border.is_some()),

@@ -39,7 +39,7 @@ fn logo_choices_are_named_laid_out_and_hit_testable() {
         vec!["Accent", "Secondary", "Tertiary", "On surface", "Original"]
     );
     let mut model = SettingsModel::new("adapter".to_owned());
-    model.page = SettingsPage::General;
+    model.page = SettingsPage::Appearance;
     let layout = settings_layout(model.width, model.height, model.page);
     assert_eq!(layout.logo_chips.len(), LogoColor::ALL.len());
     assert!(layout.logo_card.is_some());
@@ -59,7 +59,7 @@ fn logo_choices_are_named_laid_out_and_hit_testable() {
         assert!(pair[0].1.right() < pair[1].1.x);
     }
     // Minimum window size still lays the chips inside the pane.
-    let narrow = settings_layout(720.0, 520.0, SettingsPage::General);
+    let narrow = settings_layout(720.0, 520.0, SettingsPage::Appearance);
     assert!(narrow
         .logo_chips
         .last()
@@ -185,7 +185,7 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
         );
         assert!(!scene.texts.is_empty());
     }
-    model.page = SettingsPage::General;
+    model.page = SettingsPage::Appearance;
     let settings = settings_scene_with_palette(&model, &theme);
     assert!(settings
         .rects
@@ -194,7 +194,7 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
     assert!(settings
         .texts
         .iter()
-        .any(|text| text.text == "LOGO COLOUR" && text.color == palette.primary));
+        .any(|text| text.text == "LIVE PALETTE" && text.color == palette.primary));
     assert!(settings
         .rects
         .iter()

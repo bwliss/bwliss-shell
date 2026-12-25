@@ -110,6 +110,17 @@ impl App {
                 return;
             }
         }
+        // Never let a stale status/brightness feedback echo cancel an active
+        // drag or overwrite the value the user is scrubbing right now.
+        if let Some(surface) = self.osd.as_ref() {
+            if surface.active
+                && surface.drag.is_some()
+                && surface.model.kind == model.kind
+                && !osd_is_event(model.kind)
+            {
+                return;
+            }
+        }
         let now = Instant::now();
         if self.osd.is_none() {
             if let Err(err) = self.ensure_osd_surface(model, now, true) {
@@ -521,18 +532,11 @@ impl App {
             | OsdKind::Wifi => return,
         };
         let percent = value.min(100);
-        if !status::send_audio_command(status::AudioCommand::SetVolume { target, percent }) {
+        if !enqueue_osd_audio_command(target, percent, unmute) {
             eprintln!(
                 "Bwliss: OSD: could not start wpctl for {}",
                 kind.label().to_lowercase()
             );
-            return;
-        }
-        if unmute {
-            let _ = status::send_audio_command(status::AudioCommand::SetMute {
-                target,
-                muted: false,
-            });
         }
     }
 
@@ -571,12 +575,13 @@ impl App {
                 return;
             }
             surface.model.value = f32::from(value);
+            surface.display_value = f32::from(value);
+            surface.value_from = f32::from(value);
+            surface.value_to = f32::from(value);
             surface.model.muted = false;
             surface.started = started;
             if let Some(drag) = surface.drag.as_mut() {
-                if drag.sent_value != value
-                    && now.saturating_duration_since(drag.sent_at) >= OSD_DRAG_SEND_INTERVAL
-                {
+                if drag.sent_value != value {
                     drag.sent_value = value;
                     drag.sent_at = now;
                     send = true;
@@ -588,6 +593,7 @@ impl App {
             self.send_osd_audio(kind, value, false);
         }
         self.dirty_osd = true;
+        self.render_osd();
     }
 
     pub(super) fn osd_pointer(&mut self, event: &PointerEventKind, position: (f64, f64)) {
@@ -644,10 +650,14 @@ impl App {
                 self.osd_tracker.record_audio(model_kind, value, false);
                 self.send_osd_audio(model_kind, value, was_muted);
                 self.dirty_osd = true;
+                self.render_osd();
             }
             PointerEventKind::Motion { .. } => {
+                let hovering = card.contains(x, y);
+                let mut changed = false;
                 if let Some(surface) = self.osd.as_mut() {
-                    surface.hover = card.contains(x, y);
+                    changed = surface.hover != hovering;
+                    surface.hover = hovering;
                 }
                 let drag_kind = self
                     .osd
@@ -655,8 +665,9 @@ impl App {
                     .and_then(|surface| surface.drag.as_ref().map(|drag| drag.kind));
                 if let Some(kind) = drag_kind {
                     self.osd_drag_to(kind, x, logical_w, logical_h, now);
+                } else if changed {
+                    self.dirty_osd = true;
                 }
-                self.dirty_osd = true;
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 let Some(drag) = self.osd.as_mut().and_then(|surface| surface.drag.take()) else {
@@ -687,16 +698,94 @@ impl App {
                     self.send_osd_audio(drag.kind, value, false);
                 }
                 self.dirty_osd = true;
+                self.render_osd();
             }
             PointerEventKind::Leave { .. } => {
                 if let Some(surface) = self.osd.as_mut() {
-                    surface.drag = None;
                     surface.hover = false;
                 }
                 self.dirty_osd = true;
             }
             _ => {}
         }
+    }
+}
+
+fn enqueue_osd_audio_command(target: status::AudioTarget, percent: u8, unmute: bool) -> bool {
+    use std::sync::{mpsc, Arc, Mutex, OnceLock};
+
+    struct AudioSliderWorker {
+        pending: Arc<Mutex<Option<(status::AudioTarget, u8, bool)>>>,
+        wake: mpsc::SyncSender<()>,
+    }
+
+    static WORKER: OnceLock<Option<AudioSliderWorker>> = OnceLock::new();
+    let Some(worker) = WORKER
+        .get_or_init(|| {
+            let (wake, wake_rx) = mpsc::sync_channel::<()>(1);
+            let pending: Arc<Mutex<Option<(status::AudioTarget, u8, bool)>>> =
+                Arc::new(Mutex::new(None));
+            let thread_pending = Arc::clone(&pending);
+            std::thread::Builder::new()
+                .name("bwliss-osd-audio".to_owned())
+                .spawn(move || {
+                    while wake_rx.recv().is_ok() {
+                        loop {
+                            let next = {
+                                let mut guard = thread_pending
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                guard.take()
+                            };
+                            let Some((target, percent, unmute)) = next else {
+                                break;
+                            };
+                            let vol_args =
+                                status::AudioCommand::SetVolume { target, percent }.args();
+                            let vol_refs: Vec<&str> = vol_args.iter().map(String::as_str).collect();
+                            let _ = std::process::Command::new("wpctl")
+                                .args(&vol_refs)
+                                .stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .status();
+                            if unmute {
+                                let mute_args = status::AudioCommand::SetMute {
+                                    target,
+                                    muted: false,
+                                }
+                                .args();
+                                let mute_refs: Vec<&str> =
+                                    mute_args.iter().map(String::as_str).collect();
+                                let _ = std::process::Command::new("wpctl")
+                                    .args(&mute_refs)
+                                    .stdin(std::process::Stdio::null())
+                                    .stdout(std::process::Stdio::null())
+                                    .stderr(std::process::Stdio::null())
+                                    .status();
+                            }
+                        }
+                    }
+                })
+                .ok()?;
+            Some(AudioSliderWorker { pending, wake })
+        })
+        .as_ref()
+    else {
+        return false;
+    };
+
+    {
+        let mut guard = worker
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let pending_unmute = guard.is_some_and(|(_, _, u)| u) || unmute;
+        *guard = Some((target, percent, pending_unmute));
+    }
+    match worker.wake.try_send(()) {
+        Ok(()) | Err(mpsc::TrySendError::Full(())) => true,
+        Err(mpsc::TrySendError::Disconnected(())) => false,
     }
 }
 

@@ -290,6 +290,9 @@ impl App {
         };
         if let Some(settings) = self.settings.as_mut() {
             settings.open_section = Some(index);
+            if !settings.expanded_sections.contains(&index) {
+                settings.expanded_sections.push(index);
+            }
         }
     }
 
@@ -370,6 +373,19 @@ impl App {
             presented_page: None,
             font_dropdown: None,
             open_section: Some(0),
+            expanded_sections: Vec::new(),
+            bar_widget: None,
+            bar_widget_slides: glint::SlideView::horizontal(2).with_duration(0.28),
+            bar_overview_scroll: 0.0,
+            armed_reset: None,
+            reset_modal: None,
+            tz_picker: None,
+            status_cards: if crate::render::paint::page_shows_status_strip(self.page) {
+                bwliss_shell::prefs_schema::system::info_cards(self.page.slug())
+            } else {
+                Vec::new()
+            },
+            status_cards_page: Some(self.page),
             colour: None,
             font_focus_key: None,
             focused_control: None,
@@ -529,6 +545,14 @@ impl App {
             font_scroll_rows: settings.font_scroll.map(|(current, _)| current),
             fold_sections: false,
             open_section: settings.open_section,
+            expanded_sections: settings.expanded_sections.clone(),
+            bar_widget: settings.bar_widget,
+            bar_widget_slide: settings.bar_widget_slides.position(),
+            bar_overview_scroll: settings.bar_overview_scroll,
+            reset_armed: settings
+                .armed_reset
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(8)),
+            status_cards: settings.status_cards.clone(),
             font_dropdown: settings.font_dropdown.as_ref().map(|dropdown| {
                 crate::render::paint::FontDropdownModel {
                     key: dropdown.key,
@@ -1491,6 +1515,12 @@ impl App {
             .as_mut()
             .and_then(|settings| settings.armed_action.take())
             .filter(|(_, at)| at.elapsed() < Duration::from_secs(10));
+        let reset_confirmed = self
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.armed_reset.take())
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(8))
+            && matches!(hit, SettingsHit::ResetPage(_));
         let action_confirmed = matches!(&hit, SettingsHit::PrefAction(key)
             if previously_armed.is_some_and(|(armed, _)| armed == *key));
         match hit {
@@ -1556,6 +1586,9 @@ impl App {
             // Drag marker: activation only ever fires with the live
             // `PrefEasing` value computed at the release point.
             SettingsHit::PrefEasingPress(..) => {}
+            SettingsHit::PrefChoice("timeZone", _) => {
+                self.open_timezone_picker();
+            }
             SettingsHit::PrefChoice("colorMode", mode) => {
                 let mut prefs = self.prefs.clone();
                 prefs.extra.insert("colorMode".into(), mode.into());
@@ -1645,6 +1678,7 @@ impl App {
             }
             SettingsHit::PrefAction("chooseOutlineColor") => self.open_settings_colour(true),
             SettingsHit::PrefAction("chooseThemeColor") => self.open_settings_colour(false),
+            SettingsHit::PrefAction("chooseTimeZone") => self.open_timezone_picker(),
             SettingsHit::PrefAction(key) => {
                 if action_confirmed {
                     // Lucid's confirm dialog resolving to its action:
@@ -1716,6 +1750,15 @@ impl App {
                 let old_y = self.settings_section_y(index);
                 self.close_font_dropdown(false);
                 if let Some(settings) = self.settings.as_mut() {
+                    if let Some(pos) = settings
+                        .expanded_sections
+                        .iter()
+                        .position(|i| *i == index)
+                    {
+                        settings.expanded_sections.remove(pos);
+                    } else {
+                        settings.expanded_sections.push(index);
+                    }
                     settings.open_section = if settings.open_section == Some(index) {
                         None
                     } else {
@@ -1731,58 +1774,54 @@ impl App {
                 }
                 self.dirty_settings = true;
             }
-            SettingsHit::ResetPage(page) => {
-                if page == SettingsPage::Appearance {
-                    // Merged page reset: clears every folded section's
-                    // keys (incl. the environment rows and envAdopted),
-                    // re-runs palette generation on the restored
-                    // defaults, then adopts the machine's fonts afresh
-                    // like the old Environment reset/re-read.
-                    self.close_font_dropdown(false);
-                    let mut prefs = self.prefs.clone();
-                    if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, "appearance")
-                    {
-                        self.save_preferences_direct(prefs);
+            SettingsHit::BarWidgetOpen(index) => {
+                self.close_font_dropdown(false);
+                let reduced = self.motion.reduced;
+                if let Some(settings) = self.settings.as_mut() {
+                    if settings.bar_widget.is_none() {
+                        settings.bar_overview_scroll = settings.scroll;
                     }
-                    self.spawn_palette_regeneration("themeId");
-                    self.adopt_env_fonts_now();
-                    spawn_env_font_apply(&self.look, &self.prefs.extra);
-                    if let Some(settings) = self.settings.as_mut() {
-                        settings.scroll = 0.0;
-                        settings.scroll_target = 0.0;
-                    }
-                    self.dirty_settings = true;
-                } else if page.slug() == "environment" {
-                    // The Environment reset clears envAdopted (Lucid's
-                    // re-read): adopt the machine's fonts afresh, writing
-                    // nothing back out.
-                    self.reset_environment_and_adopt();
-                    if let Some(settings) = self.settings.as_mut() {
-                        settings.scroll = 0.0;
-                        settings.scroll_target = 0.0;
-                    }
-                    self.dirty_settings = true;
-                } else {
-                    self.close_font_dropdown(false);
-                    let mut prefs = self.prefs.clone();
-                    if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, page.slug()) {
-                        // Resetting a palette page clears its keys without
-                        // reaching apply_saved_preference_effect; re-run
-                        // the generator so the live palette matches the
-                        // restored defaults (spawn reads post-reset prefs).
-                        let palette_page =
-                            matches!(page.slug(), "theme" | "colours" | "palettes" | "appearance");
-                        self.save_preferences_direct(prefs);
-                        if palette_page {
-                            self.spawn_palette_regeneration("themeId");
-                        }
-                        if let Some(settings) = self.settings.as_mut() {
-                            settings.scroll = 0.0;
-                            settings.scroll_target = 0.0;
-                        }
-                        self.dirty_settings = true;
+                    settings.bar_widget = Some(index);
+                    settings.bar_widget_slides.reduced_motion = reduced;
+                    settings.bar_widget_slides.set_page(1);
+                    settings.scroll = 0.0;
+                    settings.scroll_target = 0.0;
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::BarWidgetBack => {
+                self.close_font_dropdown(false);
+                let reduced = self.motion.reduced;
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.bar_widget_slides.reduced_motion = reduced;
+                    settings.bar_widget_slides.set_page(0);
+                    if reduced || !settings.bar_widget_slides.is_animating() {
+                        settings.bar_widget = None;
+                        settings.scroll = settings.bar_overview_scroll;
+                        settings.scroll_target = settings.bar_overview_scroll;
                     }
                 }
+                self.dirty_settings = true;
+            }
+            SettingsHit::SectionJump(index) => {
+                self.close_font_dropdown(false);
+                if let Some(settings) = self.settings.as_mut() {
+                    if !settings.expanded_sections.contains(&index) {
+                        settings.expanded_sections.push(index);
+                    }
+                }
+                if let Some(target_y) = self.settings_section_y(index) {
+                    if let Some(settings) = self.settings.as_mut() {
+                        let target = (target_y - crate::render::paint::PANE_INSET - 74.0)
+                            .clamp(0.0, settings.scroll_limit.max(target_y));
+                        settings.scroll_target = target;
+                    }
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::ResetPage(page) => {
+                let _ = reset_confirmed;
+                self.open_reset_modal(page);
             }
             SettingsHit::ResetPref(key) => {
                 let mut prefs = self.prefs.clone();
@@ -2123,7 +2162,7 @@ impl App {
         self.refresh_prefs_after_save();
     }
 
-    fn spawn_palette_regeneration(&self, _key: &str) {
+    pub(super) fn spawn_palette_regeneration(&self, _key: &str) {
         let Some(home) = env_fonts::home_dir() else {
             return;
         };
@@ -2750,14 +2789,17 @@ impl App {
         let (base, content, chrome, content_height, scroll_limit) =
             settings_scene_layers(&model, self.motion.theme(), &anim, &self.look, true, scroll);
         let colour = self.settings_colour_scene(model.width, model.height);
+        let (reset_modal, tz_modal) = self.settings_modal_scenes(model.width, model.height);
         let outcome = self.settings.as_mut().and_then(|settings| {
             settings.content_height = content_height;
             settings.scroll_limit = scroll_limit;
             settings.scroll = scroll.min(scroll_limit);
             settings.scroll_target = settings.scroll_target.clamp(0.0, scroll_limit);
             settings.target.as_mut().map(|target| {
-                self.renderer
-                    .render_layers(target, &[&base, &content, &chrome, &colour])
+                self.renderer.render_layers(
+                    target,
+                    &[&base, &content, &chrome, &colour, &reset_modal, &tz_modal],
+                )
             })
         });
         match outcome {
@@ -2866,7 +2908,7 @@ impl App {
             return 0;
         };
         let index = edit.place_cursor_at_x(x - text_x, extend, |s| {
-            crate::render::paint::full_text_width(s, size, 0.0)
+            glint::field::advance_width(s, size)
         });
         self.store_field_edit(field, edit);
         index
@@ -2911,7 +2953,7 @@ impl App {
             return;
         };
         let changed = super::text_input::right_click_edit(&mut edit, x - text_x, &|text| {
-            crate::render::paint::full_text_width(text, size, 0.0)
+            glint::field::advance_width(text, size)
         });
         if changed {
             self.store_field_edit(field, edit);
@@ -2959,6 +3001,9 @@ impl App {
     }
 
     pub(super) fn settings_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
+        if self.settings_modal_pointer(kind, position) {
+            return;
+        }
         if self.settings_colour_pointer(kind, position) {
             return;
         }
