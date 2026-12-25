@@ -400,6 +400,19 @@ impl LayerShellHandler for App {
             return;
         }
         if self
+            .widget_selection_surface
+            .as_ref()
+            .is_some_and(|selection| selection.layer.wl_surface() == layer.wl_surface())
+        {
+            if let Some(mut selection) = self.widget_selection_surface.take() {
+                drop(selection.target.take());
+                drop(selection.layer);
+            }
+            self.dirty_widgets = true;
+            eprintln!("Bwliss: widget selection surface closed by compositor; continuing");
+            return;
+        }
+        if self
             .widget_surface
             .as_ref()
             .is_some_and(|widgets| widgets.layer.wl_surface() == layer.wl_surface())
@@ -411,6 +424,10 @@ impl LayerShellHandler for App {
             if let Some(mut sheets) = self.widget_sheets_surface.take() {
                 drop(sheets.target.take());
                 drop(sheets.layer);
+            }
+            if let Some(mut selection) = self.widget_selection_surface.take() {
+                drop(selection.target.take());
+                drop(selection.layer);
             }
             if let Some(mut widgets) = self.widget_surface.take() {
                 drop(widgets.target.take());
@@ -1344,6 +1361,43 @@ impl LayerShellHandler for App {
                         &self.surface_viewports,
                         &mut self.viewport_applied,
                         popups.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
+                }
+            }
+            self.mark_widgets_dirty();
+            return;
+        }
+        if self
+            .widget_selection_surface
+            .as_ref()
+            .is_some_and(|selection| selection.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(selection) = self.widget_selection_surface.as_mut() {
+                let logical_w = if new_w > 0 {
+                    new_w
+                } else {
+                    selection.logical_w.max(1)
+                };
+                let logical_h = if new_h > 0 {
+                    new_h
+                } else {
+                    selection.logical_h.max(1)
+                };
+                selection.logical_w = logical_w;
+                selection.logical_h = logical_h;
+                selection.configured = true;
+                let scale = selection.scale;
+                if let Some(target) = selection.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        selection.layer.wl_surface(),
                         logical_w,
                         logical_h,
                         scale,

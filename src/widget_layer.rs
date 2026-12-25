@@ -65,6 +65,11 @@ pub const WIDGET_SHEETS_LAYER_NAMESPACE: &str = "bwliss-widgets-sheets";
 /// dropdowns and colour popup) mapped above the sheets surface so the
 /// compositor blurs the sheets and widgets behind every menu.
 pub const WIDGET_POPUP_LAYER_NAMESPACE: &str = "bwliss-widgets-popups";
+/// Desktop marquee (click-drag selection box) on its own Overlay layer.
+/// KitWM hardcodes this namespace as never-blurred: the box must stay a
+/// crisp translucent fill, not a frosted patch like the sheets. It also
+/// keeps an empty input region, so it never steals the drag itself.
+pub const WIDGET_SELECTION_LAYER_NAMESPACE: &str = "bwliss-widgets-selection";
 pub const WIDGET_WEATHER_INTERVAL: Duration = Duration::from_secs(10);
 pub const WIDGET_SYSTEM_INTERVAL: Duration = Duration::from_secs(2);
 pub const WIDGET_GITHUB_INTERVAL: Duration = Duration::from_secs(30 * 60);
@@ -374,7 +379,7 @@ impl WidgetAdapter {
         primary_screen: bool,
         scale: f32,
         media_animation: Option<MediaAnimation>,
-    ) -> (Scene, Scene, Scene, Scene, Scene, Scene) {
+    ) -> (Scene, Scene, Scene, Scene, Scene, Scene, Scene) {
         let lists = self.paint_draw_lists_animated(
             board,
             data,
@@ -427,12 +432,16 @@ impl WidgetAdapter {
         );
         base.rects.splice(0..0, under.rects);
 
-        let mut toolbar = Scene::new([0.0, 0.0, 0.0, 0.0]);
+        // The marquee paints into its own scene on the dedicated
+        // selection surface (see WIDGET_SELECTION_LAYER_NAMESPACE):
+        // KitWM never blurs that surface, unlike the sheets frost.
+        let mut selection = Scene::new([0.0, 0.0, 0.0, 0.0]);
         if let Some(marquee) = &self.input.marquee {
             if marquee.dragging {
-                sheet::paint_marquee(&mut toolbar, theme, marquee.rect());
+                sheet::paint_marquee(&mut selection, theme, marquee.rect());
             }
         }
+        let mut toolbar = Scene::new([0.0, 0.0, 0.0, 0.0]);
         sheet::paint_toolbar(
             self,
             &mut toolbar,
@@ -484,7 +493,7 @@ impl WidgetAdapter {
         );
         sheet::paint_desktop_menu(self, &mut popup, theme, screen_w, screen_h, surface_alpha);
         self.paint_icon_confirm_scene(&mut popup, theme, screen_w, screen_h);
-        (base, toolbar, overlay, pages, top, popup)
+        (base, toolbar, overlay, pages, top, popup, selection)
     }
 
     /// Returns `(desktop_widgets, sheets_overlay_layers)` — the sheets
@@ -504,7 +513,7 @@ impl WidgetAdapter {
         scale: f32,
         media_animation: Option<MediaAnimation>,
     ) -> (Scene, Vec<Scene>) {
-        let (base, toolbar, overlay, pages, top, popup) = self.build_layers(
+        let (base, toolbar, overlay, pages, top, popup, selection) = self.build_layers(
             board,
             data,
             theme,
@@ -523,7 +532,7 @@ impl WidgetAdapter {
                 || !s.texts.is_empty()
         };
         let mut layers = Vec::new();
-        for scene in [toolbar, overlay, pages, top, popup] {
+        for scene in [toolbar, overlay, pages, top, popup, selection] {
             if is_nonempty(&scene) {
                 layers.push(scene);
             }

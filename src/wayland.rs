@@ -169,7 +169,7 @@ use crate::widget_layer::{
     network_from_status, replace_if_changed, shortcuts_from_pinned, toggles_from_status,
     unix_now_secs, MediaAnimator, WeatherFetcher, WeatherLocation, WidgetAdapter, WidgetPollState,
     WidgetWeatherStamp, WIDGET_LAYER_NAMESPACE, WIDGET_POPUP_LAYER_NAMESPACE,
-    WIDGET_SHEETS_LAYER_NAMESPACE,
+    WIDGET_SELECTION_LAYER_NAMESPACE, WIDGET_SHEETS_LAYER_NAMESPACE,
 };
 
 mod app_helpers;
@@ -723,6 +723,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         widget_surface: None,
         widget_sheets_surface: None,
         widget_popup_surface: None,
+        widget_selection_surface: None,
         dirty_widgets: false,
         widgets_presented_logged: false,
         widget_render_error: None,
@@ -1185,6 +1186,7 @@ pub struct App {
     widget_surface: Option<WidgetSurface>,
     widget_sheets_surface: Option<WidgetSurface>,
     widget_popup_surface: Option<WidgetSurface>,
+    widget_selection_surface: Option<WidgetSurface>,
     dirty_widgets: bool,
     widgets_presented_logged: bool,
     widget_render_error: Option<String>,

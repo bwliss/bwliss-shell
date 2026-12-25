@@ -232,6 +232,7 @@ impl App {
             panel_pages_scene: Scene::new([0.0, 0.0, 0.0, 0.0]),
             panel_top_scene: Scene::new([0.0; 4]),
             popup_scene: Scene::new([0.0; 4]),
+            selection_scene: Scene::new([0.0; 4]),
             surface_sheet_chrome: Scene::new([0.0; 4]),
             surface_sheet_body: Scene::new([0.0; 4]),
             surface_sheet_popup: Scene::new([0.0; 4]),
@@ -245,6 +246,7 @@ impl App {
             self.widget_surface = None;
             self.widget_sheets_surface = None;
             self.widget_popup_surface = None;
+            self.widget_selection_surface = None;
             self.dirty_widgets = false;
         }
     }
@@ -321,6 +323,12 @@ impl App {
         self.widget_sheets_surface = Some(sheets);
         let popups = self.make_widget_surface(WIDGET_POPUP_LAYER_NAMESPACE, Layer::Overlay)?;
         self.widget_popup_surface = Some(popups);
+        // Marquee-only surface; KitWM hardcodes this namespace no-blur.
+        // Mapped last on Overlay so it stacks above the sheets, and its
+        // input region stays empty (make_widget_surface sets none).
+        let selection =
+            self.make_widget_surface(WIDGET_SELECTION_LAYER_NAMESPACE, Layer::Overlay)?;
+        self.widget_selection_surface = Some(selection);
         self.dirty_widgets = true;
         Ok(())
     }
@@ -2464,6 +2472,7 @@ impl App {
                     widgets.panel_pages_scene = Scene::new([0.0, 0.0, 0.0, 0.0]);
                     widgets.panel_top_scene = Scene::new([0.0; 4]);
                     widgets.popup_scene = Scene::new([0.0; 4]);
+                    widgets.selection_scene = Scene::new([0.0; 4]);
                     widgets.surface_sheet_chrome = Scene::new([0.0; 4]);
                     widgets.surface_sheet_body = Scene::new([0.0; 4]);
                     widgets.surface_sheet_popup = Scene::new([0.0; 4]);
@@ -2526,7 +2535,15 @@ impl App {
             ) {
                 frame.live_position_secs = fraction * media.duration_secs;
             }
-            let (base_scene, toolbar_scene, overlay_scene, pages_scene, top_scene, popup_scene) =
+            let (
+                base_scene,
+                toolbar_scene,
+                overlay_scene,
+                pages_scene,
+                top_scene,
+                popup_scene,
+                selection_scene,
+            ) =
                 widgets.adapter.build_layers(
                     &widgets.board,
                     &widgets.data,
@@ -2553,6 +2570,7 @@ impl App {
             widgets.panel_pages_scene = pages_scene;
             widgets.panel_top_scene = top_scene;
             widgets.popup_scene = popup_scene;
+            widgets.selection_scene = selection_scene;
             widgets.surface_sheet_chrome = sheet_chrome;
             widgets.surface_sheet_body = sheet_body;
             widgets.surface_sheet_popup = sheet_popup;
@@ -2686,17 +2704,44 @@ impl App {
             } else {
                 None
             };
-            match (widgets_outcome, sheets_outcome, popups_outcome) {
-                (Some(Err(err)), _, _) | (_, Some(Err(err)), _) | (_, _, Some(Err(err))) => {
-                    Some(Err(err))
+            // Marquee on its own surface: KitWM never frosts
+            // `bwliss-widgets-selection`, so the box stays sharp.
+            let selection_outcome = if self
+                .widget_selection_surface
+                .as_ref()
+                .is_some_and(|selection| selection.configured)
+            {
+                let selection = self.widget_selection_surface.as_mut().unwrap();
+                selection
+                    .target
+                    .as_mut()
+                    .map(|target| self.renderer.render(target, &widgets.selection_scene))
+            } else {
+                None
+            };
+            match (
+                widgets_outcome,
+                sheets_outcome,
+                popups_outcome,
+                selection_outcome,
+            ) {
+                (Some(Err(err)), _, _, _)
+                | (_, Some(Err(err)), _, _)
+                | (_, _, Some(Err(err)), _)
+                | (_, _, _, Some(Err(err))) => Some(Err(err)),
+                (Some(Ok(RenderOutcome::Presented)), _, _, _)
+                | (_, Some(Ok(RenderOutcome::Presented)), _, _)
+                | (_, _, Some(Ok(RenderOutcome::Presented)), _)
+                | (_, _, _, Some(Ok(RenderOutcome::Presented))) => {
+                    Some(Ok(RenderOutcome::Presented))
                 }
-                (Some(Ok(RenderOutcome::Presented)), _, _)
-                | (_, Some(Ok(RenderOutcome::Presented)), _)
-                | (_, _, Some(Ok(RenderOutcome::Presented))) => Some(Ok(RenderOutcome::Presented)),
-                (Some(Ok(RenderOutcome::Deferred)), _, _)
-                | (_, Some(Ok(RenderOutcome::Deferred)), _)
-                | (_, _, Some(Ok(RenderOutcome::Deferred))) => Some(Ok(RenderOutcome::Deferred)),
-                (None, None, None) => None,
+                (Some(Ok(RenderOutcome::Deferred)), _, _, _)
+                | (_, Some(Ok(RenderOutcome::Deferred)), _, _)
+                | (_, _, Some(Ok(RenderOutcome::Deferred)), _)
+                | (_, _, _, Some(Ok(RenderOutcome::Deferred))) => {
+                    Some(Ok(RenderOutcome::Deferred))
+                }
+                (None, None, None, None) => None,
             }
         };
         match outcome {
@@ -2726,6 +2771,7 @@ impl App {
             self.widget_surface.as_mut(),
             self.widget_sheets_surface.as_mut(),
             self.widget_popup_surface.as_mut(),
+            self.widget_selection_surface.as_mut(),
         ]
         .into_iter()
         .flatten()

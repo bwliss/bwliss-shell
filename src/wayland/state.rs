@@ -438,6 +438,9 @@ pub struct WidgetRuntime {
     /// Popup menus (desktop menu, widget context menu) rendered on their
     /// own Overlay surface so the compositor blurs the sheets behind them.
     pub popup_scene: Scene,
+    /// Desktop marquee box on its own never-blurred Overlay surface
+    /// (`bwliss-widgets-selection`, hardcoded in KitWM).
+    pub selection_scene: Scene,
     pub surface_sheet_chrome: Scene,
     pub surface_sheet_body: Scene,
     pub surface_sheet_popup: Scene,
