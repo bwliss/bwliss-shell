@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Low-level launcher painting: mode bar, empty state, calc rows and content.
 
 use super::*;
@@ -615,8 +615,20 @@ pub(super) fn paint_wallpaper_picker(
     let px = |value: f32| look.dp(value * scale);
     let scaled = |value: f32| (value * scale * look.type_scale).round().max(1.0);
     let is_tiles = picker.config.is_tiles();
+    let is_3d_style = picker.config.style == "3d";
     let t = anim.picker_t.clamp(0.0, 1.0);
-    for slot in &layout.picker_slots {
+    // Draw back-to-front so outer flanking wings never paint over closer cards
+    // or the centered hero (fixes right-side reverse overlap).
+    let mut order: Vec<usize> = (0..layout.picker_slots.len()).collect();
+    if is_3d_style {
+        order.sort_by(|&a, &b| {
+            let da = (layout.picker_slots[a].item_index as i32 - picker.current as i32).abs();
+            let db = (layout.picker_slots[b].item_index as i32 - picker.current as i32).abs();
+            db.cmp(&da).then_with(|| a.cmp(&b))
+        });
+    }
+    for slot_idx in order {
+        let slot = &layout.picker_slots[slot_idx];
         let Some(item) = picker.items.get(slot.item_index) else {
             continue;
         };
@@ -684,12 +696,13 @@ pub(super) fn paint_wallpaper_picker(
         // Cinematic 3D perspective tilt ONLY when the explicit "3d" style is selected.
         let is_3d = picker.config.style == "3d";
         let is_vertical = picker.config.scroll_axis == "vertical";
+        let area = layout.picker_area;
         let (norm_signed, depth_dim) = if is_3d {
             let norm = if is_vertical {
-                ((rect.cy() - layout.panel.cy()) / (layout.panel.h * 0.36).max(1.0))
+                ((rect.cy() - area.cy()) / (area.h * 0.44).max(1.0))
                     .clamp(-1.5, 1.5)
             } else {
-                ((rect.cx() - layout.panel.cx()) / (layout.panel.w * 0.36).max(1.0))
+                ((rect.cx() - area.cx()) / (area.w * 0.42).max(1.0))
                     .clamp(-1.5, 1.5)
             };
             let dim = if is_current {
@@ -697,7 +710,6 @@ pub(super) fn paint_wallpaper_picker(
             } else {
                 (norm.abs() * 0.30).clamp(0.0, 0.54)
             };
-            opacity = opacity.max(0.96);
             (norm, dim)
         } else {
             (0.0, 0.0)
@@ -706,22 +718,46 @@ pub(super) fn paint_wallpaper_picker(
             continue;
         }
         let r = radius.min(rect.w.min(rect.h) * 0.5);
-        // Selection ring: outset 3dp accent frame (drawn behind the image).
-        if is_current {
+        let clip_rect = if is_vertical { Some(area) } else { None };
+        let use_3d_border = is_3d && item.thumb.is_some();
+        // Selection ring: flat 2D outset frame for non-3D styles / placeholders;
+        // 3D cards render their border analytically in perspective on the card
+        // plane so it never drifts out of sync with tilt or Z recession.
+        if is_current && !use_3d_border {
             let bw = look.dp(3.0).max(2.5);
             let outer_r = r + bw;
-            scene.round_rect(
-                rect.x - bw,
-                rect.y - bw,
-                rect.w + bw * 2.0,
-                rect.h + bw * 2.0,
-                outer_r.min((rect.w + bw * 2.0).min(rect.h + bw * 2.0) * 0.5),
-                with_alpha(palette.primary, opacity),
-            );
+            let rx0 = rect.x - bw;
+            let ry0 = rect.y - bw;
+            let rw = rect.w + bw * 2.0;
+            let rh = rect.h + bw * 2.0;
+            let (cx0, cy0, cx1, cy1) = if let Some(c) = clip_rect {
+                (rx0.max(c.x), ry0.max(c.y), (rx0 + rw).min(c.right()), (ry0 + rh).min(c.bottom()))
+            } else {
+                (rx0, ry0, rx0 + rw, ry0 + rh)
+            };
+            if cx1 > cx0 && cy1 > cy0 {
+                let cw = cx1 - cx0;
+                let ch = cy1 - cy0;
+                scene.round_rect(
+                    cx0,
+                    cy0,
+                    cw,
+                    ch,
+                    outer_r.min(cw.min(ch) * 0.5),
+                    with_alpha(palette.primary, opacity),
+                );
+            }
         }
         if let Some(asset) = &item.thumb {
             if is_3d {
-                paint_3d_cover_card(
+                let (border_width, border_color) = if is_current {
+                    (look.dp(3.0).max(2.5), with_alpha(palette.primary, opacity))
+                } else if hot {
+                    (look.dp(1.6), with_alpha(palette.on_surface, 0.62 * opacity))
+                } else {
+                    (0.0, [0.0; 4])
+                };
+                paint_3d_cover_card_ex(
                     scene,
                     rect,
                     r,
@@ -730,8 +766,40 @@ pub(super) fn paint_wallpaper_picker(
                     is_vertical,
                     opacity,
                     depth_dim,
-                    None,
+                    clip_rect,
+                    CoverCardStyle {
+                        camera: Some([area.cx(), area.cy()]),
+                        border_width,
+                        border_color,
+                        overlay: [0.0; 4],
+                        rim_color: [
+                            palette.primary[0] * 0.35 + 0.65,
+                            palette.primary[1] * 0.35 + 0.65,
+                            palette.primary[2] * 0.35 + 0.65,
+                        ],
+                        blur_override: None,
+                    },
                 );
+            } else if let Some(c) = clip_rect {
+                let vx0 = rect.x.max(c.x);
+                let vy0 = rect.y.max(c.y);
+                let vx1 = rect.right().min(c.right());
+                let vy1 = rect.bottom().min(c.bottom());
+                if vx1 > vx0 && vy1 > vy0 {
+                    let vw = vx1 - vx0;
+                    let vh = vy1 - vy0;
+                    let vr = r.min(vw.min(vh) * 0.5);
+                    scene.round_rect(
+                        vx0,
+                        vy0,
+                        vw,
+                        vh,
+                        vr,
+                        with_alpha(palette.container_highest, opacity),
+                    );
+                    scene.image_rounded(vx0, vy0, vw, vh, vr, Arc::clone(asset), opacity);
+                    scene.cover_crop_last_image();
+                }
             } else {
                 scene.round_rect(
                     rect.x,
@@ -909,49 +977,81 @@ pub(super) fn paint_wallpaper_picker(
             FontFamily::Sans,
         );
 
-        // Horizontal scrollbar under the caption so browsing position
-        // is visible (and grabbable) across all styles (bento, strip,
-        // pills, tiles): a thin track line with a Settings-style thumb
-        // that grows past it on hover and turns accent while held.
-        // Geometry is shared with the shell's drag hit-testing via
-        // `wallpaper_scrollbar_*`.
+        // Scrollbar matches the active scroll axis: vertical on the far right
+        // edge of the launcher panel when `scroll_axis == "vertical"`, else
+        // horizontal underneath the caption. Geometry is shared with the
+        // shell's drag hit-testing via `wallpaper_scrollbar_band*`.
         let count = picker.items.len();
         if count > 1 {
-            let band = wallpaper_scrollbar_band(area.w, area.bottom(), area.x, look);
             let frac = anim
                 .picker_sb_pos
                 .unwrap_or(index as f32 / (count - 1) as f32)
                 .clamp(0.0, 1.0);
-            let thumb_w =
-                (band.w / count as f32).clamp(px(WALLPAPER_SCROLLBAR_MIN_THUMB_W), band.w * 0.5);
-            let thumb_x = band.x + (band.w - thumb_w) * frac;
-            let line_h = px(3.0);
-            scene.round_rect(
-                band.x,
-                band.cy() - line_h * 0.5,
-                band.w,
-                line_h,
-                line_h * 0.5,
-                with_alpha(palette.on_surface, 0.20),
-            );
-            let metrics = glint::widgets::ScrollbarMetrics {
-                track: band,
-                thumb: Rect {
-                    x: thumb_x,
-                    y: band.y,
-                    w: thumb_w,
-                    h: band.h,
-                },
-            };
-            glint::widgets::scrollbar_animated_h(
-                scene,
-                metrics,
-                &palette.to_tooltip_theme(),
-                anim.picker_sb_hover,
-                anim.picker_sb_press,
-                px(5.0),
-                px(13.0),
-            );
+            if picker.config.scroll_axis == "vertical" {
+                let band = wallpaper_scrollbar_band_vertical(area, layout.panel, look);
+                let thumb_h = (band.h / count as f32)
+                    .clamp(px(WALLPAPER_SCROLLBAR_MIN_THUMB_W), band.h * 0.5);
+                let thumb_y = band.y + (band.h - thumb_h) * frac;
+                let line_w = px(3.0);
+                scene.round_rect(
+                    band.cx() - line_w * 0.5,
+                    band.y,
+                    line_w,
+                    band.h,
+                    line_w * 0.5,
+                    with_alpha(palette.on_surface, 0.20),
+                );
+                let metrics = glint::widgets::ScrollbarMetrics {
+                    track: band,
+                    thumb: Rect {
+                        x: band.x,
+                        y: thumb_y,
+                        w: band.w,
+                        h: thumb_h,
+                    },
+                };
+                glint::widgets::scrollbar_animated(
+                    scene,
+                    metrics,
+                    &palette.to_tooltip_theme(),
+                    anim.picker_sb_hover,
+                    anim.picker_sb_press,
+                    px(5.0),
+                    px(13.0),
+                );
+            } else {
+                let band = wallpaper_scrollbar_band(area.w, area.bottom(), area.x, look);
+                let thumb_w = (band.w / count as f32)
+                    .clamp(px(WALLPAPER_SCROLLBAR_MIN_THUMB_W), band.w * 0.5);
+                let thumb_x = band.x + (band.w - thumb_w) * frac;
+                let line_h = px(3.0);
+                scene.round_rect(
+                    band.x,
+                    band.cy() - line_h * 0.5,
+                    band.w,
+                    line_h,
+                    line_h * 0.5,
+                    with_alpha(palette.on_surface, 0.20),
+                );
+                let metrics = glint::widgets::ScrollbarMetrics {
+                    track: band,
+                    thumb: Rect {
+                        x: thumb_x,
+                        y: band.y,
+                        w: thumb_w,
+                        h: band.h,
+                    },
+                };
+                glint::widgets::scrollbar_animated_h(
+                    scene,
+                    metrics,
+                    &palette.to_tooltip_theme(),
+                    anim.picker_sb_hover,
+                    anim.picker_sb_press,
+                    px(5.0),
+                    px(13.0),
+                );
+            }
         }
     }
 }
@@ -1332,6 +1432,17 @@ pub(super) fn paint_launcher_body(
                 Arc::clone(icon),
                 1.0,
             );
+            if look.dock.icon_tint_master && look.dock.launcher_icon_tint {
+                let tint = crate::render::paint::dock_icon_tint_color(
+                    palette,
+                    look.dock.icon_tint_amount,
+                );
+                scene.tint_last_image(
+                    tint,
+                    look.dock.icon_tint_amount,
+                    look.dock.icon_tint_mono,
+                );
+            }
         } else if let Some(emoji) = &row.emoji {
             scene.round_rect(
                 badge.x,

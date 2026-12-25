@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Overview overlay, Kit window dispatch and input.
 
 use super::*;

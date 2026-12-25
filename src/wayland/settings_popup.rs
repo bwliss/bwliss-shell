@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native xdg_popup surface hosting the Configure System pick list.
 //!
 //! Pick lists (font family dropdowns, and any future combo row) are painted
@@ -195,9 +195,15 @@ impl App {
         // Build a glint ComboBox view from the live Bwliss font-dropdown
         // state; its popup painter draws the card, search field and rows
         // through the shared Menu core.
-        let current = bwliss_shell::prefs_schema::PrefControl::FontChoice { key: dropdown.key }
-            .current_with(&model.pref_look, &model.pref_extra)
-            .as_choice();
+        let current_raw = bwliss_shell::prefs_schema::current_choice_with(
+            &model.pref_look,
+            &model.pref_extra,
+            dropdown.key,
+        )
+        .unwrap_or_default();
+        let current = bwliss_shell::prefs_schema::pref_dropdown_options_for_key(dropdown.key)
+            .and_then(|opts| opts.iter().find(|opt| opt.value == current_raw))
+            .map_or(current_raw, |opt| opt.label.to_owned());
         let selected_index = dropdown
             .families
             .iter()

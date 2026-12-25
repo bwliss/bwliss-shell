@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Visual composition for the Bwliss bar and the Configure System window.
 
 use std::collections::HashMap;
@@ -227,8 +227,10 @@ impl Palette {
 // Configure System
 // ---------------------------------------------------------------------------
 
+pub mod keybinds_ui;
 mod notification_settings;
 mod pref_page;
+pub use keybinds_ui::{KeybindCaptureTarget, KeybindDraft, KeybindDraftFocus, KeybindsUiModel};
 pub use notification_settings::NotificationSetting;
 pub use pref_page::PrefRowLayout;
 pub use pref_page::{FontPanelLayout, FONT_ITEM_H, FONT_VISIBLE_ROWS};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Control Centre scene painting and view transitions.
 
 use super::*;
@@ -46,14 +46,9 @@ pub fn paint_lucid_horizontal_slider(
     );
     let bubble_alpha = anim.bubble_opacity.value().clamp(0.0, 1.0);
     let label = format!("{}%", pct.round().clamp(0.0, 100.0) as i32);
-    let bubble = (bubble_alpha > 0.001).then_some(glint::sliders::LucidBubble {
-        label: &label,
-        opacity: bubble_alpha,
-        scale: anim.bubble_scale.value(),
-        fill: rgba(theme.inverse_surface, 1.0),
-        ink: rgba(theme.inverse_on_surface, 1.0),
-        font_size: look.fs(13.0).max(10.0),
-    });
+    let _ = bubble_alpha;
+    let _ = label;
+    let bubble = None;
     let glyph_active_ink = if muted {
         rgba(theme.on_surface, 1.0)
     } else {
@@ -194,7 +189,7 @@ pub fn draw_slider(
         }
     };
     let s = anim.sliders[ControlCentreAnim::slider_index(kind)];
-    let icon_slider = (kind == SliderKind::Volume).then(|| ControlCentreSlider::from_kind(kind));
+    let icon_slider = None;
     paint_lucid_horizontal_slider(
         scene,
         model,
@@ -209,6 +204,57 @@ pub fn draw_slider(
     );
     if let Some(foot) = slider.foot {
         paint_slider_foot(scene, model, theme, look, foot, "speaker");
+    }
+}
+
+/// Paints active slider percentage bubbles into a separate top overlay layer
+/// so the bubble circle always renders above every track and icon glyph.
+pub fn paint_slider_bubbles_overlay(
+    overlay: &mut Scene,
+    model: &ControlCentreModel,
+    anim: &ControlCentreAnim,
+    theme: &ThemePalette,
+    look: &LookConfig,
+) {
+    let layout = control_centre_layout(model, look);
+    for (kind, slider) in [
+        (SliderKind::Brightness, &layout.brightness),
+        (SliderKind::Volume, &layout.volume),
+    ] {
+        let s = anim.sliders[ControlCentreAnim::slider_index(kind)];
+        let opacity = s.bubble_opacity.value().clamp(0.0, 1.0);
+        if opacity <= 0.001 {
+            continue;
+        }
+        let pct = s.value.value().clamp(0.0, 100.0);
+        let f = (pct / 100.0).clamp(0.0, 1.0);
+        let handle_thick = look.dp(s.width.value().clamp(1.0, 12.0)).max(1.0);
+        let handle_x =
+            slider.track.x + handle_thick * 0.5 + f * (slider.track.w.max(1.0) - handle_thick);
+        let label = format!("{}%", pct.round() as i32);
+        let font_size = look.fs(13.0).max(10.0);
+        let text_w = glint::field::advance_width(&label, font_size);
+        let full_w = 36.0_f32.max(text_w + 20.0);
+        let full_h = 30.0_f32.max(font_size * 2.1);
+        let scale = s.bubble_scale.value().clamp(0.3, 1.4);
+        let bw = full_w * scale;
+        let bh = full_h * scale;
+        let bottom = slider.row.y - 8.0;
+        let bx = handle_x - bw * 0.5;
+        let by = bottom - bh;
+        let fill = rgba(theme.inverse_surface, opacity);
+        let ink = rgba(theme.inverse_on_surface, opacity);
+        overlay.round_rect(bx, by, bw, bh, bh * 0.5, fill);
+        overlay.text_anchored(
+            handle_x,
+            text_vcenter(by + bh * 0.5, font_size * scale.max(0.5)),
+            &label,
+            font_size * scale.max(0.5),
+            500,
+            ink,
+            FontFamily::Sans,
+            TextAnchor::Center,
+        );
     }
 }
 

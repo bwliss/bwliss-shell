@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Control Centre model, query polling, command dispatch, drag state and input.
 
 use super::*;
@@ -1283,6 +1283,16 @@ impl App {
         // riding the morph transform); `anim.is_settled()` accounts for
         // the ripple tween, keeping the dirty loop alive while it runs.
         let anim_settled = anim.is_settled();
+        let mut bubble_scene = Scene::new([0.0; 4]);
+        if !closing {
+            crate::control_centre::paint_slider_bubbles_overlay(
+                &mut bubble_scene,
+                &model,
+                anim,
+                self.motion.theme(),
+                &self.look,
+            );
+        }
         let outcome = {
             let Some(surface) = self.control_centre.as_mut() else {
                 self.dirty_control_centre = false;
@@ -1292,7 +1302,8 @@ impl App {
                 self.dirty_control_centre = false;
                 return;
             };
-            self.renderer.render(target, &scene)
+            self.renderer
+                .render_layers(target, &[&scene, &bubble_scene])
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
@@ -1471,6 +1482,17 @@ impl App {
                                 at: now,
                             });
                             osd = Some((OsdKind::Volume, percent, false));
+                            let pct_arg = format!("{percent}%");
+                            let _ = std::thread::Builder::new()
+                                .name("bwliss-ee-vol".to_owned())
+                                .spawn(move || {
+                                    let _ = std::process::Command::new("pactl")
+                                        .args(["set-sink-volume", "easyeffects_sink", pct_arg.as_str()])
+                                        .stdin(std::process::Stdio::null())
+                                        .stdout(std::process::Stdio::null())
+                                        .stderr(std::process::Stdio::null())
+                                        .status();
+                                });
                         }
                         AudioVolumeTarget::MasterSource => {
                             surface.mic_override = Some(TimedAudioOverride {
@@ -1492,6 +1514,17 @@ impl App {
                             at: now,
                         });
                         osd = Some((OsdKind::Volume, percent, *muted));
+                        let mute_arg = if *muted { "1" } else { "0" };
+                        let _ = std::thread::Builder::new()
+                            .name("bwliss-ee-mute".to_owned())
+                            .spawn(move || {
+                                let _ = std::process::Command::new("pactl")
+                                    .args(["set-sink-mute", "easyeffects_sink", mute_arg])
+                                    .stdin(std::process::Stdio::null())
+                                    .stdout(std::process::Stdio::null())
+                                    .stderr(std::process::Stdio::null())
+                                    .status();
+                            });
                     }
                     AudioVolumeTarget::MasterSource => {
                         let percent = surface.state.mic_percent.min(100);

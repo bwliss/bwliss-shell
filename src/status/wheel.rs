@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Media wheel helpers re-exported from systematics.
 
 pub use systematics::media::{

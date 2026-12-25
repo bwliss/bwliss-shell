@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 use super::*;
 
@@ -17,6 +17,7 @@ pub(super) struct ColorEditor {
     pub(super) field: Option<(usize, glint::text_input::TextEdit)>,
     pub(super) error: bool,
     pub(super) outline: bool,
+    pub(super) indicator: bool,
 }
 
 impl ColorEditor {
@@ -28,6 +29,7 @@ impl ColorEditor {
             field: None,
             error: false,
             outline,
+            indicator: false,
         }
     }
 

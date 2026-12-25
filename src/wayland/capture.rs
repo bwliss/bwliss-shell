@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Screenshot capture: overlay surface, countdown card, launch bounce, recording, pins and OCR.
 
 use super::*;
@@ -235,6 +235,10 @@ impl App {
             presented_logged: false,
             temp_path,
             copy_temp_path,
+            toolbar_flip_from: 0.0,
+            toolbar_flip_to: 0.0,
+            toolbar_flip_elapsed: 1.0,
+            toolbar_flip_tick: None,
         });
         self.dirty_screenshot = true;
         eprintln!("Bwliss: screenshot overlay opened");
@@ -1005,6 +1009,20 @@ impl App {
                 Arc::clone(asset),
                 alpha,
             );
+            let tint_bounce = self
+                .prefs
+                .extra
+                .get("launchBounceTint")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            if tint_bounce && self.look.dock.icon_tint_master {
+                let tint = crate::render::rgb(theme.primary, 1.0);
+                scene.tint_last_image(
+                    tint,
+                    self.look.dock.icon_tint_amount,
+                    self.look.dock.icon_tint_mono,
+                );
+            }
         } else {
             let fill =
                 crate::render::with_alpha(crate::render::rgb(theme.primary_container, 1.0), alpha);
@@ -1359,12 +1377,68 @@ impl App {
         let Some(surface) = self.screenshot.as_mut() else {
             return;
         };
+        if self.ocr_rx.is_some() {
+            return;
+        }
+        let rect = surface.state.capture_pixels();
+        let crop = match surface.image.crop(rect.x, rect.y, rect.w, rect.h) {
+            Ok(crop) => crop,
+            Err(_) => {
+                surface.state.notify_error("Could not read the text");
+                self.dirty_screenshot = true;
+                return;
+            }
+        };
         let lang = self.screenshot_settings.shot_ocr_lang.clone();
-        let result =
-            screenshot::read_selection_text_and_copy(&surface.image, &surface.state, &lang);
+        let (tx, rx) = mpsc::channel();
+        surface
+            .state
+            .set_toast("Reading text…", "document_scanner", false);
+        self.dirty_screenshot = true;
+        if std::thread::Builder::new()
+            .name("bwliss-ocr".to_owned())
+            .spawn(move || {
+                let result = screenshot::extract_text(&crop, &lang);
+                if result.is_ok() {
+                    let _ = screenshot::copy_ocr_result(&result);
+                }
+                let _ = tx.send(result);
+            })
+            .is_ok()
+        {
+            self.ocr_rx = Some(rx);
+        } else {
+            surface.state.notify_error("Could not read the text");
+            self.dirty_screenshot = true;
+        }
+    }
+
+    pub(super) fn poll_ocr_result(&mut self, dt: f32) {
+        if let Some(surface) = self.screenshot.as_mut() {
+            if surface.state.advance_toast(dt) {
+                self.dirty_screenshot = true;
+            }
+        }
+        let Some(rx) = self.ocr_rx.as_ref() else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => {
+                self.ocr_rx = None;
+                result
+            }
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.ocr_rx = None;
+                return;
+            }
+        };
+        let Some(surface) = self.screenshot.as_mut() else {
+            return;
+        };
         match result.status {
             screenshot::OcrStatus::Ok => {
-                surface.state.notify_copied();
+                surface.state.notify_copied_text(&result.text);
                 eprintln!("Bwliss: OCR copied text");
             }
             screenshot::OcrStatus::NoTool => {
@@ -2010,11 +2084,61 @@ impl App {
             }
             return;
         }
+        let toolbar_animating;
         let (scene, placement, overlay_layout) = {
-            let Some(surface) = self.screenshot.as_ref() else {
+            let Some(surface) = self.screenshot.as_mut() else {
                 self.dirty_screenshot = false;
                 return;
             };
+            // Swift cubic ease-out flip (180ms, zero overshoot) when the
+            // toolbar moves between bottom and top to dodge the selection.
+            let vh = surface.state.viewport_height.max(1.0);
+            let bar_h = self.look.dp(52.0);
+            let dock_band = if self.look.dock.enabled {
+                self.look.dp(self.look.dock.icon_size)
+                    + self.look.dp(20.0)
+                    + self.look.dock_bottom_margin_px()
+            } else if self.look.bar.enabled && self.look.bar.position == "bottom" {
+                self.look.bar_top_margin_px() + self.look.dp(self.look.bar.height)
+            } else {
+                0.0
+            };
+            let low_y = vh - dock_band - self.look.dp(40.0) - bar_h;
+            let high_y = self.look.dp(24.0);
+            let has_sel = surface.state.phase != screenshot::OverlayPhase::Select
+                && surface.state.has_selection();
+            let reaches_low = surface.state.selection_bottom() > low_y - self.look.dp(16.0);
+            let clear_high = surface.state.selection.y > high_y + bar_h + self.look.dp(16.0);
+            let target = if has_sel && reaches_low && clear_high {
+                1.0
+            } else {
+                0.0
+            };
+            const FLIP_DUR: f32 = 0.18;
+            let now = Instant::now();
+            let dt = surface
+                .toolbar_flip_tick
+                .replace(now)
+                .map_or(0.0, |prev| now.saturating_duration_since(prev).as_secs_f32())
+                .clamp(0.0, 0.05);
+            if (surface.toolbar_flip_to - target).abs() > 0.001 {
+                let p = (surface.toolbar_flip_elapsed / FLIP_DUR).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - p).powi(3);
+                let current = surface.toolbar_flip_from
+                    + (surface.toolbar_flip_to - surface.toolbar_flip_from) * eased;
+                surface.toolbar_flip_from = current;
+                surface.toolbar_flip_to = target;
+                surface.toolbar_flip_elapsed = 0.0;
+            } else if surface.toolbar_flip_elapsed < FLIP_DUR {
+                surface.toolbar_flip_elapsed = (surface.toolbar_flip_elapsed + dt).min(FLIP_DUR);
+            }
+            let p = (surface.toolbar_flip_elapsed / FLIP_DUR).clamp(0.0, 1.0);
+            let eased = 1.0 - (1.0 - p).powi(3);
+            let flip_val = surface.toolbar_flip_from
+                + (surface.toolbar_flip_to - surface.toolbar_flip_from) * eased;
+            surface.state.toolbar_high_t = Some(flip_val);
+            toolbar_animating = p < 1.0;
+
             let overlay = screenshot::build_overlay_scene_with_image_and_hover(
                 &surface.state,
                 &surface.image,
@@ -2046,7 +2170,7 @@ impl App {
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
-                self.dirty_screenshot = false;
+                self.dirty_screenshot = toolbar_animating;
                 self.screenshot_error = None;
                 if let Some(surface) = self.screenshot.as_mut() {
                     if !surface.presented_logged {

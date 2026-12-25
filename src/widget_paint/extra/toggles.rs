@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the Toggles widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `TogglesWidget.qml`: shapes morph circle→lit shape

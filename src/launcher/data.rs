@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Launcher usage, hidden apps and clipboard/emoji data loading.
 
 use super::*;

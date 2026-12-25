@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Shared text-input event mapping and clipboard glue for shell fields.
 
 use super::*;

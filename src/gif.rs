@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! GIF picker provider (Tenor public web catalog), URL verification, caching and async fetching.
 
 use std::collections::{HashMap, HashSet};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Notification service polling, popup surface lifecycle and notification-center UI.
 
 use super::*;

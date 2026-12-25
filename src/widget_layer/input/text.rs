@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Shared text-edit cursor/selection/clipboard operations for widget panel
 //! search and inline widget fields.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Notification center transition based on the shared bar panel geometry.
 
 use std::time::Instant;

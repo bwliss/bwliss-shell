@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Dock surface, pin preferences, icon cache, menu and pointer handling.
 
 use super::*;
@@ -1036,6 +1036,7 @@ impl App {
         ordered.extend(pinned_items);
         ordered.extend(rest);
         self.dock_items = ordered;
+        self.motion.dock.pulse(dragged_key);
         if let Some(dock) = self.dock_surface.as_mut() {
             dock.pointer.hover = None;
             dock.pointer.pressed = None;
@@ -1510,13 +1511,95 @@ impl App {
         {
             Scene::new([0.0; 4])
         } else {
-            let base = dock_scene_animated_rows_with_look(
-                &model,
+            let active_drag = self
+                .dock_surface
+                .as_ref()
+                .and_then(|d| d.drag_pin.as_ref())
+                .filter(|d| d.active);
+            let mut render_model = model.clone();
+            let mut dragged_entry_idx: Option<usize> = None;
+            let mut dragged_orig_y = layout.panel.y + self.look.dp(8.0);
+            if let Some(drag) = active_drag {
+                if let Some(from_idx) = render_model
+                    .entries
+                    .iter()
+                    .position(|e| e.key == drag.key && e.pinned)
+                {
+                    if let Some(orig) = layout.slots.iter().find(|s| s.index == from_idx) {
+                        dragged_orig_y = orig.icon.y;
+                    }
+                    let pinned_positions: Vec<usize> = render_model
+                        .entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, e)| e.pinned)
+                        .map(|(i, _)| i)
+                        .collect();
+                    let target_idx = layout
+                        .slots
+                        .iter()
+                        .filter(|s| {
+                            render_model
+                                .entries
+                                .get(s.index)
+                                .is_some_and(|e| e.pinned)
+                        })
+                        .min_by(|a, b| {
+                            (a.icon.cx() - drag.current_x)
+                                .abs()
+                                .partial_cmp(&(b.icon.cx() - drag.current_x).abs())
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .map(|s| s.index)
+                        .filter(|idx| pinned_positions.contains(idx))
+                        .unwrap_or(from_idx);
+                    if target_idx != from_idx {
+                        let entry = render_model.entries.remove(from_idx);
+                        let insert_at = target_idx.min(render_model.entries.len());
+                        render_model.entries.insert(insert_at, entry);
+                        dragged_entry_idx = Some(insert_at);
+                    } else {
+                        dragged_entry_idx = Some(from_idx);
+                    }
+                }
+            }
+            // Omit the dragged slot from the row so it moves as one item
+            // without leaving a copy or a monogram fallback behind.
+            let saved_drag_icon = dragged_entry_idx
+                .and_then(|idx| render_model.entries.get(idx))
+                .and_then(|e| e.icon.clone());
+            let mut base = bwliss_shell::render::paint::dock_scene_animated_rows_dragging_with_look(
+                &render_model,
                 self.motion.theme(),
                 &anim,
                 rows,
                 &self.look,
+                dragged_entry_idx,
             );
+            if let (Some(drag), Some(_)) = (active_drag, dragged_entry_idx) {
+                let lifted_s = (layout.icon_size * 1.08).max(24.0);
+                let lifted_x = drag.current_x - lifted_s * 0.5;
+                let lifted_y =
+                    dragged_orig_y - self.look.dp(6.0) - (lifted_s - layout.icon_size) * 0.5;
+                let r = self.look.dock_item_radius() * 1.08;
+                if let Some(asset) = saved_drag_icon
+                    .or_else(|| self.dock_icons.get(&drag.key).and_then(|c| c.asset.clone()))
+                {
+                    base.image_rounded(lifted_x, lifted_y, lifted_s, lifted_s, r, asset, 1.0);
+                    if self.look.dock.icon_tint_master && self.look.dock.icon_tint {
+                        let tint_color =
+                            bwliss_shell::render::paint::dock_icon_tint_color_for_theme(
+                                self.motion.theme(),
+                                &self.look,
+                            );
+                        base.tint_last_image(
+                            tint_color,
+                            self.look.dock.icon_tint_amount,
+                            self.look.dock.icon_tint_mono,
+                        );
+                    }
+                }
+            }
             let slide = hide_progress.max(enabled_slide);
             if slide > 0.001 {
                 let shift_y = slide
@@ -2632,6 +2715,47 @@ impl App {
                 }
                 return;
             }
+        }
+        // Multiple running instances follow `dockMultiClick` (`"previews"` by
+        // default; `"cycle"` walks through each window instance in order).
+        if item.windows.len() > 1 {
+            let mode = self
+                .prefs
+                .extra
+                .get("dockMultiClick")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("previews");
+            if mode == "cycle" {
+                let next_idx = item
+                    .windows
+                    .iter()
+                    .position(|w| w.focused)
+                    .map_or(0, |i| (i + 1) % item.windows.len());
+                let target = &item.windows[next_idx];
+                if target.minimized {
+                    let app_id = self.dock_genie_app_id(&item);
+                    self.request_genie_restore(target.id, app_id.as_deref());
+                } else {
+                    match self.dock.focus_client(target.id) {
+                        DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
+                        DispatchOutcome::Unavailable => {
+                            self.log_dock_error(format!(
+                                "focus client {} failed: Kit IPC is unavailable",
+                                target.id
+                            ));
+                        }
+                        DispatchOutcome::Failed => {
+                            self.log_dock_error(format!(
+                                "focus client {} failed: could not start focus worker",
+                                target.id
+                            ));
+                        }
+                    }
+                }
+            } else {
+                self.open_dock_preview(index, item.key.clone());
+            }
+            return;
         }
         // A minimized window rides the genie back out of its icon: the
         // most recent one (last in client order) first, repeated clicks

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the Photo widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `PhotoWidget.qml`: full-bleed frame clipped to the

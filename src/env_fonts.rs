@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Environment font settings: probe, adoption and application.
 //!
 //! The font slice of Lucid's `Env.qml` + `lucidprefs/envtool.py`:

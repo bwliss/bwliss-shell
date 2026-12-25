@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fmt;
@@ -27,9 +27,10 @@ const INPROCESS_THUMB_EXTENSIONS: &[&str] = &[
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "webm", "mkv", "mov", "m4v"];
 
-/// Thumbnail box the picker paints at (150×88 dp at 2×), cover-cropped.
-pub const WALLPAPER_THUMB_W: u32 = 320;
-pub const WALLPAPER_THUMB_H: u32 = 192;
+/// Thumbnail box cached for Settings & Launcher pickers (exact 16:9, crisp
+/// even on HiDPI hero cards).
+pub const WALLPAPER_THUMB_W: u32 = 640;
+pub const WALLPAPER_THUMB_H: u32 = 360;
 /// In-process decode refuses inputs above this size and lets the external
 /// path (DCT-scaled `magick` / single-frame `ffmpeg`) handle them instead.
 const MAX_INPROCESS_THUMB_BYTES: u64 = 24 * 1024 * 1024;
@@ -612,13 +613,13 @@ pub fn wallpaper_thumb_dir() -> PathBuf {
 
 pub fn thumb_cache_path(key: &ThumbKey) -> PathBuf {
     wallpaper_thumb_dir().join(format!(
-        "{}-{}-{}-{}.png",
-        key.dev, key.ino, key.size, key.mtime_ns
+        "{}-{}-{}-{}-{}x{}.png",
+        key.dev, key.ino, key.size, key.mtime_ns, WALLPAPER_THUMB_W, WALLPAPER_THUMB_H
     ))
 }
 
 /// Center-crops a premultiplied asset to the thumbnail box aspect and
-/// builds the picker-sized asset (never upscales beyond the box).
+/// downscales with Catmull-Rom filtering (never upscales beyond the box).
 fn cover_crop_asset(asset: &crate::icons::IconAsset) -> Result<crate::icons::IconAsset, String> {
     let (w, h) = (asset.width.max(1), asset.height.max(1));
     let target_ratio = WALLPAPER_THUMB_W as f64 / WALLPAPER_THUMB_H as f64;
@@ -634,15 +635,29 @@ fn cover_crop_asset(asset: &crate::icons::IconAsset) -> Result<crate::icons::Ico
     let dst_h = ((dst_w as f64 / target_ratio).round() as u32).clamp(1, WALLPAPER_THUMB_H);
     let src_x0 = (w - crop_w) / 2;
     let src_y0 = (h - crop_h) / 2;
-    let src_stride = (w * 4) as usize;
-    let mut out = Vec::with_capacity((dst_w * dst_h * 4) as usize);
-    for dy in 0..dst_h {
-        let sy = src_y0 + ((dy as u64 * crop_h as u64) / dst_h.max(1) as u64) as u32;
-        let row = &asset.pixels[(sy as usize) * src_stride..(sy as usize + 1) * src_stride];
-        for dx in 0..dst_w {
-            let sx = src_x0 + ((dx as u64 * crop_w as u64) / dst_w.max(1) as u64) as u32;
-            let i = (sx * 4) as usize;
-            out.extend_from_slice(&row[i..i + 4]);
+    let needed = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    if asset.pixels.len() < needed {
+        return Err("thumbnail source buffer truncated".to_owned());
+    }
+    let src = image::RgbaImage::from_raw(w, h, asset.pixels[..needed].to_vec())
+        .ok_or_else(|| "invalid thumbnail source dimensions".to_owned())?;
+    let cropped = image::imageops::crop_imm(&src, src_x0, src_y0, crop_w, crop_h).to_image();
+    let mut out = if crop_w == dst_w && crop_h == dst_h {
+        cropped.into_raw()
+    } else {
+        image::imageops::resize(
+            &cropped,
+            dst_w,
+            dst_h,
+            image::imageops::FilterType::CatmullRom,
+        )
+        .into_raw()
+    };
+    // Catmull-Rom overshoot can push premultiplied RGB past alpha.
+    for px in out.chunks_exact_mut(4) {
+        let a = px[3];
+        for c in &mut px[..3] {
+            *c = (*c).min(a);
         }
     }
     crate::icons::IconAsset::from_premultiplied_rgba(dst_w, dst_h, out)
@@ -1383,7 +1398,7 @@ mod tests {
     #[test]
     fn thumbnails_decode_cover_crop_and_round_trip_disk_cache() {
         let dir = TempDir::new();
-        // 16x8 PNG (2:1) must cover-crop to the 320x192 (5:3) box aspect.
+        // 16x8 PNG (2:1) must cover-crop to the 640x360 (16:9) box aspect.
         let mut png = Vec::new();
         {
             let image = image::RgbaImage::from_raw(
@@ -1399,8 +1414,8 @@ mod tests {
         let path = dir.write("wide.png", &png);
         let asset = decode_wallpaper_thumbnail(&path).expect("png thumbnail");
         assert_eq!(
-            asset.width, 13,
-            "2:1 source cover-crops to 5:3 (8 * 5/3 ≈ 13)"
+            asset.width, 14,
+            "2:1 source cover-crops to 16:9 (8 * 16/9 ≈ 14)"
         );
         assert_eq!(asset.height, 8);
         // Second decode hits the disk cache and returns the same pixels.

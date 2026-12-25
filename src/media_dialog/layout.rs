@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 //! Panel, page and hit-test geometry for the media dialog.
 
@@ -1747,7 +1747,7 @@ pub fn full_bar_media_play_rect(media_pill: Rect, look: &LookConfig) -> Option<R
     let h = look.bar_dp(24.0);
     let pad = look.bar_dp(10.0);
     let x = if transport {
-        media_pill.x + pad + look.bar_dp(24.0) + look.bar_dp(2.0)
+        media_pill.right() - pad - look.bar_dp(24.0) - look.bar_dp(2.0) - w
     } else {
         media_pill.right() - pad - w
     };

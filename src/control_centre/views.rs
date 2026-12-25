@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Geometry, hit routing, keyboard focus and custom main layouts for Control
 //! Centre subviews and PanelStudio.
 
@@ -280,8 +280,8 @@ pub fn build_subview(
             if model.wifi_error.is_some() {
                 y += line_height(look.fs(10.0).max(8.0)) + row_gap;
             }
-            if model.wifi_networks.is_empty() {
-                y += look.dp(44.0).max(32.0);
+            if !model.wifi_checked() || model.wifi_networks.is_empty() {
+                y += look.dp(96.0).max(76.0);
             } else {
                 let row_h = look.dp(52.0).max(42.0);
                 for (index, network) in model.wifi_networks.iter().enumerate() {
@@ -317,8 +317,8 @@ pub fn build_subview(
                 layout.scan = Some(rect(content_x, y, content_w, scan_h));
                 y += scan_h + gap;
             }
-            if model.bluetooth_devices.is_empty() {
-                y += look.dp(44.0).max(32.0);
+            if !model.bluetooth_checked() || model.bluetooth_devices.is_empty() {
+                y += look.dp(96.0).max(76.0);
             } else {
                 let row_h = look.dp(58.0).max(44.0);
                 for (index, device) in model.bluetooth_devices.iter().enumerate() {
@@ -799,9 +799,6 @@ pub fn hit_target(
         (SliderKind::Volume, &layout.volume),
     ] {
         let slider_target = ControlCentreSlider::from_kind(kind);
-        if dynamic_slider_icon_rect(model, slider, slider_target).contains(x, y) {
-            return ControlCentreTarget::SliderIcon(slider_target);
-        }
         if slider.track.contains(x, y) {
             return ControlCentreTarget::Slider(slider_target);
         }
@@ -1203,7 +1200,7 @@ fn hit_custom_main(
                         dynamic_slider_icon_rect(model, &slider.layout, slider.slider)
                     };
                     if match slider.slider {
-                        ControlCentreSlider::Brightness => false,
+                        ControlCentreSlider::Brightness | ControlCentreSlider::Volume => false,
                         _ => icon_rect.contains(x, y),
                     } {
                         return ControlCentreTarget::SliderIcon(slider.slider);

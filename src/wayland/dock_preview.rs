@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Dock window previews: live per-window capture, close buttons and lifecycle.
 
 use super::*;
@@ -1595,7 +1595,7 @@ impl App {
         self.dirty_dock_preview = true;
     }
 
-    fn open_dock_preview(&mut self, display_index: usize, item_key: String) {
+    pub(super) fn open_dock_preview(&mut self, display_index: usize, item_key: String) {
         let Some((anchor_x, dock_top)) = self.dock_preview_anchor_for(display_index) else {
             return;
         };

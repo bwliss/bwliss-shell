@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Alt-Tab live window switcher model and scene builder matching Lucid's
 //! `Switcher.qml`: recency-ranked rows, grid fit, cycling, commit/cancel,
 //! delete-to-close, workspace badges and hit testing.

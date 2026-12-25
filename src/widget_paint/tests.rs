@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Unit tests for the shared paint pipeline and the original Lucid widget faces.
 //! Extracted from `widget_paint.rs` to keep both files within the size budget.
 

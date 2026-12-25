@@ -1,10 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Shell entry points for the standalone Files application.
 
 use super::*;
 
-pub(super) const APP_ID: &str = "net.buwryy.Bwliss.Files";
-pub(super) const DESKTOP_ID: &str = "net.buwryy.Bwliss.Files.desktop";
+pub(super) const APP_ID: &str = "net.buwryy.BwlissFiles";
+pub(super) const DESKTOP_ID: &str = "net.buwryy.BwlissFiles.desktop";
 
 pub(super) fn add_launcher_entry(index: &mut AppIndex) {
     index.entries.retain(|entry| {
@@ -14,7 +14,7 @@ pub(super) fn add_launcher_entry(index: &mut AppIndex) {
         id: DESKTOP_ID.into(),
         name: "Files".into(),
         comment: "Browse folders and open files".into(),
-        icon: "folder".into(),
+        icon: "net.buwryy.BwlissFiles".into(),
         exec: vec!["bwliss-files".into()],
         terminal: false,
         path: PathBuf::new(),
@@ -26,6 +26,25 @@ pub(super) fn add_launcher_entry(index: &mut AppIndex) {
 }
 
 impl App {
+    pub(super) fn preload_files(&mut self) {
+        let sibling = std::env::current_exe()
+            .ok()
+            .map(|p| p.with_file_name("bwliss-files"));
+        let binary = sibling
+            .as_deref()
+            .filter(|p| p.is_file())
+            .unwrap_or(Path::new("bwliss-files"));
+        if let Ok(child) = ProcessCommand::new(binary)
+            .arg("--preload")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            self.launched_children.push(child);
+        }
+    }
+
     pub(super) fn open_files(&mut self) -> Result<(), String> {
         if bwliss_shell::ipc::send_files(&Command::FilesOpen).is_ok() {
             return Ok(());

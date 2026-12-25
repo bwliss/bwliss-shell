@@ -1,5 +1,5 @@
 //! Material-shaped artwork and layered polygon raster assets for desktop widgets.
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 use std::sync::Arc;
 

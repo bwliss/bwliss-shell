@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Display catalogue for every widget kind: names, blurbs, variant faces
 //! and option descriptors, mirroring Lucid's `Widgets.qml` catalogue.
 //! Storage sizes stay in `config.rs`; this module is presentation metadata

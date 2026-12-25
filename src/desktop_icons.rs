@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Desktop icon model: what sits on the desktop, where the grid puts
 //! it, and how light the wallpaper under a name is.
 //!

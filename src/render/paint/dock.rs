@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Dock layout, hit testing, animation and scene painting.
 
 use super::*;
@@ -1224,8 +1224,21 @@ pub fn dock_scene_animated_rows_with_look(
     row_energy: [f32; 2],
     look: &LookConfig,
 ) -> Scene {
+    dock_scene_animated_rows_dragging_with_look(model, palette, anim, row_energy, look, None)
+}
+
+/// Paints the dock while omitting the slot at `dragging` (the caller draws
+/// the lifted copy directly under the pointer so no monogram fallback shows).
+pub fn dock_scene_animated_rows_dragging_with_look(
+    model: &DockModel,
+    palette: &ThemePalette,
+    anim: &DockAnim,
+    row_energy: [f32; 2],
+    look: &LookConfig,
+    dragging: Option<usize>,
+) -> Scene {
     let palette = Palette::from_theme_with_glass(palette, look.glass_alpha.max(0.84));
-    dock_scene_in(model, &palette, anim, look, row_energy)
+    dock_scene_in_with_drag(model, &palette, anim, look, row_energy, dragging)
 }
 
 /// Dock icon tint colour. Dark themes take the primary verbatim.
@@ -1236,6 +1249,11 @@ pub fn dock_scene_animated_rows_with_look(
 /// would wash out against the pale dock. Mid-tone keeps the hue,
 /// stays legible after the luminance multiply, and never crushes
 /// to black.
+pub fn dock_icon_tint_color_for_theme(theme: &ThemePalette, look: &LookConfig) -> Rgba {
+    let palette = Palette::from_theme_with_glass(theme, look.glass_alpha.max(0.84));
+    dock_icon_tint_color(&palette, look.dock.icon_tint_amount)
+}
+
 pub fn dock_icon_tint_color(palette: &Palette, _amount: f32) -> Rgba {
     let luma = |c: &[f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     let bg_luma = luma(&palette.container);
@@ -1260,15 +1278,46 @@ pub fn dock_icon_tint_color(palette: &Palette, _amount: f32) -> Rgba {
     tint
 }
 
-pub fn dock_outline_color(palette: &Palette, look: &LookConfig) -> Rgba {
-    let base = if look.bar.outline_mode == "custom" {
-        parse_hex_rgb(&look.bar.outline_color)
+pub fn resolve_palette_color(
+    palette: &Palette,
+    mode: &str,
+    custom_hex: &str,
+    default: Rgba,
+) -> Rgba {
+    match mode {
+        "white" => [1.0, 1.0, 1.0, 1.0],
+        "primary" | "auto" => palette.primary,
+        "secondary" => palette.secondary,
+        "on_surface" => palette.on_surface,
+        "on_surface_variant" => palette.on_surface_variant,
+        "outline" => palette.outline,
+        "outline_variant" => palette.outline_variant,
+        "secondary_container" => palette.secondary_container,
+        "error" => palette.error,
+        "custom" => parse_hex_rgb(custom_hex)
             .map(|[r, g, b]| [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0])
-            .unwrap_or(palette.primary)
-    } else {
-        palette.primary
-    };
+            .unwrap_or(default),
+        _ => default,
+    }
+}
+
+pub fn dock_outline_color(palette: &Palette, look: &LookConfig) -> Rgba {
+    let base = resolve_palette_color(
+        palette,
+        &look.bar.outline_mode,
+        &look.bar.outline_color,
+        palette.primary,
+    );
     with_alpha(base, look.bar.outline_opacity)
+}
+
+pub fn dock_indicator_color(palette: &Palette, look: &LookConfig) -> Rgba {
+    resolve_palette_color(
+        palette,
+        &look.dock.indicator_mode,
+        &look.dock.indicator_color,
+        [1.0, 1.0, 1.0, 1.0],
+    )
 }
 
 fn dock_flare_outline(right: bool) -> Arc<ShapeGeometry> {
@@ -1462,6 +1511,17 @@ pub fn dock_scene_in(
     anim: &DockAnim,
     look: &LookConfig,
     row_energy: [f32; 2],
+) -> Scene {
+    dock_scene_in_with_drag(model, palette, anim, look, row_energy, None)
+}
+
+pub fn dock_scene_in_with_drag(
+    model: &DockModel,
+    palette: &Palette,
+    anim: &DockAnim,
+    look: &LookConfig,
+    row_energy: [f32; 2],
+    dragging: Option<usize>,
 ) -> Scene {
     let layout = dock_layout_animated_rows(
         model.width,
@@ -1660,6 +1720,9 @@ pub fn dock_scene_in(
         let Some(entry) = model.entries.get(slot.index) else {
             continue;
         };
+        if dragging == Some(slot.index) {
+            continue;
+        }
         let item_anim = anim.item_at(model, slot.index);
         let hover = item_anim.hover * (1. - item_anim.press);
         let factor = 1. + look.dock_hover_swell(entry.running) * hover - 0.06 * item_anim.press;
@@ -1696,7 +1759,7 @@ pub fn dock_scene_in(
         }
         if let Some(asset) = &entry.icon {
             scene.image(glyph.x, glyph.y, glyph.w, glyph.h, Arc::clone(asset), 1.0);
-            if look.dock.icon_tint {
+            if look.dock.icon_tint_master && look.dock.icon_tint {
                 let tint_color = dock_icon_tint_color(palette, look.dock.icon_tint_amount);
                 scene.tint_last_image(
                     tint_color,
@@ -1736,7 +1799,7 @@ pub fn dock_scene_in(
             let presence = item_anim.indicator_running.clamp(0.0, 1.0);
             let focus_t = item_anim.indicator_focused.clamp(0.0, 1.3);
             let extra = look.dp(3.0) * (scale_visual / peak) * hover;
-            let white = [1.0, 1.0, 1.0, presence];
+            let indicator_rgba = with_alpha(dock_indicator_color(palette, look), presence);
             let dot_count = entry.window_count.max(1).min(4);
             if dot_count == 1 {
                 let base_w = to_rest(6.0) + (to_rest(18.0) - to_rest(6.0)) * focus_t;
@@ -1752,7 +1815,7 @@ pub fn dock_scene_in(
                     seg_w,
                     seg_h,
                     seg_h * 0.5,
-                    white,
+                    indicator_rgba,
                 );
             } else {
                 let dot_h = (to_rest(3.2).max(1.0) * presence).max(0.5);
@@ -1772,7 +1835,7 @@ pub fn dock_scene_in(
                         dot_w.max(0.5),
                         dot_h,
                         dot_h * 0.5,
-                        white,
+                        indicator_rgba,
                     );
                 }
             }

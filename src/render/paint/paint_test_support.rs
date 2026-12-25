@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Shared fixtures for the paint test modules.
 
 use super::*;
@@ -55,6 +55,7 @@ pub(super) fn sample_bar(width: f32, _compact: bool) -> BarModel {
         weather: None,
         keyboard_layout: None,
         active_window: None,
+        active_window_icon: None,
         privacy_active: false,
         tip: None,
     }
@@ -177,7 +178,11 @@ pub(super) const LIVE_FULL_PREFS: &[u8] = br##"{
 }"##;
 
 pub(super) fn live_full_look() -> LookConfig {
-    LookConfig::from_json(LIVE_FULL_PREFS, Some(LIVE_BLUR))
+    let mut look = LookConfig::from_json(LIVE_FULL_PREFS, Some(LIVE_BLUR));
+    // Historical Lucid fixture predates `windowFixedWidth` keeping the empty
+    // active-window pill visible.
+    look.bar.window_fixed_width = false;
+    look
 }
 
 /// The live bar prefs with only the style swapped, so island/notch

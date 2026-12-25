@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Desktop visualiser consumer backed by `status::shared_visualizer()`.
 use super::*;
 use bwliss_shell::status::{shared_visualizer, VisualizerFrame, VISUALIZER_CONSUMER_WIDGET};

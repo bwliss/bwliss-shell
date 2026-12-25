@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 //! Dialog state, persistence and date helpers for the clock dialog.
 
@@ -288,6 +288,7 @@ pub struct ClockDialogState {
     pub zone_catalog_source: String,
     pub zone_catalog_at: i64,
     zone_fetcher: ZoneFetcher,
+    offset_prefetcher: OffsetPrefetcher,
     zone_offsets: std::collections::HashMap<String, (i64, i32)>,
     second_hand: SecondHandAnim,
     pub hover: Option<ClockHit>,
@@ -308,6 +309,8 @@ impl ClockDialogState {
         let catalog = ZoneCatalog::load();
         let zone_catalog = merge_zones(&[&zones, &catalog.zones]);
         let zone_fetcher = ZoneFetcher::default();
+        let mut offset_prefetcher = OffsetPrefetcher::default();
+        offset_prefetcher.ensure_fresh(&zone_catalog, unix_now_secs(), false);
         let default_hour = if now.hour < 9 { 9 } else { (now.hour + 1) % 24 };
         Self {
             tab: ClockTab::Today,
@@ -363,6 +366,7 @@ impl ClockDialogState {
             zone_catalog_source: catalog.source,
             zone_catalog_at: catalog.fetched_at,
             zone_fetcher,
+            offset_prefetcher,
             zone_offsets: std::collections::HashMap::new(),
             second_hand: SecondHandAnim::default(),
             hover: None,
@@ -777,21 +781,42 @@ impl ClockDialogState {
         if ripple_finished {
             self.ripple = None;
         }
-        if self.tab == ClockTab::World {
-            // Online refresh starts lazily, only once the World page runs.
-            self.zone_fetcher.ensure_fresh(self.zone_catalog_at);
-            if let Some(fresh) = self.zone_fetcher.poll() {
-                let merged = merge_zones(&[&self.zone_catalog, &fresh]);
-                if merged != self.zone_catalog {
-                    self.zone_catalog = merged;
-                    self.zone_catalog_source = "iana.org + system".to_owned();
+        // Daily background refresh of the IANA catalog and hourly DST-aware
+        // prefetch of all zone offsets so the World chooser never stalls on
+        // "Looking it up…".
+        let unix_now = unix_now_secs();
+        self.zone_fetcher.ensure_fresh(self.zone_catalog_at);
+        let mut catalog_changed = false;
+        if let Some(fresh) = self.zone_fetcher.poll() {
+            let merged = merge_zones(&[&self.zone_catalog, &fresh]);
+            if merged != self.zone_catalog {
+                self.zone_catalog = merged;
+                self.zone_catalog_source = "iana.org + system".to_owned();
+                catalog_changed = true;
+                changed = true;
+            }
+            // Record the fetch time even when nothing changed, so the
+            // daily cadence holds instead of refetching every tick.
+            self.zone_catalog_at = unix_now;
+            save_catalog(&self.zone_catalog, "iana.org", self.zone_catalog_at);
+        }
+        self.offset_prefetcher
+            .ensure_fresh(&self.zone_catalog, unix_now, catalog_changed);
+        if let Some((stamp, batch)) = self.offset_prefetcher.poll() {
+            let before = self.zone_offsets.len();
+            for (zone, offset) in batch {
+                let updated = self
+                    .zone_offsets
+                    .get(&zone)
+                    .is_none_or(|(at, off)| *at != stamp || *off != offset);
+                if updated {
+                    self.zone_offsets.insert(zone, (stamp, offset));
                     changed = true;
                 }
-                // Record the fetch time even when nothing changed, so the
-                // weekly cadence holds instead of refetching every open.
-                self.zone_catalog_at = unix_now_secs();
-                save_catalog(&self.zone_catalog, "iana.org", self.zone_catalog_at);
             }
+            changed |= self.zone_offsets.len() != before;
+        }
+        if self.tab == ClockTab::World {
             let offsets_before = self.zone_offsets.len();
             self.refresh_zone_offsets(now);
             changed |= self.zone_offsets.len() != offsets_before;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native PolicyKit1 authentication agent.
 //!
 //! Bwliss owns an object at [`AGENT_PATH`] implementing

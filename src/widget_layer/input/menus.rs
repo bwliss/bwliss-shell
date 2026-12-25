@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Options sheet, desktop menu, panel sheet and text-edit command execution.
 
 use super::*;

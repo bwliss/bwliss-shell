@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Built-in launcher commands and `.desktop` action parsing.
 
 use super::*;

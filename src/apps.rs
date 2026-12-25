@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native application discovery, parsing and search for Bwliss.
 
 use std::collections::HashMap;

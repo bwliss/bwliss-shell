@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Configure System page and wallpaper tests.
 
 use super::paint_test_support::*;
@@ -191,29 +191,103 @@ fn wallpaper_strip_hit_testing_paint_and_scroll() {
         settings_hit(&model0, wallpaper.scrollbar.cx(), wallpaper.scrollbar.cy()),
         Some(SettingsHit::WallpaperScrollbar)
     );
-    assert!(wallpaper_strip_content_width(6) > strip.w);
+    assert_eq!(
+        (t0.cx() - strip.cx()).abs() < 0.01,
+        true,
+        "first tile centers at scroll 0"
+    );
+    let expected_limit = 5.0 * (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP);
     assert!(
-        (wallpaper_scroll_limit(6, strip.w) - (wallpaper_strip_content_width(6) - strip.w)).abs()
-            < 0.01
+        (wallpaper_scroll_limit(6, strip.w) - expected_limit).abs() < 0.01,
+        "scroll limit must center the last tile"
+    );
+    let t5_end = wallpaper_tile_rect(strip, 5, expected_limit);
+    assert!(
+        (t5_end.cx() - strip.cx()).abs() < 0.01,
+        "last tile centers at max scroll"
     );
 
-    // Paint: only the decoded thumb paints as images (1 flat centre card or
-    // 22 perspective-tilted slices for an off-centre 3D card), placeholders
+    // Paint: only the decoded thumb paints as a perspective 3D card, placeholders
     // for the rest, and a selected ring on the current wallpaper's tile.
     let scene = settings_scene(&model0);
     assert!(
-        !scene.images.is_empty(),
-        "the decoded thumb must paint as image(s)"
+        !scene.card3ds.is_empty(),
+        "the decoded thumb must paint as a 3D card"
     );
-    let first_asset = &scene.images[0].asset;
+    let first_asset = &scene.card3ds[0].asset;
     assert!(
-        scene.images.iter().all(|img| std::sync::Arc::ptr_eq(&img.asset, first_asset)),
-        "only the decoded thumb asset may paint as images"
+        scene.card3ds.iter().all(|card| std::sync::Arc::ptr_eq(&card.asset, first_asset)),
+        "only the decoded thumb asset may paint as 3D cards"
     );
     assert!(
         scene.rects.iter().any(|r| r.border.is_some()),
         "selected tile must wear an outline ring"
     );
+}
+
+#[test]
+fn wallpaper_3d_cards_face_center_and_vertical_scroll_uses_vertical_limit() {
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::General;
+    model.wallpaper_candidates = (0..8)
+        .map(|i| std::path::PathBuf::from(format!("/tmp/wallpapers/w{i}.png")))
+        .collect();
+    let thumb = crate::icons::IconAsset::from_premultiplied_rgba(
+        64,
+        36,
+        vec![120u8, 160, 220, 255].repeat(64 * 36),
+    )
+    .unwrap();
+    model.wallpaper_thumbs = (0..8)
+        .map(|_| Some(std::sync::Arc::new(thumb.clone())))
+        .collect();
+
+    // Horizontal: left card tilts positively (normal +X), right card negatively (normal -X).
+    let layout_h = settings_layout(1180.0, 800.0, SettingsPage::General);
+    let wp_h = layout_h.wallpaper.as_ref().unwrap();
+    let mut anim_h = SettingsAnim::snap(&model);
+    anim_h.wallpaper_scroll = wallpaper_scroll_limit(8, wp_h.strip.w) * 0.5;
+    let mut scene_h = Scene::new([0.0; 4]);
+    paint_wallpaper_section(&mut scene_h, &Palette::default(), &model, &anim_h, wp_h);
+    let cx = wp_h.strip.cx();
+    let left = scene_h.card3ds.iter().find(|c| c.center[0] < cx - 80.0).expect("left card");
+    let right = scene_h.card3ds.iter().find(|c| c.center[0] > cx + 80.0).expect("right card");
+    assert!(left.rot_y > 0.0 && left.basis().2[0] > 0.0, "left wing must face center");
+    assert!(right.rot_y < 0.0 && right.basis().2[0] < 0.0, "right wing must face center");
+    assert!(left.blur > 0.0 && right.blur > 0.0, "off-center wings must blur");
+    assert!(left.dim_far > left.dim_near, "wings must dim gradiently outward");
+
+    // Vertical: index 0 centers at scroll 0 and index 7 centers at limit.
+    model.pref_extra.insert(
+        "wallpaperScrollAxis".to_owned(),
+        serde_json::Value::String("vertical".to_owned()),
+    );
+    let layout_v = wallpaper_content_layout(&model, 900.0);
+    let wp_v = layout_v.wallpaper.as_ref().unwrap();
+    let limit_v = wallpaper_scroll_limit_for(&model, wp_v.strip);
+    let expected_v = wallpaper_vertical_scroll_limit(8, wallpaper_vertical_step());
+    assert!((wallpaper_scroll_to_vertical(limit_v) - expected_v).abs() < 0.05);
+    let first_v = wallpaper_vertical_tile_rect(
+        wp_v.strip,
+        0,
+        VERTICAL_TILE_W_SETTINGS,
+        VERTICAL_TILE_H_SETTINGS,
+        wallpaper_vertical_step(),
+        0.0,
+    );
+    let last_v = wallpaper_vertical_tile_rect(
+        wp_v.strip,
+        7,
+        VERTICAL_TILE_W_SETTINGS,
+        VERTICAL_TILE_H_SETTINGS,
+        wallpaper_vertical_step(),
+        wallpaper_scroll_to_vertical(limit_v),
+    );
+    assert!((first_v.cy() - wp_v.strip.cy()).abs() < 0.05);
+    assert!((last_v.cy() - wp_v.strip.cy()).abs() < 0.05);
+    let metrics = settings_wallpaper_scrollbar_metrics(&model, &layout_v, 0.0)
+        .expect("vertical scrollbar metrics");
+    assert!(metrics.track.h > metrics.track.w, "vertical scrollbar track must be tall");
 }
 
 #[test]
@@ -365,11 +439,14 @@ fn wallpaper_strip_tiles_never_bleed_past_strip_edges() {
         anim.wallpaper_scroll = scroll;
         let mut scene = Scene::new([0.0; 4]);
         paint_wallpaper_section(&mut scene, &palette, &model, &anim, wallpaper);
-        for image in &scene.images {
+        for card in &scene.card3ds {
+            let bounds = card.projected_bounds().expect("card projected bounds");
             assert!(
-                image.x >= strip.x - 0.01 && image.x + image.w <= strip.right() + 0.01,
-                "tile image {:?} bleeds past strip {strip:?} at scroll {scroll}",
-                (image.x, image.y, image.w, image.h)
+                bounds[0] >= strip.x - 0.01
+                    && bounds[0] + bounds[2] <= strip.right() + 0.01
+                    && bounds[1] >= strip.y - 0.01
+                    && bounds[1] + bounds[3] <= strip.bottom() + 0.01,
+                "3D card bounds {bounds:?} bleed past strip {strip:?} at scroll {scroll}"
             );
         }
         // Tile backgrounds (strip-height rects starting at strip.y) stay inside.

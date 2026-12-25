@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Notification preference keys, defaults, and Lucid prefs loading.
 
 use super::*;

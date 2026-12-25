@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Startup loading layer: a full-screen dim + blur wash with the
 //! "Loading Bwliss..." title and Lucid's morphing loading indicator,
 //! shown while the shell builds its first frame. The phase machine is
@@ -21,7 +21,7 @@ pub const LOADING_BLACK_HOLD_MS: f32 = 90.0;
 /// critically damped `SlowEffects` for opacity, focus blur and lift shadow).
 pub const LOADING_BAKE_MS: f32 = 1850.0;
 /// Quick crossfade from the baked reveal into the real desktop.
-pub const LOADING_DESKTOP_FADE_MS: f32 = 166.0;
+pub const LOADING_DESKTOP_FADE_MS: f32 = 340.0;
 /// Simulated spring seconds mapped onto `LOADING_BAKE_MS`.
 const REVEAL_SPRING_SECS: f32 = 1.95;
 /// Damping-ratio steps loosened off every reveal spatial spring (M3

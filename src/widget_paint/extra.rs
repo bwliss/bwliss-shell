@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the widget kinds beyond the original seven: progress,
 //! thermal, network, battery, toggles, lyrics, games, shortcuts, search,
 //! weather, sun, notes, todo, palette, phone, timer, photo and fetch.

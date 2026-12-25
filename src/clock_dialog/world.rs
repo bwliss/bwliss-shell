@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 //! The World clock page painter for the clock dialog: saved-zone cards plus
 //! a searchable, expandable chooser grid over the timezone catalog

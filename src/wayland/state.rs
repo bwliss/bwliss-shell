@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Surface and state structs used by the Wayland shell process.
 
 use super::*;
@@ -17,6 +17,10 @@ pub struct BarState {
     pub tip_motion: Option<glint::widgets::TooltipMotion>,
     pub media_play_hover: bool,
     pub media_play_pressed: bool,
+    pub media_prev_hover: bool,
+    pub media_prev_pressed: bool,
+    pub media_next_hover: bool,
+    pub media_next_pressed: bool,
     pub media_position_at: Instant,
     pub media_frame_at: Instant,
     pub media_rotation: f32,
@@ -116,13 +120,14 @@ pub struct SettingsState {
     /// the thumb follows the pointer by delta (grab point preserved)
     /// instead of re-centring under the pointer and jumping.
     pub wallpaper_sb_drag: Option<WallpaperScrollbarDrag>,
+    pub keybinds: crate::render::paint::KeybindsUiModel,
 }
 
 /// Click-and-drag state for the wallpaper picker strip: a press that
 /// moves past the click threshold scrolls instead of applying a tile.
 #[derive(Clone, Copy, Debug)]
 pub struct WallpaperStripDrag {
-    pub start_x: f32,
+    pub start_pos: f32,
     pub start_scroll: f32,
     pub moved: bool,
 }
@@ -131,7 +136,7 @@ pub struct WallpaperStripDrag {
 /// `SettingsState::wallpaper_sb_drag`).
 #[derive(Clone, Copy, Debug)]
 pub struct WallpaperScrollbarDrag {
-    pub start_x: f32,
+    pub start_pos: f32,
     pub start_scroll: f32,
 }
 
@@ -878,6 +883,13 @@ pub struct LoadingOverlay {
     pub bake_started_at: Option<Instant>,
     /// GPU desktop-reveal textures captured after loading fades to black.
     pub reveal: Option<glint::render::DesktopReveal>,
+    /// Optional sharp wallpaper used as the seamless handoff frame when
+    /// unlocking from the lockscreen (skips the pure-black startup frame).
+    pub reveal_from_wall: Option<std::sync::Arc<IconAsset>>,
+    /// When true, `render_loading` waits until this overlay has actually
+    /// presented its first opaque wallpaper frame before releasing
+    /// `self.protocol_lock` (prevents any abrupt flash of the desktop).
+    pub pending_lock_unlock: bool,
 }
 
 pub struct SessionOverlay {
@@ -1153,6 +1165,10 @@ pub struct ScreenshotSurface {
     pub presented_logged: bool,
     pub temp_path: PathBuf,
     pub copy_temp_path: PathBuf,
+    pub toolbar_flip_from: f32,
+    pub toolbar_flip_to: f32,
+    pub toolbar_flip_elapsed: f32,
+    pub toolbar_flip_tick: Option<Instant>,
 }
 
 pub struct ShotCardSurface {
@@ -1263,6 +1279,21 @@ impl MotionState {
 
     pub fn sync_bar_media_play(&mut self, hovered: bool, pressed: bool, look: &LookConfig) {
         self.bar.sync_media_play(hovered, pressed, look);
+        if self.reduced {
+            self.bar.snap();
+        }
+    }
+
+    pub fn sync_bar_media_skips(
+        &mut self,
+        prev_hovered: bool,
+        prev_pressed: bool,
+        next_hovered: bool,
+        next_pressed: bool,
+        look: &LookConfig,
+    ) {
+        self.bar
+            .sync_media_skips(prev_hovered, prev_pressed, next_hovered, next_pressed, look);
         if self.reduced {
             self.bar.snap();
         }

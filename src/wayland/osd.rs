@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! On-screen display surface, audio feedback and drag-to-seek.
 
 use super::*;
@@ -546,6 +546,92 @@ impl App {
         self.show_osd(OsdModel::new(kind, f32::from(percent), muted));
     }
 
+    pub(super) fn apply_atomical_osd_events(&mut self, events: &[atomical::OsdEvent]) {
+        use atomical::osd_event_kind as k;
+        for ev in events {
+            match ev.kind {
+                k::VOLUME_DELTA => {
+                    let (cur, muted) = self
+                        .osd_tracker
+                        .current_audio(OsdKind::Volume)
+                        .unwrap_or((50, false));
+                    let next = (i32::from(cur) + i32::from(ev.delta)).clamp(0, 100) as u8;
+                    self.show_audio_osd(OsdKind::Volume, next, muted);
+                }
+                k::VOLUME_MUTE_TOGGLE => {
+                    let (cur, muted) = self
+                        .osd_tracker
+                        .current_audio(OsdKind::Volume)
+                        .unwrap_or((50, false));
+                    self.show_audio_osd(OsdKind::Volume, cur, !muted);
+                }
+                k::MIC_MUTE_TOGGLE => {
+                    let (cur, muted) = self
+                        .osd_tracker
+                        .current_audio(OsdKind::Microphone)
+                        .unwrap_or((50, false));
+                    self.show_audio_osd(OsdKind::Microphone, cur, !muted);
+                }
+                k::BRIGHTNESS_DELTA => {
+                    let cur = self
+                        .osd_tracker
+                        .current_audio(OsdKind::Brightness)
+                        .map(|(p, _)| p)
+                        .or_else(|| {
+                            let root = std::path::Path::new("/sys/class/backlight");
+                            systematics::parse::read_brightness(root)
+                        })
+                        .unwrap_or(50);
+                    let next = (i32::from(cur) + i32::from(ev.delta)).clamp(0, 100) as u8;
+                    self.osd_tracker.suppress_brightness(next);
+                    self.show_audio_osd(OsdKind::Brightness, next, false);
+                }
+                k::BRIGHTNESS_PERCENT => {
+                    let pct = ev.value.min(100);
+                    self.osd_tracker.suppress_brightness(pct);
+                    self.osd_tracker.record_audio(OsdKind::Brightness, pct, false);
+                    if let Some(surface) = self.osd.as_mut() {
+                        if surface.active && surface.model.kind == OsdKind::Brightness && surface.drag.is_none() {
+                            surface.model.value = f32::from(pct);
+                            surface.value_to = f32::from(pct);
+                            self.dirty_osd = true;
+                        }
+                    }
+                }
+                k::VOLUME_PERCENT => {
+                    let pct = ev.value.min(100);
+                    let muted = (ev.flags & 1) != 0;
+                    self.osd_tracker.record_audio(OsdKind::Volume, pct, muted);
+                    if let Some(surface) = self.osd.as_mut() {
+                        if surface.active && surface.model.kind == OsdKind::Volume && surface.drag.is_none() {
+                            surface.model.value = f32::from(pct);
+                            surface.model.muted = muted;
+                            surface.value_to = f32::from(pct);
+                            self.dirty_osd = true;
+                        }
+                    }
+                }
+                k::VOLUME_SET_MUTE => {
+                    let muted = (ev.flags & 1) != 0;
+                    let (cur, _) = self
+                        .osd_tracker
+                        .current_audio(OsdKind::Volume)
+                        .unwrap_or((50, false));
+                    self.show_audio_osd(OsdKind::Volume, cur, muted);
+                }
+                k::MIC_SET_MUTE => {
+                    let muted = (ev.flags & 1) != 0;
+                    let (cur, _) = self
+                        .osd_tracker
+                        .current_audio(OsdKind::Microphone)
+                        .unwrap_or((50, false));
+                    self.show_audio_osd(OsdKind::Microphone, cur, muted);
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn osd_drag_to(
         &mut self,
         kind: OsdKind,
@@ -753,6 +839,15 @@ fn enqueue_osd_audio_command(target: status::AudioTarget, percent: u8, unmute: b
                                 .stdout(std::process::Stdio::null())
                                 .stderr(std::process::Stdio::null())
                                 .status();
+                            if matches!(target, status::AudioTarget::Sink) {
+                                let pct_arg = format!("{}%", percent.min(100));
+                                let _ = std::process::Command::new("pactl")
+                                    .args(["set-sink-volume", "easyeffects_sink", pct_arg.as_str()])
+                                    .stdin(std::process::Stdio::null())
+                                    .stdout(std::process::Stdio::null())
+                                    .stderr(std::process::Stdio::null())
+                                    .status();
+                            }
                             if unmute {
                                 let mute_args = status::AudioCommand::SetMute {
                                     target,
@@ -767,6 +862,14 @@ fn enqueue_osd_audio_command(target: status::AudioTarget, percent: u8, unmute: b
                                     .stdout(std::process::Stdio::null())
                                     .stderr(std::process::Stdio::null())
                                     .status();
+                                if matches!(target, status::AudioTarget::Sink) {
+                                    let _ = std::process::Command::new("pactl")
+                                        .args(["set-sink-mute", "easyeffects_sink", "0"])
+                                        .stdin(std::process::Stdio::null())
+                                        .stdout(std::process::Stdio::null())
+                                        .stderr(std::process::Stdio::null())
+                                        .status();
+                                }
                             }
                         }
                     }

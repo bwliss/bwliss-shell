@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 extern crate self as bwliss_shell;
 pub mod apps;
 pub mod render;
@@ -12,6 +12,7 @@ pub use bwliss_core::ipc;
 pub use bwliss_core::kit;
 pub use glint::icons;
 pub mod launcher;
+pub use configure_system::keybinds;
 pub use configure_system::preferences;
 pub use configure_system::prefs_schema;
 pub use glint::motion;

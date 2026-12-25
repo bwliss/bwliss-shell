@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Bwliss shell: native Wayland bar and Configure System window for KitWM.
 
 mod clock_dialog;

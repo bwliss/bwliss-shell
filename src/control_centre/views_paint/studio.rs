@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! PanelStudio painting.
 
 use super::super::{capped_text, StudioAction};

@@ -4,7 +4,7 @@
 //! settings scene on the KitWM tab; the Hyprland tab shows the
 //! compatibility notes instead. This paint must end at the segments
 //! so the rows below never overlap it.
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 use super::{
     overlay_for, paint_hit_ripple, paint_section, text_vcenter, with_alpha, FontFamily, Palette,
@@ -80,6 +80,21 @@ pub fn paint(
         palette.with_blur(palette.container_low),
         with_alpha(palette.outline_variant, 0.7),
     );
+    // Sliding active tab indicator (spring animated via SettingsAnim choice_sel).
+    if let (Some((_, r_kit)), Some((_, r_hyp))) = (
+        layout.compositor_segments.iter().find(|(k, _)| !*k),
+        layout.compositor_segments.iter().find(|(k, _)| *k),
+    ) {
+        let slide = anim
+            .choice_sel("compositorTab", "hyprland")
+            .unwrap_or(if model.hyprland_tab { 1.0 } else { 0.0 })
+            .clamp(0.0, 1.0);
+        let pill_x = r_kit.x + (r_hyp.x - r_kit.x) * slide + 2.0;
+        let pill_y = r_kit.y + 2.0;
+        let pill_w = r_kit.w + (r_hyp.w - r_kit.w) * slide - 4.0;
+        let pill_h = r_kit.h - 4.0;
+        scene.round_rect(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, palette.primary);
+    }
     for &(hyprland, label, icon) in &[(false, "KitWM", "computer"), (true, "Hyprland", "terminal")]
     {
         let Some(rect) = layout
@@ -91,6 +106,10 @@ pub fn paint(
             continue;
         };
         let selected = model.hyprland_tab == hyprland;
+        let sel_t = anim
+            .choice_sel("compositorTab", if hyprland { "hyprland" } else { "kitwm" })
+            .unwrap_or(if selected { 1.0 } else { 0.0 })
+            .clamp(0.0, 1.0);
         let hit = SettingsHit::CompositorKind(hyprland);
         if let Some(overlay) = overlay_for(model, anim, &hit, palette) {
             scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h * 0.5, overlay);
@@ -104,38 +123,25 @@ pub fn paint(
             rect,
             [rect.h * 0.5; 4],
         );
-        if selected {
-            scene.round_rect(
-                rect.x + 2.0,
-                rect.y + 2.0,
-                rect.w - 4.0,
-                rect.h - 4.0,
-                (rect.h - 4.0) * 0.5,
-                palette.primary,
-            );
-        }
-        let ink = if selected {
-            palette.fg_on_fill
-        } else {
-            palette.on_surface_variant
-        };
-        let glyph = if selected { 15.0 } else { 17.0 };
+        let ink = glint::controls::lerp_rgba(palette.on_surface_variant, palette.fg_on_fill, sel_t);
+        let glyph = if sel_t > 0.5 { 15.0 } else { 17.0 };
         let label_w = label.chars().count() as f32 * 13.0 * TEXT_CHAR_WIDTH;
-        let total = glyph + 6.0 + label_w + if selected { 21.0 } else { 0.0 };
+        let check_w = 21.0 * sel_t;
+        let total = glyph + 6.0 + label_w + check_w;
         let start_x = rect.cx() - total * 0.5;
         let mut cursor = start_x;
-        if selected {
+        if sel_t > 0.04 {
             scene.text_anchored(
-                cursor + 7.5,
-                icon_vcenter(rect.cy(), 15.0),
+                cursor + 7.5 * sel_t,
+                icon_vcenter(rect.cy(), 15.0 * sel_t.max(0.5)),
                 "check",
-                15.0,
+                15.0 * sel_t.max(0.5),
                 400,
-                ink,
+                with_alpha(ink, sel_t),
                 FontFamily::Icons,
                 TextAnchor::Center,
             );
-            cursor += 21.0;
+            cursor += check_w;
         }
         scene.text_anchored(
             cursor + glyph * 0.5,

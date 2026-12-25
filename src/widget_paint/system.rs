@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! System widget painting.
 //!
 //! Transcribed from Lucid `lucidwidgets/SystemWidget.qml`: tiles as

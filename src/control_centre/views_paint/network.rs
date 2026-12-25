@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Wi-Fi, Bluetooth and password subview painting.
 
 use super::super::capped_text;
@@ -89,7 +89,14 @@ pub fn paint_wifi(
         );
     }
     if let Some(password) = sub.password.as_ref() {
-        paint_password(scene, model, theme, look, password);
+        let reveal_t = anim.password_reveal().clamp(0.0, 1.0);
+        if reveal_t >= 0.995 {
+            paint_password(scene, model, theme, look, password);
+        } else {
+            let mut pw_scene = Scene::new([0.0; 4]);
+            paint_password(&mut pw_scene, model, theme, look, password);
+            scene.append_transformed(&pw_scene, (0.0, (1.0 - reveal_t) * -look.dp(10.0)), reveal_t);
+        }
     }
     let label_size = look.fs(10.0).max(8.0);
     if let Some(err) = model.wifi_error.as_ref() {
@@ -108,30 +115,62 @@ pub fn paint_wifi(
             FontFamily::Sans,
         );
     }
-    if model.wifi_networks.is_empty() {
-        let y = sub
+    if !model.wifi_checked() || model.wifi_networks.is_empty() {
+        let top_y = sub
             .password
-            .map(|p| p.card.bottom() + look.dp(10.0))
-            .or_else(|| sub.scan.map(|s| s.bottom() + look.dp(10.0)))
-            .unwrap_or(sub.header.bottom() + look.dp(12.0));
+            .map(|p| p.card.bottom() + look.dp(14.0))
+            .or_else(|| sub.scan.map(|s| s.bottom() + look.dp(14.0)))
+            .unwrap_or(sub.header.bottom() + look.dp(18.0));
+        let cx = content_x + content_w * 0.5;
+        let label_text = if !model.wifi_checked() {
+            "Wi-Fi is off"
+        } else if model.wifi_scanning {
+            "Scanning for networks…"
+        } else if model.wifi_loading {
+            "Loading networks…"
+        } else {
+            "No networks found"
+        };
         scene.text_anchored(
-            content_x + content_w * 0.5,
-            y,
-            if !model.wifi_checked() {
-                "Wi-Fi is off"
-            } else if model.wifi_scanning {
-                "Scanning for networks…"
-            } else if model.wifi_loading {
-                "Loading networks…"
-            } else {
-                "No networks found"
-            },
-            look.fs(11.5).max(9.5),
-            450,
+            cx,
+            top_y + look.dp(10.0),
+            label_text,
+            look.fs(12.5).max(10.5),
+            600,
             rgba(theme.on_surface_variant, 1.0),
             FontFamily::Sans,
             TextAnchor::Center,
         );
+        let icon_y = top_y + look.dp(46.0);
+        if model.wifi_checked() && (model.wifi_scanning || model.wifi_loading) {
+            scene.loading_indicator(
+                cx,
+                icon_y,
+                look.dp(32.0),
+                anim.loading_t(),
+                rgba(theme.primary, 1.0),
+                None,
+            );
+        } else {
+            let icon_size = look.dp(34.0).max(26.0);
+            draw_icon(
+                scene,
+                rect(
+                    cx - icon_size * 0.5,
+                    icon_y - icon_size * 0.5,
+                    icon_size,
+                    icon_size,
+                ),
+                if !model.wifi_checked() {
+                    "wifi_off"
+                } else {
+                    "wifi_find"
+                },
+                look.dp(28.0).max(22.0),
+                color_alpha(rgba(theme.on_surface_variant, 1.0), 0.7),
+            );
+        }
+        return;
     }
     for row in &sub.rows {
         // Cull rows far outside the panel: shaping/rasterizing every
@@ -144,15 +183,27 @@ pub fn paint_wifi(
             continue;
         };
         let primary_target = ControlCentreTarget::WifiNetwork(row.index);
-        let radius = look.rad(14.0).max(10.0);
-        if network.connected {
+        let is_pressed = model.pressed_target.as_ref() == Some(&primary_target);
+        let is_hovered = model.hover_target.as_ref() == Some(&primary_target);
+        let press_t = if is_pressed {
+            anim.network_row_press().clamp(0.0, 1.2)
+        } else {
+            0.0
+        };
+        let base_r = look.rad(14.0).max(10.0);
+        let press_r = look.rad(8.0).max(5.0);
+        let radius = (base_r + (press_r - base_r) * press_t).clamp(press_r, base_r);
+        if network.connected || network.connecting {
             scene.round_rect(
                 row.rect.x,
                 row.rect.y,
                 row.rect.w,
                 row.rect.h,
                 radius,
-                color_alpha(rgba(theme.secondary_container, 1.0), 0.36),
+                color_alpha(
+                    rgba(theme.secondary_container, 1.0),
+                    if network.connecting { 0.44 } else { 0.36 },
+                ),
             );
         }
         if let Some(alpha) = target_state(model, &primary_target) {
@@ -162,13 +213,20 @@ pub fn paint_wifi(
                 row.rect.w,
                 row.rect.h,
                 radius,
-                rgba(theme.on_surface, alpha * 0.7),
+                rgba(theme.on_surface, alpha * if is_pressed { 1.15 } else { 0.75 }),
             );
         }
         focus_outline(scene, row.rect, &primary_target, model, theme, radius);
-        let icon_size = look.dp(30.0).max(24.0);
+        let icon_scale = if is_pressed {
+            0.9
+        } else if is_hovered {
+            1.06
+        } else {
+            1.0
+        };
+        let icon_size = look.dp(30.0).max(24.0) * icon_scale;
         let icon_rect = rect(
-            row.rect.x + look.dp(10.0),
+            row.rect.x + look.dp(10.0) + (look.dp(30.0).max(24.0) - icon_size) * 0.5,
             row.rect.cy() - icon_size * 0.5,
             icon_size,
             icon_size,
@@ -177,23 +235,34 @@ pub fn paint_wifi(
             icon_rect.cx(),
             icon_rect.cy(),
             icon_size * 0.5,
-            if network.connected {
+            if network.connected || network.connecting {
                 color_alpha(rgba(theme.primary, 1.0), 0.22)
             } else {
                 color_alpha(rgba(theme.on_surface, 1.0), 0.08)
             },
         );
-        draw_icon(
-            scene,
-            icon_rect,
-            network.signal_glyph(),
-            look.dp(17.0).max(13.0),
-            if network.connected {
-                rgba(theme.primary, 1.0)
-            } else {
-                rgba(theme.on_surface_variant, 1.0)
-            },
-        );
+        if network.connecting {
+            scene.loading_indicator(
+                icon_rect.cx(),
+                icon_rect.cy(),
+                (icon_size * 0.8).max(16.0),
+                anim.loading_t(),
+                rgba(theme.primary, 1.0),
+                None,
+            );
+        } else {
+            draw_icon(
+                scene,
+                icon_rect,
+                network.signal_glyph(),
+                look.dp(17.0).max(13.0) * icon_scale,
+                if network.connected {
+                    rgba(theme.primary, 1.0)
+                } else {
+                    rgba(theme.on_surface_variant, 1.0)
+                },
+            );
+        }
         let name_x = icon_rect.right() + look.dp(10.0);
         let right_limit = row
             .secondary
@@ -292,58 +361,115 @@ pub fn paint_password(
         FontFamily::Sans,
     );
     let field_target = ControlCentreTarget::WifiPasswordField;
-    let field_radius = look.rad(10.0).max(6.0);
+    let is_focused = focused(model, &field_target);
+    let field_radius = password.input.h * 0.5;
+    if is_focused {
+        scene.round_rect(
+            password.input.x - look.dp(2.0),
+            password.input.y - look.dp(2.0),
+            password.input.w + look.dp(4.0),
+            password.input.h + look.dp(4.0),
+            field_radius + look.dp(2.0),
+            color_alpha(rgba(theme.primary, 1.0), 0.16),
+        );
+    }
     scene.outlined_round_rect(
         password.input.x,
         password.input.y,
         password.input.w,
         password.input.h,
         field_radius,
-        1.25,
-        rgba(theme.surface_container_highest, 0.9),
-        if focused(model, &field_target) {
+        if is_focused { 1.75 } else { 1.25 },
+        rgba(theme.surface_container_highest, 0.94),
+        if is_focused {
             rgba(theme.primary, 1.0)
         } else {
             color_alpha(rgba(theme.outline_variant, 1.0), 0.75)
         },
     );
     let field_size = look.fs(11.5).max(9.5);
-    let (shown, cursor, anchor) = match prompt {
-        Some(p) if p.reveal => (p.input.clone(), p.input_cursor, p.input_anchor),
-        Some(p) => {
-            let bullet = "•".len();
-            let masked_idx = |idx: usize| {
-                let mut i = idx.min(p.input.len());
-                while i > 0 && !p.input.is_char_boundary(i) {
-                    i -= 1;
-                }
-                p.input[..i].chars().count().min(32) * bullet
-            };
-            (
-                p.masked(),
-                masked_idx(p.input_cursor),
-                masked_idx(p.input_anchor),
-            )
+    let inner_x = password.input.x + look.dp(12.0);
+    let inner_w = (password.input.w - look.dp(24.0)).max(20.0);
+    match prompt {
+        Some(p) if !p.reveal && !p.input.is_empty() => {
+            // Match the lockscreen's shared geometric password beads.
+            let count = p.input.chars().count().min(32);
+            let bead_size = (password.input.h * 0.28).clamp(6.0, 9.0);
+            let gap = (bead_size * 0.65).max(4.0);
+            let step = bead_size + gap;
+            let max_visible = (inner_w / step).floor().max(1.0) as usize;
+            let start = count.saturating_sub(max_visible);
+            let visible = count - start;
+            for i in 0..visible {
+                let bx = inner_x + i as f32 * step;
+                let by = password.input.cy() - bead_size * 0.5;
+                let r = match (start + i) % 3 {
+                    0 => bead_size * 0.5,
+                    1 => bead_size * 0.28,
+                    _ => bead_size * 0.38,
+                };
+                scene.round_rect(
+                    bx,
+                    by,
+                    bead_size,
+                    bead_size,
+                    r,
+                    rgba(theme.primary, 1.0),
+                );
+            }
+            if model.caret_visible && is_focused {
+                let caret_x =
+                    (inner_x + visible as f32 * step + 1.0).min(inner_x + inner_w - 1.5);
+                let caret_h = (password.input.h * 0.5).max(12.0);
+                scene.round_rect(
+                    caret_x,
+                    password.input.cy() - caret_h * 0.5,
+                    1.6,
+                    caret_h,
+                    0.8,
+                    rgba(theme.primary, 1.0),
+                );
+            }
         }
-        None => (String::new(), 0, 0),
-    };
-    paint_inline_text_edit(
-        scene,
-        &shown,
-        cursor,
-        anchor,
-        password.input.x + look.dp(10.0),
-        password.input.cy(),
-        field_size,
-        500,
-        (password.input.w - look.dp(20.0)).max(20.0),
-        "Enter password",
-        rgba(theme.on_surface, 1.0),
-        rgba(theme.on_surface_variant, 0.7),
-        color_alpha(rgba(theme.primary, 1.0), 0.35),
-        rgba(theme.primary, 1.0),
-        model.caret_visible && focused(model, &field_target),
-    );
+        Some(p) => {
+            paint_inline_text_edit(
+                scene,
+                &p.input,
+                p.input_cursor,
+                p.input_anchor,
+                inner_x,
+                password.input.cy(),
+                field_size,
+                500,
+                inner_w,
+                "Enter password",
+                rgba(theme.on_surface, 1.0),
+                rgba(theme.on_surface_variant, 0.7),
+                color_alpha(rgba(theme.primary, 1.0), 0.35),
+                rgba(theme.primary, 1.0),
+                model.caret_visible && is_focused,
+            );
+        }
+        None => {
+            paint_inline_text_edit(
+                scene,
+                "",
+                0,
+                0,
+                inner_x,
+                password.input.cy(),
+                field_size,
+                500,
+                inner_w,
+                "Enter password",
+                rgba(theme.on_surface, 1.0),
+                rgba(theme.on_surface_variant, 0.7),
+                color_alpha(rgba(theme.primary, 1.0), 0.35),
+                rgba(theme.primary, 1.0),
+                model.caret_visible && is_focused,
+            );
+        }
+    }
     let reveal_target = ControlCentreTarget::WifiPasswordReveal;
     if let Some(alpha) = target_state(model, &reveal_target) {
         scene.circle(
@@ -486,29 +612,61 @@ pub fn paint_bluetooth(
             FontFamily::Sans,
         );
     }
-    if model.bluetooth_devices.is_empty() {
-        let y = sub
+    if !model.bluetooth_checked() || model.bluetooth_devices.is_empty() {
+        let top_y = sub
             .scan
-            .map(|s| s.bottom() + look.dp(10.0))
-            .unwrap_or(sub.header.bottom() + look.dp(12.0));
+            .map(|s| s.bottom() + look.dp(14.0))
+            .unwrap_or(sub.header.bottom() + look.dp(18.0));
+        let cx = content_x + content_w * 0.5;
+        let label_text = if !model.bluetooth_checked() {
+            "Bluetooth is off"
+        } else if model.bluetooth_discovering {
+            "Scanning for devices…"
+        } else if model.bluetooth_loading {
+            "Loading devices…"
+        } else {
+            "No Bluetooth devices"
+        };
         scene.text_anchored(
-            content_x + content_w * 0.5,
-            y,
-            if !model.bluetooth_checked() {
-                "Bluetooth is off"
-            } else if model.bluetooth_discovering {
-                "Scanning for devices…"
-            } else if model.bluetooth_loading {
-                "Loading devices…"
-            } else {
-                "No Bluetooth devices"
-            },
-            look.fs(11.5).max(9.5),
-            450,
+            cx,
+            top_y + look.dp(10.0),
+            label_text,
+            look.fs(12.5).max(10.5),
+            600,
             rgba(theme.on_surface_variant, 1.0),
             FontFamily::Sans,
             TextAnchor::Center,
         );
+        let icon_y = top_y + look.dp(46.0);
+        if model.bluetooth_checked() && (model.bluetooth_discovering || model.bluetooth_loading) {
+            scene.loading_indicator(
+                cx,
+                icon_y,
+                look.dp(32.0),
+                anim.loading_t(),
+                rgba(theme.primary, 1.0),
+                None,
+            );
+        } else {
+            let icon_size = look.dp(34.0).max(26.0);
+            draw_icon(
+                scene,
+                rect(
+                    cx - icon_size * 0.5,
+                    icon_y - icon_size * 0.5,
+                    icon_size,
+                    icon_size,
+                ),
+                if !model.bluetooth_checked() {
+                    "bluetooth_disabled"
+                } else {
+                    "bluetooth_searching"
+                },
+                look.dp(28.0).max(22.0),
+                color_alpha(rgba(theme.on_surface_variant, 1.0), 0.7),
+            );
+        }
+        return;
     }
     for row in &sub.rows {
         // Cull rows far outside the panel (see the Wi-Fi list): first
@@ -520,15 +678,28 @@ pub fn paint_bluetooth(
             continue;
         };
         let target = ControlCentreTarget::BluetoothDevice(row.index);
-        let radius = look.rad(14.0).max(10.0);
-        if device.connected {
+        let is_pressed = model.pressed_target.as_ref() == Some(&target);
+        let is_hovered = model.hover_target.as_ref() == Some(&target);
+        let busy = device.connecting || device.pairing;
+        let press_t = if is_pressed {
+            anim.network_row_press().clamp(0.0, 1.2)
+        } else {
+            0.0
+        };
+        let base_r = look.rad(14.0).max(10.0);
+        let press_r = look.rad(8.0).max(5.0);
+        let radius = (base_r + (press_r - base_r) * press_t).clamp(press_r, base_r);
+        if device.connected || busy {
             scene.round_rect(
                 row.rect.x,
                 row.rect.y,
                 row.rect.w,
                 row.rect.h,
                 radius,
-                color_alpha(rgba(theme.secondary_container, 1.0), 0.36),
+                color_alpha(
+                    rgba(theme.secondary_container, 1.0),
+                    if busy { 0.44 } else { 0.36 },
+                ),
             );
         }
         if let Some(alpha) = target_state(model, &target) {
@@ -538,13 +709,20 @@ pub fn paint_bluetooth(
                 row.rect.w,
                 row.rect.h,
                 radius,
-                rgba(theme.on_surface, alpha * 0.65),
+                rgba(theme.on_surface, alpha * if is_pressed { 1.1 } else { 0.65 }),
             );
         }
         focus_outline(scene, row.rect, &target, model, theme, radius);
-        let icon_size = look.dp(30.0).max(24.0);
+        let icon_scale = if is_pressed {
+            0.9
+        } else if is_hovered {
+            1.06
+        } else {
+            1.0
+        };
+        let icon_size = look.dp(30.0).max(24.0) * icon_scale;
         let icon_rect = rect(
-            row.rect.x + look.dp(10.0),
+            row.rect.x + look.dp(10.0) + (look.dp(30.0).max(24.0) - icon_size) * 0.5,
             row.rect.cy() - icon_size * 0.5,
             icon_size,
             icon_size,
@@ -553,23 +731,34 @@ pub fn paint_bluetooth(
             icon_rect.cx(),
             icon_rect.cy(),
             icon_size * 0.5,
-            if device.connected {
+            if device.connected || busy {
                 color_alpha(rgba(theme.primary, 1.0), 0.22)
             } else {
                 color_alpha(rgba(theme.on_surface, 1.0), 0.08)
             },
         );
-        draw_icon(
-            scene,
-            icon_rect,
-            device.glyph(),
-            look.dp(17.0).max(13.0),
-            if device.connected {
-                rgba(theme.primary, 1.0)
-            } else {
-                rgba(theme.on_surface_variant, 1.0)
-            },
-        );
+        if busy {
+            scene.loading_indicator(
+                icon_rect.cx(),
+                icon_rect.cy(),
+                (icon_size * 0.8).max(16.0),
+                anim.loading_t(),
+                rgba(theme.primary, 1.0),
+                None,
+            );
+        } else {
+            draw_icon(
+                scene,
+                icon_rect,
+                device.glyph(),
+                look.dp(17.0).max(13.0) * icon_scale,
+                if device.connected {
+                    rgba(theme.primary, 1.0)
+                } else {
+                    rgba(theme.on_surface_variant, 1.0)
+                },
+            );
+        }
         let name_x = icon_rect.right() + look.dp(10.0);
         let right_limit = row
             .tertiary

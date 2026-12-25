@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Data models and pure helpers for the remaining Lucid widget kinds
 //! (battery detail, thermal, network, toggles, lyrics helpers, games,
 //! shortcuts, weather detail, sun, notes, todo, palette, phone, timer,

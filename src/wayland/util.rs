@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Shared constants and small free helpers for the Wayland shell process.
 
 use super::*;

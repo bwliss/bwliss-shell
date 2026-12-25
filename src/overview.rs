@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Workspace overview model, grid layout, drag state machine and scene
 //! builder modelled on Lucid's `Workspaces.qml`.
 //!

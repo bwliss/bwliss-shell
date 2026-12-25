@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Direct manipulation of the bar and dock from desktop edit mode.
 
 use super::*;
@@ -17,6 +17,9 @@ pub(super) struct SurfaceEdit {
     snapshot: Option<SurfaceSnapshot>,
     steps: Vec<(Instant, SurfaceSnapshot)>,
     replaying: bool,
+    join_hover: Option<(FullModuleKey, FullModuleKey)>,
+    join_pressed: Option<(FullModuleKey, FullModuleKey)>,
+    join_press_t: f32,
 }
 
 #[derive(Clone)]
@@ -49,6 +52,8 @@ pub(super) enum Drag {
 pub(super) struct Marks {
     modules: Vec<(FullModuleKey, Rect, BarZone, [f32; 4], (f32, f32, f32, f32))>,
     joins: Vec<(FullModuleKey, FullModuleKey, Rect, bool)>,
+    join_hover: Option<(FullModuleKey, FullModuleKey)>,
+    join_pressed: Option<(FullModuleKey, FullModuleKey)>,
     dock_handle: Option<Rect>,
     dock_outline: Option<(Rect, f32, (f32, f32, f32))>,
     held: Option<FullModuleKey>,
@@ -391,7 +396,9 @@ impl App {
                     }
                 }
             }
-            if self.surface_edit.drag.is_none() {
+            if self.surface_edit.drag.is_none()
+                || matches!(self.surface_edit.drag, Some(Drag::Join { .. }))
+            {
                 for pair in marks.modules.windows(2) {
                     let (a, ar, az, ..) = pair[0];
                     let (b, br, bz, ..) = pair[1];
@@ -410,6 +417,8 @@ impl App {
                         .push((a, b, rect, self.look.bar.joined(a.id(), b.id())));
                 }
             }
+            marks.join_hover = self.surface_edit.join_hover;
+            marks.join_pressed = self.surface_edit.join_pressed;
         }
         if let Some(model) = self.dock_model() {
             let layout = dock_layout_animated_rows(
@@ -547,11 +556,25 @@ impl App {
             }
         }
         let marks = self.surface_edit_marks(width, height);
+        if let PointerEventKind::Motion { .. } = event {
+            let next_join = marks
+                .joins
+                .iter()
+                .find(|(_, _, r, _)| r.contains(x, y))
+                .map(|(a, b, _, _)| (*a, *b));
+            if next_join != self.surface_edit.join_hover {
+                self.surface_edit.join_hover = next_join;
+                self.mark_widgets_dirty();
+            }
+        }
         match event {
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
                 if let Some((a, b, _, _)) = marks.joins.iter().find(|(_, _, r, _)| r.contains(x, y))
                 {
                     self.surface_edit.drag = Some(Drag::Join { a: *a, b: *b });
+                    self.surface_edit.join_pressed = Some((*a, *b));
+                    self.surface_edit.join_press_t = 1.0;
+                    self.mark_widgets_dirty();
                 } else if marks.dock_handle.is_some_and(|r| r.contains(x, y)) {
                     self.surface_edit.drag = Some(Drag::Dock {
                         start_y: y,
@@ -656,12 +679,15 @@ impl App {
                         }
                     }
                     Drag::Join { a, b } => {
+                        self.surface_edit.join_pressed = None;
+                        self.surface_edit.join_press_t = 0.0;
                         if marks
                             .joins
                             .iter()
                             .any(|(ma, mb, r, _)| *ma == a && *mb == b && r.contains(x, y))
                         {
                             self.toggle_surface_join(a.id(), b.id());
+                            self.dirty_bar = true;
                         }
                     }
                 }
@@ -804,32 +830,55 @@ pub(super) fn paint_marks(scene: &mut Scene, marks: &Marks, theme: &ThemePalette
             color(0.75),
         );
     }
-    for (_, _, r, joined) in &marks.joins {
+    for &(a, b, r, joined) in &marks.joins {
+        let hovered = marks.join_hover == Some((a, b));
+        let pressed = marks.join_pressed == Some((a, b));
+        let scale = if pressed {
+            0.86
+        } else if hovered {
+            1.12
+        } else {
+            1.0
+        };
+        let draw_w = r.w * scale;
+        let draw_h = r.h * scale;
+        let radius = if pressed {
+            (draw_h * 0.28).max(4.0)
+        } else {
+            draw_h * 0.5
+        };
+        let fill = if joined {
+            color(if hovered { 0.92 } else { 0.82 })
+        } else if hovered {
+            [0.18, 0.18, 0.2, 0.95]
+        } else {
+            [0.1, 0.1, 0.1, 0.9]
+        };
         scene.outlined_round_rect(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            r.h * 0.5,
-            1.0,
-            if *joined {
-                color(0.8)
-            } else {
-                [0.1, 0.1, 0.1, 0.9]
-            },
+            r.cx() - draw_w * 0.5,
+            r.cy() - draw_h * 0.5,
+            draw_w,
+            draw_h,
+            radius,
+            if hovered || pressed { 1.5 } else { 1.0 },
+            fill,
             color(0.95),
         );
-        scene.round_rect(
-            r.cx() - 4.0,
-            r.cy() - 1.0,
-            8.0,
-            2.0,
-            1.0,
-            if *joined {
-                [0.1, 0.1, 0.1, 1.0]
-            } else {
-                color(1.0)
-            },
+        let icon_size = (draw_h * 0.62).max(10.0);
+        let icon_ink = if joined {
+            [0.08, 0.08, 0.1, 1.0]
+        } else {
+            color(1.0)
+        };
+        scene.text_anchored(
+            r.cx(),
+            crate::render::icon_vcenter(r.cy(), icon_size),
+            if joined { "link_off" } else { "link" },
+            icon_size,
+            500,
+            icon_ink,
+            FontFamily::Icons,
+            crate::render::TextAnchor::Center,
         );
     }
     if let Some(r) = marks.dock_handle {

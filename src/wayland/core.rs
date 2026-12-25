@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Main event-loop tick and command/page dispatch, plus spawned-process lifecycle.
 
 use super::*;
@@ -20,6 +20,7 @@ impl App {
         self.poll_status();
         self.poll_tray();
         self.poll_notifications();
+        self.poll_ocr_result(dt);
         self.poll_polkit();
         self.poll_windows();
         self.poll_workspaces();
@@ -117,6 +118,13 @@ impl App {
         self.motion.sync_bar_media_play(
             self.bar.media_play_hover,
             self.bar.media_play_pressed,
+            &self.look,
+        );
+        self.motion.sync_bar_media_skips(
+            self.bar.media_prev_hover,
+            self.bar.media_prev_pressed,
+            self.bar.media_next_hover,
+            self.bar.media_next_pressed,
             &self.look,
         );
         let critical_unread = self.has_critical_unread_notification();
@@ -265,16 +273,16 @@ impl App {
                     .as_ref()
                     .is_some_and(|s| s.logical_h < 680);
                 for (section_index, section) in pref_page.sections.iter().enumerate() {
-                    if section.collapsed || fold_sections {
-                        let open = if fold_sections {
-                            open_section == Some(section_index)
-                        } else {
-                            expanded.contains(&section_index)
-                        };
-                        self.motion
-                            .settings
-                            .sync_section_fold(pref_page.slug, section_index, open);
-                    }
+                    let open = if fold_sections {
+                        open_section == Some(section_index)
+                    } else if section.collapsed {
+                        expanded.contains(&section_index)
+                    } else {
+                        true
+                    };
+                    self.motion
+                        .settings
+                        .sync_section_fold(pref_page.slug, section_index, open);
                     for row in section.rows {
                         match row.control {
                             bwliss_shell::prefs_schema::PrefControl::Toggle { key } => {
@@ -300,7 +308,8 @@ impl App {
                                     );
                                 }
                             }
-                            bwliss_shell::prefs_schema::PrefControl::FontChoice { .. } => {}
+                            bwliss_shell::prefs_schema::PrefControl::Dropdown { .. }
+                            | bwliss_shell::prefs_schema::PrefControl::FontChoice { .. } => {}
                             bwliss_shell::prefs_schema::PrefControl::Number { .. } => {}
                             bwliss_shell::prefs_schema::PrefControl::Action { .. } => {}
                             bwliss_shell::prefs_schema::PrefControl::Easing { .. } => {}
@@ -314,6 +323,18 @@ impl App {
                         self.motion.settings.sync_toggle(setting.key(), on);
                     }
                 }
+            }
+            if page == SettingsPage::Compositor {
+                let hypr = self
+                    .settings
+                    .as_ref()
+                    .is_some_and(|s| s.hyprland_tab);
+                self.motion
+                    .settings
+                    .sync_choice("compositorTab", "kitwm", !hypr);
+                self.motion
+                    .settings
+                    .sync_choice("compositorTab", "hyprland", hypr);
             }
         }
         if let Some(model) = self.launcher_model() {
@@ -344,12 +365,18 @@ impl App {
         if self.motion.advance_settings(dt) && self.settings_is_visible() {
             self.dirty_settings = true;
         }
+        let kb_animating = self.tick_keybinds_fold(dt);
+        if kb_animating && self.settings_is_visible() {
+            self.dirty_settings = true;
+        }
         if let Some(settings) = self.settings.as_mut() {
             if settings.bar_widget_slides.is_animating() {
                 settings.bar_widget_slides.advance(dt);
-                if !settings.bar_widget_slides.is_animating()
-                    && settings.bar_widget_slides.page() == 0
+                if settings.bar_widget_slides.page() == 0
+                    && (!settings.bar_widget_slides.is_animating()
+                        || settings.bar_widget_slides.position() <= 0.002)
                 {
+                    settings.bar_widget_slides.snap_to(0);
                     settings.bar_widget = None;
                     settings.scroll = settings.bar_overview_scroll;
                     settings.scroll_target = settings.bar_overview_scroll;
@@ -357,11 +384,15 @@ impl App {
                 self.dirty_settings = true;
             }
         }
-        // While the rail folds, its rows slide under a stationary pointer:
-        // re-hit-test hover at the animation's current geometry (Lucid's
-        // MouseAreas track their moving items the same way). A press in
-        // flight keeps its captured hit.
-        if (self.motion.settings.rail_animating()
+        // While the rail, keybinds drawer, composer, or pane scroll move under
+        // a stationary pointer, re-hit-test hover and sync cursor shape so a
+        // scrolled-away input never leaves a stale `|` I-beam behind.
+        let pane_scrolling = self.settings.as_ref().is_some_and(|settings| {
+            (settings.scroll - settings.scroll_target).abs() > 0.25
+        });
+        if (kb_animating
+            || pane_scrolling
+            || self.motion.settings.rail_animating()
             || self.settings.as_ref().is_some_and(|settings| {
                 settings
                     .rail_scroll
@@ -376,11 +407,16 @@ impl App {
                 .and_then(|settings| settings.pointer_pos);
             if let Some((x, y)) = pos {
                 let hit = self.settings_hit_at(x, y);
+                let mut changed = false;
                 if let Some(settings) = self.settings.as_mut() {
                     if settings.hover != hit {
                         settings.hover = hit;
+                        changed = true;
                         self.dirty_settings = true;
                     }
+                }
+                if changed {
+                    self.sync_settings_cursor_shape();
                 }
             }
         }
@@ -1015,6 +1051,18 @@ impl App {
             Command::WallpaperNext => self.cycle_wallpaper(1),
             Command::WallpaperPrev => self.cycle_wallpaper(-1),
             Command::Screenshot => self.open_screenshot(),
+            Command::ScreenshotText => {
+                self.pending_screenshot_mode = Some(screenshot::OverlayMode::Text);
+                self.open_screenshot();
+            }
+            Command::ScreenshotColor => {
+                self.pending_screenshot_mode = Some(screenshot::OverlayMode::Colour);
+                self.open_screenshot();
+            }
+            Command::ScreenshotRecord => {
+                self.pending_screenshot_mode = Some(screenshot::OverlayMode::Record);
+                self.open_screenshot();
+            }
             Command::ClockClose => self.close_clock_dialog(),
             Command::ClockToggle => self.toggle_clock_dialog(),
             Command::ClockOpen(tab) => {
@@ -1131,6 +1179,10 @@ impl App {
                 }
                 self.bar.media_play_hover = false;
                 self.bar.media_play_pressed = false;
+                self.bar.media_prev_hover = false;
+                self.bar.media_prev_pressed = false;
+                self.bar.media_next_hover = false;
+                self.bar.media_next_pressed = false;
                 self.dirty_bar = true;
             }
             if self.control_centre.is_some() {

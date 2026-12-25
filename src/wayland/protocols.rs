@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Wayland protocol handler trait implementations for `App`.
 
 use super::*;
@@ -1599,6 +1599,7 @@ impl SeatHandler for App {
             self.data_device = Some(self.data_device_manager.get_data_device(qh, &seat));
         }
         self.seat = Some(seat);
+        self.sync_idle_notifications();
     }
 
     fn new_capability(
@@ -1893,6 +1894,9 @@ impl KeyboardHandler for App {
             self.font_dropdown_key(&event);
             return;
         }
+        if self.settings_keybinds_key(&event) {
+            return;
+        }
         let editing_search = self.page == SettingsPage::Search
             || self
                 .settings
@@ -1954,6 +1958,7 @@ impl KeyboardHandler for App {
         _serial: u32,
         event: KeyEvent,
     ) {
+        self.note_idle_activity();
         if self.screenshot.is_some() {
             return;
         }
@@ -2001,6 +2006,7 @@ impl KeyboardHandler for App {
         _serial: u32,
         event: KeyEvent,
     ) {
+        self.note_idle_activity();
         if event.keysym == Keysym::space {
             self.space_pressed = false;
         }
@@ -2019,6 +2025,37 @@ impl KeyboardHandler for App {
         self.shift_pressed = modifiers.shift;
         self.ctrl_pressed = modifiers.ctrl;
         self.alt_pressed = modifiers.alt;
+        self.super_pressed = modifiers.logo;
+    }
+}
+
+impl Dispatch<
+    wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    (),
+> for App {
+    fn event(
+        _state: &mut Self,
+        _proxy: &wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+        _event: wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<
+    wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+    (),
+> for App {
+    fn event(
+        _state: &mut Self,
+        _proxy: &wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+        _event: wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
     }
 }
 
@@ -2026,18 +2063,33 @@ impl PointerHandler for App {
     fn pointer_frame(
         &mut self,
         _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        _pointer: &wl_pointer::WlPointer,
+        qh: &QueueHandle<Self>,
+        pointer: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
+        use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
         for event in events {
             self.note_idle_activity();
+            if let PointerEventKind::Enter { serial } = event.kind {
+                self.last_pointer_serial = serial;
+                self.current_cursor_shape = None;
+            } else if let PointerEventKind::Press { serial, .. }
+            | PointerEventKind::Release { serial, .. } = event.kind
+            {
+                self.last_pointer_serial = serial;
+            }
             if self
                 .settings_popup
                 .as_ref()
                 .is_some_and(|popup| popup.popup.wl_surface() == &event.surface)
             {
                 self.settings_popup_pointer(&event.kind, event.position);
+                let shape = match self.settings.as_ref().and_then(|s| s.hover.as_ref()) {
+                    Some(SettingsHit::PrefFontSearch(_)) => Shape::Text,
+                    Some(_) => Shape::Pointer,
+                    None => Shape::Default,
+                };
+                self.set_cursor_shape(pointer, qh, shape);
                 continue;
             }
             let surface_kind = surface_kind(self, &event.surface);
@@ -2079,6 +2131,271 @@ impl PointerHandler for App {
                 SurfaceKind::LaunchBounce => {}
                 SurfaceKind::Other => {}
             }
+            let shape = if matches!(event.kind, PointerEventKind::Leave { .. }) {
+                self.current_cursor_shape = None;
+                continue;
+            } else {
+                self.desired_cursor_shape(surface_kind)
+            };
+            self.set_cursor_shape(pointer, qh, shape);
+        }
+    }
+}
+
+impl App {
+    pub(super) fn sync_settings_cursor_shape(&mut self) {
+        if !self.settings_is_visible() {
+            return;
+        }
+        let Some(pointer) = self.pointer.clone() else {
+            return;
+        };
+        let qh = self.qh.clone();
+        let shape = self.desired_cursor_shape(SurfaceKind::Settings);
+        self.set_cursor_shape(&pointer, &qh, shape);
+    }
+
+    fn set_cursor_shape(
+        &mut self,
+        pointer: &wl_pointer::WlPointer,
+        qh: &QueueHandle<Self>,
+        shape: wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape,
+    ) {
+        if self.current_cursor_shape == Some(shape) || self.last_pointer_serial == 0 {
+            return;
+        }
+        if self.cursor_shape_device.is_none() {
+            if let Some(mgr) = self.cursor_shape_manager.as_ref() {
+                self.cursor_shape_device = Some(mgr.get_pointer(pointer, qh, ()));
+            }
+        }
+        if let Some(dev) = self.cursor_shape_device.as_ref() {
+            dev.set_shape(self.last_pointer_serial, shape);
+            self.current_cursor_shape = Some(shape);
+        }
+    }
+
+    fn desired_cursor_shape(
+        &self,
+        surface_kind: SurfaceKind,
+    ) -> wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape {
+        use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
+        match surface_kind {
+            SurfaceKind::Bar => {
+                if self.bar.hover.is_some_and(|hit| hit != BarHit::Window) {
+                    Shape::Pointer
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::Dock => {
+                if let Some(dock) = self.dock_surface.as_ref() {
+                    if dock.drag_pin.as_ref().is_some_and(|d| d.active) {
+                        Shape::Grabbing
+                    } else if dock.pointer.hover.is_some() {
+                        Shape::Pointer
+                    } else {
+                        Shape::Default
+                    }
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::DockMenu => {
+                if self.dock_menu.as_ref().is_some_and(|m| m.hover.is_some()) {
+                    Shape::Pointer
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::DockPreview => {
+                if self.dock_preview.surface.as_ref().is_some_and(|state| {
+                    state.pointer.hover.is_some() || state.pointer.close_hover.is_some()
+                }) {
+                    Shape::Pointer
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::Settings => match self.settings.as_ref().and_then(|s| s.hover.as_ref()) {
+                Some(SettingsHit::SearchFocus | SettingsHit::PrefFontSearch(_)) => Shape::Text,
+                Some(SettingsHit::KeybindsFilterInput) => {
+                    if self
+                        .settings
+                        .as_ref()
+                        .is_some_and(|s| s.keybinds.open && s.keybinds.fold_t > 0.35)
+                    {
+                        Shape::Text
+                    } else {
+                        Shape::Default
+                    }
+                }
+                Some(
+                    SettingsHit::KeybindsDraftCommandInput
+                    | SettingsHit::KeybindsDraftLabelInput,
+                ) => {
+                    if self.settings.as_ref().is_some_and(|s| {
+                        s.keybinds.open
+                            && s.keybinds.composer_t > 0.35
+                            && s.keybinds.draft.as_ref().is_some_and(|d| {
+                                d.category == bwliss_shell::keybinds::KeybindCategory::Command
+                            })
+                    }) {
+                        Shape::Text
+                    } else {
+                        Shape::Default
+                    }
+                }
+                Some(_) => Shape::Pointer,
+                None => Shape::Default,
+            },
+            SurfaceKind::ControlCentre => match self
+                .control_centre
+                .as_ref()
+                .and_then(|cc| cc.state.hover_target.as_ref())
+            {
+                Some(ControlCentreTarget::WifiPasswordField) => Shape::Text,
+                Some(target) if target.is_control() => Shape::Pointer,
+                _ => Shape::Default,
+            },
+            SurfaceKind::Launcher => {
+                if self.launcher.as_ref().is_some_and(|l| l.hover.is_some()) {
+                    Shape::Pointer
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::Polkit => {
+                match self
+                    .polkit_surface
+                    .as_ref()
+                    .and_then(|p| p.ui.as_ref())
+                    .and_then(|ui| {
+                        self.last_pointer
+                            .and_then(|(px, py)| ui.hit(px, py))
+                    }) {
+                    Some(PolkitUiHit::Submit | PolkitUiHit::Cancel | PolkitUiHit::ToggleSecret | PolkitUiHit::PickIdentity(_) | PolkitUiHit::ToggleDetails) => Shape::Pointer,
+                    Some(PolkitUiHit::Noop) => Shape::Text,
+                    _ => Shape::Default,
+                }
+            }
+            SurfaceKind::Lockscreen => {
+                match self.lockscreen.as_ref().and_then(|ls| ls.state.hover) {
+                    Some(LockscreenTarget::Field) => Shape::Text,
+                    Some(LockscreenTarget::Backdrop | LockscreenTarget::Card) | None => {
+                        Shape::Default
+                    }
+                    Some(_) => Shape::Pointer,
+                }
+            }
+            SurfaceKind::Session => {
+                if self
+                    .session_menu
+                    .as_ref()
+                    .is_some_and(|m| m.state.hover.is_some())
+                {
+                    Shape::Pointer
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::MediaDialog => {
+                if let Some(d) = self.media_dialog.as_ref() {
+                    let ow_hover = d.cover_open_with.as_ref().is_some_and(|ow| {
+                        ow.ui.hover.is_some()
+                            || ow.ui.hover_confirm
+                            || ow.ui.hover_cancel
+                            || ow.ui.hover_always
+                    });
+                    if ow_hover
+                        || d.hover.is_some()
+                        || d.hover_extra.is_some()
+                        || d.lyrics_sb_hover
+                    {
+                        Shape::Pointer
+                    } else {
+                        Shape::Default
+                    }
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::ClockDialog => match self.clock_state.hover.as_ref() {
+                None | Some(ClockHit::Outside | ClockHit::Panel) => Shape::Default,
+                Some(_) => Shape::Pointer,
+            },
+            SurfaceKind::Notifications => {
+                if let Some(surface) = self.notify_surface.as_ref() {
+                    match surface.state.hover.as_ref() {
+                        Some(NotifyHit::ReplyInput(_)) => Shape::Text,
+                        Some(NotifyHit::Noop) | None => {
+                            if surface.sb_hover {
+                                Shape::Pointer
+                            } else {
+                                Shape::Default
+                            }
+                        }
+                        Some(_) => Shape::Pointer,
+                    }
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::Tray => match self.tray_ui_state.hover.as_ref() {
+                None | Some(TrayHit::Close | TrayHit::Panel) => Shape::Default,
+                Some(_) => Shape::Pointer,
+            },
+            SurfaceKind::Emoji => {
+                use crate::render::paint::EmojiHit;
+                let hit = self.emoji_surface.as_ref().and_then(|s| s.hover_hit);
+                match hit {
+                    None | Some(EmojiHit::Outside | EmojiHit::Panel) => {
+                        if self.emoji_state.hover.is_some() {
+                            Shape::Pointer
+                        } else {
+                            Shape::Default
+                        }
+                    }
+                    Some(_) => Shape::Pointer,
+                }
+            }
+            SurfaceKind::Overview => {
+                if let Some(overlay) = self.overview_overlay.as_ref() {
+                    if overlay.state.is_dragging() {
+                        Shape::Grabbing
+                    } else if overlay.state.hovered_tile.is_some()
+                        || overlay.state.hovered_window.is_some()
+                    {
+                        Shape::Pointer
+                    } else {
+                        Shape::Default
+                    }
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::Switcher => Shape::Default,
+            SurfaceKind::ShotCard => {
+                if self.shot_card.as_ref().is_some_and(|c| c.hover.is_some()) {
+                    Shape::Pointer
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::Osd => {
+                if let Some(osd) = self.osd.as_ref() {
+                    if osd.drag.is_some() {
+                        Shape::Grabbing
+                    } else if osd.hover && osd.model.kind.is_settable() {
+                        Shape::Pointer
+                    } else {
+                        Shape::Default
+                    }
+                } else {
+                    Shape::Default
+                }
+            }
+            _ => Shape::Default,
         }
     }
 }
@@ -2222,6 +2539,25 @@ wayland_client::delegate_noop!(
 );
 wayland_client::delegate_noop!(App: ignore wp_viewporter::WpViewporter);
 wayland_client::delegate_noop!(App: ignore wp_viewport::WpViewport);
+wayland_client::delegate_noop!(App: ignore ExtIdleNotifierV1);
+
+impl wayland_client::Dispatch<ExtIdleNotificationV1, ()> for App {
+    fn event(
+        app: &mut Self,
+        _proxy: &ExtIdleNotificationV1,
+        event: wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::Event;
+        match event {
+            Event::Idled => app.tick_idle_now(),
+            Event::Resumed => app.on_global_idle_resumed(),
+            _ => {}
+        }
+    }
+}
 
 delegate_registry!(App);
 

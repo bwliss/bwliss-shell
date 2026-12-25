@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Online weather fetch service (Open-Meteo) with Lucid-cache compatibility.
 //!
 //! Lucid's `WeatherSource.qml` fetches one Open-Meteo forecast for the whole

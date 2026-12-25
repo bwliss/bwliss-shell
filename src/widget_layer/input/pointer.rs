@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Target regions, media/widget hit regions and pointer press/release handling.
 
 use super::*;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Night-light subview and warmth slider painting.
 
 use super::super::{capped_text, SliderLayout};

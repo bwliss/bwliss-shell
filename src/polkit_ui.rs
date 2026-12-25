@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Lucid `AuthCard` policykit dialog rendered into a Bwliss scene.
 
 use bwliss_shell::look::LookConfig;
@@ -159,58 +159,11 @@ fn outline_color(theme: &ThemePalette) -> Rgba {
 /// description into ragged short lines ("...even though there's
 /// space"). Falls back to the shared heuristic table when shaping
 /// yields nothing (unknown family / empty text).
-fn measured_width(text: &str, size: f32, family: &str) -> f32 {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
+fn measured_width(text: &str, size: f32, _family: &str) -> f32 {
     if text.is_empty() || !size.is_finite() || size <= 0.0 {
         return 0.0;
     }
-    static FONT_SYSTEM: OnceLock<Mutex<cosmic_text::FontSystem>> = OnceLock::new();
-    static CACHE: OnceLock<Mutex<HashMap<(String, String, u32), f32>>> = OnceLock::new();
-    let key = (family.to_owned(), text.to_owned(), size.to_bits());
-    if let Some(cached) = CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .ok()
-        .and_then(|cache| cache.get(&key).copied())
-    {
-        return cached;
-    }
-    let measured = {
-        let mut font_system = FONT_SYSTEM
-            .get_or_init(|| Mutex::new(cosmic_text::FontSystem::new()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut buffer = cosmic_text::Buffer::new(&mut font_system, cosmic_text::Metrics::new(size, size));
-        buffer.set_size(&mut font_system, Some(f32::INFINITY), Some(size));
-        buffer.set_text(
-            &mut font_system,
-            text,
-            &cosmic_text::Attrs::new().family(cosmic_text::Family::Name(family)),
-            cosmic_text::Shaping::Advanced,
-            None,
-        );
-        buffer.shape_until_scroll(&mut font_system, false);
-        buffer
-            .line_layout(&mut font_system, 0)
-            .and_then(|lines| lines.first())
-            .map(|line| {
-                line.glyphs
-                    .iter()
-                    .map(|glyph| glyph.x + glyph.w)
-                    .fold(0.0f32, f32::max)
-            })
-            .unwrap_or(0.0)
-    };
-    let width = if measured > 0.0 {
-        measured
-    } else {
-        crate::render::paint::full_text_width(text, size, 0.0)
-    };
-    if let Ok(mut cache) = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
-        cache.insert(key, width);
-    }
-    width
+    crate::render::paint::full_text_width(text, size, 0.0)
 }
 
 fn text_width(text: &str, size: f32, family: &str) -> f32 {

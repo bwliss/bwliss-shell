@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Translate widget display lists into scenes and pointer targets.
 #![allow(dead_code)]
 

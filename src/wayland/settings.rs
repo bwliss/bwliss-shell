@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Configure System window: model, font dropdown, preference apply/save, settings input and rendering.
 
 use super::*;
@@ -303,7 +303,7 @@ impl App {
             self.xdg_shell
                 .create_window(wl_surface, WindowDecorations::ServerDefault, &self.qh);
         window.set_title("Configure System");
-        window.set_app_id("net.buwryy.Bwliss");
+        window.set_app_id("net.buwryy.BwlissConfigureSystem");
         window.set_min_size(Some((SETTINGS_MIN_W, SETTINGS_MIN_H)));
         window.commit();
 
@@ -395,6 +395,10 @@ impl App {
             armed_action: None,
             wallpaper_drag: None,
             wallpaper_sb_drag: None,
+            keybinds: crate::render::paint::KeybindsUiModel {
+                binds: bwliss_shell::keybinds::load_user_keybinds().binds,
+                ..Default::default()
+            },
         });
         // First open starts at the saved fold state, with no fold animation.
         let collapsed = self
@@ -571,6 +575,10 @@ impl App {
             user_subtitle: self.user_subtitle.clone(),
             user_initials: self.user_initials.clone(),
             user_avatar: self.user_avatar.clone(),
+            keybinds: Some(crate::render::paint::KeybindsUiModel {
+                caret_visible: self.caret_blink.visible(),
+                ..settings.keybinds.clone()
+            }),
         })
     }
 
@@ -603,12 +611,35 @@ impl App {
         let current =
             bwliss_shell::prefs_schema::current_choice_with(&self.look, &self.prefs.extra, key)
                 .unwrap_or_default();
-        // Key-aware list: the titlebar row also offers KitWM's bundled
-        // faces, which need not be installed as system fonts.
-        let families =
-            std::sync::Arc::new(bwliss_shell::prefs_schema::font_families_for(key, &current));
-        let highlighted =
-            bwliss_shell::prefs_schema::font_family_index(&families, &current).unwrap_or(0);
+        let (families, highlighted) =
+            if let Some(opts) = bwliss_shell::prefs_schema::pref_dropdown_options_for_key(key) {
+                let labels: Vec<String> = opts.iter().map(|opt| opt.label.to_owned()).collect();
+                let idx = opts.iter().position(|opt| opt.value == current).unwrap_or(0);
+                (std::sync::Arc::new(labels), idx)
+            } else if key == "envCursorTheme" {
+                let mut list = bwliss_shell::prefs_schema::cursor_themes();
+                if !current.is_empty() && !list.iter().any(|item| item == &current) {
+                    list.insert(0, current.clone());
+                }
+                let idx = list.iter().position(|item| item == &current).unwrap_or(0);
+                (std::sync::Arc::new(list), idx)
+            } else if key == "envIconTheme" {
+                let mut list = bwliss_shell::prefs_schema::icon_themes();
+                if !current.is_empty() && !list.iter().any(|item| item == &current) {
+                    list.insert(0, current.clone());
+                }
+                let idx = list.iter().position(|item| item == &current).unwrap_or(0);
+                (std::sync::Arc::new(list), idx)
+            } else {
+                // Key-aware list: the titlebar row also offers KitWM's bundled
+                // faces, which need not be installed as system fonts.
+                let families = std::sync::Arc::new(bwliss_shell::prefs_schema::font_families_for(
+                    key, &current,
+                ));
+                let idx = bwliss_shell::prefs_schema::font_family_index(&families, &current)
+                    .unwrap_or(0);
+                (families, idx)
+            };
         let mut dropdown = FontDropdownState {
             key,
             families,
@@ -694,11 +725,16 @@ impl App {
         };
         let layout = crate::render::paint::wallpaper_content_layout(&model, content_height);
         let wallpaper = layout.wallpaper.as_ref()?;
-        let limit = crate::render::paint::wallpaper_scroll_limit(
-            model.wallpaper_candidates.len(),
-            wallpaper.strip.w,
-        );
+        let limit = crate::render::paint::wallpaper_scroll_limit_for(&model, wallpaper.strip);
         Some((layout, limit, model.wallpaper_scroll))
+    }
+
+    fn is_wallpaper_vertical(&self) -> bool {
+        self.prefs
+            .extra
+            .get("wallpaperScrollAxis")
+            .and_then(serde_json::Value::as_str)
+            == Some("vertical")
     }
 
     /// Sets the wallpaper strip scroll offset, marking the surface dirty
@@ -721,47 +757,54 @@ impl App {
     /// thumb, grab in place (no jump); on the bare track, jump so the
     /// thumb centres on the pointer. Records the drag origin either
     /// way, so subsequent motion follows by delta from the grab point.
-    pub(super) fn wallpaper_scrollbar_press(&mut self, x: f32) {
+    pub(super) fn wallpaper_scrollbar_press(&mut self, x: f32, y: f32) {
         let Some((layout, limit, scroll)) = self.wallpaper_strip_geometry() else {
             return;
         };
         let Some(model) = self.settings_model_for(None, None, String::new()) else {
             return;
         };
-        // Grab detection against the painted (animated-value) thumb:
-        // what the user sees under the pointer is what they grab, and
-        // a thumb grab then freezes the strip exactly there.
+        let vertical = crate::render::paint::wallpaper_is_vertical(&model);
         let Some(metrics) =
             crate::render::paint::settings_wallpaper_scrollbar_metrics(&model, &layout, scroll)
         else {
             return;
         };
-        let start_scroll = if metrics.thumb.x <= x && x <= metrics.thumb.right() {
+        let content_scroll = self.settings.as_ref().map_or(0.0, |s| s.scroll);
+        let cy = y + content_scroll;
+        let pos = if vertical { cy } else { x };
+        let start_scroll = if vertical {
+            if metrics.thumb.y <= cy && cy <= metrics.thumb.bottom() {
+                scroll
+            } else {
+                let raw_y = glint::widgets::scrollbar_offset_at(
+                    metrics,
+                    cy,
+                    crate::render::paint::wallpaper_scroll_to_vertical(limit),
+                );
+                crate::render::paint::wallpaper_vertical_to_scroll(raw_y)
+            }
+        } else if metrics.thumb.x <= x && x <= metrics.thumb.right() {
             scroll
         } else {
             glint::widgets::scrollbar_offset_at_h(metrics, x, limit)
         };
         if let Some(settings) = self.settings.as_mut() {
             settings.wallpaper_sb_drag = Some(WallpaperScrollbarDrag {
-                start_x: x,
+                start_pos: pos,
                 start_scroll,
             });
         }
         self.set_wallpaper_scroll(start_scroll, true);
     }
 
-    /// Drag the wallpaper strip's bottom scrollbar thumb to window `x`:
-    /// pointer delta from the grab point, scaled to content travel, so
-    /// the thumb stays under the pointer exactly as grabbed.
-    pub(super) fn wallpaper_scrollbar_drag_to(&mut self, x: f32) {
+    pub(super) fn wallpaper_scrollbar_drag_to(&mut self, x: f32, y: f32) {
         let Some(drag) = self
             .settings
             .as_ref()
             .and_then(|settings| settings.wallpaper_sb_drag)
         else {
-            // No recorded press (e.g. motion after a state reset):
-            // establish one from this point, no jump beyond it.
-            self.wallpaper_scrollbar_press(x);
+            self.wallpaper_scrollbar_press(x, y);
             return;
         };
         let Some((layout, limit, scroll)) = self.wallpaper_strip_geometry() else {
@@ -770,24 +813,37 @@ impl App {
         let Some(model) = self.settings_model_for(None, None, String::new()) else {
             return;
         };
+        let vertical = crate::render::paint::wallpaper_is_vertical(&model);
         let Some(metrics) =
             crate::render::paint::settings_wallpaper_scrollbar_metrics(&model, &layout, scroll)
         else {
             return;
         };
-        let next = crate::render::paint::wallpaper_scrollbar_drag_offset(
-            drag.start_scroll,
-            x - drag.start_x,
-            metrics.track.w,
-            metrics.thumb.w,
-            limit,
-        );
+        let content_scroll = self.settings.as_ref().map_or(0.0, |s| s.scroll);
+        let cy = y + content_scroll;
+        let next = if vertical {
+            crate::render::paint::wallpaper_scrollbar_drag_offset(
+                drag.start_scroll,
+                cy - drag.start_pos,
+                metrics.track.h,
+                metrics.thumb.h,
+                limit,
+            )
+        } else {
+            crate::render::paint::wallpaper_scrollbar_drag_offset(
+                drag.start_scroll,
+                x - drag.start_pos,
+                metrics.track.w,
+                metrics.thumb.w,
+                limit,
+            )
+        };
         self.set_wallpaper_scroll(next, true);
     }
 
     /// Drag-follow for the picker strip: 1:1 offset from the press point,
-    /// clamped to the strip extent.
-    pub(super) fn wallpaper_strip_drag_to(&mut self, x: f32) {
+    /// clamped to the strip extent on either horizontal or vertical axis.
+    pub(super) fn wallpaper_strip_drag_to(&mut self, x: f32, y: f32) {
         let Some(drag) = self
             .settings
             .as_ref()
@@ -798,11 +854,21 @@ impl App {
         let Some((_layout, limit, _scroll)) = self.wallpaper_strip_geometry() else {
             return;
         };
-        let dx = x - drag.start_x;
-        let next = (drag.start_scroll - dx).clamp(0.0, limit);
+        let vertical = self.is_wallpaper_vertical();
+        let delta_px = if vertical {
+            y - drag.start_pos
+        } else {
+            x - drag.start_pos
+        };
+        let scroll_delta = if vertical {
+            crate::render::paint::wallpaper_vertical_to_scroll(delta_px)
+        } else {
+            delta_px
+        };
+        let next = (drag.start_scroll - scroll_delta).clamp(0.0, limit);
         if let Some(settings) = self.settings.as_mut() {
             if let Some(d) = &mut settings.wallpaper_drag {
-                if dx.abs() > 6.0 {
+                if delta_px.abs() > 6.0 {
                     d.moved = true;
                 }
             }
@@ -1138,10 +1204,18 @@ impl App {
 
     pub(super) fn choose_font_family(&mut self, key: &'static str, family: String) {
         self.close_font_dropdown(true);
+        let value =
+            if let Some(opts) = bwliss_shell::prefs_schema::pref_dropdown_options_for_key(key) {
+                opts.iter()
+                    .find(|opt| opt.label.eq_ignore_ascii_case(&family))
+                    .map_or(family, |opt| opt.value.to_owned())
+            } else {
+                family
+            };
         let current =
             bwliss_shell::prefs_schema::current_choice_with(&self.look, &self.prefs.extra, key);
-        if current.as_deref() != Some(family.as_str()) {
-            self.save_look_preference(key, serde_json::Value::String(family));
+        if current.as_deref() != Some(value.as_str()) {
+            self.save_look_preference(key, serde_json::Value::String(value));
         }
     }
 
@@ -1485,7 +1559,7 @@ impl App {
             }
             BarHit::Clock => self.toggle_clock_dialog(),
             BarHit::Tray(index) => self.tray_bar_left_click(index, x, y),
-            BarHit::Window => self.open_launcher(),
+            BarHit::Window => {}
             BarHit::Apps => self.open_launcher(),
             BarHit::Privacy => self.open_control_centre(),
             BarHit::Power => self.open_control_centre(),
@@ -1507,6 +1581,9 @@ impl App {
     }
 
     pub(super) fn activate_settings_hit(&mut self, hit: SettingsHit) {
+        if self.activate_keybinds_hit(hit.clone()) {
+            return;
+        }
         // Momentary actions arm on first click and run on the second
         // (Lucid's confirm step, kept inline here). Any other activation
         // disarms; the arm also expires in `tick`.
@@ -1677,6 +1754,9 @@ impl App {
                 self.choose_font_family(key, family);
             }
             SettingsHit::PrefAction("chooseOutlineColor") => self.open_settings_colour(true),
+            SettingsHit::PrefAction("chooseIndicatorColor") => {
+                self.open_settings_indicator_colour()
+            }
             SettingsHit::PrefAction("chooseThemeColor") => self.open_settings_colour(false),
             SettingsHit::PrefAction("chooseTimeZone") => self.open_timezone_picker(),
             SettingsHit::PrefAction(key) => {
@@ -1749,6 +1829,10 @@ impl App {
             SettingsHit::SectionToggle(index) => {
                 let old_y = self.settings_section_y(index);
                 self.close_font_dropdown(false);
+                let was_open = self
+                    .settings
+                    .as_ref()
+                    .is_some_and(|s| s.expanded_sections.contains(&index));
                 if let Some(settings) = self.settings.as_mut() {
                     if let Some(pos) = settings
                         .expanded_sections
@@ -1770,6 +1854,34 @@ impl App {
                         let scroll = (settings.scroll + new_y - old_y).max(0.0);
                         settings.scroll = scroll;
                         settings.scroll_target = scroll;
+                    }
+                }
+                // Reveal newly expanded rows when a collapsible section opens near the bottom.
+                if !was_open {
+                    if let Some(model) = self.settings_model_for(None, None, String::new()) {
+                        let layout = crate::render::paint::with_pref_layout(
+                            crate::render::paint::settings_layout_for(
+                                &model,
+                                model.height.max(900.0),
+                                model.page,
+                            ),
+                            &model,
+                        );
+                        let pane = layout.pane;
+                        if let Some((_, header)) =
+                            layout.pref_sections.iter().find(|(i, _)| *i == index)
+                        {
+                            let peek_h = 180.0_f32;
+                            if let Some(settings) = self.settings.as_mut() {
+                                let desired_bottom = header.bottom() + peek_h;
+                                let visible_bottom = settings.scroll + pane.bottom();
+                                if desired_bottom > visible_bottom {
+                                    let target = (desired_bottom - pane.bottom()).max(0.0);
+                                    settings.scroll_target = target;
+                                    settings.scroll_limit = settings.scroll_limit.max(target);
+                                }
+                            }
+                        }
                     }
                 }
                 self.dirty_settings = true;
@@ -1849,6 +1961,24 @@ impl App {
             }
             SettingsHit::PaneScrollbar | SettingsHit::RailScrollbar => {}
             SettingsHit::TextMenuItem(index) => self.activate_text_menu_item(index),
+            SettingsHit::KeybindsToggle
+            | SettingsHit::KeybindsAdd
+            | SettingsHit::KeybindsReset
+            | SettingsHit::KeybindsFilterInput
+            | SettingsHit::KeybindsFilterClear
+            | SettingsHit::KeybindsCategoryFilter(_)
+            | SettingsHit::KeybindsRowToggle(_)
+            | SettingsHit::KeybindsRowCapture(_)
+            | SettingsHit::KeybindsRowEdit(_)
+            | SettingsHit::KeybindsRowDelete(_)
+            | SettingsHit::KeybindsDraftCapture
+            | SettingsHit::KeybindsDraftCategory(_)
+            | SettingsHit::KeybindsDraftPreset(_)
+            | SettingsHit::KeybindsDraftCommandInput
+            | SettingsHit::KeybindsDraftLabelInput
+            | SettingsHit::KeybindsDraftSave
+            | SettingsHit::KeybindsDraftCancel
+            | SettingsHit::KeybindsDraftDelete => {}
         }
     }
 
@@ -2036,12 +2166,21 @@ impl App {
             }
             "audioVolume" => {
                 if let Some(volume) = value.as_f64().filter(|v| v.is_finite()) {
+                    let pct = volume.round().clamp(0.0, 100.0) as u8;
                     let level = format!("{:.2}", (volume / 100.0).clamp(0.0, 1.0));
                     let _ = thread::Builder::new()
                         .name("bwliss-audio-volume".to_owned())
                         .spawn(move || {
                             let _ = ProcessCommand::new("wpctl")
                                 .args(["set-volume", "@DEFAULT_AUDIO_SINK@", level.as_str()])
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .status();
+                            // Mirror to EasyEffects virtual sink when running (silent no-op otherwise).
+                            let pct_arg = format!("{pct}%");
+                            let _ = ProcessCommand::new("pactl")
+                                .args(["set-sink-volume", "easyeffects_sink", pct_arg.as_str()])
                                 .stdin(Stdio::null())
                                 .stdout(Stdio::null())
                                 .stderr(Stdio::null())
@@ -2088,6 +2227,7 @@ impl App {
         }
         if key.starts_with("idle") {
             self.idle.config = IdleConfig::load(&self.prefs.extra);
+            self.sync_idle_notifications();
         }
     }
 
@@ -2554,6 +2694,10 @@ impl App {
         self.bar.logical_h = height as u32;
         self.bar.hover = None;
         self.bar.pressed = None;
+        if self.look.bar.auto_hide {
+            self.bar.revealed = false;
+            self.bar.leave_at = None;
+        }
         if self.media_dialog.is_some() {
             self.dirty_media_dialog = true;
         }
@@ -2637,19 +2781,35 @@ impl App {
                 }
             }
         }
+        if let Some(reader) = self.atomical_reader.as_ref() {
+            let snap = reader.read();
+            if snap.is_compositor_alive() {
+                let raw = snap.kb_layout_str();
+                if !raw.is_empty() {
+                    let layout = Some(raw.to_owned());
+                    if layout != self.keyboard_layout {
+                        let show_osd = self.keyboard_layout.is_some();
+                        self.keyboard_layout = layout.clone();
+                        self.dirty_bar = true;
+                        if show_osd {
+                            if let Some(label) = layout.as_deref() {
+                                self.show_osd(OsdModel::keyboard_layout(label));
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         let now = Instant::now();
         if self.keyboard_layout_rx.is_none()
             && now.duration_since(self.keyboard_layout_checked) >= KEYBOARD_LAYOUT_INTERVAL
         {
             self.keyboard_layout_checked = now;
             let (tx, rx) = mpsc::channel();
-            if thread::Builder::new()
-                .name("bwliss-kb-layout".to_owned())
-                .spawn(move || {
-                    let _ = tx.send(query_keyboard_layout());
-                })
-                .is_ok()
-            {
+            if self.atomical_pool.submit_coalesced("kb-layout", false, move || {
+                let _ = tx.send(query_keyboard_layout());
+            }) {
                 self.keyboard_layout_rx = Some(rx);
             }
         }
@@ -2734,6 +2894,8 @@ impl App {
             let next_look = LookConfig::load_with_extra(&self.prefs.extra);
             self.apply_look_config(next_look);
             if extra_changed {
+                self.idle.config = IdleConfig::load(&self.prefs.extra);
+                self.sync_idle_notifications();
                 self.apply_kit_preferences(false);
                 self.sync_widget_status();
                 self.mark_widgets_dirty();
@@ -3058,37 +3220,46 @@ impl App {
                     }
                     return;
                 }
-                // Wheel/touchpad over the wallpaper strip scrolls it
-                // horizontally (either axis; touchpad horizontal
-                // swipes land on the horizontal axis).
-                if matches!(
-                    self.settings_hit_at(x, y),
-                    Some(SettingsHit::WallpaperTile(_) | SettingsHit::WallpaperScrollbar)
-                ) {
-                    if let Some((layout, limit, _scroll)) = self.wallpaper_strip_geometry() {
-                        let base = self.motion.settings.wallpaper_scroll.target();
-                        let strip_w = layout
-                            .wallpaper
-                            .as_ref()
-                            .map_or(600.0, |wallpaper| wallpaper.strip.w);
-                        let vertical_mode = self
-                            .prefs
-                            .extra
-                            .get("wallpaperScrollAxis")
-                            .and_then(serde_json::Value::as_str)
-                            == Some("vertical");
-                        let effective = if vertical_mode {
-                            notches_v
-                        } else if notches_h != 0.0 {
-                            notches_h
-                        } else {
-                            notches_v
-                        };
-                        let strip_delta = effective * (strip_w * 0.06).clamp(24.0, 60.0);
-                        let next = (base + strip_delta).clamp(0.0, limit);
-                        self.set_wallpaper_scroll(next, false);
+                // Wheel/touchpad anywhere inside the wallpaper viewport scrolls
+                // along the active axis; build layout once to avoid cloning the
+                // model three times per notch during bulk scrolling.
+                if let Some((layout, limit, _scroll)) = self.wallpaper_strip_geometry() {
+                    if limit > 0.0 {
+                        let scroll_y = self.settings.as_ref().map_or(0.0, |s| s.scroll);
+                        let over_strip = layout.wallpaper.as_ref().is_some_and(|wp| {
+                            let y_c = y + scroll_y;
+                            wp.strip.contains(x, y_c) || wp.scrollbar.contains(x, y_c)
+                        });
+                        if over_strip {
+                            let base = self.motion.settings.wallpaper_scroll.target();
+                            let vertical_mode = self.is_wallpaper_vertical();
+                            let effective = if vertical_mode {
+                                notches_v
+                            } else if notches_h != 0.0 {
+                                notches_h
+                            } else {
+                                notches_v
+                            };
+                            let step = if vertical_mode {
+                                let strip_h = layout
+                                    .wallpaper
+                                    .as_ref()
+                                    .map_or(440.0, |wallpaper| wallpaper.strip.h);
+                                crate::render::paint::wallpaper_vertical_to_scroll(
+                                    (strip_h * 0.16).clamp(48.0, 96.0),
+                                )
+                            } else {
+                                let strip_w = layout
+                                    .wallpaper
+                                    .as_ref()
+                                    .map_or(600.0, |wallpaper| wallpaper.strip.w);
+                                (strip_w * 0.12).clamp(48.0, 96.0)
+                            };
+                            let next = (base + effective * step).clamp(0.0, limit);
+                            self.set_wallpaper_scroll(next, false);
+                            return;
+                        }
                     }
-                    return;
                 }
                 if let Some(layout) = self
                     .settings_model_for(None, None, String::new())
@@ -3145,17 +3316,16 @@ impl App {
                         return;
                     }
                     Some(SettingsHit::WallpaperScrollbar) => {
-                        self.wallpaper_scrollbar_drag_to(x);
+                        self.wallpaper_scrollbar_drag_to(x, y);
                         return;
                     }
                     Some(SettingsHit::WallpaperTile(_)) => {
-                        // Picker strip drag: follow the pointer 1:1.
                         if self
                             .settings
                             .as_ref()
                             .is_some_and(|s| s.wallpaper_drag.is_some())
                         {
-                            self.wallpaper_strip_drag_to(x);
+                            self.wallpaper_strip_drag_to(x, y);
                             return;
                         }
                     }
@@ -3355,11 +3525,12 @@ impl App {
                 } else if matches!(hit, Some(SettingsHit::RailScrollbar)) {
                     self.rail_scrollbar_to(y);
                 } else if matches!(hit, Some(SettingsHit::WallpaperScrollbar)) {
-                    self.wallpaper_scrollbar_press(x);
+                    self.wallpaper_scrollbar_press(x, y);
                 } else if matches!(hit, Some(SettingsHit::WallpaperTile(_))) {
+                    let start_pos = if self.is_wallpaper_vertical() { y } else { x };
                     if let Some(settings) = self.settings.as_mut() {
                         settings.wallpaper_drag = Some(WallpaperStripDrag {
-                            start_x: x,
+                            start_pos,
                             start_scroll: self.motion.settings.wallpaper_scroll.target(),
                             moved: false,
                         });

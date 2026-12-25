@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Media, agenda, GitHub, visualiser, and aggregate widget data models.
 
 use super::*;

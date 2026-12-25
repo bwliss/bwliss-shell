@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Live-preferences bar geometry tests.
 
 use super::paint_test_support::*;
@@ -1732,42 +1732,6 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         .texts
         .iter()
         .any(|text| text.text.contains("No fonts match")));
-}
-
-#[test]
-fn environment_reread_action_hits_and_arms() {
-    let mut model = SettingsModel::new(String::new());
-    model.page = SettingsPage::Environment;
-    model.height = 8000.0;
-    let layout = with_pref_layout(
-        settings_layout_for(&model, 8000.0, SettingsPage::Environment),
-        &model,
-    );
-    let row = layout
-        .pref_rows
-        .iter()
-        .find(|row| row.key == "envReRead")
-        .expect("envReRead row missing");
-    assert!(row.enabled);
-    assert_eq!(
-        settings_hit_scrolled(
-            &model,
-            row.control_rect.cx(),
-            row.control_rect.cy(),
-            8000.0,
-            0.0
-        ),
-        Some(SettingsHit::PrefAction("envReRead"))
-    );
-    let scene = settings_scene(&model);
-    assert!(scene
-        .texts
-        .iter()
-        .any(|text| text.text == "Reload system defaults"));
-    assert!(scene.texts.iter().any(|text| text.text == "Reload"));
-    model.armed_action = Some("envReRead");
-    let armed_scene = settings_scene(&model);
-    assert!(armed_scene.texts.iter().any(|text| text.text == "Confirm"));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Catalogue-parity tests: every widget kind/variant paints distinct, visible
 //! output from a fully populated `WidgetData`. Extracted from `widget_paint.rs`.
 

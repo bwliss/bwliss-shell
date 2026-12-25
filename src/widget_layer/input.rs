@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Desktop media gestures, widget hit regions, smooth hover states and Lucid
 //! edit-mode input glue.
 #![allow(dead_code)]

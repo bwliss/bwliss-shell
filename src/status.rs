@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native live status polling for Bwliss.
 //!
 //! Additive media/parity APIs for wayland integration:

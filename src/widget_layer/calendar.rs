@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Interactive calendar month state, scroll paging and today-shape motion.
 
 use super::{cubic_bezier_ease, spatial_duration_secs, LookConfig, WidgetDrawList};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Canvas primitives, style resolution, and text measurement for widget painting.
 
 use super::*;

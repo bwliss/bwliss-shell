@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native freedesktop notification center model and D-Bus daemon.
 
 use std::collections::{HashMap, VecDeque};

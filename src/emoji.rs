@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Emoji picker registry, Discord-prioritized search ranking and persistent state.
 
 use std::collections::{HashMap, HashSet};

@@ -1,5 +1,5 @@
 //! Generic Configure System page renderer for declarative preference pages.
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 use crate::render::icon_vcenter;
 use bwliss_shell::prefs_schema::{
@@ -187,7 +187,7 @@ fn row_height(control: PrefControl, width: f32, has_description: bool) -> f32 {
                         .saturating_sub(1) as f32
             }
         }
-        PrefControl::FontChoice { .. } => {
+        PrefControl::Dropdown { .. } | PrefControl::FontChoice { .. } => {
             if has_description {
                 104.0
             } else {
@@ -544,7 +544,9 @@ fn control_rect(control: PrefControl, row: Rect) -> Rect {
                 h: 36.0,
             }
         }
-        PrefControl::Choice { .. } | PrefControl::FontChoice { .. } => Rect {
+        PrefControl::Choice { .. }
+        | PrefControl::Dropdown { .. }
+        | PrefControl::FontChoice { .. } => Rect {
             x: row.x + ROW_PAD,
             y: row.bottom() - 46.0,
             w: row.w - ROW_PAD * 2.0,
@@ -806,6 +808,84 @@ pub fn layout_page(
                         stepper_plus: None,
                         inline_choice: false,
                         radii: [0.0, top, bottom, 0.0],
+                        font_panel: None,
+                        module_open: None,
+                    });
+                    y += h + ROW_GAP;
+                    i += 2;
+                    continue;
+                }
+                let paired = i + 1 < count
+                    && matches!(
+                        (row.control.key(), section.rows[i + 1].control.key()),
+                        ("dockIndicatorMode", "chooseIndicatorColor")
+                            | ("barOutlineMode", "chooseOutlineColor")
+                            | ("cursorSize", "envCursorTheme")
+                    );
+                if paired {
+                    let right_row = &section.rows[i + 1];
+                    let left_enabled =
+                        gate_open_with(&model.pref_look, &model.pref_extra, row.gate);
+                    let right_enabled =
+                        gate_open_with(&model.pref_look, &model.pref_extra, right_row.gate);
+                    let left_reason = if left_enabled {
+                        None
+                    } else {
+                        gate_reason_with(&model.pref_look, &model.pref_extra, row.gate)
+                    };
+                    let right_reason = if right_enabled {
+                        None
+                    } else {
+                        gate_reason_with(&model.pref_look, &model.pref_extra, right_row.gate)
+                    };
+                    let half_w = ((w - GRID_GAP) * 0.5).max(120.0);
+                    let right_w = (w - half_w - GRID_GAP).max(120.0);
+                    let left_desc = !row.description.is_empty() || left_reason.is_some();
+                    let right_desc = !right_row.description.is_empty() || right_reason.is_some();
+                    let h = row_height(row.control, half_w, left_desc)
+                        .max(row_height(right_row.control, right_w, right_desc));
+                    let left_rect = Rect { x, y, w: half_w, h };
+                    let right_rect = Rect {
+                        x: x + half_w + GRID_GAP,
+                        y,
+                        w: right_w,
+                        h,
+                    };
+                    let left_ctrl = control_rect(row.control, left_rect);
+                    let right_ctrl = control_rect(right_row.control, right_rect);
+                    let (left_choices, left_inline) = choice_rects(row.control, left_rect);
+                    let (right_choices, right_inline) = choice_rects(right_row.control, right_rect);
+                    let top = if i == 0 && !collapsible { 16.0 } else { 6.0 };
+                    let bottom = if i + 2 == count { 16.0 } else { 6.0 };
+                    rows.push(PrefRowLayout {
+                        key: row.control.key(),
+                        control: row.control,
+                        enabled: left_enabled,
+                        disabled_reason: left_reason,
+                        rect: left_rect,
+                        control_rect: left_ctrl,
+                        choices: left_choices,
+                        glass_segments: Vec::new(),
+                        stepper_minus: None,
+                        stepper_plus: None,
+                        inline_choice: left_inline,
+                        radii: [top, 6.0, 6.0, bottom],
+                        font_panel: None,
+                        module_open: None,
+                    });
+                    rows.push(PrefRowLayout {
+                        key: right_row.control.key(),
+                        control: right_row.control,
+                        enabled: right_enabled,
+                        disabled_reason: right_reason,
+                        rect: right_rect,
+                        control_rect: right_ctrl,
+                        choices: right_choices,
+                        glass_segments: Vec::new(),
+                        stepper_minus: None,
+                        stepper_plus: None,
+                        inline_choice: right_inline,
+                        radii: [6.0, top, bottom, 6.0],
                         font_panel: None,
                         module_open: None,
                     });
@@ -1080,7 +1160,7 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
         return match row_layout.control {
             PrefControl::Toggle { .. } => row_layout.toggle_hit(),
             PrefControl::Choice { .. } => row_layout.choice_hit(x, y),
-            PrefControl::FontChoice { key } => {
+            PrefControl::Dropdown { key, .. } | PrefControl::FontChoice { key } => {
                 if row_layout.control_rect.contains(x, y) {
                     Some(SettingsHit::PrefFontTrigger(key))
                 } else {
@@ -1169,14 +1249,19 @@ fn paint_row(
     let control_w = match row.control {
         PrefControl::Toggle { .. } => 72.0,
         PrefControl::Action { key, .. } => {
-            if matches!(key, "chooseThemeColor" | "chooseOutlineColor") {
-                200.0
+            if matches!(
+                key,
+                "chooseThemeColor" | "chooseOutlineColor" | "chooseIndicatorColor"
+            ) {
+                if row.rect.w < 360.0 { 160.0 } else { 200.0 }
             } else {
                 164.0
             }
         }
         PrefControl::Choice { .. } if row.inline_choice => row.control_rect.w + 16.0,
-        PrefControl::Choice { .. } | PrefControl::FontChoice { .. } => 0.0,
+        PrefControl::Choice { .. }
+        | PrefControl::Dropdown { .. }
+        | PrefControl::FontChoice { .. } => 0.0,
         PrefControl::Number { .. } if row.control.prefers_stepper() => STEPPER_W + 16.0,
         PrefControl::Number {
             key: "glassAmount", ..
@@ -1340,32 +1425,167 @@ fn paint_row(
                 palette.on_surface_variant
             };
             colors.state_tint = palette.on_surface;
-            for (index, (choice, option)) in row.choices.iter().enumerate() {
-                let selected = current == choice.value;
-                let sel_t = anim
-                    .choice_sel(key, choice.value)
-                    .unwrap_or(if selected { 1.0 } else { 0.0 })
-                    .clamp(0.0, 1.0);
-                let hit = SettingsHit::PrefChoice(row.key, choice.value);
-                let state_alpha = if row.enabled {
-                    overlay_for(model, anim, &hit, palette).map_or(0.0, |c| c[3])
-                } else {
-                    0.0
-                };
-                glint::controls::paint_segment(
-                    scene,
-                    *option,
-                    choice.label,
-                    None,
-                    sel_t,
-                    selected,
-                    index,
-                    row.choices.len(),
-                    state_alpha,
-                    &style,
-                    &colors,
-                );
+            // Paint a continuous sliding active pill across the connected choices
+            // so switching between tabs/options glides instead of blinking.
+            let single_row = !row.choices.is_empty()
+                && row
+                    .choices
+                    .iter()
+                    .all(|(_, opt)| (opt.y - row.choices[0].1.y).abs() < 2.0);
+            if single_row {
+                let mut total_w = 0.0_f32;
+                let mut weighted_x = 0.0_f32;
+                let mut weighted_w = 0.0_f32;
+                let mut weighted_r_l = 0.0_f32;
+                let mut weighted_r_r = 0.0_f32;
+                let n = row.choices.len();
+                for (index, (choice, option)) in row.choices.iter().enumerate() {
+                    let selected = current == choice.value;
+                    let sel_t = anim
+                        .choice_sel(key, choice.value)
+                        .unwrap_or(if selected { 1.0 } else { 0.0 })
+                        .clamp(0.0, 1.0);
+                    if sel_t > 0.001 {
+                        total_w += sel_t;
+                        weighted_x += option.x * sel_t;
+                        weighted_w += option.w * sel_t;
+                        weighted_r_l += (if index == 0 { style.radius } else { style.inner_radius }) * sel_t;
+                        weighted_r_r += (if index + 1 == n { style.radius } else { style.inner_radius }) * sel_t;
+                    }
+                }
+                for (index, (choice, option)) in row.choices.iter().enumerate() {
+                    let hit = SettingsHit::PrefChoice(row.key, choice.value);
+                    let state_alpha = if row.enabled {
+                        overlay_for(model, anim, &hit, palette).map_or(0.0, |c| c[3])
+                    } else {
+                        0.0
+                    };
+                    let radii = [
+                        if index == 0 { style.radius } else { style.inner_radius },
+                        if index + 1 == n { style.radius } else { style.inner_radius },
+                        if index + 1 == n { style.radius } else { style.inner_radius },
+                        if index == 0 { style.radius } else { style.inner_radius },
+                    ];
+                    scene.round_rect_radii(
+                        option.x,
+                        option.y,
+                        option.w,
+                        option.h,
+                        radii,
+                        colors.idle_bg,
+                    );
+                    if state_alpha > 0.001 {
+                        scene.round_rect_radii(
+                            option.x,
+                            option.y,
+                            option.w,
+                            option.h,
+                            radii,
+                            with_alpha(colors.state_tint, state_alpha),
+                        );
+                    }
+                }
+                if total_w > 0.001 {
+                    let inv = 1.0 / total_w;
+                    let px = weighted_x * inv;
+                    let pw = weighted_w * inv;
+                    let py = row.choices[0].1.y;
+                    let ph = row.choices[0].1.h;
+                    let rl = weighted_r_l * inv;
+                    let rr = weighted_r_r * inv;
+                    scene.round_rect_radii(px, py, pw, ph, [rl, rr, rr, rl], colors.selected_bg);
+                }
+                for (choice, option) in row.choices.iter() {
+                    let selected = current == choice.value;
+                    let sel_t = anim
+                        .choice_sel(key, choice.value)
+                        .unwrap_or(if selected { 1.0 } else { 0.0 })
+                        .clamp(0.0, 1.0);
+                    let ink = glint::controls::lerp_rgba(colors.idle_ink, colors.selected_ink, sel_t);
+                    scene.text_anchored(
+                        option.cx(),
+                        text_vcenter(option.cy(), style.font_size),
+                        choice.label,
+                        style.font_size,
+                        style.weight,
+                        ink,
+                        FontFamily::Sans,
+                        TextAnchor::Center,
+                    );
+                }
+            } else {
+                // Multi-row wrapped choices crossfade per-segment pills cleanly
+                // instead of stretching one pill horizontally across row 0.
+                for (index, (choice, option)) in row.choices.iter().enumerate() {
+                    let selected = current == choice.value;
+                    let sel_t = anim
+                        .choice_sel(key, choice.value)
+                        .unwrap_or(if selected { 1.0 } else { 0.0 })
+                        .clamp(0.0, 1.0);
+                    let hit = SettingsHit::PrefChoice(row.key, choice.value);
+                    let state_alpha = if row.enabled {
+                        overlay_for(model, anim, &hit, palette).map_or(0.0, |c| c[3])
+                    } else {
+                        0.0
+                    };
+                    glint::controls::paint_segment(
+                        scene,
+                        *option,
+                        choice.label,
+                        None,
+                        sel_t,
+                        selected,
+                        index,
+                        row.choices.len(),
+                        state_alpha,
+                        &style,
+                        &colors,
+                    );
+                }
             }
+        }
+        PrefControl::Dropdown { key, options } => {
+            let current = displayed_value(model, key, row.control).as_choice();
+            let display_label = options
+                .iter()
+                .find(|opt| opt.value == current)
+                .map_or(current.as_str(), |opt| opt.label);
+            let open = model
+                .font_dropdown
+                .as_ref()
+                .is_some_and(|dropdown| dropdown.key == key);
+            let focused = model.font_focus_key == Some(key);
+            let rect = row.control_rect;
+            let to_rgb = |c: Rgba| -> [u8; 3] {
+                [
+                    (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                ]
+            };
+            let theme = ThemePalette {
+                primary: palette.primary_rgb,
+                on_primary: to_rgb(palette.on_primary),
+                surface_container_highest: to_rgb(palette.container_highest),
+                surface_container_low: to_rgb(palette.container_low),
+                on_surface: palette.on_surface_rgb,
+                on_surface_variant: to_rgb(palette.on_surface_variant),
+                outline_variant: to_rgb(palette.outline_variant),
+                ..Default::default()
+            };
+            glint::dropdown::paint_select_field(
+                scene,
+                rect,
+                display_label,
+                "Choose",
+                &theme,
+                rect.h * 0.5,
+                14.0,
+                18.0,
+                focused,
+                open,
+                row.enabled,
+            );
         }
         PrefControl::FontChoice { key } => {
             let current = displayed_value(model, key, row.control).as_choice();
@@ -1934,6 +2154,7 @@ fn paint_row(
                     .get("themeColour")
                     .and_then(serde_json::Value::as_str),
                 "chooseOutlineColor" => Some(model.pref_look.bar.outline_color.as_str()),
+                "chooseIndicatorColor" => Some(model.pref_look.dock.indicator_color.as_str()),
                 _ => None,
             };
             let color = color.and_then(|hex| {
@@ -2047,9 +2268,13 @@ pub fn paint_font_dropdown(
     let Some(panel) = &row.font_panel else {
         return;
     };
-    let current = PrefControl::FontChoice { key: dropdown.key }
+    let current_raw = row
+        .control
         .current_with(&model.pref_look, &model.pref_extra)
         .as_choice();
+    let current = bwliss_shell::prefs_schema::pref_dropdown_options_for_key(dropdown.key)
+        .and_then(|opts| opts.iter().find(|opt| opt.value == current_raw))
+        .map_or(current_raw, |opt| opt.label.to_owned());
     scene.outlined_round_rect(
         panel.panel.x,
         panel.panel.y,
@@ -2505,12 +2730,17 @@ pub fn paint_body(
         }
         if open {
             let fold_id = format!("{}:{index}", page.slug);
-            let fold_t = anim
-                .section_fold
-                .iter()
-                .find(|(k, _)| k == &fold_id)
-                .map_or(1.0, |(_, v)| *v)
-                .clamp(0.0, 1.0);
+            // Non-collapsible sections must never stay hidden behind a stale
+            // fold spring left over from a shorter window height (< 680px).
+            let fold_t = if collapsible {
+                anim.section_fold
+                    .iter()
+                    .find(|(k, _)| k == &fold_id)
+                    .map_or(1.0, |(_, v)| *v)
+                    .clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
             let mut section_scene = Scene::new([0.0; 4]);
             for meta in section.rows.iter() {
                 let Some(row) = rows.next() else { break };

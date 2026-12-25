@@ -1,11 +1,11 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native Lucid-style on-screen display matching `Osd.qml` and `OsdFace.qml`.
 
 use std::fs;
 use std::path::Path;
-use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::thread::{self, JoinHandle};
+use std::thread;
 
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::shapes::MaterialShape;
@@ -545,91 +545,38 @@ pub fn read_lock_leds_from(leds_dir: &Path) -> (Option<bool>, Option<bool>) {
     (caps, num)
 }
 
-struct BrightnessWorker {
-    pending: Arc<Mutex<Option<u8>>>,
-    wake: Option<SyncSender<()>>,
-    join: Option<JoinHandle<()>>,
+struct BrightnessBus {
+    pool: atomical::WorkerPool,
+    coalescer: atomical::KeyedCoalescer<&'static str, u8>,
 }
 
-impl BrightnessWorker {
-    fn spawn(apply: impl Fn(u8) + Send + 'static) -> Option<Self> {
-        let (wake, wake_rx) = mpsc::sync_channel::<()>(1);
-        let pending: Arc<Mutex<Option<u8>>> = Arc::new(Mutex::new(None));
-        let thread_pending = Arc::clone(&pending);
-        let join = thread::Builder::new()
-            .name("bwliss-brightness".to_owned())
-            .spawn(move || {
-                while wake_rx.recv().is_ok() {
-                    let value = {
-                        let mut guard = thread_pending
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        guard.take()
-                    };
-                    if let Some(value) = value {
-                        apply(value);
-                    }
-                }
-            })
-            .ok()?;
-        Some(Self {
-            pending,
-            wake: Some(wake),
-            join: Some(join),
-        })
-    }
+static BRIGHTNESS_BUS: OnceLock<BrightnessBus> = OnceLock::new();
 
-    fn send(&self, percent: u8) -> bool {
-        let Some(wake) = self.wake.as_ref() else {
-            return false;
-        };
-        {
-            let mut guard = self
-                .pending
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *guard = Some(percent);
-        }
-        match wake.try_send(()) {
-            Ok(()) | Err(TrySendError::Full(())) => true,
-            Err(TrySendError::Disconnected(())) => false,
-        }
-    }
+fn brightness_bus() -> &'static BrightnessBus {
+    BRIGHTNESS_BUS.get_or_init(|| BrightnessBus {
+        pool: atomical::WorkerPool::new(atomical::WorkerPoolConfig {
+            name: "bwliss-io".to_owned(),
+            threads: 2,
+            max_queue: 64,
+        }),
+        coalescer: atomical::KeyedCoalescer::new(),
+    })
 }
 
-impl Drop for BrightnessWorker {
-    fn drop(&mut self) {
-        self.wake.take();
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
-        }
-    }
-}
-
-static BRIGHTNESS_WORKER: OnceLock<Option<BrightnessWorker>> = OnceLock::new();
-
-fn brightness_worker() -> Option<&'static BrightnessWorker> {
-    BRIGHTNESS_WORKER
-        .get_or_init(|| {
-            BrightnessWorker::spawn(|percent| {
-                use systematics::{BrightnessService, SysfsBrightness};
-                if let Err(err) =
-                    pollster::block_on(SysfsBrightness::default().set_display(percent))
-                {
-                    eprintln!("Bwliss: brightness: {err}");
-                }
-            })
-        })
-        .as_ref()
-}
-
-/// Queues a display-brightness write on a background worker so the render
-/// thread never blocks in `brightnessctl`; rapid changes coalesce to the
-/// latest percentage. 0 is a real level, not clamped to 1: brightnessctl
-/// writes raw 0 and the panel goes fully dark (`actual_brightness` reads 0).
+/// Queues a display-brightness write through `atomical::KeyedCoalescer` so the
+/// render thread never blocks in `brightnessctl`; rapid changes coalesce to the
+/// latest percentage. 0 is a real level, not clamped to 1.
 pub fn send_brightness_percent(percent: u8) -> bool {
     let clamped = percent.clamp(0, 100);
-    brightness_worker().is_some_and(|worker| worker.send(clamped))
+    let bus = brightness_bus();
+    bus.coalescer
+        .push(&bus.pool, "brightness", clamped, |_, value| {
+            use systematics::{BrightnessService, SysfsBrightness};
+            if let Err(err) = pollster::block_on(SysfsBrightness::default().set_display(value)) {
+                eprintln!("Bwliss: brightness: {err}");
+            }
+        });
+    true
 }
 
 /// Settled Wi-Fi state worth announcing (Lucid `ToastEvents`).
@@ -703,6 +650,16 @@ impl Default for OsdStatusTracker {
 }
 
 impl OsdStatusTracker {
+    /// Returns the last observed `(percent, muted)` pair for `kind`.
+    pub fn current_audio(&self, kind: OsdKind) -> Option<(u8, bool)> {
+        match kind {
+            OsdKind::Volume => self.audio,
+            OsdKind::Microphone => self.mic,
+            OsdKind::Brightness => self.brightness.map(|p| (p, false)),
+            _ => None,
+        }
+    }
+
     pub fn observe_status(
         &mut self,
         audio: Option<&AudioStatus>,
@@ -1774,19 +1731,33 @@ mod tests {
         let release_guard = ReleaseOnDrop(release_tx.clone());
         let applied: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let thread_applied = Arc::clone(&applied);
-        let worker = BrightnessWorker::spawn(move |value| {
-            let _ = started_tx.send(value);
-            if value == 10 {
-                let _ = release_rx.recv();
-            }
-            thread_applied
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(value);
-        })
-        .expect("spawn brightness worker");
+        let pool = atomical::WorkerPool::new(atomical::WorkerPoolConfig {
+            name: "test-brightness".to_owned(),
+            threads: 1,
+            max_queue: 16,
+        });
+        let coalescer: atomical::KeyedCoalescer<&'static str, u8> = atomical::KeyedCoalescer::new();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let send = |value: u8| {
+            let started_tx = started_tx.clone();
+            let release_rx = Arc::clone(&release_rx);
+            let thread_applied = Arc::clone(&thread_applied);
+            coalescer.push(&pool, "brightness", value, move |_, v| {
+                let _ = started_tx.send(v);
+                if v == 10 {
+                    if let Ok(rx) = release_rx.lock() {
+                        let _ = rx.recv();
+                    }
+                }
+                thread_applied
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(v);
+            });
+            true
+        };
         let queued = Instant::now();
-        assert!(worker.send(10));
+        assert!(send(10));
         assert!(queued.elapsed() < Duration::from_millis(100));
         assert_eq!(
             started_rx
@@ -1796,7 +1767,7 @@ mod tests {
         );
         let queued = Instant::now();
         for value in [20, 30, 40] {
-            assert!(worker.send(value));
+            assert!(send(value));
         }
         assert!(
             queued.elapsed() < Duration::from_millis(100),

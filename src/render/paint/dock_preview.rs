@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Pure layout, pointer state and painting for Windows-like dock previews.
 
 use super::*;

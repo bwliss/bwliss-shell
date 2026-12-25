@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Session lock, lockscreen overlay and idle handling.
 
 use super::*;
@@ -243,6 +243,56 @@ impl App {
     }
 
     pub(super) fn destroy_lockscreen(&mut self) {
+        if self.loading.as_ref().is_some_and(|o| o.pending_lock_unlock) {
+            return;
+        }
+        let mut wall_art: Option<std::sync::Arc<IconAsset>> = None;
+        let mut was_leaving = false;
+        if let Some(screen) = self.lockscreen.as_ref() {
+            wall_art = screen.wallpaper_art.clone();
+            was_leaving = screen.state.leaving;
+        }
+        // Seamless unlock handoff: open the GPU-native `reveal.rs` overlay
+        // and KEEP `self.protocol_lock` + the sharp lockscreen wallpaper alive
+        // until `bwliss-loading` has received its Wayland configure AND
+        // presented its first opaque wallpaper frame. Only then does
+        // `render_loading()` unlock the session, so windows/widgets/bar/dock
+        // never flash before the 3D Dual Kawase reveal animation begins.
+        if was_leaving && !self.motion.reduced && self.loading.is_none() {
+            match self.create_full_overlay_surface("bwliss-loading") {
+                Ok(surface) => {
+                    surface
+                        .layer
+                        .set_keyboard_interactivity(KeyboardInteractivity::None);
+                    if let Ok(region) = Region::new(&self.compositor_state) {
+                        surface
+                            .layer
+                            .wl_surface()
+                            .set_input_region(Some(region.wl_region()));
+                    }
+                    surface.layer.commit();
+                    let mut state = crate::loading::LoadingState::new(0);
+                    state.mark_ready(0);
+                    self.loading = Some(LoadingOverlay {
+                        surface,
+                        state,
+                        black_presented: true,
+                        reveal_capture: None,
+                        reveal_window_rects: Vec::new(),
+                        reveal_blur: glint::render::RevealBlurConfig::default(),
+                        bake_started_at: None,
+                        reveal: None,
+                        reveal_from_wall: wall_art,
+                        pending_lock_unlock: true,
+                    });
+                    self.dirty_loading = true;
+                    return;
+                }
+                Err(err) => {
+                    eprintln!("Bwliss: unlock reveal overlay skipped: {err}");
+                }
+            }
+        }
         if let Some(mut screen) = self.lockscreen.take() {
             screen.pam.abort();
             if let LockscreenSurface::Layer(surface) = screen.surface {
@@ -421,9 +471,11 @@ impl App {
         // blur composite draws last within a scene, so appending the
         // lock UI into the blurred wrapper would bury it).
         let backdrop_scene = screen.wallpaper_art.clone().map(|art| {
-            // No alpha fade-in: the wallpaper appears sharp/undimmed
-            // (blur radius and scrim both ramp from zero with the enter
-            // frame) instead of fading up from black through transparent.
+            // Keep wallpaper fully opaque while locked: `ext-session-lock`
+            // mandates a solid black clear beneath the lock surface, so
+            // fading alpha here would flash black. On dismiss the blur and
+            // scrim clear down to this sharp wallpaper, then `destroy_lockscreen`
+            // hands straight off to the GPU-native `reveal.rs` overlay.
             let mut art_scene = Scene::new([0.0; 4]);
             art_scene.image_rounded(0.0, 0.0, width, height, 0.0, art, 1.0);
             art_scene.cover_crop_last_image();
@@ -435,7 +487,11 @@ impl App {
                 (0.0, 0.0),
                 1.0,
             );
-            scaled.blurred(ui.frame.blur_radius)
+            if ui.frame.blur_radius > 0.5 {
+                scaled.blurred(ui.frame.blur_radius)
+            } else {
+                scaled
+            }
         });
         let final_scene = if backdrop_scene.is_some() {
             ui.scene.clone()
@@ -732,7 +788,125 @@ impl App {
         }
     }
 
+    pub(super) fn sync_idle_notifications(&mut self) {
+        let Some(notifier) = self.idle_notifier.as_ref() else {
+            return;
+        };
+        let Some(seat) = self.seat.as_ref() else {
+            return;
+        };
+        let cfg = &self.idle.config;
+        let sig = (
+            cfg.enabled,
+            cfg.dim,
+            cfg.lock,
+            cfg.screen_off,
+            cfg.suspend,
+            cfg.dim_after_secs,
+            cfg.lock_after_secs,
+            cfg.screen_off_after_secs,
+            cfg.suspend_after_secs,
+        );
+        if self.idle_notify_sig == Some(sig) && !self.idle_notifications.is_empty() {
+            return;
+        }
+        for notif in self.idle_notifications.drain(..) {
+            notif.destroy();
+        }
+        self.idle_notify_sig = Some(sig);
+        if !cfg.enabled {
+            return;
+        }
+        let mut timeouts = Vec::with_capacity(4);
+        if cfg.dim && self.idle.caps.has_backlight {
+            timeouts.push(cfg.dim_after_secs);
+        }
+        if cfg.lock {
+            timeouts.push(cfg.lock_after_secs);
+        }
+        if cfg.screen_off {
+            timeouts.push(cfg.screen_off_after_secs);
+        }
+        if cfg.suspend {
+            timeouts.push(cfg.suspend_after_secs);
+        }
+        timeouts.sort_unstable();
+        timeouts.dedup();
+        for secs in timeouts {
+            let ms = secs.saturating_mul(1_000);
+            let notif = notifier.get_idle_notification(ms, seat, &self.idle_qh, ());
+            self.idle_notifications.push(notif);
+        }
+    }
+
+    pub(super) fn ensure_atomical_reader(&mut self, now: Instant) {
+        if self.atomical_reader.is_some() {
+            return;
+        }
+        if now.saturating_duration_since(self.atomical_reopen_at) < Duration::from_secs(2) {
+            return;
+        }
+        self.atomical_reopen_at = now;
+        self.atomical_reader = atomical::SharedStateReader::open_default();
+    }
+
+    pub(super) fn poll_atomical_activity(&mut self) {
+        let Some(reader) = self.atomical_reader.as_ref() else {
+            return;
+        };
+        let snap = reader.read();
+        if !snap.is_compositor_alive() {
+            self.atomical_reader = None;
+            return;
+        }
+        if snap.client_rev != self.atomical_last_client_rev {
+            self.atomical_last_client_rev = snap.client_rev;
+            self.dirty_bar = true;
+        }
+        if snap.osd_event_seq > self.atomical_last_osd_seq {
+            let events = snap.osd_events_since(self.atomical_last_osd_seq);
+            self.atomical_last_osd_seq = snap.osd_event_seq;
+            self.apply_atomical_osd_events(&events);
+        }
+        if snap.activity_ns > self.atomical_last_activity_ns {
+            self.atomical_last_activity_ns = snap.activity_ns;
+            let (undim, wake) = self.idle_epoch.merge_external_activity(snap.activity_ns);
+            let mut actions = self.idle.activity(unix_millis_now(), &self.look);
+            if undim && !actions.contains(&IdleAction::Undim) && self.idle_restore_brightness.is_some() {
+                actions.push(IdleAction::Undim);
+            }
+            if wake && !actions.contains(&IdleAction::DpmsOn) {
+                actions.push(IdleAction::DpmsOn);
+            }
+            if !actions.is_empty() {
+                self.execute_idle_actions(actions);
+            }
+        }
+    }
+
+    pub(super) fn on_global_idle_resumed(&mut self) {
+        let now_ns = atomical::monotonic_now_ns();
+        self.atomical_last_activity_ns = self.atomical_last_activity_ns.max(now_ns);
+        let (undim, wake) = self.idle_epoch.record_activity(now_ns);
+        let now_ms = unix_millis_now();
+        let mut actions = if self.idle.suspended {
+            self.idle.wake_from_suspend(now_ms, &self.look)
+        } else {
+            self.idle.activity(now_ms, &self.look)
+        };
+        if undim && !actions.contains(&IdleAction::Undim) && self.idle_restore_brightness.is_some() {
+            actions.push(IdleAction::Undim);
+        }
+        if wake && !actions.contains(&IdleAction::DpmsOn) {
+            actions.push(IdleAction::DpmsOn);
+        }
+        if !actions.is_empty() {
+            self.execute_idle_actions(actions);
+        }
+    }
+
     pub(super) fn note_idle_activity(&mut self) {
+        self.idle_epoch.record_activity(atomical::monotonic_now_ns());
         if self.idle.suspended {
             let now_ms = unix_millis_now();
             let actions = self.idle.wake_from_suspend(now_ms, &self.look);
@@ -746,11 +920,8 @@ impl App {
         }
     }
 
-    pub(super) fn tick_idle(&mut self, now: Instant) {
-        if now.saturating_duration_since(self.idle_checked) < Duration::from_millis(250) {
-            return;
-        }
-        self.idle_checked = now;
+    pub(super) fn tick_idle_now(&mut self) {
+        self.idle_checked = Instant::now();
         let now_ms = unix_millis_now();
         let playing = self
             .status
@@ -765,9 +936,30 @@ impl App {
                 .is_some_and(|screen| screen.state.locked),
         );
         let actions = self.idle.tick(now_ms, &self.look);
+        for action in &actions {
+            match action {
+                IdleAction::Dim => self.idle_epoch.set_dimmed(true),
+                IdleAction::Undim => self.idle_epoch.set_dimmed(false),
+                IdleAction::DpmsOff => self.idle_epoch.set_dpms_off(true),
+                IdleAction::DpmsOn => self.idle_epoch.set_dpms_off(false),
+                _ => {}
+            }
+        }
         if !actions.is_empty() {
             self.execute_idle_actions(actions);
         }
+    }
+
+    pub(super) fn tick_idle(&mut self, now: Instant) {
+        self.ensure_atomical_reader(now);
+        // Zero-syscall shared-memory activity check runs every tick so undim
+        // reacts immediately even between 250ms idle evaluations.
+        self.poll_atomical_activity();
+        self.sync_idle_notifications();
+        if now.saturating_duration_since(self.idle_checked) < Duration::from_millis(250) {
+            return;
+        }
+        self.tick_idle_now();
     }
 }
 

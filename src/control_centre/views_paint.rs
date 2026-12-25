@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Scene painting for Control Centre subviews, shared main-view blocks,
 //! PanelStudio and custom main layouts.
 

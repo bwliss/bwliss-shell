@@ -1,5 +1,5 @@
 //! Notification controls for Configure System.
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 use bwliss_shell::notify::{
     NotificationPrefs, KEY_DND_ALLOW_CRITICAL, KEY_DND_FULLSCREEN, KEY_DO_NOT_DISTURB,

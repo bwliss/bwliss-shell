@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Control Centre animation state.
 //!
 //! Slider motion mirrors Lucid's `lucidui/Slider.qml`:
@@ -311,6 +311,10 @@ pub struct ControlCentreAnim {
     pub media_seek_hot: f32,
     /// Live seek fraction while the user is dragging the control centre media slider.
     pub media_scrub: Option<f32>,
+    /// Entrance progress `0..=1` for the Wi-Fi password prompt card.
+    pub password_reveal: CcScalar,
+    /// Spring-driven press morph `0..=1` for the currently pressed Wi-Fi/BT row.
+    pub network_row_press: CcScalar,
 }
 
 impl ControlCentreAnim {
@@ -352,6 +356,11 @@ impl ControlCentreAnim {
             },
             loading_t: 0.0,
             subview_switch: subview_switch_target(model),
+            password_reveal: CcScalar::new(
+                if model.wifi_password.is_some() { 1.0 } else { 0.0 },
+                CcCurve::FastSpatial,
+            ),
+            network_row_press: CcScalar::new(0.0, CcCurve::FastSpatial),
             ripple: None,
             power_sel: model
                 .active_power_profiles()
@@ -431,8 +440,19 @@ impl ControlCentreAnim {
         self.subview_switch
     }
 
+    pub fn password_reveal(&self) -> f32 {
+        self.password_reveal.value().clamp(0.0, 1.15)
+    }
+
+    pub fn network_row_press(&self) -> f32 {
+        self.network_row_press.value().clamp(0.0, 1.2)
+    }
+
     pub fn is_settled(&self) -> bool {
-        self.view_progress >= 0.999 && !self.ripple_active()
+        self.view_progress >= 0.999
+            && !self.ripple_active()
+            && !self.password_reveal.is_animating()
+            && !self.network_row_press.is_animating()
     }
 
     pub fn slider_index(kind: SliderKind) -> usize {
@@ -503,8 +523,19 @@ impl ControlCentreAnim {
             active = true;
         }
         let loading_visible = match model.view {
-            ControlCentreView::Wifi => model.wifi_scanning || model.wifi_loading,
-            ControlCentreView::Bluetooth => model.bluetooth_discovering || model.bluetooth_loading,
+            ControlCentreView::Wifi => {
+                model.wifi_scanning
+                    || model.wifi_loading
+                    || model.wifi_networks.iter().any(|n| n.connecting)
+            }
+            ControlCentreView::Bluetooth => {
+                model.bluetooth_discovering
+                    || model.bluetooth_loading
+                    || model
+                        .bluetooth_devices
+                        .iter()
+                        .any(|d| d.connecting || d.pairing)
+            }
             ControlCentreView::Audio => model.audio_loading,
             _ => false,
         };
@@ -512,6 +543,23 @@ impl ControlCentreAnim {
             self.loading_t = (self.loading_t + dt.max(0.0) / 0.65) % 7.0;
             active = true;
         }
+        let pw_target = if model.view == ControlCentreView::Wifi && model.wifi_password.is_some() {
+            1.0
+        } else {
+            0.0
+        };
+        let pw_dur = (look.ms(260.0) / 1000.0).max(0.001);
+        active |= self.password_reveal.retarget(pw_target, pw_dur);
+        active |= self.password_reveal.advance(dt);
+        let row_pressed = matches!(
+            model.pressed_target,
+            Some(ControlCentreTarget::WifiNetwork(_) | ControlCentreTarget::BluetoothDevice(_))
+        );
+        let row_dur = (look.ms(220.0) / 1000.0).max(0.001);
+        active |= self
+            .network_row_press
+            .retarget(if row_pressed { 1.0 } else { 0.0 }, row_dur);
+        active |= self.network_row_press.advance(dt);
         active |= cc_step(
             &mut self.subview_switch,
             subview_switch_target(model),

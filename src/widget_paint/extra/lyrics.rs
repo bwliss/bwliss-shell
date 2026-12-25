@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the Lyrics widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `LyricsWidget.qml` + `lucidui/Lyrics.js` +

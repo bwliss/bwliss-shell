@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Bar surface geometry, auto-hide, model, spotlight input region and pointer handling.
 
 use super::*;
@@ -64,7 +64,6 @@ impl App {
                 .bar
                 .leave_at
                 .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(450))
-            || self.settings_is_visible()
             || self.launcher.is_some()
             || self.control_centre.is_some()
             || self.notifications_open
@@ -134,13 +133,57 @@ impl App {
         model.clock = Some(self.clock.clock.clone());
         model.weather = self.weather.clone();
         model.keyboard_layout = self.keyboard_layout.clone();
-        model.active_window = self
+        let atomical_snap = self.atomical_reader.as_ref().map(|r| r.read());
+        let focused_client = self
             .kit_windows
             .iter()
-            .find(|client| client.focused && !client.minimized)
-            .and_then(|client| client.title.clone())
-            .map(|title| title.trim().to_owned())
-            .filter(|title| !title.is_empty());
+            .find(|client| client.focused && !client.minimized);
+        let live_atomical = atomical_snap
+            .filter(|s| s.is_compositor_alive() && s.focused_window_id != 0);
+        if let Some(snap) = live_atomical {
+            let atom_title = snap.focused_title_str().trim();
+            let atom_app_id = snap.focused_app_id_str().trim();
+            let fallback_client = self
+                .kit_windows
+                .iter()
+                .find(|c| c.id == snap.focused_window_id)
+                .or(focused_client);
+            model.active_window = if !atom_title.is_empty() {
+                Some(atom_title.to_owned())
+            } else {
+                fallback_client
+                    .and_then(|c| c.title.clone())
+                    .map(|t| t.trim().to_owned())
+                    .filter(|t| !t.is_empty())
+            };
+            model.active_window_icon = self
+                .dock_items
+                .iter()
+                .find(|item| {
+                    item.windows.iter().any(|w| w.id == snap.focused_window_id)
+                        || (!atom_app_id.is_empty() && item.key.eq_ignore_ascii_case(atom_app_id))
+                })
+                .and_then(|item| {
+                    self.dock_icons
+                        .get(&item.key)
+                        .and_then(|cached| cached.asset.clone())
+                });
+        } else {
+            model.active_window = focused_client
+                .and_then(|client| client.title.clone())
+                .map(|title| title.trim().to_owned())
+                .filter(|title| !title.is_empty());
+            model.active_window_icon = focused_client.and_then(|client| {
+                self.dock_items
+                    .iter()
+                    .find(|item| item.windows.iter().any(|w| w.id == client.id))
+                    .and_then(|item| {
+                        self.dock_icons
+                            .get(&item.key)
+                            .and_then(|cached| cached.asset.clone())
+                    })
+            });
+        }
         model.privacy_active = self.recording.state.active()
             || self.screenshot.is_some()
             || self.screenshot_freeze.is_some();
@@ -332,6 +375,7 @@ impl App {
         let enabled_val = self.bar.enabled_spring.value.clamp(0.0, 1.0);
         let sliding_out = !self.look.bar.enabled && enabled_val > 0.005;
         let model = self.bar_model();
+        self.motion.bar.update_window_marquee(&model, &self.look);
         let anim = self.motion.bar.snapshot();
         let base_scene = if sliding_out {
             let mut look = self.look.clone();
@@ -538,10 +582,23 @@ impl App {
                     self.bar.leave_at = None;
                 }
                 let hit = bar_hit_with_look(&self.bar_hover_model(), x, y, &self.look);
-                let play_hover = hit == Some(BarHit::Media) && self.media_bar_play_rect_hit(x, y);
-                if hit != self.bar.hover || play_hover != self.bar.media_play_hover {
+                let ctrl = if hit == Some(BarHit::Media) {
+                    self.media_bar_control_at(x, y)
+                } else {
+                    None
+                };
+                let play_hover = ctrl == Some("play-pause");
+                let prev_hover = ctrl == Some("previous");
+                let next_hover = ctrl == Some("next");
+                if hit != self.bar.hover
+                    || play_hover != self.bar.media_play_hover
+                    || prev_hover != self.bar.media_prev_hover
+                    || next_hover != self.bar.media_next_hover
+                {
                     self.bar.hover = hit;
                     self.bar.media_play_hover = play_hover;
+                    self.bar.media_prev_hover = prev_hover;
+                    self.bar.media_next_hover = next_hover;
                     self.dirty_bar = true;
                 }
             }
@@ -549,9 +606,17 @@ impl App {
                 let changed = self.bar.hover.take().is_some()
                     | self.bar.pressed.take().is_some()
                     | self.bar.media_play_hover
-                    | self.bar.media_play_pressed;
+                    | self.bar.media_play_pressed
+                    | self.bar.media_prev_hover
+                    | self.bar.media_prev_pressed
+                    | self.bar.media_next_hover
+                    | self.bar.media_next_pressed;
                 self.bar.media_play_hover = false;
                 self.bar.media_play_pressed = false;
+                self.bar.media_prev_hover = false;
+                self.bar.media_prev_pressed = false;
+                self.bar.media_next_hover = false;
+                self.bar.media_next_pressed = false;
                 if self.look.bar.auto_hide {
                     self.bar.revealed = false;
                     self.bar.leave_at = Some(Instant::now());
@@ -563,11 +628,19 @@ impl App {
             }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
                 let hit = bar_hit_with_look(&self.bar_hover_model(), x, y, &self.look);
-                let play_hit = hit == Some(BarHit::Media) && self.media_bar_play_rect_hit(x, y);
+                let ctrl = if hit == Some(BarHit::Media) {
+                    self.media_bar_control_at(x, y)
+                } else {
+                    None
+                };
                 self.bar.hover = hit;
                 self.bar.pressed = hit;
-                self.bar.media_play_hover = play_hit;
-                self.bar.media_play_pressed = play_hit;
+                self.bar.media_play_hover = ctrl == Some("play-pause");
+                self.bar.media_play_pressed = ctrl == Some("play-pause");
+                self.bar.media_prev_hover = ctrl == Some("previous");
+                self.bar.media_prev_pressed = ctrl == Some("previous");
+                self.bar.media_next_hover = ctrl == Some("next");
+                self.bar.media_next_pressed = ctrl == Some("next");
                 self.dirty_bar = true;
             }
             PointerEventKind::Press { button, .. }
@@ -577,15 +650,25 @@ impl App {
                 self.bar.hover = hit;
                 self.bar.pressed = hit;
                 self.bar.media_play_pressed = false;
+                self.bar.media_prev_pressed = false;
+                self.bar.media_next_pressed = false;
                 self.dirty_bar = true;
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 let pressed = self.bar.pressed.take();
                 self.bar.media_play_pressed = false;
+                self.bar.media_prev_pressed = false;
+                self.bar.media_next_pressed = false;
                 let hit = bar_hit_with_look(&self.bar_hover_model(), x, y, &self.look);
+                let ctrl = if hit == Some(BarHit::Media) {
+                    self.media_bar_control_at(x, y)
+                } else {
+                    None
+                };
                 self.bar.hover = hit;
-                self.bar.media_play_hover =
-                    hit == Some(BarHit::Media) && self.media_bar_play_rect_hit(x, y);
+                self.bar.media_play_hover = ctrl == Some("play-pause");
+                self.bar.media_prev_hover = ctrl == Some("previous");
+                self.bar.media_next_hover = ctrl == Some("next");
                 self.dirty_bar = true;
                 if let (Some(pressed), Some(hit)) = (pressed, hit) {
                     if pressed == hit {

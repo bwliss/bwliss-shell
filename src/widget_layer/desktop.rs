@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Desktop interaction state and sheet geometry: the widget options sheet,
 //! the widget panel, the empty-desktop menu and the immersive toolbar.
 //! Pure layout/state only — routing lives in `input.rs`, painting in

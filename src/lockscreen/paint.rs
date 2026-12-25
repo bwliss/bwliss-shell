@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Lockscreen scene painting and UI builder.
 
 use super::*;
@@ -1498,12 +1498,18 @@ pub fn build_lockscreen_ui_with_tone(
     };
     let top_shade = shade * scrim_alpha;
     scene.vignette(0.0, 0.0, width, height, color_alpha(scrim, top_shade), 0.80);
+    // Subtle reveal-style accent bloom as the lock lifts away.
+    let exit_bloom = if frame.exit_u > 0.0 {
+        (frame.exit_u * std::f32::consts::PI).sin().max(0.0) * 0.065
+    } else {
+        0.0
+    };
     scene.rect(
         0.0,
         0.0,
         width,
         height,
-        color_alpha(rgba(theme.primary, 1.0), shade * 0.04),
+        color_alpha(rgba(theme.primary, 1.0), shade * 0.04 + exit_bloom),
     );
     let mut layout = LockscreenLayout::empty();
     layout.primary = state.primary;
@@ -1515,7 +1521,9 @@ pub fn build_lockscreen_ui_with_tone(
         // Secondary outputs: centred clock and a quiet lock mark only.
         let unit = (height * 0.17).min(look.dp(200.0).max(40.0));
         let clock_y = height * 0.5 - unit * 1.64 * 0.5 - look.dp(40.0);
+        let ex_clock = frame.dismiss(0.10, 0.56);
         let rv = frame.reveal(0.08);
+        let clock_alpha = stages * rv.max(0.001) * (1.0 - ex_clock);
         draw_clock_block(
             &mut scene,
             &clock,
@@ -1526,9 +1534,9 @@ pub fn build_lockscreen_ui_with_tone(
             clock_y,
             unit,
             focus_k,
-            stages * rv.max(0.001),
+            clock_alpha,
             true,
-            (0.0, (1.0 - rv) * look.dp(24.0)),
+            (0.0, (1.0 - rv) * look.dp(24.0) - ex_clock * look.dp(22.0)),
         );
         layout.clock_rect = Rect {
             x: width * 0.5 - unit,
@@ -1611,6 +1619,7 @@ pub fn build_lockscreen_ui_with_tone(
         let total_h = clock_block_metrics(unit, focus_k, look).total_h;
         let clock_top = (height * 0.5 - total_h * 0.5).max(pad + look.dp(72.0));
         let rv = frame.reveal(0.1);
+        let ex_clock = frame.dismiss(0.10, 0.56);
         draw_clock_block(
             &mut scene,
             &clock,
@@ -1621,9 +1630,12 @@ pub fn build_lockscreen_ui_with_tone(
             clock_top,
             unit,
             focus_k,
-            stages * rv.max(0.001),
+            stages * rv.max(0.001) * (1.0 - ex_clock),
             false,
-            ((1.0 - rv) * -look.dp(30.0), (1.0 - rv) * look.dp(22.0)),
+            (
+                (1.0 - rv) * -look.dp(30.0) - ex_clock * look.dp(36.0),
+                (1.0 - rv) * look.dp(22.0) - ex_clock * look.dp(12.0),
+            ),
         );
         layout.clock_rect = Rect {
             x: left_x,
@@ -1669,9 +1681,11 @@ pub fn build_lockscreen_ui_with_tone(
         let col_y = col_top + ((col_h - column_h) * 0.5).max(0.0);
         let shake_x = state.shake_offset(now_ms, look);
 
-        // Auth card (rv 0.16, slide from right 44dp, scale 0.96→1).
+        // Auth card (rv 0.16, slide from right 44dp, scale 0.96→1;
+        // staggered exit glide right + subtle sink into depth).
         let rv_auth = frame.reveal(0.16);
-        let alpha_auth = stages * rv_auth.max(0.001);
+        let ex_auth = frame.dismiss(0.06, 0.52);
+        let alpha_auth = stages * rv_auth.max(0.001) * (1.0 - ex_auth);
         let auth_top = col_y;
         let (auth_scene, auth) = draw_auth_card(
             state,
@@ -1683,9 +1697,12 @@ pub fn build_lockscreen_ui_with_tone(
             now_ms,
             shake_x,
         );
-        let scale_auth = 0.96 + 0.04 * rv_auth;
+        let scale_auth = (0.96 + 0.04 * rv_auth) * (1.0 - 0.05 * ex_auth);
         let origin_auth = (col_x + right_width, auth_top + auth.card.h * 0.5);
-        let offset_auth = ((1.0 - rv_auth) * look.dp(44.0), 0.0);
+        let offset_auth = (
+            (1.0 - rv_auth) * look.dp(44.0) + ex_auth * look.dp(36.0),
+            ex_auth * look.dp(-6.0),
+        );
         scene.append_scaled_transformed(
             &auth_scene,
             origin_auth,
@@ -1720,12 +1737,16 @@ pub fn build_lockscreen_ui_with_tone(
         if let Some(media) = &state.media {
             next_y += card_spacing;
             let rv_media = frame.reveal(0.32);
-            let alpha_media = stages * rv_media.max(0.001) * (1.0 - focus_k * 0.5);
+            let ex_media = frame.dismiss(0.02, 0.44);
+            let alpha_media = stages * rv_media.max(0.001) * (1.0 - focus_k * 0.5) * (1.0 - ex_media);
             let (media_scene, media_card, buttons) =
                 draw_media_card(media, theme, look, col_x, next_y, right_width);
-            let scale = 0.96 + 0.04 * rv_media;
+            let scale = (0.96 + 0.04 * rv_media) * (1.0 - 0.06 * ex_media);
             let origin = (col_x + right_width, next_y + media_card.h * 0.5);
-            let offset = ((1.0 - rv_media) * look.dp(44.0), 0.0);
+            let offset = (
+                (1.0 - rv_media) * look.dp(44.0) + ex_media * look.dp(48.0),
+                0.0,
+            );
             scene.append_scaled_transformed(&media_scene, origin, scale, offset, alpha_media);
             if alpha_media > 0.05 {
                 let hit_xform = |rect: Rect| transform_rect(rect, origin, scale, offset);
@@ -1753,21 +1774,26 @@ pub fn build_lockscreen_ui_with_tone(
         if notif_h > 0.0 {
             next_y += card_spacing;
             let rv_notif = frame.reveal(0.42);
-            let alpha_notif = stages * rv_notif.max(0.001) * (1.0 - focus_k * 0.5);
+            let ex_notif = frame.dismiss(0.0, 0.38);
+            let alpha_notif = stages * rv_notif.max(0.001) * (1.0 - focus_k * 0.5) * (1.0 - ex_notif);
             let (notif_scene, notif_card) =
                 draw_notifs_card(state, theme, look, col_x, next_y, right_width, notif_h);
-            let scale = 0.96 + 0.04 * rv_notif;
+            let scale = (0.96 + 0.04 * rv_notif) * (1.0 - 0.06 * ex_notif);
             let origin = (col_x + right_width, next_y + notif_card.h * 0.5);
-            let offset = ((1.0 - rv_notif) * look.dp(44.0), 0.0);
+            let offset = (
+                (1.0 - rv_notif) * look.dp(44.0) + ex_notif * look.dp(56.0),
+                0.0,
+            );
             scene.append_scaled_transformed(&notif_scene, origin, scale, offset, alpha_notif);
             layout.notif_card = Some(notif_card);
         }
 
         // Power bar bottom-left.
         let rv_power = frame.reveal(0.5);
-        let alpha_power = stages * rv_power.max(0.001) * (1.0 - focus_k * 0.6);
+        let ex_power = frame.dismiss(0.0, 0.40);
+        let alpha_power = stages * rv_power.max(0.001) * (1.0 - focus_k * 0.6) * (1.0 - ex_power);
         let parts = draw_power_bar(state, theme, look, left_x, height - pad, now_ms);
-        let offset = (0.0, (1.0 - rv_power) * look.dp(30.0));
+        let offset = (0.0, (1.0 - rv_power) * look.dp(30.0) + ex_power * look.dp(26.0));
         scene.append_transformed(&parts.scene, offset, alpha_power);
         if alpha_power > 0.05 {
             for (action, rect) in &parts.buttons {

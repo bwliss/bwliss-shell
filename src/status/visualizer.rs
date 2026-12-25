@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Shared live audio visualiser stream (single background sampler).
 
 use super::{apply_pdeathsig, run_process, signal_process};

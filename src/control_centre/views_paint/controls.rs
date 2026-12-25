@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Shared small controls (buttons, chips, icons) built from Glint widgets.
 
 use super::super::capped_text;

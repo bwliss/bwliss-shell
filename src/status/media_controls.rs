@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Non-blocking MPRIS capability, shuffle, loop and volume worker for the media dialog.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};

@@ -1,5 +1,5 @@
 //! Maps Lucidshot draw lists onto Bwliss scene primitives.
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 use std::borrow::Cow;
 use std::collections::HashMap;

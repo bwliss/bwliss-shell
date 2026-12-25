@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! zbus freedesktop notification daemon service and shell handle.
 
 use super::*;

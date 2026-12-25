@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the Progress widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `ProgressWidget.qml`: a wavy ring filling the card

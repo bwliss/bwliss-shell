@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Safe calculator expression parser and formatter.
 
 #[allow(unused_imports)]

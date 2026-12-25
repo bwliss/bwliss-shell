@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Free helpers for commands, dock, clock, notifications and surfaces.
 
 use super::*;
@@ -323,6 +323,28 @@ pub fn format_clock_fields(tokens: &str, look: &LookConfig) -> Option<(String, S
 }
 
 pub fn run_date(format: &str) -> Option<String> {
+    if format == "+%H %M %S %Y %m %d %u" {
+        let mut now: libc::time_t = 0;
+        let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
+        unsafe {
+            libc::time(&mut now);
+            if libc::localtime_r(&now, tm.as_mut_ptr()).is_null() {
+                return None;
+            }
+            let tm = tm.assume_init();
+            let weekday = if tm.tm_wday == 0 { 7 } else { tm.tm_wday };
+            return Some(format!(
+                "{:02} {:02} {:02} {:04} {:02} {:02} {}",
+                tm.tm_hour,
+                tm.tm_min,
+                tm.tm_sec,
+                tm.tm_year + 1900,
+                tm.tm_mon + 1,
+                tm.tm_mday,
+                weekday
+            ));
+        }
+    }
     let output = ProcessCommand::new("date").arg(format).output().ok()?;
     if !output.status.success() {
         return None;

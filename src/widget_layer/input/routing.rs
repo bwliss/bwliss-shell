@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Desktop-layer press/motion/release/wheel/key routing entry points.
 
 use super::*;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Shared colour, layout, hit-test and draw helpers.
 
 use super::*;
@@ -607,9 +607,6 @@ pub fn hit_control_centre(layout: &ControlCentreLayout, x: f32, y: f32) -> Contr
         (SliderKind::Brightness, &layout.brightness),
         (SliderKind::Volume, &layout.volume),
     ] {
-        if slider.icon.contains(x, y) {
-            return ControlCentreHit::SliderIcon(kind);
-        }
         if slider.track.contains(x, y) {
             return ControlCentreHit::Slider(kind);
         }

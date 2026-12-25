@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Local media artwork resolution and bounded LRU caching.
 
 use std::collections::{HashMap, HashSet, VecDeque};

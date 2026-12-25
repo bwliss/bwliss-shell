@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Parsers re-exported from systematics for shell call sites.
 
 pub use systematics::parse::{

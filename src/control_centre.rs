@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native Lucid-style Control Centre painted into a transparent overlay.
 
 use std::f32::consts::{PI, TAU};
@@ -217,7 +217,7 @@ mod tests {
         let (x, y) = center(layout.volume.icon);
         assert_eq!(
             hit_control_centre(&layout, x, y),
-            ControlCentreHit::SliderIcon(SliderKind::Volume)
+            ControlCentreHit::Slider(SliderKind::Volume)
         );
         let (x, y) = center(layout.volume.bar);
         assert_eq!(
@@ -227,7 +227,7 @@ mod tests {
         let (x, y) = center(layout.brightness.icon);
         assert_eq!(
             hit_control_centre(&layout, x, y),
-            ControlCentreHit::SliderIcon(SliderKind::Brightness)
+            ControlCentreHit::Slider(SliderKind::Brightness)
         );
         let (x, y) = center(layout.brightness.bar);
         assert_eq!(

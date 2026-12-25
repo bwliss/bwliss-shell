@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Tray service polling, surface lifecycle, menu, animations and overlay rendering.
 
 use super::*;

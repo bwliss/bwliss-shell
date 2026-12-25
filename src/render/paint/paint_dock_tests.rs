@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Dock layout, magnification and scene tests.
 
 use super::paint_test_support::*;

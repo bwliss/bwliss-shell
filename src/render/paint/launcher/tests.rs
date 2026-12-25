@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Unit tests for launcher layout, hit testing and scene painting.
 
 use super::*;

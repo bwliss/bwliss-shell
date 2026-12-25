@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Desktop icon painting on the widget (Bottom) surface, plus the
 //! permanent-delete confirmation dialog on the popup surface.
 //! Follows Lucid's `DesktopIcon.qml`: a tonal well that lights under

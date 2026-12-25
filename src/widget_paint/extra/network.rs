@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the Network widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `NetworkWidget.qml`: a shared head (16dp icon, bold

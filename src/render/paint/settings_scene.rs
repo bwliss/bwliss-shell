@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Configure System animation and scene painting.
 
 use super::*;
@@ -933,11 +933,42 @@ pub fn settings_scene_layers(
                 let show_detail = model.bar_widget.is_some() && slide > 0.001;
                 let show_overview = slide < 0.999;
                 if show_overview && !show_detail {
-                    paint_section_chips(&mut content, &palette, model, &layout, anim, scroll);
-                    if allow_scroll {
-                        pref_page::paint_body(&mut content, &palette, model, layout, anim);
+                    let overview_scroll = if model.bar_widget.is_some() {
+                        model.bar_overview_scroll
                     } else {
-                        pref_page::paint(&mut content, &palette, model, layout, anim);
+                        scroll
+                    };
+                    let mut overview_model = model.clone();
+                    overview_model.bar_widget = None;
+                    overview_model.content_scroll = overview_scroll;
+                    let overview_layout = with_pref_layout(
+                        settings_layout_for(&overview_model, model.height, SettingsPage::Bar),
+                        &overview_model,
+                    );
+                    paint_section_chips(
+                        &mut content,
+                        &palette,
+                        &overview_model,
+                        &overview_layout,
+                        anim,
+                        overview_scroll,
+                    );
+                    if allow_scroll {
+                        pref_page::paint_body(
+                            &mut content,
+                            &palette,
+                            &overview_model,
+                            &overview_layout,
+                            anim,
+                        );
+                    } else {
+                        pref_page::paint(
+                            &mut content,
+                            &palette,
+                            &overview_model,
+                            &overview_layout,
+                            anim,
+                        );
                     }
                 } else {
                     if show_overview {
@@ -1043,6 +1074,9 @@ pub fn settings_scene_layers(
             } else {
                 pref_page::paint(&mut content, &palette, model, layout, anim);
             }
+            if model.page == SettingsPage::Input {
+                keybinds_ui::paint(&mut content, &palette, model, layout, anim);
+            }
         }
     }
     let viewport = settings_layout_for(model, model.height, model.page).pane;
@@ -1050,6 +1084,7 @@ pub fn settings_scene_layers(
         .rects
         .iter()
         .map(|rect| rect.y + rect.h)
+        .chain(layout.pref_rows.iter().map(|row| row.rect.bottom()))
         .fold(viewport.y, f32::max);
     let scroll_limit = (content_bottom + 20.0 - viewport.bottom()).max(0.0);
     let scroll = scroll.clamp(0.0, scroll_limit);
@@ -1601,7 +1636,7 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
                     order.push(SettingsHit::PrefChoice(row.key, choice.value));
                 }
             }
-            PrefControl::FontChoice { key } => {
+            PrefControl::Dropdown { key, .. } | PrefControl::FontChoice { key } => {
                 order.push(SettingsHit::PrefFontTrigger(key));
             }
             PrefControl::Number { key, .. } => {
@@ -2869,7 +2904,7 @@ fn paint_bar_preview(scene: &mut Scene, palette: &Palette, model: &SettingsModel
     } else {
         0.0
     };
-    let logical_w = 1000.0;
+    let logical_w = 1320.0;
     let logical_h = metrics.layer_height.max(1.0);
     let needed_h = logical_h + margin * 2.0;
     let inset = 4.0;
@@ -2885,7 +2920,8 @@ fn paint_bar_preview(scene: &mut Scene, palette: &Palette, model: &SettingsModel
         area.y + inset + margin * scale
     };
 
-    let bar_model = preview_bar_model(&look, model.mark_tint);
+    let mut bar_model = preview_bar_model(&look, model.mark_tint);
+    bar_model.width = logical_w;
     let anim = BarAnim::snap_with_look(&bar_model, &look);
     let mut bar_scene = Scene::new([0.0; 4]);
     paint_full_bar(&mut bar_scene, palette, &bar_model, &anim, &look);
@@ -3172,6 +3208,17 @@ pub fn paint_wallpaper_section(
     {
         let strip = wallpaper.strip;
         let mut tiles = Scene::new([0.0; 4]);
+        // Subtle theatrical viewport backing so the 3D gallery pops cleanly.
+        tiles.outlined_round_rect(
+            strip.x,
+            strip.y,
+            strip.w,
+            strip.h,
+            SHAPE_M.min(strip.h * 0.2),
+            1.0,
+            with_alpha([0.03, 0.03, 0.04, 1.0], 0.34),
+            with_alpha(palette.outline_variant, 0.32),
+        );
         if model.wallpaper_candidates.is_empty() {
             tiles.text_anchored(
                 strip.cx(),
@@ -3184,183 +3231,207 @@ pub fn paint_wallpaper_section(
                 TextAnchor::Center,
             );
         }
-        let vertical_mode = model
-            .pref_extra
-            .get("wallpaperScrollAxis")
-            .and_then(serde_json::Value::as_str)
-            == Some("vertical");
+        let vertical_mode = wallpaper_is_vertical(model);
         let strip_center_x = strip.cx();
         let strip_center_y = strip.cy();
-        let tile_w_v = VERTICAL_TILE_W_SETTINGS.min((strip.w - 40.0).max(120.0));
-        let step_v = VERTICAL_TILE_H_SETTINGS + VERTICAL_TILE_GAP;
-        let scroll_y = anim.wallpaper_scroll * (step_v / (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP));
+        let tile_w_v = VERTICAL_TILE_W_SETTINGS.min((strip.w - 48.0).max(120.0));
+        let step_v = wallpaper_vertical_step();
+        let scroll_y = wallpaper_scroll_to_vertical(anim.wallpaper_scroll);
+        let base_h_h = WALLPAPER_TILE_H.min((strip.h - 28.0).max(48.0));
+
+        // Collect visible cards first and sort back-to-front (outermost first,
+        // centered hero last) so perspective wings sit naturally behind the hero.
+        struct CardEntry {
+            index: usize,
+            norm_signed: f32,
+            rect3d: Rect,
+            base_rect: Rect,
+            selected: bool,
+            hovered: bool,
+            is_video: bool,
+            overlay: Rgba,
+            asset: Option<std::sync::Arc<bwliss_shell::icons::IconAsset>>,
+        }
+        let mut cards = Vec::new();
         for (index, path) in model.wallpaper_candidates.iter().enumerate() {
-            let rect = if vertical_mode {
-                let y = strip.y + index as f32 * step_v - scroll_y;
-                if y + VERTICAL_TILE_H_SETTINGS <= strip.y || y >= strip.bottom() {
+            let base_rect = if vertical_mode {
+                let r = wallpaper_vertical_tile_rect(
+                    strip,
+                    index,
+                    tile_w_v,
+                    VERTICAL_TILE_H_SETTINGS,
+                    step_v,
+                    scroll_y,
+                );
+                if r.bottom() <= strip.y - 32.0 || r.y >= strip.bottom() + 32.0 {
+                    continue;
+                }
+                r
+            } else {
+                let tile = wallpaper_tile_rect(strip, index, anim.wallpaper_scroll);
+                if tile.right() <= strip.x - 48.0 || tile.x >= strip.right() + 48.0 {
                     continue;
                 }
                 Rect::new(
-                    strip.cx() - tile_w_v * 0.5,
-                    y,
-                    tile_w_v,
-                    VERTICAL_TILE_H_SETTINGS,
+                    tile.x,
+                    strip_center_y - base_h_h * 0.5,
+                    tile.w,
+                    base_h_h,
                 )
-            } else {
-                let base_rect = wallpaper_tile_rect(strip, index, anim.wallpaper_scroll);
-                if base_rect.right() <= strip.x || base_rect.x >= strip.right() {
-                    continue;
-                }
-                base_rect
             };
-            // Signed normalised distance from the strip centre: drives true
-            // CoverFlow 3D tilt (sides face the centre) and darkening toward black.
             let norm_signed = if vertical_mode {
-                ((rect.cy() - strip_center_y) / (strip.h * 0.45).max(1.0)).clamp(-1.5, 1.5)
+                ((base_rect.cy() - strip_center_y) / (strip.h * 0.44).max(1.0)).clamp(-1.5, 1.5)
             } else {
-                ((rect.cx() - strip_center_x) / (strip.w * 0.45).max(1.0)).clamp(-1.5, 1.5)
+                ((base_rect.cx() - strip_center_x) / (strip.w * 0.42).max(1.0)).clamp(-1.5, 1.5)
             };
-            let norm_dist = norm_signed.abs();
-            let depth_scale = (1.0 - norm_dist * 0.08).clamp(0.84, 1.0);
-            let scaled_w = rect.w * depth_scale;
-            let scaled_h = rect.h * depth_scale;
+            let scale = cover_card_scale(norm_signed.abs(), vertical_mode);
+            let scaled_w = base_rect.w * scale;
+            let scaled_h = base_rect.h * scale;
             let rect3d = Rect::new(
-                rect.cx() - scaled_w * 0.5,
-                rect.cy() - scaled_h * 0.5,
+                base_rect.cx() - scaled_w * 0.5,
+                base_rect.cy() - scaled_h * 0.5,
                 scaled_w,
                 scaled_h,
             );
-            // Geometry-clip the tile to the strip viewport.
-            let vx0 = rect3d.x.max(strip.x);
-            let vx1 = rect3d.right().min(strip.right());
-            let vy0 = rect3d.y.max(strip.y);
-            let vy1 = rect3d.bottom().min(strip.bottom());
-            if vx1 <= vx0 || vy1 <= vy0 {
+            if rect3d.right() <= strip.x
+                || rect3d.x >= strip.right()
+                || rect3d.bottom() <= strip.y
+                || rect3d.y >= strip.bottom()
+            {
                 continue;
             }
-            let vis = Rect {
-                x: vx0,
-                y: vy0,
-                w: vx1 - vx0,
-                h: vy1 - vy0,
-            };
-            let r = WALLPAPER_TILE_RADIUS;
-            let radii = [
-                if rect3d.x < strip.x || rect3d.y < strip.y { 0.0 } else { r },
-                if rect3d.right() > strip.right() || rect3d.y < strip.y { 0.0 } else { r },
-                if rect3d.right() > strip.right() || rect3d.bottom() > strip.bottom() { 0.0 } else { r },
-                if rect3d.x < strip.x || rect3d.bottom() > strip.bottom() { 0.0 } else { r },
-            ];
+            let hit = SettingsHit::WallpaperTile(index);
             let selected = model.wallpaper_current.as_deref() == Some(path.as_path());
-            let base_dim = if selected {
+            let hovered = model.hover.as_ref() == Some(&hit);
+            let overlay = overlay_for(model, anim, &hit, &palette).unwrap_or([0.0; 4]);
+            let asset = model.wallpaper_thumbs.get(index).and_then(|t| t.clone());
+            cards.push(CardEntry {
+                index,
+                norm_signed,
+                rect3d,
+                base_rect,
+                selected,
+                hovered,
+                is_video: crate::wallpaper::is_video_wallpaper(path),
+                overlay,
+                asset,
+            });
+        }
+        cards.sort_by(|a, b| {
+            b.norm_signed
+                .abs()
+                .partial_cmp(&a.norm_signed.abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.index.cmp(&b.index))
+        });
+
+        let camera = [strip_center_x, strip_center_y];
+        let rim_color = [
+            palette.primary[0] * 0.35 + 0.65,
+            palette.primary[1] * 0.35 + 0.65,
+            palette.primary[2] * 0.35 + 0.65,
+        ];
+        for entry in cards {
+            let norm_dist = entry.norm_signed.abs();
+            let base_dim = if entry.selected {
                 0.0
             } else {
-                (norm_dist * 0.24).clamp(0.0, 0.42)
+                (norm_dist * 0.14).clamp(0.0, 0.24)
             };
-            match model.wallpaper_thumbs.get(index).and_then(|t| t.as_ref()) {
+            let (border_width, border_color) = if entry.selected {
+                (2.6, palette.primary)
+            } else if entry.hovered {
+                (1.6, with_alpha(palette.on_surface, 0.62))
+            } else if norm_dist < 0.18 {
+                (1.0, with_alpha([1.0, 1.0, 1.0, 1.0], 0.20))
+            } else {
+                (0.0, [0.0; 4])
+            };
+            match entry.asset {
                 Some(asset) => {
-                    paint_3d_cover_card(
+                    paint_3d_cover_card_ex(
                         &mut tiles,
-                        rect3d,
+                        entry.rect3d,
                         WALLPAPER_TILE_RADIUS,
-                        std::sync::Arc::clone(asset),
-                        norm_signed,
+                        asset,
+                        entry.norm_signed,
                         vertical_mode,
                         1.0,
                         base_dim,
                         Some(strip),
+                        CoverCardStyle {
+                            camera: Some(camera),
+                            border_width,
+                            border_color,
+                            overlay: entry.overlay,
+                            rim_color,
+                            blur_override: None,
+                        },
                     );
                 }
                 None => {
-                    tiles.round_rect_radii(
-                        vis.x,
-                        vis.y,
-                        vis.w,
-                        vis.h,
-                        radii,
-                        palette.container_highest,
-                    );
-                    tiles.text_anchored(
-                        vis.cx(),
-                        icon_vcenter(vis.cy(), 26.0),
-                        if crate::wallpaper::is_video_wallpaper(path) {
-                            "movie"
-                        } else {
-                            "image"
-                        },
-                        26.0,
-                        400,
-                        palette.on_surface_variant,
-                        FontFamily::Icons,
-                        TextAnchor::Center,
-                    );
+                    let vx0 = entry.rect3d.x.max(strip.x);
+                    let vx1 = entry.rect3d.right().min(strip.right());
+                    let vy0 = entry.rect3d.y.max(strip.y);
+                    let vy1 = entry.rect3d.bottom().min(strip.bottom());
+                    if vx1 > vx0 && vy1 > vy0 {
+                        let vis = Rect::new(vx0, vy0, vx1 - vx0, vy1 - vy0);
+                        let r = WALLPAPER_TILE_RADIUS;
+                        let radii = [
+                            if entry.rect3d.x < strip.x || entry.rect3d.y < strip.y { 0.0 } else { r },
+                            if entry.rect3d.right() > strip.right() || entry.rect3d.y < strip.y { 0.0 } else { r },
+                            if entry.rect3d.right() > strip.right() || entry.rect3d.bottom() > strip.bottom() { 0.0 } else { r },
+                            if entry.rect3d.x < strip.x || entry.rect3d.bottom() > strip.bottom() { 0.0 } else { r },
+                        ];
+                        tiles.round_rect_radii(
+                            vis.x,
+                            vis.y,
+                            vis.w,
+                            vis.h,
+                            radii,
+                            palette.container_highest,
+                        );
+                        tiles.text_anchored(
+                            vis.cx(),
+                            icon_vcenter(vis.cy(), 26.0),
+                            if entry.is_video { "movie" } else { "image" },
+                            26.0,
+                            400,
+                            palette.on_surface_variant,
+                            FontFamily::Icons,
+                            TextAnchor::Center,
+                        );
+                        if entry.selected || entry.hovered {
+                            tiles.outlined_round_rect(
+                                vis.x,
+                                vis.y,
+                                vis.w,
+                                vis.h,
+                                r,
+                                border_width,
+                                [0.0; 4],
+                                border_color,
+                            );
+                        }
+                    }
                 }
             }
-            if crate::wallpaper::is_video_wallpaper(path) {
-                let badge = 24.0;
-                let bx = (rect.x + 6.0).max(strip.x + 2.0);
-                let by = rect.bottom() - badge - 6.0;
-                if bx + badge <= strip.right() {
-                    tiles.circle(
-                        bx + badge * 0.5,
-                        by + badge * 0.5,
-                        badge * 0.5,
-                        with_alpha(palette.on_surface, 0.35),
-                    );
+            if entry.is_video {
+                let bx = (entry.rect3d.x + 16.0).max(strip.x + 12.0);
+                let by = (entry.rect3d.bottom() - 16.0).min(strip.bottom() - 12.0);
+                if bx < strip.right() - 8.0 && by > strip.y + 8.0 {
                     tiles.text_anchored(
-                        bx + badge * 0.5,
-                        icon_vcenter(by + badge * 0.5, 14.0),
+                        bx,
+                        icon_vcenter(by, 15.0),
                         "movie",
-                        14.0,
+                        15.0,
                         400,
-                        palette.on_surface,
+                        with_alpha([1.0, 1.0, 1.0, 1.0], 0.90),
                         FontFamily::Icons,
                         TextAnchor::Center,
                     );
+                    let _ = entry.base_rect;
                 }
-            }
-            let hit = SettingsHit::WallpaperTile(index);
-            if let Some(overlay) = overlay_for(model, anim, &hit, &palette) {
-                tiles.round_rect_radii(vis.x, vis.y, vis.w, vis.h, radii, overlay);
-            }
-            // Ripple follows the tile through scroll/drag: local point is
-            // relative to the full tile rect, shifted into the visible rect.
-            if let Some(ripple) = anim
-                .ripple
-                .as_ref()
-                .filter(|r| r.hit == hit && r.surface == RippleSurface::Content)
-            {
-                glint::widgets::press_ripple(
-                    &mut tiles,
-                    vis,
-                    radii,
-                    (
-                        ripple.local.0 - (vis.x - rect.x),
-                        ripple.local.1 - (vis.y - rect.y),
-                    ),
-                    ripple.grow,
-                    ripple.fade,
-                    0.12,
-                    palette.on_surface,
-                );
-            }
-            let hovered = model.hover == Some(hit);
-            if selected || hovered {
-                let (width, color) = if selected {
-                    (2.5, palette.primary)
-                } else {
-                    (1.5, with_alpha(palette.on_surface, 0.5))
-                };
-                tiles.outlined_round_rect(
-                    vis.x,
-                    vis.y,
-                    vis.w,
-                    vis.h,
-                    WALLPAPER_TILE_RADIUS,
-                    width,
-                    [0.0; 4],
-                    color,
-                );
             }
         }
         scene.append_transformed(&tiles, (0.0, 0.0), 1.0);
@@ -3369,10 +3440,9 @@ pub fn paint_wallpaper_section(
         let mut tip_theme = palette.to_tooltip_theme();
         tip_theme.primary = palette.primary_rgb;
         if vertical_mode {
-            let content_h = vertical_content_height(
+            let content_h = wallpaper_scrollbar_content_height(
                 model.wallpaper_candidates.len(),
-                VERTICAL_TILE_H_SETTINGS,
-                VERTICAL_TILE_GAP,
+                strip.h,
             );
             if content_h > strip.h {
                 if let Some(metrics) = glint::widgets::scrollbar_metrics(
@@ -3393,11 +3463,15 @@ pub fn paint_wallpaper_section(
                     );
                 }
             }
-        } else if wallpaper_strip_content_width(model.wallpaper_candidates.len()) > strip.w {
+        } else if model.wallpaper_candidates.len() > 1 {
+            let content_w = wallpaper_scrollbar_content_width(
+                model.wallpaper_candidates.len(),
+                strip.w,
+            );
             if let Some(metrics) = glint::widgets::scrollbar_metrics_h(
                 wallpaper.scrollbar,
                 strip.w,
-                wallpaper_strip_content_width(model.wallpaper_candidates.len()),
+                content_w,
                 anim.wallpaper_scroll,
                 28.0,
             ) {
@@ -3942,6 +4016,305 @@ pub fn paint_general_page(
     }
 }
 
+struct HostSpecs {
+    cpu: String,
+    memory: String,
+    os: String,
+    kernel: String,
+}
+
+fn host_specs() -> &'static HostSpecs {
+    static SPECS: std::sync::OnceLock<HostSpecs> = std::sync::OnceLock::new();
+    SPECS.get_or_init(|| {
+        let cpu = std::fs::read_to_string("/proc/cpuinfo")
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .find_map(|line| line.strip_prefix("model name"))
+                    .and_then(|rest| rest.split_once(':'))
+                    .map(|(_, val)| {
+                        val.trim()
+                            .replace("(R)", "")
+                            .replace("(TM)", "")
+                            .replace("  ", " ")
+                    })
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Unknown processor".to_owned());
+
+        let memory = std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .find_map(|line| line.strip_prefix("MemTotal:"))
+                    .and_then(|rest| rest.split_whitespace().next())
+                    .and_then(|kb| kb.parse::<f64>().ok())
+                    .map(|kb| format!("{:.1} GiB RAM", kb / (1024.0 * 1024.0)))
+            })
+            .unwrap_or_else(|| "Unknown memory".to_owned());
+
+        let os = std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .find_map(|line| line.strip_prefix("PRETTY_NAME="))
+                    .map(|val| val.trim().trim_matches('"').to_owned())
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Linux".to_owned());
+
+        let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .ok()
+            .map(|text| text.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".to_owned());
+
+        HostSpecs {
+            cpu,
+            memory,
+            os,
+            kernel,
+        }
+    })
+}
+
+const SVG_NVIDIA: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M8.948 8.798v-1.43a6.7 6.7 0 0 1 .424-.018c3.922-.124 6.493 3.374 6.493 3.374s-2.774 3.851-5.75 3.851c-.398 0-.787-.062-1.167-.185v-4.346c1.528.185 1.837.857 2.747 2.385l2.04-1.714s-1.492-1.952-4-1.952a6.016 6.016 0 0 0-.787.035m0-4.735v2.138l.424-.027c5.45-.185 9.01 4.47 9.01 4.47s-4.08 4.964-8.33 4.964c-.37 0-.733-.035-1.104-.097v1.325c.3.035.61.062.91.062 3.957 0 6.82-2.023 9.593-4.408.459.371 2.34 1.263 2.73 1.652-2.633 2.208-8.772 3.984-12.253 3.984-.335 0-.653-.018-.971-.053v1.864H24V4.063zm0 10.326v1.131c-3.657-.654-4.673-4.46-4.673-4.46s1.758-1.944 4.673-2.262v1.237H8.94c-1.528-.186-2.73 1.245-2.73 1.245s.68 2.412 2.739 3.11M2.456 10.9s2.164-3.197 6.5-3.533V6.201C4.153 6.59 0 10.653 0 10.653s2.35 6.802 8.948 7.42v-1.237c-4.84-.6-6.492-5.936-6.492-5.936z"/></svg>"##;
+const SVG_AMD: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M18.324 9.137l1.559 1.56h2.556v2.557L24 14.814V9.137zM2 9.52l-2 4.96h1.309l.37-.982H3.9l.408.982h1.338L3.432 9.52zm4.209 0v4.955h1.238v-3.092l1.338 1.562h.188l1.338-1.556v3.091h1.238V9.52H10.47l-1.592 1.845L7.287 9.52zm6.283 0v4.96h2.057c1.979 0 2.88-1.046 2.88-2.472 0-1.36-.937-2.488-2.747-2.488zm1.237.91h.792c1.17 0 1.63.711 1.63 1.57 0 .728-.372 1.572-1.616 1.572h-.806zm-10.985.273l.791 1.932H2.008zm17.137.307l-1.604 1.603v2.25h2.246l1.604-1.607h-2.246z"/></svg>"##;
+const SVG_INTEL: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M20.42 7.345v9.18h1.651v-9.18zM0 7.475v1.737h1.737V7.474zm9.78.352v6.053c0 .513.044.945.13 1.292.087.34.235.618.44.828.203.21.475.359.803.451.334.093.754.136 1.255.136h.216v-1.533c-.24 0-.445-.012-.593-.037a.672.672 0 0 1-.39-.173.693.693 0 0 1-.173-.377 4.002 4.002 0 0 1-.037-.606v-2.182h1.193v-1.416h-1.193V7.827zm-3.505 2.312c-.396 0-.76.08-1.082.241-.327.161-.6.384-.822.668l-.087.117v-.902H2.658v6.256h1.639v-3.214c.018-.588.16-1.02.433-1.299.29-.297.642-.445 1.044-.445.476 0 .841.149 1.082.433.235.284.359.686.359 1.2v3.324h1.663V12.97c.006-.89-.229-1.595-.686-2.09-.458-.495-1.1-.742-1.917-.742zm10.065.006a3.252 3.252 0 0 0-2.306.946c-.29.29-.525.637-.692 1.033a3.145 3.145 0 0 0-.254 1.273c0 .452.08.878.241 1.274.161.395.39.742.674 1.032.284.29.637.526 1.045.693.408.173.86.26 1.342.26 1.397 0 2.262-.637 2.782-1.23l-1.187-.904c-.248.297-.841.699-1.583.699-.464 0-.847-.105-1.138-.321a1.588 1.588 0 0 1-.593-.872l-.019-.056h4.915v-.587c0-.451-.08-.872-.235-1.267a3.393 3.393 0 0 0-.661-1.033 3.013 3.013 0 0 0-1.02-.692 3.345 3.345 0 0 0-1.311-.248zm-16.297.118v6.256h1.651v-6.256zm16.278 1.286c1.132 0 1.664.797 1.664 1.255l-3.32.006c0-.458.525-1.261 1.656-1.261z"/></svg>"##;
+const SVG_VULKAN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M12.002 5.346C5.676 5.346.506 7.428.04 10.088a12.3 12.3 0 0 0-.04.96c0 3.047 5.373 5.518 12.002 5.518 6.628 0 11.998-2.47 11.998-5.518 0-.325-.013-.646-.04-.96-.466-2.66-5.636-4.742-11.958-4.742zm-3.28 2.668l1.646 4.716 1.61-4.716h1.452l-2.37 6.32h-1.37L7.28 8.014zm7.47 0v3.025l2.536-3.025h1.694l-2.708 3.08 2.86 3.24h-1.76l-2.622-3.09v3.09h-1.34V8.014z"/></svg>"##;
+const SVG_ARCH: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M12 .013C10.93 2.633 10.285 4.353 9.097 6.89c.73.773 1.624 1.673 3.08 2.692-1.564-.643-2.632-1.287-3.428-1.958C7.226 10.802 4.84 15.324 0 23.987c3.803-2.194 6.748-3.547 9.495-4.063-.118-.508-.183-1.057-.178-1.63l.004-.12c.06-2.418 1.318-4.277 2.808-4.15 1.49.126 2.648 2.19 2.589 4.607-.011.455-.063.892-.152 1.298 2.718.532 5.63 1.881 9.38 4.058-.74-1.363-1.401-2.593-2.032-3.762-.994-.77-2.032-1.773-4.148-2.858 1.455.378 2.496.814 3.307 1.3-6.418-11.95-6.935-13.538-9.073-18.654z"/></svg>"##;
+
+const SVG_INTEL_REAL: &[u8] = include_bytes!("../../../assets/logos/intel.svg");
+const SVG_VULKAN_REAL: &[u8] = include_bytes!("../../../assets/logos/vulkan.svg");
+
+fn vendor_svg_asset(key: &str) -> Option<std::sync::Arc<glint::icons::IconAsset>> {
+    use std::sync::{Arc, OnceLock};
+    static NV: OnceLock<Option<Arc<glint::icons::IconAsset>>> = OnceLock::new();
+    static AMD: OnceLock<Option<Arc<glint::icons::IconAsset>>> = OnceLock::new();
+    static INTEL: OnceLock<Option<Arc<glint::icons::IconAsset>>> = OnceLock::new();
+    static VK: OnceLock<Option<Arc<glint::icons::IconAsset>>> = OnceLock::new();
+    static ARCH: OnceLock<Option<Arc<glint::icons::IconAsset>>> = OnceLock::new();
+
+    match key {
+        "nvidia" => NV
+            .get_or_init(|| glint::icons::decode_svg_asset(SVG_NVIDIA, 64).map(Arc::new))
+            .clone(),
+        "amd" => AMD
+            .get_or_init(|| glint::icons::decode_svg_asset(SVG_AMD, 64).map(Arc::new))
+            .clone(),
+        "intel" => INTEL
+            .get_or_init(|| glint::icons::decode_svg_asset(SVG_INTEL_REAL, 96).map(Arc::new))
+            .clone(),
+        "vulkan" => VK
+            .get_or_init(|| glint::icons::decode_svg_asset(SVG_VULKAN_REAL, 96).map(Arc::new))
+            .clone(),
+        "arch" => ARCH
+            .get_or_init(|| {
+                let disk = std::fs::read("/usr/share/pixmaps/archlinux-logo.svg").ok();
+                let bytes = disk.as_deref().unwrap_or(SVG_ARCH);
+                glint::icons::decode_svg_asset(bytes, 64).map(Arc::new)
+            })
+            .clone(),
+        _ => None,
+    }
+}
+
+fn paint_vendor_badge(
+    scene: &mut Scene,
+    rect: Rect,
+    vendor_text: &str,
+    palette: &Palette,
+) {
+    let lower = vendor_text.to_ascii_lowercase();
+    let (bg, logo_key, fg, glyph) = if lower.contains("nvidia") {
+        (hex(0x76B900, 1.0), Some("nvidia"), hex(0xFFFFFF, 1.0), None)
+    } else if lower.contains("amd") || lower.contains("radeon") || lower.contains("ryzen") {
+        (hex(0xED1C24, 1.0), Some("amd"), hex(0xFFFFFF, 1.0), None)
+    } else if lower.contains("intel") {
+        (hex(0xFFFFFF, 1.0), Some("intel"), hex(0x0068B5, 1.0), None)
+    } else if lower.contains("vulkan") {
+        (hex(0xFFFFFF, 1.0), Some("vulkan"), hex(0xAC162C, 1.0), None)
+    } else if lower.contains("arch") {
+        (
+            hex(0x1793D1, 0.16),
+            Some("arch"),
+            hex(0x1793D1, 1.0),
+            None,
+        )
+    } else if lower.contains("ram") || lower.contains("gib") {
+        (
+            with_alpha(palette.primary, 0.16),
+            None,
+            palette.primary,
+            Some("memory"),
+        )
+    } else if lower.contains("linux")
+        || lower.contains("fedora")
+        || lower.contains("nixos")
+        || lower.contains("ubuntu")
+    {
+        (
+            with_alpha(palette.secondary, 0.18),
+            None,
+            palette.secondary,
+            Some("terminal"),
+        )
+    } else {
+        (
+            with_alpha(palette.primary, 0.14),
+            None,
+            palette.primary,
+            Some("developer_board"),
+        )
+    };
+    scene.round_rect(rect.x, rect.y, rect.w, rect.h, 12.0, bg);
+    if let Some(key) = logo_key {
+        if let Some(asset) = vendor_svg_asset(key) {
+            let pad = if key == "intel" || key == "vulkan" {
+                4.0
+            } else {
+                8.0
+            };
+            scene.image(
+                rect.x + pad,
+                rect.y + pad,
+                (rect.w - pad * 2.0).max(1.0),
+                (rect.h - pad * 2.0).max(1.0),
+                asset,
+                1.0,
+            );
+            return;
+        }
+    }
+    if let Some(icon_name) = glyph {
+        let size = (rect.h * 0.56).min(24.0);
+        scene.text_anchored(
+            rect.cx(),
+            icon_vcenter(rect.cy(), size),
+            icon_name,
+            size,
+            400,
+            fg,
+            FontFamily::Icons,
+            TextAnchor::Center,
+        );
+    }
+}
+
+fn paint_spec_card(
+    scene: &mut Scene,
+    palette: &Palette,
+    rect: Rect,
+    radii: [f32; 4],
+    label: &str,
+    value: &str,
+    detail: &str,
+    badge_hint: &str,
+) {
+    scene.round_rect_radii(rect.x, rect.y, rect.w, rect.h, radii, palette.container_high);
+    let badge = Rect::new(rect.x + 18.0, rect.cy() - 22.0, 44.0, 44.0);
+    paint_vendor_badge(scene, badge, badge_hint, palette);
+    let tx = badge.right() + 14.0;
+    let tw = (rect.right() - 18.0 - tx).max(40.0);
+    scene.text(
+        tx,
+        rect.y + 18.0,
+        capped_text(label, tw, 11.5),
+        11.5,
+        550,
+        palette.on_surface_variant,
+        FontFamily::Sans,
+    );
+    scene.text(
+        tx,
+        rect.y + 36.0,
+        capped_text(value, tw, 14.0),
+        14.0,
+        650,
+        palette.on_surface,
+        FontFamily::Sans,
+    );
+    if !detail.is_empty() {
+        scene.text(
+            tx,
+            rect.y + 57.0,
+            capped_text(detail, tw, 11.5),
+            11.5,
+            450,
+            with_alpha(palette.on_surface_variant, 0.85),
+            FontFamily::Sans,
+        );
+    }
+}
+
+fn paint_license_group(
+    scene: &mut Scene,
+    palette: &Palette,
+    x: f32,
+    y: f32,
+    w: f32,
+    heading: &str,
+    items: &[(&str, &str, &str)],
+) -> f32 {
+    scene.text(
+        x + 4.0,
+        y,
+        heading,
+        13.0,
+        650,
+        palette.primary,
+        FontFamily::Sans,
+    );
+    let mut cur_y = y + 24.0;
+    let row_h = 54.0;
+    let gap = 3.0;
+    let last = items.len().saturating_sub(1);
+    for (idx, (name, role, license)) in items.iter().enumerate() {
+        let top_r = if idx == 0 { 16.0 } else { 6.0 };
+        let bot_r = if idx == last { 16.0 } else { 6.0 };
+        scene.round_rect_radii(
+            x,
+            cur_y,
+            w,
+            row_h,
+            [top_r, top_r, bot_r, bot_r],
+            palette.container_high,
+        );
+        let lic_w = glint::field::advance_width(license, 11.5) + 18.0;
+        let text_w = (w - 44.0 - lic_w - 16.0).max(80.0);
+        scene.text(
+            x + 20.0,
+            cur_y + 11.0,
+            capped_text(name, text_w, 13.5),
+            13.5,
+            600,
+            palette.on_surface,
+            FontFamily::Sans,
+        );
+        scene.text(
+            x + 20.0,
+            cur_y + 30.0,
+            capped_text(role, text_w, 11.5),
+            11.5,
+            450,
+            palette.on_surface_variant,
+            FontFamily::Sans,
+        );
+        scene.text_anchored(
+            x + w - 20.0,
+            text_vcenter(cur_y + row_h * 0.5, 11.5),
+            *license,
+            11.5,
+            550,
+            palette.on_surface_variant,
+            FontFamily::Sans,
+            TextAnchor::End,
+        );
+        cur_y += row_h + gap;
+    }
+    cur_y + 18.0
+}
+
 pub fn paint_about_page(
     scene: &mut Scene,
     palette: &Palette,
@@ -3949,31 +4322,26 @@ pub fn paint_about_page(
     layout: &SettingsLayout,
     _anim: &SettingsAnim,
 ) {
-    let top = layout.pane.y + 108.0;
-    let hero_h = 272.0;
+    let specs = host_specs();
+    let top = layout.pane.y + 104.0;
+    let hero_h = 176.0;
     let x = layout.content_x;
     let w = layout.content_w;
-    scene.round_rect(x, top, w, hero_h, SHAPE_L_INC, palette.container_high);
+
+    // Clean editorial hero card: no dark backing disk behind the mark, no "Pilot" tag.
+    scene.round_rect(x, top, w, hero_h, 24.0, palette.container_high);
     scene.mark(
-        x + w - 26.0 - 108.0,
-        top + 48.0,
-        108.0,
+        x + w - 34.0 - 92.0,
+        top + (hero_h - 92.0) * 0.5,
+        92.0,
         model.mark_tint,
         1.0,
     );
 
+    let hero_text_w = (w - 168.0).max(160.0);
     scene.text(
-        x + 26.0,
-        top + 24.0,
-        "ABOUT",
-        palette.role_size(TypeRole::LabelSmall),
-        TypeRole::LabelSmall.weight(),
-        palette.primary,
-        FontFamily::Sans,
-    );
-    scene.text(
-        x + 26.0,
-        top + 52.0,
+        x + 28.0,
+        top + 28.0,
         "Bwliss",
         palette.role_size(TypeRole::DisplayMedium),
         TypeRole::DisplayMedium.weight(),
@@ -3981,54 +4349,168 @@ pub fn paint_about_page(
         FontFamily::Sans,
     );
     scene.text(
-        x + 26.0,
-        top + 126.0,
-        "a native Wayland shell for KitWM",
-        palette.role_size(TypeRole::TitleLarge),
-        TypeRole::TitleLarge.weight(),
+        x + 28.0 + glint::field::advance_width("Bwliss", palette.role_size(TypeRole::DisplayMedium)) + 14.0,
+        top + 54.0,
+        "0.1.0",
+        14.0,
+        550,
         palette.on_surface_variant,
         FontFamily::Sans,
     );
-    scene.round_rect(x + 26.0, top + 166.0, 56.0, 4.0, 2.0, palette.primary);
     scene.text(
-        x + 26.0,
-        top + 186.0,
-        "Bwliss takes much of its inspiration from Lucid.",
-        palette.role_size(TypeRole::BodyMedium),
-        TypeRole::BodyMedium.weight(),
+        x + 28.0,
+        top + 98.0,
+        capped_text(
+            "Wayland desktop shell for KitWM",
+            hero_text_w,
+            15.0,
+        ),
+        15.0,
+        500,
         palette.on_surface_variant,
         FontFamily::Sans,
     );
-    scene.text_anchored(
-        x + w - 26.0,
-        top + 226.0,
-        "Pilot · version 0.1.0",
-        palette.role_size(TypeRole::BodySmall),
-        TypeRole::BodySmall.weight(),
-        with_alpha(palette.on_surface_variant, 0.85),
+    scene.text(
+        x + 28.0,
+        top + 132.0,
+        capped_text(
+            "Bwliss takes much of its inspiration from Lucid.",
+            hero_text_w,
+            12.0,
+        ),
+        12.0,
+        450,
+        with_alpha(palette.on_surface_variant, 0.72),
         FontFamily::Sans,
-        TextAnchor::End,
     );
 
-    paint_section(
+    // System specifications grid.
+    let mut y = top + hero_h + 28.0;
+    scene.text(
+        x + 4.0,
+        y,
+        "System",
+        13.0,
+        650,
+        palette.primary,
+        FontFamily::Sans,
+    );
+    y += 24.0;
+    let gap = 6.0;
+    let card_h = 84.0;
+    let half_w = ((w - gap) * 0.5).max(160.0);
+    let right_w = (w - half_w - gap).max(160.0);
+
+    paint_spec_card(
+        scene,
+        palette,
+        Rect::new(x, y, half_w, card_h),
+        [16.0, 6.0, 6.0, 6.0],
+        "Processor",
+        &specs.cpu,
+        "x86_64 host",
+        &specs.cpu,
+    );
+    paint_spec_card(
+        scene,
+        palette,
+        Rect::new(x + half_w + gap, y, right_w, card_h),
+        [6.0, 16.0, 6.0, 6.0],
+        "Graphics",
+        &model.adapter,
+        "wgpu on Vulkan",
+        &model.adapter,
+    );
+    y += card_h + gap;
+
+    paint_spec_card(
+        scene,
+        palette,
+        Rect::new(x, y, half_w, card_h),
+        [6.0, 6.0, 6.0, 6.0],
+        "Memory",
+        &specs.memory,
+        "System RAM",
+        "ram",
+    );
+    paint_spec_card(
+        scene,
+        palette,
+        Rect::new(x + half_w + gap, y, right_w, card_h),
+        [6.0, 6.0, 6.0, 6.0],
+        "Operating system",
+        &specs.os,
+        &format!("Kernel {}", specs.kernel),
+        &specs.os,
+    );
+    y += card_h + gap;
+
+    paint_spec_card(
+        scene,
+        palette,
+        Rect::new(x, y, w, card_h),
+        [6.0, 6.0, 16.0, 16.0],
+        "Compositor & renderer",
+        "KitWM on Wayland",
+        "Vulkan backend · shared GPU state via libatomical · software adapters rejected",
+        "vulkan",
+    );
+    y += card_h + 30.0;
+
+    // Licenses & credits.
+    y = paint_license_group(
         scene,
         palette,
         x,
-        top + hero_h + 26.0,
+        y,
         w,
-        "RENDERER",
+        "Bwliss components",
         &[
-            (
-                "wgpu on Vulkan".to_owned(),
-                format!(
-                    "{} · Smithay Client Toolkit on Wayland. CPU and software adapters are rejected.",
-                    model.adapter
-                ),
-            ),
-            (
-                "Configure System".to_owned(),
-                "Material 3 Expressive layout after Lucid's Settings: navigation rail, floating pane, grouped setting rows.".to_owned(),
-            ),
+            ("bwliss-shell", "Bar, dock, launcher, control centre, notifications & OSD", "MPL-2.0"),
+            ("bwliss-files", "Standalone Vulkan file manager client", "MPL-2.0"),
+            ("configure-system", "Preferences schema, live theme & KitWM integration", "MPL-2.0"),
+            ("bwliss-screenshot", "Interactive capture overlay & annotation engine", "BSD-3-Clause"),
+            ("libglint", "Vulkan 2D/3D scene renderer, shaders & widget library", "Apache-2.0"),
+            ("libsystematics", "System services for audio, media, PAM & processes", "MIT"),
+            ("libatomical", "Cross-process shared GPU & compositor state", "MIT"),
+            ("KitWM", "Custom Wayland compositor", "GPL-3.0-or-later"),
+        ],
+    );
+
+    y = paint_license_group(
+        scene,
+        palette,
+        x,
+        y,
+        w,
+        "Third-party libraries",
+        &[
+            ("wgpu", "Portable GPU API over Vulkan", "MIT OR Apache-2.0"),
+            ("smithay-client-toolkit", "Wayland client protocols & layer-shell helpers", "MIT"),
+            ("wayland-client", "Wayland wire protocol bindings", "MIT"),
+            ("calloop", "Event loop & source multiplexing", "MIT"),
+            ("swash", "Font shaping, metrics & glyph rasterisation", "MIT OR Apache-2.0"),
+            ("resvg / usvg", "SVG icon & mark decoding", "MPL-2.0"),
+            ("image", "Image decoding for wallpapers, thumbnails & album art", "MIT OR Apache-2.0"),
+            ("serde / serde_json", "Configuration & IPC serialisation", "MIT OR Apache-2.0"),
+            ("tracing", "Structured runtime diagnostics", "MIT"),
+        ],
+    );
+
+    paint_license_group(
+        scene,
+        palette,
+        x,
+        y,
+        w,
+        "Protocols & design assets",
+        &[
+            ("Wayland & xdg-shell", "Display server protocol & window management", "MIT"),
+            ("wlr-layer-shell", "Panel, dock, overlay & desktop surface anchoring", "MIT"),
+            ("ext-idle-notify-v1", "Compositor-driven idle dimming & lock signalling", "MIT"),
+            ("Vulkan API", "Khronos Group low-overhead graphics API", "Apache-2.0"),
+            ("Material Symbols Rounded", "Icon glyph family by Google", "Apache-2.0"),
+            ("Material 3 Expressive", "Motion tokens & colour system reference", "Google spec"),
         ],
     );
 }

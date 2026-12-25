@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the Fetch widget kind (extracted from `extra.rs`).
 //!
 //! Card follows Lucid `FetchWidget.qml`: Bwliss mark + who-you-are head,

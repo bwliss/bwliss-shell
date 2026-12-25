@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 //! Timezone catalog, search and UTC offsets for the World clock chooser.
 //!
@@ -21,8 +21,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// Online IANA refresh cadence (the tab files barely change).
-pub const ZONE_ONLINE_TTL_SECS: i64 = 7 * 24 * 3600;
+/// Online IANA refresh cadence (daily so zone updates and DST rules stay current).
+pub const ZONE_ONLINE_TTL_SECS: i64 = 24 * 3600;
 /// Retry floor after a failed online refresh.
 const ZONE_FETCH_RETRY_SECS: u64 = 3600;
 const MAX_ZONE_BYTES: u64 = 1024 * 1024;
@@ -434,6 +434,97 @@ impl ZoneFetcher {
                 result
             }
             Err(TryRecvError::Empty | TryRecvError::Disconnected) => None,
+        }
+    }
+}
+
+/// Background prefetcher for all catalog UTC offsets.
+/// Computes DST-accurate offsets from local TZif files off the main thread
+/// at startup and whenever the hour rolls over (so DST transitions update
+/// automatically without blocking rendering).
+pub struct OffsetPrefetcher {
+    tx: Sender<(i64, Vec<(String, i32)>)>,
+    rx: Receiver<(i64, Vec<(String, i32)>)>,
+    in_flight: bool,
+    last_stamp: Option<i64>,
+}
+
+impl Default for OffsetPrefetcher {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            tx,
+            rx,
+            in_flight: false,
+            last_stamp: None,
+        }
+    }
+}
+
+impl Clone for OffsetPrefetcher {
+    fn clone(&self) -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            tx,
+            rx,
+            in_flight: false,
+            last_stamp: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for OffsetPrefetcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OffsetPrefetcher")
+            .field("in_flight", &self.in_flight)
+            .field("last_stamp", &self.last_stamp)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OffsetPrefetcher {
+    /// Starts a background prefetch when the hour stamp changed (or `force`
+    /// is true after a catalog refresh). Returns true if work started.
+    pub fn ensure_fresh(&mut self, zones: &[String], unix: i64, force: bool) -> bool {
+        if self.in_flight || zones.is_empty() {
+            return false;
+        }
+        let stamp = unix.div_euclid(3600);
+        if !force && self.last_stamp == Some(stamp) {
+            return false;
+        }
+        let tx = self.tx.clone();
+        let list = zones.to_vec();
+        let spawn = std::thread::Builder::new()
+            .name("bwliss-tz-offsets".to_string())
+            .spawn(move || {
+                let mut out = Vec::with_capacity(list.len());
+                for zone in list {
+                    if let Some(offset) = offset_minutes_at(&zone, unix) {
+                        out.push((zone, offset));
+                    }
+                }
+                let _ = tx.send((stamp, out));
+            });
+        if spawn.is_err() {
+            return false;
+        }
+        self.in_flight = true;
+        self.last_stamp = Some(stamp);
+        true
+    }
+
+    pub fn poll(&mut self) -> Option<(i64, Vec<(String, i32)>)> {
+        match self.rx.try_recv() {
+            Ok(result) => {
+                self.in_flight = false;
+                Some(result)
+            }
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                self.in_flight = false;
+                None
+            }
         }
     }
 }

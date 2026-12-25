@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the KDE Connect / phone widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `KdeconnectWidget.qml`: a cookie9 mark and signal

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Desktop icons on the widget surface: scanning, wallpaper
 //! lightness, selection, activation, context-menu keys and the
 //! permanent-delete confirmation. Painting lives in

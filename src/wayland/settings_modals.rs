@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Window-centered modal dialogs for Settings: reset confirmation and the
 //! interactive system-wide timezone picker.
 
@@ -18,8 +18,19 @@ fn col(rgb: [u8; 3], a: f32) -> Rgba {
     ]
 }
 
+#[derive(Clone, Debug)]
+pub enum ConfirmModalKind {
+    ResetPage(SettingsPage),
+    ResetKeybinds,
+    DeleteKeybind {
+        id: String,
+        label: String,
+        chord: String,
+    },
+}
+
 pub struct ResetModalState {
-    pub page: SettingsPage,
+    pub kind: ConfirmModalKind,
     pub state: glint::modal::ConfirmDialogState,
     pub layout: glint::modal::ConfirmDialogLayout,
     pub closing: bool,
@@ -29,8 +40,12 @@ pub struct ResetModalState {
 
 impl ResetModalState {
     pub fn open(page: SettingsPage) -> Self {
+        Self::open_kind(ConfirmModalKind::ResetPage(page))
+    }
+
+    pub fn open_kind(kind: ConfirmModalKind) -> Self {
         Self {
-            page,
+            kind,
             state: glint::modal::ConfirmDialogState::default(),
             layout: glint::modal::ConfirmDialogLayout::default(),
             closing: false,
@@ -244,6 +259,66 @@ impl App {
         self.dirty_settings = true;
     }
 
+    pub(super) fn open_reset_keybinds_modal(&mut self) {
+        if let Some(settings) = self.settings.as_mut() {
+            settings.reset_modal = Some(ResetModalState::open_kind(ConfirmModalKind::ResetKeybinds));
+            settings.keybinds.capturing = None;
+            settings.keybinds.held_mods.clear();
+            settings.hover = None;
+            settings.pressed = None;
+        }
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn open_delete_keybind_modal(&mut self, id: String, label: String, chord: String) {
+        if let Some(settings) = self.settings.as_mut() {
+            settings.reset_modal = Some(ResetModalState::open_kind(ConfirmModalKind::DeleteKeybind {
+                id,
+                label,
+                chord,
+            }));
+            settings.keybinds.capturing = None;
+            settings.keybinds.held_mods.clear();
+            settings.hover = None;
+            settings.pressed = None;
+        }
+        self.dirty_settings = true;
+    }
+
+    fn execute_confirm_modal(&mut self, kind: ConfirmModalKind) {
+        match kind {
+            ConfirmModalKind::ResetPage(page) => self.execute_reset_page(page),
+            ConfirmModalKind::ResetKeybinds => {
+                if let Some(s) = self.settings.as_mut() {
+                    s.keybinds.binds = bwliss_shell::keybinds::seed_from_lucid_binds().binds;
+                    if let Some(d) = s.keybinds.draft.take() {
+                        s.keybinds.closing_draft = Some(d);
+                    }
+                    s.keybinds.capturing = None;
+                    s.keybinds.held_mods.clear();
+                    s.keybinds.reset_armed = false;
+                }
+                self.persist_keybinds();
+            }
+            ConfirmModalKind::DeleteKeybind { id, .. } => {
+                if let Some(s) = self.settings.as_mut() {
+                    s.keybinds.binds.retain(|b| b.id != id);
+                    if s.keybinds
+                        .draft
+                        .as_ref()
+                        .and_then(|d| d.editing_id.as_deref())
+                        == Some(id.as_str())
+                    {
+                        if let Some(d) = s.keybinds.draft.take() {
+                            s.keybinds.closing_draft = Some(d);
+                        }
+                    }
+                }
+                self.persist_keybinds();
+            }
+        }
+    }
+
     pub(super) fn open_timezone_picker(&mut self) {
         let current = self
             .prefs
@@ -325,8 +400,35 @@ impl App {
                 drop_reset = true;
             } else {
                 let frame = glint::modal::ModalFrame::new(modal.progress);
+                let (icon, title, body_text, confirm_label): (&str, String, String, &str) =
+                    match &modal.kind {
+                        ConfirmModalKind::ResetPage(page) => (
+                            "restart_alt",
+                            format!("Reset {}?", page.title()),
+                            "This restores every setting on this page to its default value."
+                                .to_owned(),
+                            "Reset",
+                        ),
+                        ConfirmModalKind::ResetKeybinds => (
+                            "restart_alt",
+                            "Reset keybinds?".to_owned(),
+                            "This restores the default shortcuts and overwrites your custom edits."
+                                .to_owned(),
+                            "Reset",
+                        ),
+                        ConfirmModalKind::DeleteKeybind { label, chord, .. } => (
+                            "delete",
+                            format!("Delete \"{label}\"?"),
+                            if chord.is_empty() {
+                                "This removes the shortcut immediately.".to_owned()
+                            } else {
+                                format!("Removes {chord} from your shortcuts immediately.")
+                            },
+                            "Delete",
+                        ),
+                    };
                 let style = glint::modal::ConfirmDialogStyle {
-                    icon: Some("restart_alt"),
+                    icon: Some(icon),
                     destructive: true,
                     ..Default::default()
                 };
@@ -338,14 +440,13 @@ impl App {
                     height,
                     [0.0, 0.0, 0.0, style.modal.scrim_alpha * frame.scrim],
                 );
-                let title = format!("Reset {}?", modal.page.title());
                 modal.layout = glint::modal::paint_confirm_dialog(
                     &mut reset_scene,
                     viewport,
                     &title,
-                    "This restores every setting on this page to its default value.",
+                    &body_text,
                     "Cancel",
-                    "Reset",
+                    confirm_label,
                     &modal.state,
                     &style,
                     theme,
@@ -694,7 +795,7 @@ impl App {
             enum ResetAction {
                 None,
                 Cancel,
-                Confirm(SettingsPage),
+                Confirm(ConfirmModalKind),
             }
             let mut action = ResetAction::None;
             if let Some(modal) = self
@@ -719,7 +820,7 @@ impl App {
                     }
                     PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                         if in_confirm && modal.state.pressed_confirm {
-                            action = ResetAction::Confirm(modal.page);
+                            action = ResetAction::Confirm(modal.kind.clone());
                         } else if in_cancel && modal.state.pressed_cancel {
                             action = ResetAction::Cancel;
                         }
@@ -739,7 +840,7 @@ impl App {
                         modal.closing = true;
                     }
                 }
-                ResetAction::Confirm(page) => {
+                ResetAction::Confirm(kind) => {
                     if let Some(modal) = self
                         .settings
                         .as_mut()
@@ -747,7 +848,7 @@ impl App {
                     {
                         modal.closing = true;
                     }
-                    self.execute_reset_page(page);
+                    self.execute_confirm_modal(kind);
                 }
                 ResetAction::None => {}
             }
@@ -901,9 +1002,9 @@ impl App {
                     self.dirty_settings = true;
                 }
                 Keysym::Return | Keysym::KP_Enter => {
-                    let page = modal.page;
+                    let kind = modal.kind.clone();
                     modal.closing = true;
-                    self.execute_reset_page(page);
+                    self.execute_confirm_modal(kind);
                 }
                 _ => {}
             }

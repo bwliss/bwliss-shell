@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Pure model types and command construction for Control Centre subviews.
 
 use serde::{Deserialize, Serialize};
@@ -661,8 +661,67 @@ impl AudioSink {
         }
     }
 
-    /// Parse `pactl list short sinks` fallback lines.
+    /// Parse `pactl -f json list sinks` (preferred, provides friendly
+    /// descriptions) with automatic fallback to `pactl list short sinks`.
     pub fn parse_pactl_sinks(text: &str) -> Vec<Self> {
+        let trimmed = text.trim_start();
+        if trimmed.starts_with('[') {
+            if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(trimmed) {
+                let mut out = Vec::new();
+                for item in items {
+                    let name = item
+                        .get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let id = item
+                        .get("index")
+                        .and_then(|v| v.as_u64().map(|n| n.to_string()))
+                        .unwrap_or_default();
+                    let desc = item
+                        .get("description")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let dev_desc = item
+                        .get("properties")
+                        .and_then(|p| p.get("device.description"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let label = desc.or(dev_desc).unwrap_or(name);
+                    let muted = item
+                        .get("mute")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    let volume = item
+                        .get("volume")
+                        .and_then(serde_json::Value::as_object)
+                        .and_then(|map| map.values().next())
+                        .and_then(|ch| ch.get("value_percent"))
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|s| s.trim().trim_end_matches('%').parse::<u8>().ok())
+                        .unwrap_or(0);
+                    let state = item
+                        .get("state")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|s| s.trim().to_ascii_lowercase());
+                    out.push(Self {
+                        id,
+                        name: name.to_owned(),
+                        label: label.to_owned(),
+                        is_default: false,
+                        volume,
+                        muted,
+                        available: state.as_deref() != Some("suspended"),
+                    });
+                }
+                return out;
+            }
+        }
         let mut out = Vec::new();
         for line in text.lines() {
             let fields: Vec<&str> = line.split('\t').collect();

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Startup loading overlay rendering, black-start GPU capture and teardown.
 
 use glint::render::{
@@ -462,6 +462,68 @@ impl App {
         let has_reveal = overlay.reveal.is_some();
         let mut frame = state.frame_at(now_ms, &self.look);
 
+        // If this overlay was opened by a lockscreen unlock, first present its
+        // opaque sharp wallpaper frame and only THEN release the session lock
+        // so the compositor never flashes the naked desktop underneath.
+        let pending_unlock = self
+            .loading
+            .as_ref()
+            .is_some_and(|overlay| overlay.pending_lock_unlock);
+        if pending_unlock {
+            let outcome = {
+                let Some(overlay) = self.loading.as_mut() else {
+                    self.dirty_loading = false;
+                    return;
+                };
+                let Some(target) = overlay.surface.target.as_mut() else {
+                    self.dirty_loading = false;
+                    return;
+                };
+                let scene = if let Some(wall) = overlay.reveal_from_wall.clone() {
+                    let mut wall_scene = Scene::new([0.0; 4]);
+                    wall_scene.image_rounded(0.0, 0.0, width, height, 0.0, wall, 1.0);
+                    wall_scene.cover_crop_last_image();
+                    wall_scene
+                } else {
+                    crate::loading::build_black_scene()
+                };
+                self.renderer.render(target, &scene)
+            };
+            match outcome {
+                Ok(RenderOutcome::Presented) => {
+                    if let Some(overlay) = self.loading.as_mut() {
+                        overlay.pending_lock_unlock = false;
+                    }
+                    if let Some(mut screen) = self.lockscreen.take() {
+                        screen.pam.abort();
+                        if let LockscreenSurface::Layer(surface) = screen.surface {
+                            Self::destroy_full_overlay(surface);
+                        }
+                    }
+                    if let Some(lock) = self.protocol_lock.take() {
+                        lock.unlock();
+                        let _ = self.conn.roundtrip();
+                    }
+                    self.dirty_lockscreen = false;
+                    self.lockscreen_error = None;
+                    self.idle.set_locked(false);
+                    self.dirty_loading = true;
+                }
+                Ok(RenderOutcome::Deferred) => {
+                    self.dirty_loading = true;
+                }
+                Err(err) => {
+                    eprintln!("Bwliss: unlock reveal handoff failed: {err}");
+                    if let Some(overlay) = self.loading.as_mut() {
+                        overlay.pending_lock_unlock = false;
+                    }
+                    self.destroy_loading_surface();
+                    self.destroy_lockscreen();
+                }
+            }
+            return;
+        }
+
         // Once the exit fade settles on black, start window exports, wait
         // briefly on black until they finish, bake the GPU reveal, and stamp
         // bake start afterward so decode/export time never eats into playback.
@@ -521,19 +583,33 @@ impl App {
             }
         }
 
+        let from_unlock_wall = self
+            .loading
+            .as_ref()
+            .is_some_and(|overlay| overlay.reveal_from_wall.is_some());
         let (bake_t, _bake_done) = self
             .loading
             .as_ref()
             .and_then(|overlay| overlay.bake_started_at)
             .map_or((frame.bake_t, frame.bake_done), |start| {
-                crate::loading::reveal_progress_at(start.elapsed().as_secs_f32(), &self.look)
+                let extra = if from_unlock_wall {
+                    self.look.ms(crate::loading::LOADING_BLACK_HOLD_MS).max(0.0) / 1000.0
+                } else {
+                    0.0
+                };
+                crate::loading::reveal_progress_at(start.elapsed().as_secs_f32() + extra, &self.look)
             });
         let (fade, fade_done) = self
             .loading
             .as_ref()
             .and_then(|overlay| overlay.bake_started_at)
             .map_or((1.0, false), |start| {
-                crate::loading::reveal_fade_at(start.elapsed().as_secs_f32(), &self.look)
+                let extra = if from_unlock_wall {
+                    self.look.ms(crate::loading::LOADING_BLACK_HOLD_MS).max(0.0) / 1000.0
+                } else {
+                    0.0
+                };
+                crate::loading::reveal_fade_at(start.elapsed().as_secs_f32() + extra, &self.look)
             });
         // Unmap immediately once the reveal fade completes so no extra
         // fullscreen transparent frame is presented into the compositor.
@@ -554,8 +630,15 @@ impl App {
             };
             if let Some(reveal) = overlay.reveal.as_ref() {
                 if bake_t <= 0.0 {
-                    let black = crate::loading::build_black_scene();
-                    self.renderer.render(target, &black)
+                    if let Some(wall) = overlay.reveal_from_wall.clone() {
+                        let mut wall_scene = Scene::new([0.0; 4]);
+                        wall_scene.image_rounded(0.0, 0.0, width, height, 0.0, wall, 1.0);
+                        wall_scene.cover_crop_last_image();
+                        self.renderer.render(target, &wall_scene)
+                    } else {
+                        let black = crate::loading::build_black_scene();
+                        self.renderer.render(target, &black)
+                    }
                 } else {
                     let pose = crate::loading::reveal_motion_at(bake_t, bar_bottom);
                     let focal_px = self.look.dp(pose.focal_dp);
@@ -606,7 +689,11 @@ impl App {
                             rot_x: pose.wall.rot_x,
                             rot_y: pose.wall.rot_y,
                             offset: [0.0, 0.0],
-                            alpha: pose.wall.alpha,
+                            alpha: if from_unlock_wall {
+                                1.0
+                            } else {
+                                pose.wall.alpha
+                            },
                             focus_blur: (pose.wall.focus_blur_dp / 16.0).clamp(0.0, 1.0),
                             edge_blur_ramp_px: self.look.dp(pose.edge_blur_ramp_dp),
                             edge_dim: pose.edge_dim,
@@ -623,7 +710,14 @@ impl App {
                 }
             } else {
                 let scene = if frame.done {
-                    crate::loading::build_black_scene()
+                    if let Some(wall) = overlay.reveal_from_wall.clone() {
+                        let mut wall_scene = Scene::new([0.0; 4]);
+                        wall_scene.image_rounded(0.0, 0.0, width, height, 0.0, wall, 1.0);
+                        wall_scene.cover_crop_last_image();
+                        wall_scene
+                    } else {
+                        crate::loading::build_black_scene()
+                    }
                 } else {
                     crate::loading::build_loading_scene(
                         &state,

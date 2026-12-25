@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Scene builder, spring tab transitions, and hit testing for the Emoji & GIF picker.
 
 use super::*;

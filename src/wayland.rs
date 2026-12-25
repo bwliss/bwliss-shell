@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native Wayland shell process: layer-shell bar, overlays, Configure System and IPC.
 
 use std::collections::HashMap;
@@ -91,6 +91,10 @@ use wayland_client::{
     globals::registry_queue_init,
     protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface},
     Connection, Proxy, QueueHandle,
+};
+use wayland_protocols::ext::idle_notify::v1::client::{
+    ext_idle_notification_v1::ExtIdleNotificationV1,
+    ext_idle_notifier_v1::ExtIdleNotifierV1,
 };
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
@@ -188,6 +192,7 @@ mod dnd;
 mod dock;
 mod emoji;
 mod launcher;
+mod keybinds;
 mod loading;
 mod lockscreen;
 mod media_dialog;
@@ -288,6 +293,21 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let fractional_mgr: Option<WpFractionalScaleManagerV1> =
         globals.bind(&qh, 1..=1, ()).ok();
     let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
+    let idle_notifier: Option<ExtIdleNotifierV1> = globals.bind(&qh, 1..=1, ()).ok();
+    let cursor_shape_manager: Option<
+        wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    > = globals.bind(&qh, 1..=2, ()).ok();
+    let idle_epoch = Arc::new(atomical::IdleEpoch::new(atomical::monotonic_now_ns()));
+    let atomical_reader = atomical::SharedStateReader::open_default();
+    let atomical_last_osd_seq = atomical_reader
+        .as_ref()
+        .map_or(0, |r| r.read().osd_event_seq);
+    let atomical_pool = atomical::WorkerPool::new(atomical::WorkerPoolConfig {
+        name: "bwliss-pool".to_owned(),
+        threads: 2,
+        max_queue: 64,
+    });
+    let idle_qh = qh.clone();
 
     let mut prefs_load_failed = false;
     let mut prefs = match Preferences::load() {
@@ -456,10 +476,14 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             tip_motion: None,
             media_play_hover: false,
             media_play_pressed: false,
+            media_prev_hover: false,
+            media_prev_pressed: false,
+            media_next_hover: false,
+            media_next_pressed: false,
             media_position_at: now,
             media_frame_at: now,
             media_rotation: 0.0,
-            revealed: true,
+            revealed: false,
             hide_progress: 0.0,
             hide_from: 0.0,
             hide_to: 0.0,
@@ -668,6 +692,22 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         idle: IdleState::new(idle_config, idle_caps, idle_now_ms),
         idle_checked: now,
         idle_restore_brightness: None,
+        idle_notifier,
+        idle_notifications: Vec::new(),
+        idle_notify_sig: None,
+        idle_epoch,
+        idle_qh,
+        atomical_reader,
+        keybinds_sig: atomical::KeybindsSignal::open_or_create_default(),
+        atomical_pool,
+        atomical_last_activity_ns: 0,
+        atomical_last_client_rev: 0,
+        atomical_last_osd_seq,
+        atomical_reopen_at: now,
+        cursor_shape_manager,
+        cursor_shape_device: None,
+        current_cursor_shape: None,
+        last_pointer_serial: 0,
         control_system: SystemInfo::default(),
         control_system_at: now,
         clock_dialog: None,
@@ -699,6 +739,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         last_pointer: None,
         screenshot_freeze: None,
         pending_screenshot_mode: None,
+        ocr_rx: None,
         pending_colour_pick: None,
         dirty_screenshot: false,
         screenshot_error: None,
@@ -729,6 +770,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         widget_render_error: None,
         ctrl_pressed: false,
         alt_pressed: false,
+        super_pressed: false,
         workspace_wheel_accum: 0,
         workspace_wheel_at: None,
         last_workspace_click: None,
@@ -752,6 +794,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     .set_input_region(Some(region.wl_region()));
             }
             surface.layer.commit();
+            app.preload_files();
             app.loading = Some(LoadingOverlay {
                 surface,
                 state: crate::loading::LoadingState::new(unix_millis_now()),
@@ -761,6 +804,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 reveal_blur: glint::render::RevealBlurConfig::default(),
                 bake_started_at: None,
                 reveal: None,
+                reveal_from_wall: None,
+                pending_lock_unlock: false,
             });
             app.dirty_loading = true;
             // Pump one roundtrip and draw the loading layer right away so it
@@ -1139,6 +1184,28 @@ pub struct App {
     idle: IdleState,
     idle_checked: Instant,
     idle_restore_brightness: Option<u8>,
+    idle_notifier: Option<ExtIdleNotifierV1>,
+    idle_notifications: Vec<ExtIdleNotificationV1>,
+    idle_notify_sig: Option<(bool, bool, bool, bool, bool, u32, u32, u32, u32)>,
+    idle_epoch: Arc<atomical::IdleEpoch>,
+    idle_qh: QueueHandle<App>,
+    atomical_reader: Option<atomical::SharedStateReader>,
+    keybinds_sig: Option<atomical::KeybindsSignal>,
+    atomical_pool: atomical::WorkerPool,
+    atomical_last_activity_ns: u64,
+    atomical_last_client_rev: u64,
+    atomical_last_osd_seq: u64,
+    atomical_reopen_at: Instant,
+    cursor_shape_manager: Option<
+        wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    >,
+    cursor_shape_device: Option<
+        wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+    >,
+    current_cursor_shape: Option<
+        wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape,
+    >,
+    last_pointer_serial: u32,
     control_system: SystemInfo,
     control_system_at: Instant,
     clock_dialog: Option<ClockDialogSurface>,
@@ -1166,6 +1233,7 @@ pub struct App {
     last_pointer: Option<(f32, f32)>,
     screenshot_freeze: Option<PendingScreenshot>,
     pending_screenshot_mode: Option<screenshot::OverlayMode>,
+    ocr_rx: Option<mpsc::Receiver<screenshot::OcrResult>>,
     pending_colour_pick: Option<ColourPickTarget>,
     dirty_screenshot: bool,
     screenshot_error: Option<String>,
@@ -1192,6 +1260,7 @@ pub struct App {
     widget_render_error: Option<String>,
     ctrl_pressed: bool,
     alt_pressed: bool,
+    super_pressed: bool,
     workspace_wheel_accum: i32,
     workspace_wheel_at: Option<Instant>,
     last_workspace_click: Option<(Instant, Option<u32>, f32, f32)>,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Spring-driven animations for the To-do and Up next desktop widgets:
 //! - Per-task native `libglint::checkbox::ExpressiveCheckbox` state.
 //! - Smooth enter/exit springs for added and dismissed tasks.

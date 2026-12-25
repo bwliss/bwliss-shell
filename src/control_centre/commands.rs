@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded background command helpers for Control Centre panels.
 
 use std::io::Read;
@@ -160,7 +160,7 @@ impl ControlCentreCommand {
                 PowerActionKind::Logout => own(&[
                     "sh",
                     "-c",
-                    "uwsm stop 2>/dev/null || loginctl terminate-session \"$XDG_SESSION_ID\"",
+                    "talkit dispatch quit 2>/dev/null || uwsm stop 2>/dev/null || loginctl terminate-session \"$XDG_SESSION_ID\"",
                 ]),
                 PowerActionKind::Reboot => own(&["systemctl", "reboot", "--no-wall"]),
                 PowerActionKind::Shutdown => own(&["systemctl", "poweroff", "--no-wall"]),
@@ -253,8 +253,9 @@ impl ControlCentreQuery {
             Self::BluetoothDevices => vec!["bluetoothctl".to_owned(), "devices".to_owned()],
             Self::AudioSinks => vec![
                 "pactl".to_owned(),
+                "-f".to_owned(),
+                "json".to_owned(),
                 "list".to_owned(),
-                "short".to_owned(),
                 "sinks".to_owned(),
             ],
             Self::AudioDefaultSink => vec!["pactl".to_owned(), "get-default-sink".to_owned()],

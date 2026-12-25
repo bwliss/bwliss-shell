@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! State accessors, hover/animation progress and desktop sheet cleanup.
 
 use super::*;

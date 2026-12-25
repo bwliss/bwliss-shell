@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the desktop sheets: the widget options sheet, the widget
 //! panel (gallery, placed list, layouts), the empty-desktop menu, the
 //! immersive toolbar, plus the edit shade, panel dim, marquee box and

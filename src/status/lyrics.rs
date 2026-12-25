@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Local LRC / enhanced LRC lyrics parsing and playback sync helpers.
 
 use std::fs::{self, File};

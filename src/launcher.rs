@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Launcher query state, ranked desktop results and the Lucid search modes.
 
 use std::collections::HashMap;

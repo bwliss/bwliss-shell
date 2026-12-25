@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Bar scene painting.
 
 use super::weather_icon::paint_weather_icon;
@@ -739,15 +739,7 @@ pub fn module_wash_alpha(key: FullModuleKey, model: &BarModel, anim: &BarAnim) -
         FullModuleKey::Clock => anim.configure.layer,
         FullModuleKey::Notifications => anim.notifications.layer,
         FullModuleKey::System => anim.system.layer,
-        FullModuleKey::Window => {
-            if model.pressed == Some(BarHit::Window) {
-                0.1
-            } else if model.hover == Some(BarHit::Window) {
-                0.08
-            } else {
-                0.0
-            }
-        }
+        FullModuleKey::Window => 0.0,
         FullModuleKey::Apps => {
             if model.pressed == Some(BarHit::Apps) {
                 0.1
@@ -810,13 +802,8 @@ pub fn module_radii(placement: &ModulePlacement, look: &LookConfig) -> [f32; 4] 
 }
 
 pub fn bar_outline_color(palette: &Palette, look: &LookConfig) -> Rgba {
-    if look.bar.outline_mode == "custom" {
-        parse_hex_rgb(&look.bar.outline_color)
-            .map(|rgb| rgba(rgb, look.bar.outline_opacity))
-            .unwrap_or_else(|| with_alpha(palette.on_surface, look.bar.outline_opacity))
-    } else {
-        with_alpha(palette.primary, look.bar.outline_opacity)
-    }
+    let base = super::dock_outline_color(palette, look);
+    [base[0], base[1], base[2], look.bar.outline_opacity]
 }
 
 /// Island/notch backdrops, painted under the module contents: notch side
@@ -1461,28 +1448,66 @@ pub fn paint_full_bar(
         }
         if spec.controls {
             x += spec.spacing;
+            let prev_rect = Rect {
+                x,
+                y: cy - spec.button_h * 0.5,
+                w: spec.skip_w,
+                h: spec.button_h,
+            };
             let play = Rect {
-                x: x + spec.skip_w + spec.skip_gap,
+                x: prev_rect.right() + spec.skip_gap,
                 y: cy - spec.button_h * 0.5,
                 w: spec.button_w,
                 h: spec.button_h,
             };
+            let next_rect = Rect {
+                x: play.right() + spec.skip_gap,
+                y: cy - spec.button_h * 0.5,
+                w: spec.skip_w,
+                h: spec.button_h,
+            };
             paint_media_play(scene, palette, look, anim, play, media.status);
-            for (centre, glyph, enabled) in [
+            for (btn, glyph, enabled, press, layer) in [
                 (
-                    x + spec.skip_w * 0.5,
+                    prev_rect,
                     "skip_previous",
                     model.media_can_previous,
+                    anim.media_prev_press,
+                    anim.media_prev_layer,
                 ),
                 (
-                    play.right() + spec.skip_gap + spec.skip_w * 0.5,
+                    next_rect,
                     "skip_next",
                     model.media_can_next,
+                    anim.media_next_press,
+                    anim.media_next_layer,
                 ),
             ] {
-                let size = look.bar_dp(16.0);
+                let base_r = btn.h * 0.5;
+                let press_r = look.bar_dp(6.0).min(base_r);
+                let radius = (base_r + (press_r - base_r) * press)
+                    .clamp(look.bar_dp(4.0).min(base_r), base_r);
+                let scale = 1.0 - 0.1 * press.clamp(0.0, 1.2);
+                let draw_w = btn.w * scale;
+                let draw_h = btn.h * scale;
+                let layer_a = if enabled {
+                    layer.clamp(0.0, STATE_PRESSED * 1.6)
+                } else {
+                    0.0
+                };
+                if layer_a > 0.001 {
+                    scene.round_rect(
+                        btn.cx() - draw_w * 0.5,
+                        btn.cy() - draw_h * 0.5,
+                        draw_w,
+                        draw_h,
+                        radius,
+                        with_alpha(palette.on_surface, layer_a),
+                    );
+                }
+                let size = look.bar_dp(16.0) * scale;
                 scene.text_anchored(
-                    centre,
+                    btn.cx(),
                     icon_vcenter(cy, size),
                     glyph,
                     size,
@@ -2027,43 +2052,123 @@ pub fn paint_full_bar(
     }
     if let Some(rect) = layout.window {
         let title = model.active_window.as_deref().unwrap_or("").trim();
-        if !title.is_empty() {
-            let alpha = module_hover(BarHit::Window);
-            if full && alpha > 0.0 {
+        let empty = title.is_empty();
+        if !empty || look.bar.window_fixed_width {
+            let icon = look.bar_dp(16.0);
+            let pad = look.bar_dp(12.0);
+            let icon_gap = look.bar_dp(8.0);
+            let icon_slide = anim.window_icon_slide.clamp(0.0, 1.0);
+            let icon_slide_y = icon_slide * look.bar_dp(7.0);
+            let icon_alpha = (1.0 - icon_slide * 0.75).clamp(0.0, 1.0);
+            let title_slide = anim.window_title_slide.clamp(0.0, 1.0);
+            let title_slide_y = title_slide * look.bar_dp(7.0);
+            let title_alpha = (1.0 - title_slide * 0.75).clamp(0.0, 1.0);
+            let icon_cy = rect.cy() + icon_slide_y;
+            if empty {
+                // Rounded square backing + Material Symbols X (`close`) icon.
+                let box_s = look.bar_dp(18.0);
                 scene.round_rect(
-                    rect.x,
-                    rect.y + 2.0,
-                    rect.w,
-                    (rect.h - 4.0).max(1.0),
-                    look.rad(12.0).min(rect.h * 0.5),
-                    with_alpha(palette.on_surface, alpha),
+                    rect.x + pad - look.bar_dp(1.0),
+                    icon_cy - box_s * 0.5,
+                    box_s,
+                    box_s,
+                    look.rad(5.0).min(box_s * 0.5),
+                    with_alpha(palette.on_surface, 0.12 * icon_alpha),
+                );
+                let x_size = look.bar_dp(13.0);
+                scene.text_anchored(
+                    rect.x + pad - look.bar_dp(1.0) + box_s * 0.5,
+                    icon_vcenter(icon_cy, x_size),
+                    "close",
+                    x_size,
+                    500,
+                    with_alpha(palette.on_surface_variant, icon_alpha),
+                    FontFamily::Icons,
+                    TextAnchor::Center,
+                );
+            } else if let Some(asset) = model.active_window_icon.as_ref() {
+                scene.image_rounded(
+                    rect.x + pad,
+                    icon_cy - icon * 0.5,
+                    icon,
+                    icon,
+                    look.rad(4.0).min(icon * 0.5),
+                    Arc::clone(asset),
+                    icon_alpha,
+                );
+                if look.dock.icon_tint_master && look.dock.bar_icon_tint {
+                    let tint = super::dock_icon_tint_color(palette, look.dock.icon_tint_amount);
+                    scene.tint_last_image(
+                        tint,
+                        look.dock.icon_tint_amount,
+                        look.dock.icon_tint_mono,
+                    );
+                }
+            } else {
+                scene.text_anchored(
+                    rect.x + pad + icon * 0.5,
+                    icon_vcenter(icon_cy, icon),
+                    "window",
+                    icon,
+                    400,
+                    with_alpha(palette.on_surface_variant, icon_alpha),
+                    FontFamily::Icons,
+                    TextAnchor::Center,
                 );
             }
-            let icon = look.bar_dp(16.0);
-            let pad = look.bar_dp(7.0);
-            scene.text_anchored(
-                rect.x + pad + icon * 0.5,
-                icon_vcenter(rect.cy(), icon),
-                "window",
-                icon,
-                400,
-                palette.on_surface_variant,
-                FontFamily::Icons,
-                TextAnchor::Center,
-            );
-            let text_x = rect.x + pad + icon + look.bar_dp(6.0);
+            let text_x = rect.x + pad + icon + icon_gap;
             let text_w = (rect.right() - pad - text_x).max(1.0);
             let text_size = look.bar_fs(12.0);
-            let shown = full_capped_text(title, text_w, text_size);
-            scene.text(
-                text_x,
-                text_vcenter(rect.cy(), text_size),
-                shown,
-                text_size,
-                560,
-                palette.on_surface,
-                FontFamily::Sans,
+            let display_title = if empty { "No window" } else { title };
+            let text_color = with_alpha(
+                if empty {
+                    palette.on_surface_variant
+                } else {
+                    palette.on_surface
+                },
+                title_alpha,
             );
+            let measured = full_text_width(display_title, text_size, 0.2);
+            if !empty && measured > text_w + 1.0 && anim.window_marquee_segment > 0.0 {
+                // Match the media player widget's smooth looping marquee 1:1.
+                let loop_text = format!("{display_title}     \u{2022}     ");
+                let segment = anim.window_marquee_segment;
+                let offset = anim.window_marquee_offset.rem_euclid(segment);
+                glint::marquee::paint_marquee_at_offset(
+                    scene,
+                    Rect {
+                        x: text_x,
+                        y: rect.cy() + title_slide_y - text_size * 0.75,
+                        w: text_w,
+                        h: text_size * 1.5,
+                    },
+                    &loop_text,
+                    offset,
+                    segment,
+                    &glint::marquee::MarqueeStyle {
+                        font_size: text_size,
+                        weight: BAR_MEDIA_TITLE_WEIGHT,
+                        color: text_color,
+                        family: FontFamily::Display,
+                        anchor: TextAnchor::Start,
+                        gap: look.bar_dp(2.0),
+                        hold: 0.0,
+                        speed: 0.0,
+                        fade_edge: look.bar_dp(10.0).min(text_w * 0.2),
+                        reduced_motion: false,
+                    },
+                );
+            } else {
+                scene.text(
+                    text_x,
+                    text_vcenter(rect.cy() + title_slide_y, text_size),
+                    display_title,
+                    text_size,
+                    BAR_MEDIA_TITLE_WEIGHT,
+                    text_color,
+                    FontFamily::Display,
+                );
+            }
         }
     }
     if let Some(rect) = layout.privacy {

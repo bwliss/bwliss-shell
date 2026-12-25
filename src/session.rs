@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Session and power menu state, allowlisted commands and scene builder.
 //!
 //! Mirrors Lucid's `Power.qml`, `Session.qml` (full-screen expressive

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! EasyEffects 10-band equalizer integration with auto-launch and live preset reload.
 
 use std::fs;

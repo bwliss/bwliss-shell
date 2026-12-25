@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Pure widget data mapping, polling cadence and read-only cache helpers.
 use super::*;
 

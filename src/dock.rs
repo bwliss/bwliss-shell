@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Dock data and worker foundation for Bwliss.
 
 use std::collections::{HashMap, HashSet};

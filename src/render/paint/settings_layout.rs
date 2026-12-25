@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Configure System page models, layout and hit testing.
 
 use super::*;
@@ -164,7 +164,7 @@ impl SettingsPage {
             Self::Theme => "Theme and Appearance",
             Self::Colours => "Colours",
             Self::Palettes => "Palettes",
-            Self::Environment => "Fonts & Apps",
+            Self::Environment => "Environment",
             Self::Bar => "Bar",
             Self::Dock => "Dock",
             Self::Launcher => "Launcher",
@@ -338,7 +338,7 @@ impl SettingsPage {
             Self::Theme => "Theme",
             Self::Colours => "Colours",
             Self::Palettes => "Palettes",
-            Self::Environment => "Fonts & Apps",
+            Self::Environment => "Environment",
             Self::Bar => "Bar",
             Self::Dock => "Dock",
             Self::Launcher => "Launcher",
@@ -399,11 +399,11 @@ pub const WALLPAPER_ERROR_LINE_H: f32 = 15.0;
 pub const WALLPAPER_ERROR_MAX_LINES: usize = 2;
 pub const WALLPAPER_ERROR_SPACE: f32 =
     WALLPAPER_ERROR_TOP_GAP + WALLPAPER_ERROR_MAX_LINES as f32 * WALLPAPER_ERROR_LINE_H + 12.0;
-/// Picker strip tile geometry (Lucid `WallpaperTile` 150×88).
-pub const WALLPAPER_TILE_W: f32 = 150.0;
-pub const WALLPAPER_TILE_H: f32 = 88.0;
-pub const WALLPAPER_TILE_GAP: f32 = 10.0;
-pub const WALLPAPER_TILE_RADIUS: f32 = 8.0;
+/// Picker strip spacing-slot geometry (true 16:9; center hero scales up via 3D engine).
+pub const WALLPAPER_TILE_W: f32 = 228.0;
+pub const WALLPAPER_TILE_H: f32 = 128.0;
+pub const WALLPAPER_TILE_GAP: f32 = 14.0;
+pub const WALLPAPER_TILE_RADIUS: f32 = 12.0;
 pub const WALLPAPER_STRIP_GAP: f32 = 10.0;
 pub const WALLPAPER_SCROLLBAR_H: f32 = 14.0;
 /// Hit-only padding above/below the wallpaper scrollbar track: the
@@ -427,17 +427,70 @@ pub fn wallpaper_strip_content_width(count: usize) -> f32 {
     }
 }
 
-/// Max horizontal scroll offset so the strip's end aligns with its right edge.
-pub fn wallpaper_scroll_limit(count: usize, strip_w: f32) -> f32 {
-    (wallpaper_strip_content_width(count) - strip_w).max(0.0)
+/// Max horizontal scroll offset so both the first (`index = 0`) and last
+/// (`index = count - 1`) wallpapers can be scrolled dead center inside `strip`.
+pub fn wallpaper_scroll_limit(count: usize, _strip_w: f32) -> f32 {
+    count.saturating_sub(1) as f32 * (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP)
 }
 
-/// Tile `index` rect at horizontal scroll offset `scroll` (content coords;
-/// the strip rect is in unscrolled content space too). Tile height follows
-/// the strip's (adaptive) height.
+/// Effective horizontal scrollbar content width matching `wallpaper_scroll_limit`
+/// (`content_w - strip_w == limit`) so the thumb travels 0% → 100% cleanly.
+pub fn wallpaper_scrollbar_content_width(count: usize, strip_w: f32) -> f32 {
+    if count <= 1 {
+        strip_w
+    } else {
+        wallpaper_scroll_limit(count, strip_w) + strip_w
+    }
+}
+
+/// Effective vertical scrollbar content height matching `wallpaper_vertical_scroll_limit`.
+pub fn wallpaper_scrollbar_content_height(count: usize, strip_h: f32) -> f32 {
+    if count <= 1 {
+        strip_h
+    } else {
+        wallpaper_vertical_scroll_limit(count, wallpaper_vertical_step()) + strip_h
+    }
+}
+
+pub fn wallpaper_vertical_step() -> f32 {
+    VERTICAL_TILE_H_SETTINGS + VERTICAL_TILE_GAP
+}
+
+pub fn wallpaper_scroll_to_vertical(scroll: f32) -> f32 {
+    scroll * (wallpaper_vertical_step() / (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP))
+}
+
+pub fn wallpaper_vertical_to_scroll(scroll_y: f32) -> f32 {
+    scroll_y * ((WALLPAPER_TILE_W + WALLPAPER_TILE_GAP) / wallpaper_vertical_step())
+}
+
+pub fn wallpaper_is_vertical(model: &SettingsModel) -> bool {
+    model
+        .pref_extra
+        .get("wallpaperScrollAxis")
+        .and_then(serde_json::Value::as_str)
+        == Some("vertical")
+}
+
+/// Max scroll offset in canonical `wallpaper_scroll` units for the active axis.
+pub fn wallpaper_scroll_limit_for(model: &SettingsModel, strip: Rect) -> f32 {
+    if wallpaper_is_vertical(model) {
+        let limit_y = wallpaper_vertical_scroll_limit(
+            model.wallpaper_candidates.len(),
+            wallpaper_vertical_step(),
+        );
+        wallpaper_vertical_to_scroll(limit_y)
+    } else {
+        wallpaper_scroll_limit(model.wallpaper_candidates.len(), strip.w)
+    }
+}
+
+/// Tile `index` rect at horizontal scroll offset `scroll` with index `0`
+/// centered at `scroll = 0` and index `count - 1` centered at `scroll = limit`.
 pub fn wallpaper_tile_rect(strip: Rect, index: usize, scroll: f32) -> Rect {
+    let cx = strip.cx() + index as f32 * (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP) - scroll;
     Rect {
-        x: strip.x + index as f32 * (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP) - scroll,
+        x: cx - WALLPAPER_TILE_W * 0.5,
         y: strip.y,
         w: WALLPAPER_TILE_W,
         h: strip.h,
@@ -518,6 +571,42 @@ pub enum SettingsHit {
     /// Activate item `n` of an open text-field context menu
     /// (0 Cut, 1 Copy, 2 Paste, 3 Select all).
     TextMenuItem(usize),
+    /// Toggle the folded Keybinds section on the Input page.
+    KeybindsToggle,
+    /// Open inline composer to add a new keybind.
+    KeybindsAdd,
+    /// Two-click reset to defaults seeded from `lucid_binds.py`.
+    KeybindsReset,
+    /// Focus inline keybind filter input.
+    KeybindsFilterInput,
+    /// Clear inline keybind filter input.
+    KeybindsFilterClear,
+    /// Filter list by category (`None` = All).
+    KeybindsCategoryFilter(Option<bwliss_shell::keybinds::KeybindCategory>),
+    /// Toggle enable state of a keybind row.
+    KeybindsRowToggle(String),
+    /// Start live shortcut capture directly on a keybind row.
+    KeybindsRowCapture(String),
+    /// Edit a keybind row in the inline composer.
+    KeybindsRowEdit(String),
+    /// Delete a keybind row.
+    KeybindsRowDelete(String),
+    /// Start live shortcut capture inside the inline composer.
+    KeybindsDraftCapture,
+    /// Pick action category inside the inline composer.
+    KeybindsDraftCategory(bwliss_shell::keybinds::KeybindCategory),
+    /// Pick an action preset inside the inline composer.
+    KeybindsDraftPreset(usize),
+    /// Focus command input inside the inline composer.
+    KeybindsDraftCommandInput,
+    /// Focus optional label input inside the inline composer.
+    KeybindsDraftLabelInput,
+    /// Save the inline composer draft and notify KitWM via `libatomical`.
+    KeybindsDraftSave,
+    /// Cancel the inline composer.
+    KeybindsDraftCancel,
+    /// Delete the keybind currently open in the composer.
+    KeybindsDraftDelete,
 }
 
 /// Grab target inside an easing editor row, recorded at press time
@@ -869,6 +958,8 @@ pub struct SettingsModel {
     pub user_subtitle: String,
     pub user_initials: String,
     pub user_avatar: Option<std::sync::Arc<crate::icons::IconAsset>>,
+    /// State for the folded Keybinds editor rendered inside `SettingsPage::Input`.
+    pub keybinds: Option<super::KeybindsUiModel>,
 }
 
 impl SettingsModel {
@@ -928,6 +1019,7 @@ impl SettingsModel {
             user_subtitle: String::new(),
             user_initials: String::new(),
             user_avatar: None,
+            keybinds: None,
         }
     }
 }
@@ -1252,7 +1344,7 @@ pub fn general_section_layout(
     let inner_w = (content_w - WALLPAPER_CARD_PAD_X * 2.0).max(40.0);
     let tile_h =
         (pane.bottom() - 8.0 - WALLPAPER_ERROR_SPACE - heading_y - wallpaper_fixed_card_h(inner_w))
-            .clamp(48.0, WALLPAPER_TILE_H + 16.0);
+            .clamp(72.0, 224.0);
     let mut wallpaper = wallpaper_section_layout(content_x, heading_y, content_w, tile_h);
     wallpaper.error_max_lines = WALLPAPER_ERROR_MAX_LINES;
     wallpaper
@@ -1942,21 +2034,38 @@ pub fn wallpaper_scrollbar_drag_offset(
     (start_scroll + dx * limit / travel).clamp(0.0, limit)
 }
 
-/// Bottom scrollbar geometry for the wallpaper picker strip.
+/// Scrollbar geometry for the wallpaper picker strip (horizontal or vertical).
 pub fn settings_wallpaper_scrollbar_metrics(
     model: &SettingsModel,
     layout: &SettingsLayout,
     scroll: f32,
 ) -> Option<glint::widgets::ScrollbarMetrics> {
     let wallpaper = layout.wallpaper.as_ref()?;
-    let content_w = wallpaper_strip_content_width(model.wallpaper_candidates.len());
-    glint::widgets::scrollbar_metrics_h(
-        wallpaper.scrollbar,
-        wallpaper.strip.w,
-        content_w,
-        scroll,
-        28.0,
-    )
+    if wallpaper_is_vertical(model) {
+        let content_h = wallpaper_scrollbar_content_height(
+            model.wallpaper_candidates.len(),
+            wallpaper.strip.h,
+        );
+        glint::widgets::scrollbar_metrics(
+            wallpaper.scrollbar,
+            wallpaper.strip.h,
+            content_h,
+            wallpaper_scroll_to_vertical(scroll),
+            VERTICAL_SCROLLBAR_MIN_THUMB,
+        )
+    } else {
+        let content_w = wallpaper_scrollbar_content_width(
+            model.wallpaper_candidates.len(),
+            wallpaper.strip.w,
+        );
+        glint::widgets::scrollbar_metrics_h(
+            wallpaper.scrollbar,
+            wallpaper.strip.w,
+            content_w,
+            scroll,
+            28.0,
+        )
+    }
 }
 
 pub fn settings_hit_scrolled(
@@ -2085,6 +2194,11 @@ pub fn settings_hit_scrolled(
             }
         }
     }
+    // Never let scrolled-out content behind the sticky title bar steal hits
+    // or switch the cursor to an I-beam.
+    if scroll > 0.5 && y < layout.pane.y + 62.0 {
+        return None;
+    }
     let y = y + scroll;
     if model.page == SettingsPage::Notifications {
         return notification_settings::hit(model, &layout, x, y);
@@ -2146,39 +2260,57 @@ pub fn settings_hit_scrolled(
                     + WALLPAPER_SCROLLBAR_HIT_PAD_AFTER,
             }
         };
-        let has_overflow = if vertical_mode {
-            vertical_content_height(
-                model.wallpaper_candidates.len(),
-                VERTICAL_TILE_H_SETTINGS,
-                VERTICAL_TILE_GAP,
-            ) > wallpaper.strip.h
-        } else {
-            wallpaper_strip_content_width(model.wallpaper_candidates.len()) > wallpaper.strip.w
-        };
+        let has_overflow = model.wallpaper_candidates.len() > 1;
         if scrollbar_hit.contains(x, y) && has_overflow {
             return Some(SettingsHit::WallpaperScrollbar);
         }
         if wallpaper.strip.contains(x, y) {
+            let mut best: Option<(f32, usize)> = None;
             for index in 0..model.wallpaper_candidates.len() {
-                let tile = if vertical_mode {
+                let (base, norm_signed) = if vertical_mode {
                     let tile_w =
-                        VERTICAL_TILE_W_SETTINGS.min((wallpaper.strip.w - 40.0).max(120.0));
+                        VERTICAL_TILE_W_SETTINGS.min((wallpaper.strip.w - 48.0).max(120.0));
                     let tile_h = VERTICAL_TILE_H_SETTINGS;
-                    let step = tile_h + VERTICAL_TILE_GAP;
-                    let scroll_y = model.wallpaper_scroll
-                        * (step / (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP));
-                    Rect::new(
-                        wallpaper.strip.cx() - tile_w * 0.5,
-                        wallpaper.strip.y + index as f32 * step - scroll_y,
+                    let step = wallpaper_vertical_step();
+                    let scroll_y = wallpaper_scroll_to_vertical(model.wallpaper_scroll);
+                    let r = wallpaper_vertical_tile_rect(
+                        wallpaper.strip,
+                        index,
                         tile_w,
                         tile_h,
-                    )
+                        step,
+                        scroll_y,
+                    );
+                    let n = ((r.cy() - wallpaper.strip.cy()) / (wallpaper.strip.h * 0.44).max(1.0))
+                        .clamp(-1.5, 1.5);
+                    (r, n)
                 } else {
-                    wallpaper_tile_rect(wallpaper.strip, index, model.wallpaper_scroll)
+                    let base = wallpaper_tile_rect(wallpaper.strip, index, model.wallpaper_scroll);
+                    let card_h = WALLPAPER_TILE_H.min((wallpaper.strip.h - 28.0).max(48.0));
+                    let r = Rect::new(
+                        base.x,
+                        wallpaper.strip.cy() - card_h * 0.5,
+                        base.w,
+                        card_h,
+                    );
+                    let n = ((r.cx() - wallpaper.strip.cx()) / (wallpaper.strip.w * 0.42).max(1.0))
+                        .clamp(-1.5, 1.5);
+                    (r, n)
                 };
-                if tile.contains(x, y) {
-                    return Some(SettingsHit::WallpaperTile(index));
+                let d = norm_signed.abs();
+                let s = cover_card_scale(d, vertical_mode);
+                let hit_rect = Rect::new(
+                    base.cx() - base.w * s * 0.5,
+                    base.cy() - base.h * s * 0.5,
+                    base.w * s,
+                    base.h * s,
+                );
+                if hit_rect.contains(x, y) && best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, index));
                 }
+            }
+            if let Some((_, index)) = best {
+                return Some(SettingsHit::WallpaperTile(index));
             }
         }
         if wallpaper.prev.contains(x, y) {
@@ -2196,6 +2328,11 @@ pub fn settings_hit_scrolled(
     // On the Compositor page's Hyprland tab the declarative rows are not
     // painted (that tab shows info text in the same space), so they must
     // not take hits either.
+    if model.page == SettingsPage::Input {
+        if let Some(kb_hit) = super::keybinds_ui::hit(model, &layout, x, y) {
+            return Some(kb_hit);
+        }
+    }
     if layout.pref_page.is_some() && !(model.page == SettingsPage::Compositor && model.hyprland_tab)
     {
         return pref_page::hit(model, &layout, x, y);

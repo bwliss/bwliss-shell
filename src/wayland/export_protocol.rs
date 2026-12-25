@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Client bindings for KitWM's `hyprland_toplevel_export_v1` protocol.
 
 #[allow(

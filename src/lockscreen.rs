@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Lock screen state, PAM authentication worker and scene builder modelled on
 //! Lucid's `Lockscreen.qml` and `lucidlock/*`.
 //!
@@ -30,7 +30,7 @@ pub const PAM_SERVICE_DEFAULT: &str = "login";
 pub use glint::auth_field::MAX_PASSWORD_CHARS;
 pub const PAM_TIMEOUT_MS: u64 = 20_000;
 pub const GRACE_OUT_MS: f32 = 520.0;
-pub const LOCK_EXIT_MS: f32 = 560.0;
+pub const LOCK_EXIT_MS: f32 = 720.0;
 pub const LOCK_ENTER_MS: f32 = 900.0;
 pub const GLANCE_BACK_MS: f32 = 25_000.0;
 pub const POWER_RECANT_MS: u64 = 3_000;

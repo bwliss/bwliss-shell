@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for Bwliss's native Lucid desktop widgets.
 
 use std::collections::VecDeque;

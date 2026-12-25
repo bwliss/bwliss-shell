@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Bar model types, status/clock/media state and layout metrics.
 
 use super::*;
@@ -158,6 +158,8 @@ pub struct BarModel {
     pub keyboard_layout: Option<String>,
     /// Focused window title for the optional window module.
     pub active_window: Option<String>,
+    /// App icon for the focused window (matching the dock lookup).
+    pub active_window_icon: Option<Arc<IconAsset>>,
     /// Whether a privacy-sensitive device is active (screenshot/recording).
     pub privacy_active: bool,
     /// Animated tray tooltip frame (libglint `TooltipTracker` output);
@@ -201,6 +203,7 @@ impl BarModel {
             weather: None,
             keyboard_layout: None,
             active_window: None,
+            active_window_icon: None,
             privacy_active: false,
             tip: None,
         }
@@ -554,9 +557,12 @@ pub fn full_media_spec(look: &LookConfig, media: &BarMedia) -> FullMediaSpec {
     let natural = media_text_width(&title, title_size);
     let show_title = !compact_face;
     // Pixel-snapped like the rest of the bar layout: a fractional title
-    // width would leave sub-pixel gaps between joined modules.
+    // width would leave sub-pixel gaps between joined modules. Reserve the
+    // full configured width (matching active window's static width mode) so
+    // short titles do not shift neighbouring modules around.
+    let _ = (title_min, natural);
     let title_w = if show_title {
-        js_round(title_max.min(title_min.max(natural)))
+        js_round(title_max)
     } else {
         0.0
     };

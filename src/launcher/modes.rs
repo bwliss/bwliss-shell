@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Launcher modes, session actions, result rows and trailing hints.
 
 use super::*;

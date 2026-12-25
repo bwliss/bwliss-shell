@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Full bar layout engine: clock, system, tray, placement and hit testing.
 
 use super::*;
@@ -467,10 +467,12 @@ pub fn zone_module_list(
             "system" => Some((FullModuleKey::System, true)),
             "window" => Some((
                 FullModuleKey::Window,
-                model
-                    .active_window
-                    .as_deref()
-                    .is_some_and(|title| !title.trim().is_empty()),
+                look.bar.show_window
+                    && (look.bar.window_fixed_width
+                        || model
+                            .active_window
+                            .as_deref()
+                            .is_some_and(|title| !title.trim().is_empty())),
             )),
             "apps" => Some((FullModuleKey::Apps, true)),
             "privacy" => Some((FullModuleKey::Privacy, model.privacy_active)),
@@ -685,12 +687,16 @@ pub fn full_bar_layout_with_growth(
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .unwrap_or("");
-    let window_w = if look.bar.show_window && !window_text.is_empty() {
-        (look.bar_dp(18.0)
-            + look.bar_dp(6.0)
-            + full_text_width(window_text, look.bar_fs(12.0), 0.2).min(look.bar_dp(160.0))
-            + look.bar_dp(14.0))
-        .max(look.bar_dp(64.0))
+    let window_w = if look.bar.show_window && (!window_text.is_empty() || look.bar.window_fixed_width) {
+        let pad = look.bar_dp(12.0);
+        let icon_gap = look.bar_dp(8.0);
+        let max_title_w = look.bar_dp(look.bar.window_title_width.clamp(80.0, 360.0));
+        let title_w = if look.bar.window_fixed_width {
+            max_title_w
+        } else {
+            full_text_width(window_text, look.bar_fs(12.0), 0.2).min(max_title_w)
+        };
+        (pad * 2.0 + look.bar_dp(16.0) + icon_gap + title_w).max(look.bar_dp(76.0))
     } else {
         0.0
     };

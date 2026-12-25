@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the Games widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `GamesWidget.qml`: a shelf of portrait covers

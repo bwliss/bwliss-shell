@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Unit tests for launcher modes, scoring, results and preferences.
 
 use std::time::{SystemTime, UNIX_EPOCH};

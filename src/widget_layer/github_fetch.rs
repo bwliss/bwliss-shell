@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! GitHub contribution fetch service and bounded HTML/cache parser.
 use super::*;
 

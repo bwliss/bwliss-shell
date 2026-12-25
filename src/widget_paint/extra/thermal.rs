@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the Thermal widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `ThermalWidget.qml`: a centred detail column with a

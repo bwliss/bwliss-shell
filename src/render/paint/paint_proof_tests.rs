@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Optional visual-proof PNG writer (set BWLISS_PROOF_DIR to enable).
 
 use super::paint_test_support::*;

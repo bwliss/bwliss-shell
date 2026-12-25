@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Dedicated native Lucid-style media dialog.
 //!
 //! Wayland integration points added for parity (all additive):

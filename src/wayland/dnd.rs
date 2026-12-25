@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Cross-app drag and drop onto the desktop icons surface.
 
 use super::*;

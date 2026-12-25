@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Frame timing, easing and motion state.
 
 use super::*;
@@ -84,6 +84,18 @@ impl LockFrame {
         let d = delay.clamp(0.0, 0.95);
         ease_out_quint((self.enter_t - d) / (1.0 - d))
     }
+
+    /// Staggered dismiss progress in `0..=1` (`0` = fully present,
+    /// `1` = fully exited) on the emphasized accelerate curve so elements
+    /// leave in layered depth beats like `reveal.rs`.
+    pub fn dismiss(&self, delay: f32, span: f32) -> f32 {
+        if self.exit_u <= 0.0 {
+            return 0.0;
+        }
+        let d = delay.clamp(0.0, 0.95);
+        let s = span.max(0.05);
+        bezier(EASE_EMPHASIZED_ACCEL, clamp01((self.exit_u - d) / s))
+    }
 }
 
 impl LockscreenState {
@@ -116,7 +128,8 @@ impl LockscreenState {
             0.0
         };
         let enter = ease_out_quint(enter_t);
-        let out = 1.0 - smoothstep(exit_u);
+        let exit_eased = bezier(EASE_EMPHASIZED_DECEL, exit_u);
+        let out = 1.0 - exit_eased;
         // Focus ramps over 520ms (Lucid LockClock `Behavior on k`), driven
         // by the engage/disengage stamps so blur and the clock shrink
         // glide instead of popping.
@@ -134,10 +147,24 @@ impl LockscreenState {
         } else {
             0.0
         };
-        let shade = enter * out;
-        let backdrop_scale = 1.0 + (0.035 * (1.0 - enter) + focus_k * 0.025) * out;
+        // Clear the scrim slightly ahead of the final handoff so the
+        // wallpaper looks seamless when the lock surface releases.
+        let shade_out = (1.0 - smoothstep(clamp01(exit_u / 0.86))).clamp(0.0, 1.0);
+        let shade = enter * shade_out;
+        // Subtle cinematic push-in & settle to exactly 1.0 at exit_u == 1.0
+        // (mirrors `reveal.rs`'s `z_offset_px` pull-back into the desktop).
+        let exit_zoom = if exit_u > 0.0 {
+            let bell = (exit_u * std::f32::consts::PI).sin().max(0.0);
+            0.032 * bell * (1.0 - exit_u * 0.35)
+        } else {
+            0.0
+        };
+        let backdrop_scale = 1.0 + (0.035 * (1.0 - enter) + focus_k * 0.025) * out + exit_zoom;
+        // Release blur faster than alpha so the desktop comes into razor
+        // focus before the final veil clears.
+        let blur_out = (1.0 - exit_u).powf(1.8);
         let blur_radius = if self.blur_enabled {
-            64.0 * look.blur * (enter * out * (0.5 + focus_k * 0.32)).clamp(0.0, 1.0)
+            64.0 * look.blur * (enter * blur_out * (0.5 + focus_k * 0.32)).clamp(0.0, 1.0)
         } else {
             0.0
         };

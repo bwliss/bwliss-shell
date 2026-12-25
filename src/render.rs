@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Shell composition layer over Glint's reusable wgpu renderer.
 
 pub use glint::render::slider;

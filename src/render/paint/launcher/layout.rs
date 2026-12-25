@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Launcher constants, model types, layout computation and hit testing.
 
 use super::*;
@@ -71,6 +71,29 @@ pub fn wallpaper_scrollbar_track_y(area_bottom: f32, look: &LookConfig) -> f32 {
     let metrics = LauncherRowMetrics::from_look(look);
     let px = |value: f32| look.dp(value * metrics.scale);
     area_bottom + px(12.0) + crate::render::line_height(look.dp(15.0)) + px(6.0)
+}
+
+/// Interactive vertical scrollbar band rect (panel space) placed at the far
+/// right side of the launcher panel when the wallpaper picker uses vertical
+/// scrolling.
+#[must_use]
+pub fn wallpaper_scrollbar_band_vertical(
+    area: Rect,
+    panel: Rect,
+    look: &LookConfig,
+) -> Rect {
+    let metrics = LauncherRowMetrics::from_look(look);
+    let px = |value: f32| look.dp(value * metrics.scale);
+    let band_w = px(WALLPAPER_SCROLLBAR_BAND_H);
+    let right_pad = px(10.0);
+    let top = area.y + px(8.0);
+    let h = (area.h - px(16.0)).max(px(48.0));
+    Rect {
+        x: panel.right() - right_pad - band_w,
+        y: top,
+        w: band_w,
+        h,
+    }
 }
 
 /// Mixed-height scroll viewport for an arbitrary row slice. Offsets and
@@ -633,11 +656,12 @@ pub fn wallpaper_picker_metrics(
         .min(width)
         .max(1.0);
     // Caption plus the thick picker scrollbar sit below the picker
-    // area inside this reservation.
+    // area inside this reservation (vertical mode moves the scrollbar to
+    // the right edge, so it only needs room for the caption line).
     let viewport_h = if config.is_tiles() {
         rows * tile + px(74.0)
     } else if config.scroll_axis == "vertical" {
-        (hero_h * 1.45).clamp(px(280.0), px(380.0)) + px(80.0)
+        (hero_h * 1.65).clamp(px(360.0), px(480.0)) + px(48.0)
     } else {
         hero_h + px(80.0)
     };
@@ -823,11 +847,13 @@ fn wallpaper_slot_for_offset(
             )
         }
         _ => {
-            // Strip tiers, centred on the stage.
+            // Strip / 3D tiers, centred on the stage with breathing room
+            // so perspective-rotated flanking cards never overlap.
+            let is_3d = config.style == "3d";
             let sides = config.strip_sides.clamp(2, 3) as i32;
-            let gap = px(10.0);
+            let gap = if is_3d { px(22.0) } else { px(10.0) };
             let (mid_share, small_share) = config.strip_step_shares();
-            let tier_w = |tier: i32| -> f32 {
+            let raw_tier_w = |tier: i32| -> f32 {
                 match tier {
                     0 => hero_w,
                     1 => (hero_w * mid_share).round(),
@@ -835,12 +861,27 @@ fn wallpaper_slot_for_offset(
                     _ => ((hero_w * small_share).round() * 0.68).round(),
                 }
             };
+            let mut raw_total = 0.0;
+            for o in -sides..=sides {
+                raw_total += raw_tier_w(o.abs()) + gap;
+            }
+            raw_total -= gap;
+            // Scale widths uniformly if the wings + gaps exceed stage_w so
+            // cards never pile up on the right edge.
+            let fit = if raw_total > stage_w && raw_total > 1.0 {
+                let gaps_total = gap * (sides * 2) as f32;
+                let cards_total = (raw_total - gaps_total).max(1.0);
+                ((stage_w - gaps_total).max(1.0) / cards_total).clamp(0.62, 1.0)
+            } else {
+                1.0
+            };
+            let tier_w = |tier: i32| -> f32 { (raw_tier_w(tier) * fit).round() };
             let tier_h = |tier: i32| -> f32 {
                 match tier {
-                    0 => hero_h,
-                    1 => ((hero_w * mid_share).round() * 0.62).round(),
-                    2 => ((hero_w * small_share).round() * 0.62).round(),
-                    _ => (((hero_w * small_share).round() * 0.68).round() * 0.62).round(),
+                    0 => (hero_h * fit).round(),
+                    1 => (tier_w(1) * 0.62).round(),
+                    2 => (tier_w(2) * 0.62).round(),
+                    _ => (tier_w(3) * 0.62).round(),
                 }
             };
             let tier_r = |tier: i32| -> f32 {
@@ -868,9 +909,17 @@ fn wallpaper_slot_for_offset(
                 total += tier_w(o.abs()) + gap;
             }
             total -= gap;
-            let mut x = ((stage_w - total) / 2.0).max(0.0);
+            let start_x = (stage_w - total) * 0.5;
+            let mut x = start_x;
             if !placed {
-                x = if offset > 0 { stage_w } else { -w };
+                // Place exiting cards one step past the outermost wing so
+                // they glide smoothly along the flow as they fade out.
+                let extra = (offset.abs() - sides) as f32 * (w * 0.65 + gap);
+                x = if offset > 0 {
+                    start_x + total + extra
+                } else {
+                    start_x - extra - w * 0.35
+                };
             } else {
                 for o in -sides..offset {
                     x += tier_w(o.abs()) + gap;
@@ -951,9 +1000,11 @@ pub fn wallpaper_picker_slots(
         return slots;
     }
     if config.scroll_axis == "vertical" && !config.is_tiles() {
-        let gap = px(12.0);
-        let tile_h = ((area.h - gap * 2.0) / 3.0).clamp(px(72.0), px(132.0));
-        let tile_w = (tile_h * (16.0 / 9.0)).min((area.w - px(48.0)).max(px(120.0)));
+        let gap = px(16.0);
+        // Larger, cinematic hero card with peeking top/bottom wings (fewer
+        // visible at once so every card reads crisply).
+        let tile_h = ((area.h - gap) / 1.75).clamp(px(140.0), px(252.0));
+        let tile_w = (tile_h * (16.0 / 9.0)).min((area.w - px(80.0)).max(px(160.0)));
         let step = tile_h + gap;
         let center_y = area.cy();
         for (index, item) in picker.items.iter().enumerate() {
@@ -962,7 +1013,7 @@ pub fn wallpaper_picker_slots(
             let scale_f = if abs < 0.01 {
                 1.0
             } else {
-                (1.0 - abs * 0.12).clamp(0.76, 0.96)
+                (1.0 - abs * 0.14).clamp(0.72, 0.94)
             };
             let w = tile_w * scale_f;
             let h = tile_h * scale_f;
@@ -973,10 +1024,15 @@ pub fn wallpaper_picker_slots(
                 w,
                 h,
             };
-            if rect.bottom() <= area.y - px(24.0) || rect.y >= area.bottom() + px(24.0) {
+            if abs > 2.6 {
                 continue;
             }
-            let opacity = (1.0 - (abs - 1.0).max(0.0) * 0.45).clamp(0.0, 1.0);
+            let off_edge = rect.bottom() <= area.y || rect.y >= area.bottom();
+            let opacity = if off_edge {
+                0.0
+            } else {
+                (1.0 - (abs - 1.0).max(0.0) * 0.45).clamp(0.0, 1.0)
+            };
             slots.push(WallpaperSlot {
                 result_index: item.result_index,
                 item_index: index,
@@ -1282,6 +1338,13 @@ pub fn launcher_layout_selected_look(
                     y: list_top + px(6.0),
                     w: (content_w - px(24.0)).max(1.0),
                     h: (rows * pm.tile).max(1.0),
+                }
+            } else if picker_model.config.scroll_axis == "vertical" {
+                Rect {
+                    x: content_x,
+                    y: list_top,
+                    w: content_w,
+                    h: (panel.bottom() - pad - list_top - px(48.0)).max(pm.hero_h + px(24.0)),
                 }
             } else {
                 Rect {

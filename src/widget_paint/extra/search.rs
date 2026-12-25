@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Painting for the Search widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `SearchWidget.qml`: a pill with the Lucida mark,

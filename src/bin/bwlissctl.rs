@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! `bwlissctl`: send one canonical command to the running Bwliss shell.
 
 use std::env;
@@ -146,10 +146,13 @@ where
             }
         }
         Some("screenshot") => {
-            if args.len() != 1 {
-                return Err("`screenshot` takes no arguments".to_owned());
-            }
-            return Ok(Action::Send(Command::Screenshot));
+            return match (args.len(), args.get(1).and_then(|s| s.to_str())) {
+                (1, None) => Ok(Action::Send(Command::Screenshot)),
+                (2, Some("text")) => Ok(Action::Send(Command::ScreenshotText)),
+                (2, Some("color") | Some("colour")) => Ok(Action::Send(Command::ScreenshotColor)),
+                (2, Some("record") | Some("video")) => Ok(Action::Send(Command::ScreenshotRecord)),
+                _ => Err("`screenshot` takes no arguments, or one of: text, color, record".to_owned()),
+            };
         }
         Some("overview") => {
             return match (args.len(), args.get(1).and_then(|s| s.to_str())) {

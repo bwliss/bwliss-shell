@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Overview model: windows, monitors, workspace groups and drag state.
 
 use super::*;

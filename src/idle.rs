@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native idle daemon model (`ext-idle-notify-v1` / KitWM idle inhibitor
 //! oriented) with Lucid's IdlePage sequence:
 //! idle seconds → dim → lock → DPMS off → suspend.

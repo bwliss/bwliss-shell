@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Snapping and the widget edit hit-test / drag-resize state machine.
 
 use super::*;

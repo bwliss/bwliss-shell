@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Bar scene and motion tests.
 
 use super::paint_test_support::*;
@@ -345,35 +345,20 @@ fn bar_media_switch_animates_width_with_slight_overshoot() {
     let natural = media_text_width(&first.title, spec_first.title_size);
     let estimate = full_text_width(&first.title, spec_first.title_size, 0.0);
     assert!(natural > estimate, "{natural} !> {estimate}");
-    assert!(spec_second.title_w > spec_first.title_w + 10.0);
+    // Static title width reserves the full configured width even for short titles.
+    assert_eq!(spec_second.title_w, spec_first.title_w);
+    assert_eq!(
+        spec_first.title_w,
+        look.bar_dp(look.bar.media_title_width).round()
+    );
 
     let mut motion = BarMotion::new();
     motion.sync_media(Some(&first), &look);
     assert_eq!(motion.snapshot().media_width_delta, 0.0);
 
-    // Switching players: delta starts at the previous width difference
-    // and eases to zero, overshooting slightly past the new width.
+    // Switching players with identical static width produces zero jump.
     motion.sync_media(Some(&second), &look);
-    let start_delta = motion.snapshot().media_width_delta;
-    assert!(
-        (start_delta - (spec_first.title_w - spec_second.title_w)).abs() < 0.5,
-        "start delta {start_delta}"
-    );
-    let mut overshot = false;
-    for _ in 0..600 {
-        if !motion.is_animating() {
-            break;
-        }
-        motion.advance(1.0 / 120.0);
-        if motion.snapshot().media_width_delta > 0.0 {
-            overshot = true;
-        }
-    }
-    assert!(overshot, "default-spatial ease should overshoot slightly");
     assert_eq!(motion.snapshot().media_width_delta, 0.0);
-
-    // Same player/title again: no new animation.
-    motion.sync_media(Some(&second), &look);
     assert!(!motion.media_delta.is_animating());
 }
 

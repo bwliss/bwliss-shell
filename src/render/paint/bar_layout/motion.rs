@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Bar spring animations, easing curves and morph shape helpers.
 
 use super::*;
@@ -188,6 +188,10 @@ pub struct BarAnim {
     pub media: PillAnim,
     pub media_play_press: f32,
     pub media_play_layer: f32,
+    pub media_prev_press: f32,
+    pub media_prev_layer: f32,
+    pub media_next_press: f32,
+    pub media_next_layer: f32,
     /// Animated extra title-slot width while a player/title switch settles
     /// (ease from the previous width to the new one, slight overshoot).
     pub media_width_delta: f32,
@@ -195,6 +199,13 @@ pub struct BarAnim {
     pub media_marquee_offset: f32,
     /// Marquee segment width (title + separator) in px, 0 when inactive.
     pub media_marquee_segment: f32,
+    /// Active-window marquee scroll offset in px (0 when inactive).
+    pub window_marquee_offset: f32,
+    /// Active-window marquee segment width (title + separator) in px, 0 when inactive.
+    pub window_marquee_segment: f32,
+    /// Active-window slide-in progress (`1.0` at change -> `0.0` settled).
+    pub window_title_slide: f32,
+    pub window_icon_slide: f32,
     /// Animated Material Symbols FILL for the bar power/battery icon.
     pub battery_icon_fill: f32,
     pub notifications: PillAnim,
@@ -369,9 +380,17 @@ impl BarAnim {
             media: pill(BarHit::Media),
             media_play_press: 0.0,
             media_play_layer: 0.0,
+            media_prev_press: 0.0,
+            media_prev_layer: 0.0,
+            media_next_press: 0.0,
+            media_next_layer: 0.0,
             media_width_delta: 0.0,
             media_marquee_offset: 0.0,
             media_marquee_segment: 0.0,
+            window_marquee_offset: 0.0,
+            window_marquee_segment: 0.0,
+            window_title_slide: 0.0,
+            window_icon_slide: 0.0,
             battery_icon_fill: 0.0,
             notifications: pill(BarHit::Notifications),
             notification_badge: None,
@@ -772,6 +791,10 @@ pub struct BarMotion {
     pub media: PillSprings,
     pub media_play_press: EaseTween,
     pub media_play_layer: EaseTween,
+    pub media_prev_press: EaseTween,
+    pub media_prev_layer: EaseTween,
+    pub media_next_press: EaseTween,
+    pub media_next_layer: EaseTween,
     /// Title-width delta tween for player/title switches (see
     /// `BarAnim::media_width_delta`); `media_last_*` remember the previous
     /// settled spec so a switch starts from the on-screen width.
@@ -787,6 +810,16 @@ pub struct BarMotion {
     pub media_marquee_speed: f32,
     pub media_marquee_hold: f32,
     pub media_marquee_active: bool,
+    pub window_marquee_key: Option<String>,
+    pub window_marquee_started: Option<std::time::Instant>,
+    pub window_marquee_segment: f32,
+    pub window_marquee_speed: f32,
+    pub window_marquee_hold: f32,
+    pub window_marquee_active: bool,
+    pub window_title_slide_key: Option<String>,
+    pub window_title_slide_started: Option<std::time::Instant>,
+    pub window_icon_slide_key: Option<usize>,
+    pub window_icon_slide_started: Option<std::time::Instant>,
     pub battery_icon_fill: EaseTween,
     pub notifications: PillSprings,
     badge_current: (u32, bool),
@@ -828,6 +861,10 @@ impl Default for BarMotion {
             media: PillSprings::default(),
             media_play_press: EaseTween::new(0.0),
             media_play_layer: EaseTween::new(0.0),
+            media_prev_press: EaseTween::new(0.0),
+            media_prev_layer: EaseTween::new(0.0),
+            media_next_press: EaseTween::new(0.0),
+            media_next_layer: EaseTween::new(0.0),
             media_delta: EaseTween::new(0.0),
             media_last_title_w: None,
             media_last_key: None,
@@ -837,6 +874,16 @@ impl Default for BarMotion {
             media_marquee_speed: 0.0,
             media_marquee_hold: 0.0,
             media_marquee_active: false,
+            window_marquee_key: None,
+            window_marquee_started: None,
+            window_marquee_segment: 0.0,
+            window_marquee_speed: 0.0,
+            window_marquee_hold: 0.0,
+            window_marquee_active: false,
+            window_title_slide_key: None,
+            window_title_slide_started: None,
+            window_icon_slide_key: None,
+            window_icon_slide_started: None,
             battery_icon_fill: EaseTween::new(0.0),
             notifications: PillSprings::default(),
             badge_current: (0, false),
@@ -1093,11 +1140,91 @@ impl BarMotion {
             .retarget(state_layer_target(hovered, pressed), layer_dur);
     }
 
+    pub fn sync_media_skips(
+        &mut self,
+        prev_hovered: bool,
+        prev_pressed: bool,
+        next_hovered: bool,
+        next_pressed: bool,
+        look: &LookConfig,
+    ) {
+        let press_dur = look.ms(glint::motion::press_morph_duration_ms(
+            look.bar_dp(24.0),
+            350.0,
+        )) / 1000.0;
+        let layer_dur = look.ms(150.0) / 1000.0;
+        self.media_prev_press.retarget_with_curve(
+            if prev_pressed { 1.0 } else { 0.0 },
+            press_dur,
+            EaseCurve::DefaultSpatial,
+        );
+        self.media_prev_layer
+            .retarget(state_layer_target(prev_hovered, prev_pressed), layer_dur);
+        self.media_next_press.retarget_with_curve(
+            if next_pressed { 1.0 } else { 0.0 },
+            press_dur,
+            EaseCurve::DefaultSpatial,
+        );
+        self.media_next_layer
+            .retarget(state_layer_target(next_hovered, next_pressed), layer_dur);
+    }
+
     /// Animates the media pill's title width when the player or track
     /// changes: the width delta eases from the previous on-screen width
     /// to the new one on the default-spatial curve (slight overshoot), so
     /// the pill and its neighbours glide instead of snapping. Same-width
     /// switches need no motion (nothing moves).
+    /// Updates the active-window title marquee so overflowing titles tick
+    /// smoothly on every frame (matching `sync_media`).
+    pub fn update_window_marquee(&mut self, model: &BarModel, look: &LookConfig) {
+        if !look.bar.show_window {
+            self.window_marquee_key = None;
+            self.window_marquee_started = None;
+            self.window_marquee_active = false;
+            return;
+        }
+        let title = model.active_window.as_deref().unwrap_or("").trim();
+        let slide_key = if title.is_empty() { "" } else { title };
+        if self.window_title_slide_key.as_deref() != Some(slide_key) {
+            if self.window_title_slide_key.is_some() {
+                self.window_title_slide_started = Some(std::time::Instant::now());
+            }
+            self.window_title_slide_key = Some(slide_key.to_owned());
+        }
+        let icon_key = if title.is_empty() {
+            usize::MAX
+        } else {
+            model
+                .active_window_icon
+                .as_ref()
+                .map_or(0, |asset| std::sync::Arc::as_ptr(asset) as usize)
+        };
+        if self.window_icon_slide_key != Some(icon_key) {
+            if self.window_icon_slide_key.is_some() {
+                self.window_icon_slide_started = Some(std::time::Instant::now());
+            }
+            self.window_icon_slide_key = Some(icon_key);
+        }
+        let text_size = look.bar_fs(12.0);
+        let max_title_w = look.bar_dp(look.bar.window_title_width.clamp(80.0, 360.0));
+        let measured = full_text_width(title, text_size, 0.2);
+        let overflowing = !title.is_empty() && measured > max_title_w + 1.0;
+        self.window_marquee_active = overflowing;
+        if overflowing {
+            let separator = full_text_width("     \u{2022}     ", text_size, 0.0);
+            self.window_marquee_segment = (measured + separator).max(max_title_w + 1.0);
+            self.window_marquee_speed = look.bar_dp(1000.0 / 35.0);
+            self.window_marquee_hold = look.bar_ms(900.0) / 1000.0;
+            if self.window_marquee_key.as_deref() != Some(title) {
+                self.window_marquee_key = Some(title.to_owned());
+                self.window_marquee_started = Some(std::time::Instant::now());
+            }
+        } else {
+            self.window_marquee_key = None;
+            self.window_marquee_started = None;
+        }
+    }
+
     pub fn sync_media(&mut self, media: Option<&BarMedia>, look: &LookConfig) {
         let Some(media) = media else {
             self.media_last_title_w = None;
@@ -1202,8 +1329,19 @@ impl BarMotion {
             || self.media.is_animating()
             || self.media_play_press.is_animating()
             || self.media_play_layer.is_animating()
+            || self.media_prev_press.is_animating()
+            || self.media_prev_layer.is_animating()
+            || self.media_next_press.is_animating()
+            || self.media_next_layer.is_animating()
             || self.media_delta.is_animating()
             || self.media_marquee_active
+            || self.window_marquee_active
+            || self
+                .window_title_slide_started
+                .is_some_and(|at| at.elapsed().as_secs_f32() < 0.22)
+            || self
+                .window_icon_slide_started
+                .is_some_and(|at| at.elapsed().as_secs_f32() < 0.22)
             || self.battery_icon_fill.is_animating()
             || self.notifications.is_animating()
             || self.badge_progress.is_animating()
@@ -1233,6 +1371,10 @@ impl BarMotion {
             self.media.step(dt);
             self.media_play_press.advance(dt);
             self.media_play_layer.advance(dt);
+            self.media_prev_press.advance(dt);
+            self.media_prev_layer.advance(dt);
+            self.media_next_press.advance(dt);
+            self.media_next_layer.advance(dt);
             self.media_delta.advance(dt);
             self.battery_icon_fill.advance(dt);
             self.notifications.step(dt);
@@ -1265,6 +1407,10 @@ impl BarMotion {
         self.media.snap();
         self.media_play_press.snap();
         self.media_play_layer.snap();
+        self.media_prev_press.snap();
+        self.media_prev_layer.snap();
+        self.media_next_press.snap();
+        self.media_next_layer.snap();
         self.media_delta.snap();
         self.battery_icon_fill.snap();
         self.notifications.snap();
@@ -1308,6 +1454,10 @@ impl BarMotion {
             media: self.media.snapshot(),
             media_play_press: self.media_play_press.value,
             media_play_layer: self.media_play_layer.value,
+            media_prev_press: self.media_prev_press.value,
+            media_prev_layer: self.media_prev_layer.value,
+            media_next_press: self.media_next_press.value,
+            media_next_layer: self.media_next_layer.value,
             media_width_delta: self.media_delta.value,
             media_marquee_offset: if self.media_marquee_active {
                 marquee_offset(
@@ -1324,6 +1474,46 @@ impl BarMotion {
                 self.media_marquee_segment
             } else {
                 0.0
+            },
+            window_marquee_offset: if self.window_marquee_active {
+                marquee_offset(
+                    self.window_marquee_started
+                        .map_or(0.0, |started| started.elapsed().as_secs_f32()),
+                    self.window_marquee_segment,
+                    self.window_marquee_speed,
+                    self.window_marquee_hold,
+                )
+            } else {
+                0.0
+            },
+            window_marquee_segment: if self.window_marquee_active {
+                self.window_marquee_segment
+            } else {
+                0.0
+            },
+            window_title_slide: match self.window_title_slide_started {
+                Some(at) => {
+                    let t = (at.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
+                    if t >= 1.0 {
+                        0.0
+                    } else {
+                        let inv = 1.0 - t;
+                        inv * inv * inv
+                    }
+                }
+                None => 0.0,
+            },
+            window_icon_slide: match self.window_icon_slide_started {
+                Some(at) => {
+                    let t = (at.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
+                    if t >= 1.0 {
+                        0.0
+                    } else {
+                        let inv = 1.0 - t;
+                        inv * inv * inv
+                    }
+                }
+                None => 0.0,
             },
             battery_icon_fill: self.battery_icon_fill.value.clamp(0.0, 1.0),
             notifications: self.notifications.snapshot(),

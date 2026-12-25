@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native system-tray panel and DBusMenu card painted into a Bwliss scene.
 
 use std::collections::HashMap;

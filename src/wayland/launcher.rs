@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Launcher window, search model, actions and input handling.
 
 use super::*;
@@ -1531,12 +1531,20 @@ impl App {
             .as_ref()
             .and_then(LauncherSurface::dock_rect)
             .map_or(0.0, |dock| docked_launcher_offset(model, dock, &self.look));
-        let band = crate::render::paint::wallpaper_scrollbar_band(
-            layout.picker_area.w,
-            layout.picker_area.bottom(),
-            layout.picker_area.x,
-            &self.look,
-        );
+        let band = if picker.config.scroll_axis == "vertical" {
+            crate::render::paint::wallpaper_scrollbar_band_vertical(
+                layout.picker_area,
+                layout.panel,
+                &self.look,
+            )
+        } else {
+            crate::render::paint::wallpaper_scrollbar_band(
+                layout.picker_area.w,
+                layout.picker_area.bottom(),
+                layout.picker_area.x,
+                &self.look,
+            )
+        };
         band.contains(x, y - offset)
     }
 
@@ -1630,9 +1638,10 @@ impl App {
                     }
                     return;
                 }
-                if let Some((start_x, mut moved, scrollbar)) = self.launcher_picker_drag {
+                if let Some((start_pos, mut moved, scrollbar)) = self.launcher_picker_drag {
                     if let Some(picker) = model.wallpaper_picker.as_ref() {
                         let count = picker.items.len();
+                        let is_vertical = picker.config.scroll_axis == "vertical";
                         if count > 1 {
                             if scrollbar {
                                 let area = layout.picker_area;
@@ -1640,17 +1649,40 @@ impl App {
                                     self.look
                                         .dp(v * LauncherRowMetrics::from_look(&self.look).scale)
                                 };
-                                let track_w = crate::render::paint::wallpaper_scrollbar_track_w(
-                                    area.w, &self.look,
-                                );
-                                let track_x = area.cx() - track_w * 0.5;
-                                let thumb_w = (track_w / count as f32).clamp(
-                                    px(crate::render::paint::WALLPAPER_SCROLLBAR_MIN_THUMB_W),
-                                    track_w * 0.5,
-                                );
-                                let frac = ((x - (track_x + thumb_w * 0.5))
-                                    / (track_w - thumb_w).max(1.0))
-                                .clamp(0.0, 1.0);
+                                let frac = if is_vertical {
+                                    let band =
+                                        crate::render::paint::wallpaper_scrollbar_band_vertical(
+                                            area,
+                                            layout.panel,
+                                            &self.look,
+                                        );
+                                    let thumb_h = (band.h / count as f32).clamp(
+                                        px(crate::render::paint::WALLPAPER_SCROLLBAR_MIN_THUMB_W),
+                                        band.h * 0.5,
+                                    );
+                                    let offset = self
+                                        .launcher
+                                        .as_ref()
+                                        .and_then(LauncherSurface::dock_rect)
+                                        .map_or(0.0, |dock| {
+                                            docked_launcher_offset(&model, dock, &self.look)
+                                        });
+                                    let ly = y - offset;
+                                    ((ly - (band.y + thumb_h * 0.5)) / (band.h - thumb_h).max(1.0))
+                                        .clamp(0.0, 1.0)
+                                } else {
+                                    let track_w = crate::render::paint::wallpaper_scrollbar_track_w(
+                                        area.w, &self.look,
+                                    );
+                                    let track_x = area.cx() - track_w * 0.5;
+                                    let thumb_w = (track_w / count as f32).clamp(
+                                        px(crate::render::paint::WALLPAPER_SCROLLBAR_MIN_THUMB_W),
+                                        track_w * 0.5,
+                                    );
+                                    ((x - (track_x + thumb_w * 0.5))
+                                        / (track_w - thumb_w).max(1.0))
+                                    .clamp(0.0, 1.0)
+                                };
                                 self.motion
                                     .launcher
                                     .set_picker_scrollbar_drag_frac(Some(frac));
@@ -1661,21 +1693,22 @@ impl App {
                                 self.dirty_launcher = true;
                                 moved = true;
                             } else {
-                                let dx = x - start_x;
+                                let delta = if is_vertical { y - start_pos } else { x - start_pos };
                                 let step_px = self.look.dp(56.0).max(24.0);
-                                if dx.abs() >= step_px {
-                                    let steps = -(dx / step_px) as i32;
+                                if delta.abs() >= step_px {
+                                    let steps = -(delta / step_px) as i32;
                                     if self.launcher_state.step_selection_clamped(steps) {
                                         self.dirty_launcher = true;
                                     }
-                                    self.launcher_picker_drag = Some((x, true, false));
+                                    self.launcher_picker_drag =
+                                        Some((if is_vertical { y } else { x }, true, false));
                                     if let Some(launcher) = self.launcher.as_mut() {
                                         launcher.pointer_pos = Some((x, y));
                                     }
                                     return;
                                 }
                             }
-                            self.launcher_picker_drag = Some((start_x, moved, scrollbar));
+                            self.launcher_picker_drag = Some((start_pos, moved, scrollbar));
                         }
                     }
                     if let Some(launcher) = self.launcher.as_mut() {
@@ -1726,27 +1759,61 @@ impl App {
                             self.look
                                 .dp(v * LauncherRowMetrics::from_look(&self.look).scale)
                         };
-                        let track_w =
-                            crate::render::paint::wallpaper_scrollbar_track_w(area.w, &self.look);
-                        let track_x = area.cx() - track_w * 0.5;
-                        let track_y = crate::render::paint::wallpaper_scrollbar_track_y(
-                            area.bottom(),
-                            &self.look,
-                        );
-                        let track_h = px(crate::render::paint::WALLPAPER_SCROLLBAR_TRACK_H);
+                        let is_vertical = picker.config.scroll_axis == "vertical";
                         let ly = y - offset;
-                        let on_scrollbar = x >= track_x - px(12.0)
-                            && x <= track_x + track_w + px(12.0)
-                            && ly >= track_y - px(8.0)
-                            && ly <= track_y + track_h + px(8.0);
-                        if on_scrollbar {
-                            let thumb_w = (track_w / count as f32).clamp(
-                                px(crate::render::paint::WALLPAPER_SCROLLBAR_MIN_THUMB_W),
-                                track_w * 0.5,
+                        let scrollbar_hit = if is_vertical {
+                            let band = crate::render::paint::wallpaper_scrollbar_band_vertical(
+                                area,
+                                layout.panel,
+                                &self.look,
                             );
-                            let frac = ((x - (track_x + thumb_w * 0.5))
-                                / (track_w - thumb_w).max(1.0))
-                            .clamp(0.0, 1.0);
+                            if x >= band.x - px(8.0)
+                                && x <= band.right() + px(8.0)
+                                && ly >= band.y - px(6.0)
+                                && ly <= band.bottom() + px(6.0)
+                            {
+                                let thumb_h = (band.h / count as f32).clamp(
+                                    px(crate::render::paint::WALLPAPER_SCROLLBAR_MIN_THUMB_W),
+                                    band.h * 0.5,
+                                );
+                                Some((
+                                    ((ly - (band.y + thumb_h * 0.5)) / (band.h - thumb_h).max(1.0))
+                                        .clamp(0.0, 1.0),
+                                    y,
+                                ))
+                            } else {
+                                None
+                            }
+                        } else {
+                            let track_w = crate::render::paint::wallpaper_scrollbar_track_w(
+                                area.w, &self.look,
+                            );
+                            let track_x = area.cx() - track_w * 0.5;
+                            let track_y = crate::render::paint::wallpaper_scrollbar_track_y(
+                                area.bottom(),
+                                &self.look,
+                            );
+                            let track_h = px(crate::render::paint::WALLPAPER_SCROLLBAR_TRACK_H);
+                            if x >= track_x - px(12.0)
+                                && x <= track_x + track_w + px(12.0)
+                                && ly >= track_y - px(8.0)
+                                && ly <= track_y + track_h + px(8.0)
+                            {
+                                let thumb_w = (track_w / count as f32).clamp(
+                                    px(crate::render::paint::WALLPAPER_SCROLLBAR_MIN_THUMB_W),
+                                    track_w * 0.5,
+                                );
+                                Some((
+                                    ((x - (track_x + thumb_w * 0.5))
+                                        / (track_w - thumb_w).max(1.0))
+                                    .clamp(0.0, 1.0),
+                                    x,
+                                ))
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some((frac, start_pos)) = scrollbar_hit {
                             self.motion
                                 .launcher
                                 .set_picker_scrollbar_drag_frac(Some(frac));
@@ -1755,14 +1822,15 @@ impl App {
                                 self.launcher_state.select_result_index(item.result_index);
                             }
                             self.dirty_launcher = true;
-                            self.launcher_picker_drag = Some((x, true, true));
+                            self.launcher_picker_drag = Some((start_pos, true, true));
                             if let Some(launcher) = self.launcher.as_mut() {
                                 launcher.pointer_pos = Some((x, y));
                                 launcher.pressed = None;
                             }
                             return;
                         } else if area.contains(x, ly) {
-                            self.launcher_picker_drag = Some((x, false, false));
+                            self.launcher_picker_drag =
+                                Some((if is_vertical { y } else { x }, false, false));
                         }
                     }
                 }

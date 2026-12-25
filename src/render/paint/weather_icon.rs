@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Bar weather icon: Lucid `WeatherIcon` two-tone filled parts.
 //!
 //! Lucid cuts each weather symbol into shaped parts (sun disc, rays,

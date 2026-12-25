@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 //! Native Lucid-style Clock dialog (`Today`, `Calendar`, `Timer`, `Stopwatch`, `World`).
 
 use std::f32::consts::{FRAC_PI_2, TAU};

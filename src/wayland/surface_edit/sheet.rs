@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Unknown
+// SPDX-License-Identifier: MPL-2.0
 
 use super::*;
 
@@ -2757,6 +2757,27 @@ impl App {
         self.dirty_settings = true;
     }
 
+    pub(in crate::wayland) fn open_settings_indicator_colour(&mut self) {
+        self.close_font_dropdown(false);
+        let rgb = parse_hex(&self.look.dock.indicator_color).unwrap_or([255, 255, 255]);
+        let mut editor = ColorEditor::new(rgb, false);
+        editor.indicator = true;
+        if let Some(settings) = self.settings.as_mut() {
+            settings.colour = Some(SettingsColour {
+                editor,
+                card: Rect::new(0.0, 0.0, 0.0, 0.0),
+                hits: Vec::new(),
+                pressed: None,
+                hover: None,
+                copied: false,
+                closing: false,
+                progress: 0.0,
+                last_tick: Instant::now(),
+            });
+        }
+        self.dirty_settings = true;
+    }
+
     pub(in crate::wayland) fn settings_colour_scene(&mut self, w: f32, h: f32) -> Scene {
         let mut scene = Scene::new([0.0; 4]);
         let now = Instant::now();
@@ -2811,6 +2832,8 @@ impl App {
             card.y + dp(24.0),
             if picker.editor.outline {
                 "Outline colour"
+            } else if picker.editor.indicator {
+                "Indicator colour"
             } else {
                 "Choose a colour"
             },
@@ -3014,6 +3037,7 @@ impl App {
             Action::Apply if editor.commit_field() => {
                 let value = hex(editor.rgb());
                 let outline = editor.outline;
+                let indicator = editor.indicator;
                 picker.closing = true;
                 if outline {
                     let mut prefs = self.prefs.clone();
@@ -3022,6 +3046,11 @@ impl App {
                     if self.look.bar.outline_width <= 0.0 {
                         prefs.extra.insert("barOutlineWidth".into(), 1.0.into());
                     }
+                    self.save_preferences_direct(prefs);
+                } else if indicator {
+                    let mut prefs = self.prefs.clone();
+                    prefs.extra.insert("dockIndicatorColor".into(), value.into());
+                    prefs.extra.insert("dockIndicatorMode".into(), "custom".into());
                     self.save_preferences_direct(prefs);
                 } else {
                     self.save_look_preference("themeColour", value.into());
