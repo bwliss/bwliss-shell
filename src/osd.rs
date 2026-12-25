@@ -609,6 +609,7 @@ pub struct OsdStatusTracker {
     /// echo and must not pop the brightness OSD. `(expected, polls left)`
     /// bounds the suppression so a failed apply can't mute real changes.
     brightness_suppress: Option<(u8, u8)>,
+    brightness_delta_at: Option<std::time::Instant>,
     locks_seen: bool,
     capslock: Option<bool>,
     numlock: Option<bool>,
@@ -633,6 +634,7 @@ impl Default for OsdStatusTracker {
             brightness_seen: false,
             brightness: None,
             brightness_suppress: None,
+            brightness_delta_at: None,
             locks_seen: false,
             capslock: None,
             numlock: None,
@@ -701,27 +703,48 @@ impl OsdStatusTracker {
         self.brightness_suppress = Some((percent.min(100), 8));
     }
 
+    pub fn note_brightness_delta(&mut self) {
+        self.brightness_delta_at = Some(std::time::Instant::now());
+    }
+
+    pub fn brightness_delta_recent(&self, window: std::time::Duration) -> bool {
+        self.brightness_delta_at
+            .is_some_and(|at| at.elapsed() < window)
+    }
+
     pub fn observe_brightness(&mut self, brightness: Option<u8>) -> Option<OsdModel> {
         let previous = self.brightness;
         let seen = self.brightness_seen;
         self.brightness_seen = true;
-        self.brightness = brightness;
-        if !seen || brightness == previous {
+        if !seen {
+            self.brightness = brightness;
+            return None;
+        }
+        if self.brightness_delta_recent(std::time::Duration::from_millis(500)) {
             return None;
         }
         if let Some((expected, polls_left)) = self.brightness_suppress {
             if brightness.is_some_and(|value| value.min(100).abs_diff(expected) <= 1) {
                 self.brightness_suppress = None;
+                self.brightness = brightness;
                 return None;
             }
             if polls_left <= 1 {
                 self.brightness_suppress = None;
+                self.brightness = brightness;
                 // Expired without seeing our echo: fall through and
                 // report this as the real change it likely is.
             } else {
+                // Keep the optimistic `self.brightness` intact while suppressed
+                // so a lagging sysfs poll cannot yank the next keybind delta backwards.
                 self.brightness_suppress = Some((expected, polls_left - 1));
                 return None;
             }
+        } else {
+            self.brightness = brightness;
+        }
+        if brightness == previous {
+            return None;
         }
         brightness
             .map(|percent| OsdModel::new(OsdKind::Brightness, f32::from(percent.min(100)), false))

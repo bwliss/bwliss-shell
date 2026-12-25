@@ -120,6 +120,8 @@ pub struct KeybindsUiModel {
     pub draft_pill_idx: f32,
     pub tab_fade: f32,
     pub draft_tab_fade: f32,
+    pub filter_slide: glint::SlideView,
+    pub draft_slide: glint::SlideView,
     pub switch_anim: HashMap<String, f32>,
     pub hover_anim: HashMap<String, f32>,
     pub press_anim: HashMap<String, f32>,
@@ -149,6 +151,8 @@ impl Default for KeybindsUiModel {
             draft_pill_idx: 0.0,
             tab_fade: 1.0,
             draft_tab_fade: 1.0,
+            filter_slide: glint::SlideView::horizontal(6).with_duration(0.28),
+            draft_slide: glint::SlideView::horizontal(5).with_duration(0.28),
             switch_anim: HashMap::new(),
             hover_anim: HashMap::new(),
             press_anim: HashMap::new(),
@@ -1290,11 +1294,11 @@ pub fn paint(
                     }
                     cy += total_rows as f32 * (item_h + row_gap) + 10.0;
                 }
-                ci.append_transformed(
-                    &target_scene,
-                    (0.0, (1.0 - kb.draft_tab_fade) * 6.0),
-                    kb.draft_tab_fade.clamp(0.05, 1.0),
-                );
+                let draft_cat = draft_cat_index(draft.category);
+                let draft_dx = kb.draft_slide.offset(draft_cat, cw * 0.16);
+                let draft_a = (kb.draft_tab_fade * (1.0 - (draft_dx.abs() / (cw * 0.16).max(1.0)) * 0.65))
+                    .clamp(0.05, 1.0);
+                ci.append_transformed(&target_scene, (draft_dx, 0.0), draft_a);
 
                 // Footer buttons with spring hover/press radius morphing
                 let save_w = 124.0;
@@ -1404,9 +1408,11 @@ pub fn paint(
         y += (full_h + 12.0) * ct;
     }
 
-    // Bind rows with animated tab crossfade, switches, and expressive buttons
-    let list_fade = kb.tab_fade.clamp(0.0, 1.0);
-    let list_shift = (1.0 - list_fade) * 6.0;
+    // Bind rows with SlideView horizontal tab slide, switches, and expressive buttons
+    let list_cat = filter_cat_index(kb.filter_category);
+    let list_slide_x = kb.filter_slide.offset(list_cat, w * 0.16);
+    let list_fade = (kb.tab_fade * (1.0 - (list_slide_x.abs() / (w * 0.16).max(1.0)) * 0.65))
+        .clamp(0.0, 1.0);
     let visible = filtered_binds(kb);
     if visible.is_empty() {
         let a = edge_alpha(y, 58.0) * list_fade;
@@ -1422,7 +1428,7 @@ pub fn paint(
                 FontFamily::Sans,
                 TextAnchor::Center,
             );
-            scene.append_transformed(&empty, (0.0, list_shift), a);
+            scene.append_transformed(&empty, (list_slide_x, 0.0), a);
         }
     } else {
         for (idx, bind) in visible.iter().enumerate() {
@@ -1595,7 +1601,7 @@ pub fn paint(
                     FontFamily::Icons,
                     TextAnchor::Center,
                 );
-                scene.append_transformed(&rs, (0.0, list_shift), row_a);
+                scene.append_transformed(&rs, (list_slide_x, 0.0), row_a);
             }
             y += BIND_ROW_H;
         }

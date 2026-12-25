@@ -92,7 +92,14 @@ impl App {
             dirty |= step_exp(&mut kb.draft_pill_idx, draft_target, 17.0, dt, reduced);
         }
 
-        // Crossfade recovery after tab/filter change
+        // SlideView transitions + crossfade recovery after tab/filter change
+        if reduced {
+            kb.filter_slide.snap_to(kb.filter_slide.page());
+            kb.draft_slide.snap_to(kb.draft_slide.page());
+        } else {
+            dirty |= kb.filter_slide.advance(dt);
+            dirty |= kb.draft_slide.advance(dt);
+        }
         dirty |= step_exp(&mut kb.tab_fade, 1.0, 12.0, dt, reduced);
         dirty |= step_exp(&mut kb.draft_tab_fade, 1.0, 12.0, dt, reduced);
 
@@ -180,7 +187,9 @@ impl App {
                 self.ensure_keybinds_loaded();
                 if let Some(s) = self.settings.as_mut() {
                     let d = KeybindDraft::new_empty();
-                    s.keybinds.draft_pill_idx = draft_cat_index(d.category) as f32;
+                    let d_idx = draft_cat_index(d.category);
+                    s.keybinds.draft_pill_idx = d_idx as f32;
+                    s.keybinds.draft_slide.snap_to(d_idx);
                     s.keybinds.open = true;
                     s.keybinds.closing_draft = None;
                     s.keybinds.draft = Some(d);
@@ -220,6 +229,7 @@ impl App {
                 if let Some(s) = self.settings.as_mut() {
                     if s.keybinds.filter_category != cat {
                         s.keybinds.filter_category = cat;
+                        s.keybinds.filter_slide.set_page(filter_cat_index(cat));
                         s.keybinds.tab_fade = 0.22;
                     }
                     s.keybinds.reset_armed = false;
@@ -249,7 +259,9 @@ impl App {
                 if let Some(s) = self.settings.as_mut() {
                     if let Some(bind) = s.keybinds.binds.iter().find(|b| b.id == id) {
                         let d = KeybindDraft::from_existing(bind);
-                        s.keybinds.draft_pill_idx = draft_cat_index(d.category) as f32;
+                        let d_idx = draft_cat_index(d.category);
+                        s.keybinds.draft_pill_idx = d_idx as f32;
+                        s.keybinds.draft_slide.snap_to(d_idx);
                         s.keybinds.closing_draft = None;
                         s.keybinds.draft = Some(d);
                         s.keybinds.draft_tab_fade = 0.35;
@@ -287,6 +299,7 @@ impl App {
                     if let Some(draft) = s.keybinds.draft.as_mut() {
                         if draft.category != cat {
                             draft.category = cat;
+                            s.keybinds.draft_slide.set_page(draft_cat_index(cat));
                             s.keybinds.draft_tab_fade = 0.20;
                         }
                         s.keybinds.capturing = None;

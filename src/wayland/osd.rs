@@ -548,6 +548,8 @@ impl App {
 
     pub(super) fn apply_atomical_osd_events(&mut self, events: &[atomical::OsdEvent]) {
         use atomical::osd_event_kind as k;
+        let has_bright_delta = events.iter().any(|ev| ev.kind == k::BRIGHTNESS_DELTA);
+        let has_vol_delta = events.iter().any(|ev| ev.kind == k::VOLUME_DELTA);
         for ev in events {
             match ev.kind {
                 k::VOLUME_DELTA => {
@@ -556,7 +558,8 @@ impl App {
                         .current_audio(OsdKind::Volume)
                         .unwrap_or((50, false));
                     let next = (i32::from(cur) + i32::from(ev.delta)).clamp(0, 100) as u8;
-                    self.show_audio_osd(OsdKind::Volume, next, muted);
+                    let next_muted = if ev.delta > 0 { false } else { muted };
+                    self.show_audio_osd(OsdKind::Volume, next, next_muted);
                 }
                 k::VOLUME_MUTE_TOGGLE => {
                     let (cur, muted) = self
@@ -583,15 +586,27 @@ impl App {
                         })
                         .unwrap_or(50);
                     let next = (i32::from(cur) + i32::from(ev.delta)).clamp(0, 100) as u8;
+                    self.osd_tracker.note_brightness_delta();
                     self.osd_tracker.suppress_brightness(next);
                     self.show_audio_osd(OsdKind::Brightness, next, false);
                 }
                 k::BRIGHTNESS_PERCENT => {
+                    if has_bright_delta
+                        || self
+                            .osd_tracker
+                            .brightness_delta_recent(Duration::from_millis(500))
+                    {
+                        continue;
+                    }
                     let pct = ev.value.min(100);
                     self.osd_tracker.suppress_brightness(pct);
                     self.osd_tracker.record_audio(OsdKind::Brightness, pct, false);
                     if let Some(surface) = self.osd.as_mut() {
-                        if surface.active && surface.model.kind == OsdKind::Brightness && surface.drag.is_none() {
+                        if surface.active
+                            && surface.model.kind == OsdKind::Brightness
+                            && surface.drag.is_none()
+                            && (f32::from(pct) - surface.value_to).abs() >= 1.5
+                        {
                             surface.model.value = f32::from(pct);
                             surface.value_to = f32::from(pct);
                             self.dirty_osd = true;
@@ -599,6 +614,9 @@ impl App {
                     }
                 }
                 k::VOLUME_PERCENT => {
+                    if has_vol_delta {
+                        continue;
+                    }
                     let pct = ev.value.min(100);
                     let muted = (ev.flags & 1) != 0;
                     self.osd_tracker.record_audio(OsdKind::Volume, pct, muted);
