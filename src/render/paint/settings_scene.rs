@@ -4167,6 +4167,27 @@ fn paint_vendor_badge(
             Some("developer_board"),
         )
     };
+    if lower == "kitwm" {
+        scene.round_rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            12.0,
+            palette.container_highest,
+        );
+        scene.text_anchored(
+            rect.cx(),
+            text_vcenter(rect.cy(), 22.0),
+            "K",
+            22.0,
+            700,
+            palette.on_surface,
+            FontFamily::Sans,
+            TextAnchor::Center,
+        );
+        return;
+    }
     scene.round_rect(rect.x, rect.y, rect.w, rect.h, 12.0, bg);
     if let Some(key) = logo_key {
         if let Some(asset) = vendor_svg_asset(key) {
@@ -4216,9 +4237,19 @@ fn paint_spec_card(
     paint_vendor_badge(scene, badge, badge_hint, palette);
     let tx = badge.right() + 14.0;
     let tw = (rect.right() - 18.0 - tx).max(40.0);
+    let label_y = if detail.is_empty() {
+        rect.y + 24.0
+    } else {
+        rect.y + 18.0
+    };
+    let value_y = if detail.is_empty() {
+        rect.y + 42.0
+    } else {
+        rect.y + 36.0
+    };
     scene.text(
         tx,
-        rect.y + 18.0,
+        label_y,
         capped_text(label, tw, 11.5),
         11.5,
         550,
@@ -4227,7 +4258,7 @@ fn paint_spec_card(
     );
     scene.text(
         tx,
-        rect.y + 36.0,
+        value_y,
         capped_text(value, tw, 14.0),
         14.0,
         650,
@@ -4418,7 +4449,7 @@ pub fn paint_about_page(
         [6.0, 16.0, 6.0, 6.0],
         "Graphics",
         &model.adapter,
-        "wgpu on Vulkan",
+        "",
         &model.adapter,
     );
     y += card_h + gap;
@@ -4427,17 +4458,17 @@ pub fn paint_about_page(
         scene,
         palette,
         Rect::new(x, y, half_w, card_h),
-        [6.0, 6.0, 6.0, 6.0],
+        [6.0, 6.0, 6.0, 16.0],
         "Memory",
         &specs.memory,
-        "System RAM",
+        "",
         "ram",
     );
     paint_spec_card(
         scene,
         palette,
         Rect::new(x + half_w + gap, y, right_w, card_h),
-        [6.0, 6.0, 6.0, 6.0],
+        [6.0, 6.0, 16.0, 6.0],
         "Operating system",
         &specs.os,
         &format!("Kernel {}", specs.kernel),
@@ -4445,15 +4476,16 @@ pub fn paint_about_page(
     );
     y += card_h + gap;
 
+    let comp_x = x + (w - half_w) * 0.5;
     paint_spec_card(
         scene,
         palette,
-        Rect::new(x, y, w, card_h),
-        [6.0, 6.0, 16.0, 16.0],
-        "Compositor & renderer",
+        Rect::new(comp_x, y, half_w, card_h),
+        [16.0, 16.0, 16.0, 16.0],
+        "Compositor",
         "KitWM on Wayland",
-        "Vulkan backend · shared GPU state via libatomical · software adapters rejected",
-        "vulkan",
+        "",
+        "kitwm",
     );
     y += card_h + 30.0;
 
