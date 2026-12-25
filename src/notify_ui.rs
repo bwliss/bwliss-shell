@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use bwliss_shell::design::{STATE_HOVER, STATE_PRESSED};
 use bwliss_shell::icons::IconAsset;
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::notify::{
@@ -12,6 +13,7 @@ use bwliss_shell::notify::{
 use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widgets::{local_utc_offset_minutes, DateTime};
 
+use crate::media_dialog::IconButtonAnim;
 use crate::render::{icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 
 mod motion;
@@ -105,6 +107,19 @@ pub struct LeavingPopup {
     pub notification: Notification,
     pub progress: f32,
     pub y: f32,
+    pub start_dy: f32,
+}
+
+/// One notification card leaving the shade history while animating out.
+#[derive(Clone, Debug)]
+pub struct LeavingShadeCard {
+    pub notification: Notification,
+    pub progress: f32,
+    pub y: f32,
+    pub height: f32,
+    pub start_dx: f32,
+    pub show_app_name: bool,
+    pub show_avatar: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -114,19 +129,83 @@ pub enum NotifyRow {
     Card(u32),
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct ControlMotion {
     pub hover: f32,
     pub press: f32,
+    pub radius_t: f32,
+    pub icon_scale: f32,
+    pub jelly_stretch: f32,
+    pub tint_t: f32,
+    pub fill: f32,
+}
+
+impl Default for ControlMotion {
+    fn default() -> Self {
+        Self {
+            hover: 0.0,
+            press: 0.0,
+            radius_t: 0.0,
+            icon_scale: 1.0,
+            jelly_stretch: 0.0,
+            tint_t: 0.0,
+            fill: 0.0,
+        }
+    }
 }
 
 impl ControlMotion {
+    pub fn from_anim(anim: &IconButtonAnim) -> Self {
+        Self {
+            hover: anim.hover_t.clamp(0.0, 1.0),
+            press: anim.press_t.clamp(0.0, 1.0),
+            radius_t: anim.radius_t,
+            icon_scale: anim.icon_scale.max(0.5),
+            jelly_stretch: anim.jelly_stretch,
+            tint_t: anim.tint_t.clamp(0.0, 1.0),
+            fill: anim.fill.clamp(0.0, 1.0),
+        }
+    }
+
     pub fn layer(self) -> f32 {
-        self.hover.max(self.press) * 0.08 + self.press * 0.06
+        (STATE_HOVER * self.hover)
+            .max(STATE_PRESSED * self.press)
+            .clamp(0.0, STATE_PRESSED)
     }
 
     pub fn scale(self) -> f32 {
-        1.0 + self.hover * 0.035 - self.press * 0.105
+        self.icon_scale.max(0.5)
+    }
+
+    pub fn jelly_rect(self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        let spread = if w > 0.0 {
+            (2.0 * h / w).clamp(0.2, 0.8)
+        } else {
+            0.7
+        };
+        let bw = (w * (1.0 - self.jelly_stretch * spread)).max(1.0);
+        let bh = (h * (1.0 + self.jelly_stretch)).max(1.0);
+        let cx = x + w * 0.5;
+        let cy = y + h * 0.5;
+        (cx - bw * 0.5, cy - bh * 0.5, bw, bh)
+    }
+}
+
+impl NotifyHit {
+    pub fn supports_ripple(&self) -> bool {
+        matches!(
+            self,
+            Self::Close(_)
+                | Self::Invoke(_, _)
+                | Self::OpenSettings
+                | Self::ClearAll
+                | Self::ToggleDnd
+                | Self::ToggleGroup(_)
+                | Self::ClearGroup(_)
+                | Self::ExpandAll
+                | Self::ReplyOpen(_)
+                | Self::ReplySend(_)
+        )
     }
 }
 
@@ -135,11 +214,28 @@ impl ControlMotion {
 pub struct NotifyUiState {
     pub hover: Option<NotifyHit>,
     pub controls: HashMap<NotifyHit, ControlMotion>,
+    pub control_anims: HashMap<NotifyHit, IconButtonAnim>,
+    pub card_hover: HashMap<u32, f32>,
     pub row_offsets: HashMap<NotifyRow, f32>,
     pub pressed: Option<NotifyHit>,
+    pub dnd_t: f32,
+    pub dnd_animating: bool,
+    pub dnd_pulse: f32,
+    pub ripple: Option<(NotifyHit, (f32, f32), glint::widgets::RippleTween)>,
     /// Smooth pixel scroll offset for the shade history.
     pub scroll_px: f32,
+    pub scrollbar_alpha: f32,
+    pub scrollbar_hover_t: f32,
+    pub scrollbar_drag_t: f32,
+    pub drag_card: Option<(u32, f32, f32)>,
     pub expanded_groups: HashSet<String>,
+    /// Live unfold progress `0.0..=1.0` for groups currently animating.
+    /// Missing entries default to settled (`1.0` if expanded, `0.0` if collapsed).
+    pub group_progress: HashMap<String, f32>,
+    /// Shade card arrival progress `0.0..=1.0`; missing entries are settled.
+    pub shade_enter: HashMap<u32, f32>,
+    /// Shade cards currently exiting the history list.
+    pub shade_leaving: Vec<LeavingShadeCard>,
     pub reply_open: Option<u32>,
     pub reply_text: String,
     /// Shared edit caret/anchor byte indices into `reply_text`.
@@ -157,10 +253,23 @@ impl Default for NotifyUiState {
         Self {
             hover: None,
             controls: HashMap::new(),
+            control_anims: HashMap::new(),
+            card_hover: HashMap::new(),
             row_offsets: HashMap::new(),
             pressed: None,
+            dnd_t: 0.0,
+            dnd_animating: false,
+            dnd_pulse: 0.0,
+            ripple: None,
             scroll_px: 0.0,
+            scrollbar_alpha: 0.0,
+            scrollbar_hover_t: 0.0,
+            scrollbar_drag_t: 0.0,
+            drag_card: None,
             expanded_groups: HashSet::new(),
+            group_progress: HashMap::new(),
+            shade_enter: HashMap::new(),
+            shade_leaving: Vec::new(),
             reply_open: None,
             reply_text: String::new(),
             reply_cursor: 0,
@@ -173,6 +282,22 @@ impl Default for NotifyUiState {
 }
 
 impl NotifyUiState {
+    pub fn group_progress_for(&self, key: &str, expanded: bool) -> f32 {
+        self.group_progress
+            .get(key)
+            .copied()
+            .unwrap_or(if expanded { 1.0 } else { 0.0 })
+            .clamp(0.0, 1.0)
+    }
+
+    pub fn dnd_effective_t(&self, dnd: bool) -> f32 {
+        if self.dnd_animating {
+            self.dnd_t.clamp(0.0, 1.0)
+        } else {
+            f32::from(dnd)
+        }
+    }
+
     pub fn control(&self, hit: &NotifyHit) -> ControlMotion {
         control_motion(
             Some(&self.controls),
@@ -180,6 +305,151 @@ impl NotifyUiState {
             self.pressed.as_ref(),
             hit,
         )
+    }
+
+    pub fn card_hover_t(&self, id: u32) -> f32 {
+        card_hover_value(Some(&self.card_hover), self.hover.as_ref(), id)
+    }
+
+    pub fn start_ripple(&mut self, hit: NotifyHit, local: (f32, f32), reduced: bool, scale: f32) {
+        if reduced {
+            self.ripple = None;
+            return;
+        }
+        let mut tween = glint::widgets::RippleTween::new();
+        tween.duration_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        tween.start();
+        self.ripple = Some((hit, local, tween));
+    }
+
+    pub fn ripple_active(&self) -> bool {
+        self.ripple
+            .as_ref()
+            .is_some_and(|(_, _, tween)| tween.is_active())
+    }
+
+    pub fn advance_ripple(&mut self, dt: f32, reduced: bool) -> bool {
+        let mut finished = false;
+        let mut active = false;
+        if let Some((_, _, tween)) = &mut self.ripple {
+            if reduced {
+                tween.snap();
+            } else {
+                active = tween.advance(dt);
+            }
+            finished = !tween.is_active();
+        }
+        if finished {
+            self.ripple = None;
+        }
+        active
+    }
+
+    pub fn advance_control_anims(
+        &mut self,
+        dt: f32,
+        dnd: bool,
+        look: &LookConfig,
+        reduced: bool,
+    ) -> bool {
+        let time_scale = (look.motion_scale * bwliss_shell::look::MOTION_BASELINE).max(0.0);
+        for hit in [self.hover.as_ref(), self.pressed.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            self.control_anims
+                .entry(hit.clone())
+                .or_insert_with(|| IconButtonAnim::new(0.0, false));
+        }
+        if dnd || self.dnd_t > 0.001 {
+            self.control_anims
+                .entry(NotifyHit::ToggleDnd)
+                .or_insert_with(|| IconButtonAnim::new(f32::from(dnd), dnd));
+        }
+        let mut changed = false;
+        let hover_hit = self.hover.clone();
+        let pressed_hit = self.pressed.clone();
+        self.control_anims.retain(|hit, anim| {
+            let hovered = hover_hit.as_ref() == Some(hit);
+            let pressed = pressed_hit.as_ref() == Some(hit) && hovered;
+            let active = matches!(hit, NotifyHit::ToggleDnd) && dnd;
+            let target_fill = if active { 1.0 } else { 0.0 };
+            anim.sync(active, target_fill, hovered, pressed, look, reduced);
+            changed |= anim.advance(dt, time_scale);
+            let motion = ControlMotion::from_anim(anim);
+            let keep = anim.is_animating()
+                || hovered
+                || pressed
+                || active
+                || motion.hover > 0.001
+                || motion.press > 0.001
+                || motion.tint_t > 0.001;
+            if keep {
+                self.controls.insert(hit.clone(), motion);
+            } else {
+                self.controls.remove(hit);
+            }
+            keep
+        });
+        let target_dnd = f32::from(dnd);
+        let dnd_diff = target_dnd - self.dnd_t;
+        if dnd_diff.abs() > 0.001 {
+            self.dnd_t = if reduced {
+                target_dnd
+            } else {
+                let secs = (look.ms(220.0) / 1000.0).max(0.05);
+                self.dnd_t + dnd_diff * (1.0 - (-dt.max(0.0) * 4.8 / secs).exp())
+            };
+            changed = true;
+        } else {
+            self.dnd_t = target_dnd;
+        }
+        if self.dnd_pulse > 0.002 {
+            self.dnd_pulse = if reduced {
+                0.0
+            } else {
+                self.dnd_pulse * (1.0 - (1.0 - (-dt.max(0.0) * 10.0).exp()))
+            };
+            changed = true;
+        } else {
+            self.dnd_pulse = 0.0;
+        }
+        self.dnd_animating = !reduced && ((self.dnd_t - target_dnd).abs() > 0.002 || self.dnd_pulse > 0.002);
+
+        let hovered_card = self.hover.as_ref().and_then(|hit| match hit {
+            NotifyHit::Close(id)
+            | NotifyHit::Default(id)
+            | NotifyHit::ReplyOpen(id)
+            | NotifyHit::Invoke(id, _)
+            | NotifyHit::ReplySend(id)
+            | NotifyHit::ReplyInput(id) => Some(*id),
+            _ => None,
+        });
+        if let Some(id) = hovered_card {
+            self.card_hover.entry(id).or_insert(0.0);
+        }
+        let card_step = if reduced {
+            1.0
+        } else {
+            let secs = (look.ms(150.0) / 1000.0).max(0.001);
+            1.0 - (-dt.max(0.0) * 5.0 / secs).exp()
+        };
+        self.card_hover.retain(|id, val| {
+            let target = f32::from(hovered_card == Some(*id));
+            let diff = target - *val;
+            if diff.abs() > 0.004 {
+                *val = if reduced { target } else { *val + diff * card_step };
+                changed = true;
+            } else {
+                *val = target;
+            }
+            *val > 0.004 || target > 0.0
+        });
+        changed
     }
 
     pub fn advance_controls(&mut self, step: f32) -> bool {
@@ -202,6 +472,8 @@ impl NotifyUiState {
                     *value + diff * step
                 };
             }
+            motion.radius_t = motion.press;
+            motion.icon_scale = 1.0 - 0.08 * motion.press;
             motion.hover > 0.0 || motion.press > 0.0 || hover > 0.0 || press > 0.0
         });
         changed
@@ -263,12 +535,15 @@ pub struct NotificationsUi {
     pub content_clip: Option<HitBox>,
     hits: Vec<(HitBox, NotifyHit)>,
     pub history_area: Option<HitBox>,
+    pub scrollbar_track: Option<HitBox>,
     pub history_has_more: bool,
     pub max_scroll: f32,
     #[allow(dead_code)]
     pub popup_overflow: usize,
     /// Settled popup card rectangles keyed by notification id.
     pub popup_rects: Vec<(u32, HitBox)>,
+    /// Last painted shade card rectangles keyed by notification id.
+    pub shade_rects: Vec<(u32, HitBox)>,
     pub row_targets: HashMap<NotifyRow, f32>,
 }
 
@@ -465,12 +740,16 @@ fn current_time_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn panel_outline(theme: &ThemePalette) -> Rgba {
+    rgba(theme.outline_variant, 0.45)
+}
+
 fn card_outline(theme: &ThemePalette) -> Rgba {
     rgba(theme.outline_variant, 0.35)
 }
 
 fn panel_surface(theme: &ThemePalette, look: &LookConfig) -> Rgba {
-    rgba(theme.surface_container_low, glass_alpha(look))
+    rgba(theme.surface_container, glass_alpha(look))
 }
 
 fn card_surface(theme: &ThemePalette, look: &LookConfig, shade: bool) -> Rgba {
@@ -514,6 +793,37 @@ fn state_layer(color: Rgba, t: f32) -> Rgba {
     with_alpha(color, color[3] * t.clamp(0.0, 1.0))
 }
 
+fn paint_ripple(
+    scene: &mut Scene,
+    ripple: Option<&(NotifyHit, (f32, f32), glint::widgets::RippleTween)>,
+    hit: &NotifyHit,
+    rect: HitBox,
+    radii: [f32; 4],
+    tint: Rgba,
+) {
+    let Some((ripple_hit, local, tween)) = ripple else {
+        return;
+    };
+    if ripple_hit != hit {
+        return;
+    }
+    let (grow, fade) = tween.progress();
+    let clamped = (
+        local.0.clamp(0.0, rect.w.max(0.0)),
+        local.1.clamp(0.0, rect.h.max(0.0)),
+    );
+    glint::widgets::press_ripple(
+        scene,
+        glint::render::Rect::new(rect.x, rect.y, rect.w, rect.h),
+        radii,
+        clamped,
+        grow,
+        fade,
+        0.12,
+        tint,
+    );
+}
+
 #[derive(Clone, Copy)]
 pub struct CardOptions<'a> {
     shade: bool,
@@ -525,6 +835,8 @@ pub struct CardOptions<'a> {
     hover: Option<&'a NotifyHit>,
     pressed: Option<&'a NotifyHit>,
     controls: Option<&'a HashMap<NotifyHit, ControlMotion>>,
+    card_hover: Option<&'a HashMap<u32, f32>>,
+    ripple: Option<&'a (NotifyHit, (f32, f32), glint::widgets::RippleTween)>,
     reply_open: bool,
     reply_text: &'a str,
     reply_cursor: usize,
@@ -545,6 +857,8 @@ impl<'a> Default for CardOptions<'a> {
             hover: None,
             pressed: None,
             controls: None,
+            card_hover: None,
+            ripple: None,
             reply_open: false,
             reply_text: "",
             reply_cursor: 0,
@@ -559,8 +873,18 @@ pub struct CardPaint {
     height: f32,
 }
 
-fn card_hovered(options: &CardOptions<'_>, id: u32) -> bool {
-    options.hover.is_some_and(|hit| match hit {
+fn card_hover_value(
+    card_hover: Option<&HashMap<u32, f32>>,
+    hover: Option<&NotifyHit>,
+    id: u32,
+) -> f32 {
+    if let Some(map) = card_hover {
+        if let Some(value) = map.get(&id).copied() {
+            return value.clamp(0.0, 1.0);
+        }
+        return 0.0;
+    }
+    let hovered = hover.is_some_and(|hit| match hit {
         NotifyHit::Close(card) | NotifyHit::Default(card) | NotifyHit::ReplyOpen(card) => {
             *card == id
         }
@@ -568,7 +892,16 @@ fn card_hovered(options: &CardOptions<'_>, id: u32) -> bool {
             *card == id
         }
         _ => false,
-    })
+    });
+    f32::from(hovered)
+}
+
+fn card_hovered(options: &CardOptions<'_>, id: u32) -> bool {
+    card_hover_t(options, id) > 0.01
+}
+
+fn card_hover_t(options: &CardOptions<'_>, id: u32) -> f32 {
+    card_hover_value(options.card_hover, options.hover, id)
 }
 
 fn control_motion(
@@ -579,10 +912,19 @@ fn control_motion(
 ) -> ControlMotion {
     match controls {
         Some(controls) => controls.get(hit).copied().unwrap_or_default(),
-        None => ControlMotion {
-            hover: f32::from(hover == Some(hit)),
-            press: f32::from(pressed == Some(hit) && hover == Some(hit)),
-        },
+        None => {
+            let h = f32::from(hover == Some(hit));
+            let p = f32::from(pressed == Some(hit) && hover == Some(hit));
+            ControlMotion {
+                hover: h,
+                press: p,
+                radius_t: p,
+                icon_scale: 1.0 - 0.08 * p,
+                jelly_stretch: 0.0,
+                tint_t: 0.0,
+                fill: 0.0,
+            }
+        }
     }
 }
 
@@ -722,10 +1064,12 @@ pub fn build_notifications_ui_animated(
             content_clip: None,
             hits,
             history_area: None,
+            scrollbar_track: None,
             history_has_more: false,
             max_scroll: 0.0,
             popup_overflow: 0,
             popup_rects: Vec::new(),
+            shade_rects: Vec::new(),
             row_targets: HashMap::new(),
         };
     }
@@ -775,7 +1119,7 @@ pub fn build_notifications_ui_animated(
             &scratch,
             (card_x + card_w, leaving.y),
             1.0 - 0.06 * eased,
-            (0.0, -eased * look.dp(18.0)),
+            (0.0, leaving.start_dy - eased * look.dp(22.0)),
             1.0 - eased,
         );
     }
@@ -804,6 +1148,8 @@ pub fn build_notifications_ui_animated(
             hover: state.hover.as_ref(),
             pressed: state.pressed.as_ref(),
             controls: Some(&state.controls),
+            card_hover: Some(&state.card_hover),
+            ripple: state.ripple.as_ref(),
             inline_reply: prefs.notif_inline_reply,
             reply_open: state.reply_open == Some(notification.id),
             reply_text: &state.reply_text,
@@ -838,16 +1184,26 @@ pub fn build_notifications_ui_animated(
             h: paint.height,
         };
         popup_rects.push((notification.id, card_box));
+        let (drag_dx, drag_dy, drag_alpha) = match state.drag_card {
+            Some((id, dx, dy)) if id == notification.id => {
+                let threshold = look.dp(34.0).max(24.0);
+                let up = (-dy).max(0.0);
+                let resistance = if dy > 0.0 { dy * 0.25 } else { dy };
+                let alpha = (1.0 - (up / (threshold * 2.2)) * 0.65).clamp(0.25, 1.0);
+                (dx * 0.2, resistance, alpha)
+            }
+            _ => (0.0, 0.0, 1.0),
+        };
         if enter_t < 1.0 {
             scene.append_scaled_transformed(
                 &scratch,
                 (card_x + card_w, painted_y),
                 0.94 + 0.06 * eased,
-                (0.0, -(1.0 - eased) * look.dp(12.0)),
-                eased.clamp(0.0, 1.0),
+                (drag_dx, drag_dy - (1.0 - eased) * look.dp(12.0)),
+                (eased * drag_alpha).clamp(0.0, 1.0),
             );
         } else {
-            scene.append_transformed(&scratch, (0.0, 0.0), 1.0);
+            scene.append_transformed(&scratch, (drag_dx, drag_dy), drag_alpha);
             hits.extend(scratch_hits);
         }
         y += paint.height + gap;
@@ -930,10 +1286,12 @@ pub fn build_notifications_ui_animated(
         content_clip: None,
         hits,
         history_area: None,
+        scrollbar_track: None,
         history_has_more: false,
         max_scroll: 0.0,
         popup_overflow: overflow,
         popup_rects,
+        shade_rects: Vec::new(),
         row_targets,
     }
 }
@@ -1052,6 +1410,7 @@ mod tests {
             notification: items[1].clone(),
             progress: 0.2,
             y: 46.0,
+            start_dy: 0.0,
         });
         let ui = build_notifications_ui_animated(
             &snapshot,
@@ -2319,5 +2678,394 @@ mod tests {
             summary.y,
             close.y
         );
+    }
+
+    #[test]
+    fn control_anims_drive_jelly_corner_morph_and_dnd_icon_fill() {
+        let look = LookConfig::default();
+        let mut state = NotifyUiState::default();
+        state.hover = Some(NotifyHit::ClearAll);
+        state.pressed = Some(NotifyHit::ClearAll);
+        assert!(state.advance_control_anims(0.016, true, &look, false));
+        let pressed = state.control(&NotifyHit::ClearAll);
+        assert!(pressed.hover > 0.0);
+        assert!(pressed.press > 0.0);
+        assert!(pressed.radius_t > 0.0);
+        assert!(pressed.icon_scale < 1.0);
+        if look.jelly_motion {
+            assert!(pressed.jelly_stretch.abs() > 0.0);
+        }
+        for _ in 0..25 {
+            state.advance_control_anims(0.02, true, &look, false);
+        }
+        assert!((state.dnd_t - 1.0).abs() < 0.02);
+        let dnd_motion = state.control(&NotifyHit::ToggleDnd);
+        assert!((dnd_motion.fill - 1.0).abs() < 0.02);
+
+        state.pressed = None;
+        state.hover = None;
+        assert!(state.advance_control_anims(0.016, false, &look, true));
+        assert_eq!(state.dnd_t, 0.0);
+    }
+
+    #[test]
+    fn press_ripple_bakes_into_shade_buttons_and_respects_reduced_motion() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let snapshot = NotificationStoreSnapshot {
+            popups: Vec::new(),
+            history: vec![notification(1, "Mail", "Hello", "World")],
+            unread_count: 1,
+            dnd: false,
+        };
+        let mut state = NotifyUiState::default();
+        state.start_ripple(NotifyHit::ToggleDnd, (12.0, 12.0), false, 1.0);
+        assert!(state.ripple_active());
+        assert!(state.advance_ripple(0.08, false));
+        let ui = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &state,
+            2_000,
+            false,
+        );
+        let chrome = ui.chrome.expect("shade chrome layer");
+        assert!(chrome
+            .rects
+            .iter()
+            .any(|rect| matches!(rect.mask, glint::render::RectMask::Circle { .. })));
+
+        state.start_ripple(NotifyHit::ToggleDnd, (12.0, 12.0), true, 1.0);
+        assert!(!state.ripple_active());
+    }
+
+    #[test]
+    fn scrollbar_track_exposes_hitbox_and_respects_alpha_hover_and_drag() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let snapshot = NotificationStoreSnapshot {
+            popups: Vec::new(),
+            history: (1..=14)
+                .rev()
+                .map(|id| notification(id, &format!("App{id}"), &format!("Title {id}"), "Body"))
+                .collect(),
+            unread_count: 14,
+            dnd: false,
+        };
+        let mut state = NotifyUiState::default();
+        let hidden = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            true,
+            &theme,
+            &look,
+            960.0,
+            460.0,
+            46.0,
+            &HashMap::new(),
+            &state,
+            2_000,
+            false,
+        );
+        let track = hidden.scrollbar_track.expect("scrollable track hitbox");
+        let hidden_chrome = hidden.chrome.expect("chrome");
+        assert!(!hidden_chrome
+            .rects
+            .iter()
+            .any(|rect| rect.x >= track.x - 4.0 && rect.w < 10.0 && rect.h > 10.0));
+
+        state.scrollbar_alpha = 1.0;
+        state.scrollbar_hover_t = 1.0;
+        state.scrollbar_drag_t = 1.0;
+        let visible = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            true,
+            &theme,
+            &look,
+            960.0,
+            460.0,
+            46.0,
+            &HashMap::new(),
+            &state,
+            2_000,
+            false,
+        );
+        let visible_chrome = visible.chrome.expect("chrome");
+        let thumb = visible_chrome
+            .rects
+            .iter()
+            .find(|rect| rect.x >= track.x - 4.0 && rect.w < 12.0 && rect.h > 10.0)
+            .expect("visible scrollbar thumb");
+        assert!(thumb.w > look.dp(4.0));
+        assert!(thumb.fill[0] > 0.9 && thumb.fill[1] > 0.9 && thumb.fill[2] > 0.9);
+    }
+
+    #[test]
+    fn swipe_drag_shifts_shade_and_popup_cards_with_fade() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let item = notification(1, "Chat", "Swipe me", "Drag test");
+        let snapshot = NotificationStoreSnapshot {
+            popups: vec![item.clone()],
+            history: vec![item],
+            unread_count: 1,
+            dnd: false,
+        };
+        let mut rest = NotifyUiState::default();
+        let base_shade = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &rest,
+            2_000,
+            false,
+        );
+        rest.drag_card = Some((1, 42.0, 0.0));
+        let dragged_shade = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &rest,
+            2_000,
+            false,
+        );
+        let base_x = base_shade
+            .content
+            .as_ref()
+            .unwrap()
+            .texts
+            .iter()
+            .find(|t| t.text == "Swipe me")
+            .unwrap()
+            .x;
+        let dragged_title = dragged_shade
+            .content
+            .as_ref()
+            .unwrap()
+            .texts
+            .iter()
+            .find(|t| t.text == "Swipe me")
+            .unwrap();
+        assert!((dragged_title.x - (base_x + 42.0)).abs() < 0.01);
+        assert!(dragged_title.color[3] < 1.0);
+
+        rest.drag_card = Some((1, 0.0, -30.0));
+        let dragged_popup = build_notifications_ui_animated(
+            &snapshot,
+            &NotificationPrefs::default(),
+            false,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &rest,
+            2_000,
+            false,
+        );
+        let popup_title = dragged_popup
+            .scene
+            .texts
+            .iter()
+            .find(|t| t.text == "Swipe me")
+            .unwrap();
+        assert!(popup_title.color[3] < 1.0);
+    }
+
+    #[test]
+    fn group_unfold_interpolates_panel_height_and_crossfades_cards() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let prefs = NotificationPrefs::default();
+        let mut a = notification(2, "Chat", "Newest", "Body two");
+        a.timestamp_ms = 2_000;
+        let mut b = notification(1, "Chat", "Older", "Body one");
+        b.timestamp_ms = 1_500;
+        let snapshot = NotificationStoreSnapshot {
+            popups: Vec::new(),
+            history: vec![a, b],
+            unread_count: 2,
+            dnd: false,
+        };
+        let build = |state: &NotifyUiState| {
+            build_notifications_ui_animated(
+                &snapshot,
+                &prefs,
+                true,
+                &theme,
+                &look,
+                960.0,
+                700.0,
+                46.0,
+                &HashMap::new(),
+                state,
+                2_000,
+                false,
+            )
+        };
+        let collapsed = build(&NotifyUiState::default());
+        let collapsed_h = collapsed.scene.rects[0].h;
+
+        let mut expanded_state = NotifyUiState::default();
+        expanded_state.expanded_groups.insert("chat".to_owned());
+        let expanded = build(&expanded_state);
+        let expanded_h = expanded.scene.rects[0].h;
+        assert!(expanded_h > collapsed_h + look.dp(40.0));
+
+        let mut mid_state = expanded_state.clone();
+        mid_state.group_progress.insert("chat".to_owned(), 0.5);
+        let mid = build(&mid_state);
+        let mid_h = mid.scene.rects[0].h;
+        assert!(mid_h > collapsed_h && mid_h < expanded_h);
+        assert!(mid.scene.texts.iter().any(|t| t.text == "Older"));
+        assert!(mid.scene.texts.iter().any(|t| t.text == "Chat · 2"));
+        assert!(mid.hit_box(&NotifyHit::ToggleGroup("chat".to_owned())).is_some());
+    }
+
+    #[test]
+    fn dnd_toggle_crossfades_status_and_empty_state() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let prefs = NotificationPrefs::default();
+        let empty = NotificationStoreSnapshot::default();
+        let mut state = NotifyUiState::default();
+        state.dnd_animating = true;
+        state.dnd_t = 0.3;
+        state.dnd_pulse = 0.6;
+        let ui = build_notifications_ui_animated(
+            &empty,
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &state,
+            2_000,
+            false,
+        );
+        let chrome = ui.chrome.expect("chrome layer");
+        assert!(chrome
+            .rects
+            .iter()
+            .any(|rect| matches!(rect.mask, glint::render::RectMask::SoftShadow(_))));
+        assert!(chrome.texts.iter().any(|t| t.text == "Nothing waiting"));
+        assert!(chrome
+            .texts
+            .iter()
+            .any(|t| t.text == "Do Not Disturb · 0 waiting" && t.fade_right.is_some()));
+        let content = ui.content.expect("content layer");
+        assert!(content.texts.iter().any(|t| t.text == "done_all"));
+        assert!(content.texts.iter().any(|t| t.text == "bedtime"));
+        assert!(content
+            .texts
+            .iter()
+            .any(|t| t.text == "New notifications will show up here"));
+        assert!(content
+            .texts
+            .iter()
+            .any(|t| t.text == "Notifications are being held back"));
+    }
+
+    #[test]
+    fn shade_arrival_expands_height_and_leaving_card_has_no_hits() {
+        let theme = ThemePalette::default();
+        let look = LookConfig::default();
+        let prefs = NotificationPrefs::default();
+        let item = notification(1, "Mail", "Incoming", "Body");
+        let snapshot = NotificationStoreSnapshot {
+            popups: Vec::new(),
+            history: vec![item.clone()],
+            unread_count: 1,
+            dnd: false,
+        };
+        let settled = build_notifications_ui_animated(
+            &snapshot,
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &NotifyUiState::default(),
+            2_000,
+            false,
+        );
+        let mut entering_state = NotifyUiState::default();
+        entering_state.shade_enter.insert(1, 0.25);
+        let entering = build_notifications_ui_animated(
+            &snapshot,
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &entering_state,
+            2_000,
+            false,
+        );
+        assert!(entering.scene.rects[0].h < settled.scene.rects[0].h);
+        assert!(entering.hit_box(&NotifyHit::Close(1)).is_none());
+
+        let mut leaving_state = NotifyUiState::default();
+        leaving_state.shade_leaving.push(LeavingShadeCard {
+            notification: item,
+            progress: 0.4,
+            y: 120.0,
+            height: 72.0,
+            start_dx: 90.0,
+            show_app_name: true,
+            show_avatar: true,
+        });
+        let leaving = build_notifications_ui_animated(
+            &NotificationStoreSnapshot::default(),
+            &prefs,
+            true,
+            &theme,
+            &look,
+            960.0,
+            600.0,
+            46.0,
+            &HashMap::new(),
+            &leaving_state,
+            2_000,
+            false,
+        );
+        let content = leaving.content.as_ref().expect("content layer");
+        let title = content
+            .texts
+            .iter()
+            .find(|t| t.text == "Incoming")
+            .expect("leaving card painted");
+        assert!(title.color[3] < 1.0);
+        assert!(leaving.hit_box(&NotifyHit::Close(1)).is_none());
     }
 }

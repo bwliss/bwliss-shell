@@ -66,6 +66,16 @@ fn settle_entry_hover_hit(
     ui?.hit(x, y)
 }
 
+fn shade_scroll_spring(target: f32) -> glint::motion::Spring {
+    glint::motion::Spring::new(
+        target,
+        glint::motion::SpringSpec {
+            damping: 1.0,
+            stiffness: 320.0,
+        },
+    )
+}
+
 fn place_reply_click(
     edit: &mut glint::text_input::TextEdit,
     x: f32,
@@ -184,10 +194,15 @@ impl App {
                 .iter()
                 .find_map(|(id, rect)| (*id == leaving.id).then_some(*rect))
             {
+                let start_dy = match surface.state.drag_card {
+                    Some((id, _, dy)) if id == leaving.id => dy,
+                    _ => 0.0,
+                };
                 surface.popup_leaving.push(PopupLeaving {
                     notification: leaving.clone(),
                     started: now,
                     y: rect.y,
+                    start_dy,
                 });
                 if surface.popup_leaving.len() > crate::notify_ui::MAX_VISIBLE_POPUPS {
                     surface.popup_leaving.remove(0);
@@ -201,6 +216,82 @@ impl App {
             surface.state.popup_enter.clear();
         }
         if !surface.popup_arrivals.is_empty() || !surface.popup_leaving.is_empty() {
+            self.dirty_notifications = true;
+        }
+    }
+
+    pub(super) fn note_shade_transitions(
+        &mut self,
+        old: &NotificationStoreSnapshot,
+        new: &NotificationStoreSnapshot,
+        stagger_exit: bool,
+    ) {
+        let now = Instant::now();
+        let Some(surface) = self.notify_surface.as_mut() else {
+            return;
+        };
+        if self.motion.reduced {
+            surface.shade_arrivals.clear();
+            surface.shade_leaving.clear();
+            surface.state.shade_enter.clear();
+            return;
+        }
+        let mut entering = Vec::new();
+        for item in &new.history {
+            if !old.history.iter().any(|prev| prev.id == item.id) {
+                entering.push(item.id);
+                surface.shade_arrivals.insert(item.id, now);
+                surface.state.shade_enter.insert(item.id, 0.0);
+            }
+        }
+        if !entering.is_empty() {
+            surface
+                .shade_leaving
+                .retain(|leaving| !entering.contains(&leaving.notification.id));
+        }
+        let mut exit_idx = 0usize;
+        for leaving in &old.history {
+            if new.history.iter().any(|item| item.id == leaving.id) {
+                continue;
+            }
+            if surface
+                .shade_leaving
+                .iter()
+                .any(|item| item.notification.id == leaving.id)
+            {
+                continue;
+            }
+            if let Some(rect) = surface
+                .shade_rects
+                .iter()
+                .find_map(|(id, rect)| (*id == leaving.id).then_some(*rect))
+            {
+                let start_dx = match surface.state.drag_card {
+                    Some((id, dx, _)) if id == leaving.id => dx,
+                    _ => 0.0,
+                };
+                let delay_s = if stagger_exit {
+                    (exit_idx.min(6) as f32) * 0.03
+                } else {
+                    0.0
+                };
+                exit_idx += 1;
+                surface.shade_leaving.push(ShadeLeaving {
+                    notification: leaving.clone(),
+                    started: now,
+                    delay_s,
+                    y: rect.y,
+                    height: rect.h,
+                    start_dx,
+                });
+                if surface.shade_leaving.len() > 16 {
+                    surface.shade_leaving.remove(0);
+                }
+            }
+            surface.shade_arrivals.remove(&leaving.id);
+            surface.state.shade_enter.remove(&leaving.id);
+        }
+        if !surface.shade_arrivals.is_empty() || !surface.shade_leaving.is_empty() {
             self.dirty_notifications = true;
         }
     }
@@ -239,7 +330,9 @@ impl App {
                                 snapshot.history.len()
                             );
                         }
-                        if !self.notifications_open {
+                        if self.notifications_open {
+                            self.note_shade_transitions(&old, &snapshot, false);
+                        } else {
                             self.note_popup_transitions(&old, &snapshot);
                         }
                         self.notify_snapshot = snapshot;
@@ -356,7 +449,13 @@ impl App {
     pub(super) fn tick_notify_animations(&mut self, dt: f32) {
         let look_ms_arrive = self.look.bar_ms(260.0) / 1000.0;
         let look_ms_leave = self.look.bar_ms(200.0) / 1000.0;
+        let look_ms_shade_arrive = self.look.bar_ms(300.0) / 1000.0;
+        let look_ms_shade_leave = self.look.bar_ms(240.0) / 1000.0;
         let reduced = self.motion.reduced;
+        let dnd = self.notify_snapshot.dnd;
+        let look = self.look.clone();
+        let time_scale = (look.motion_scale * bwliss_shell::look::MOTION_BASELINE).max(0.0);
+        let now = Instant::now();
         let mut rebuild = false;
         let mut redraw = false;
         let mut finished_popups = false;
@@ -364,37 +463,144 @@ impl App {
             let step = if reduced {
                 1.0
             } else {
-                let seconds = (self.look.bar_ms(160.0) / 1000.0).max(0.001);
+                let seconds = (look.bar_ms(180.0) / 1000.0).max(0.001);
                 1.0 - (-dt.max(0.0) * 5.0 / seconds).exp()
             };
-            rebuild |= surface.state.advance_controls(step);
+            let ripple_dt = now
+                .saturating_duration_since(surface.ripple_last)
+                .as_secs_f32()
+                .min(0.1);
+            surface.ripple_last = now;
+            if dnd != surface.dnd_last {
+                surface.dnd_last = dnd;
+                if !reduced {
+                    surface.state.dnd_pulse = 1.0;
+                    surface.state.dnd_animating = true;
+                }
+            }
+            rebuild |= surface.state.advance_control_anims(dt, dnd, &look, reduced);
+            rebuild |= surface.state.advance_ripple(ripple_dt, reduced);
             surface.state.row_offsets.retain(|_, offset| {
                 *offset *= 1.0 - step;
                 rebuild = true;
                 offset.abs() > 0.1
             });
+            if let Some((id, dx, dy)) = surface.drag_snapback {
+                if reduced {
+                    surface.drag_snapback = None;
+                    if surface
+                        .state
+                        .drag_card
+                        .is_some_and(|(cur, _, _)| cur == id)
+                    {
+                        surface.state.drag_card = None;
+                    }
+                    rebuild = true;
+                } else {
+                    let decay = 1.0 - (-dt.max(0.0) * 18.0).exp();
+                    let next_dx = dx * (1.0 - decay);
+                    let next_dy = dy * (1.0 - decay);
+                    if next_dx.abs() < 0.35 && next_dy.abs() < 0.35 {
+                        surface.drag_snapback = None;
+                        surface.state.drag_card = None;
+                    } else {
+                        surface.drag_snapback = Some((id, next_dx, next_dy));
+                        surface.state.drag_card = Some((id, next_dx, next_dy));
+                    }
+                    rebuild = true;
+                }
+            }
             if surface.state.reply_open.is_some()
                 && surface.state.reply_history.tick_blink(unix_millis_now())
             {
+                rebuild = true;
+            }
+            let sb_alpha_target = if surface.sb_hover || surface.sb_dragging {
+                1.0
+            } else {
+                surface
+                    .scroll_at
+                    .map(|at| {
+                        let elapsed = now.saturating_duration_since(at).as_secs_f32();
+                        if elapsed < 1.0 {
+                            1.0
+                        } else {
+                            (1.0 - (elapsed - 1.0) / 0.6).clamp(0.0, 1.0)
+                        }
+                    })
+                    .unwrap_or(0.0)
+            };
+            if (surface.state.scrollbar_alpha - sb_alpha_target).abs() > 0.004 {
+                surface.state.scrollbar_alpha = if reduced {
+                    sb_alpha_target
+                } else {
+                    surface.state.scrollbar_alpha
+                        + (sb_alpha_target - surface.state.scrollbar_alpha)
+                            * (1.0 - (-dt.max(0.0) * 16.0).exp())
+                };
+                rebuild = true;
+            } else if surface.state.scrollbar_alpha != sb_alpha_target {
+                surface.state.scrollbar_alpha = sb_alpha_target;
+                rebuild = true;
+            } else if sb_alpha_target > 0.0 && sb_alpha_target < 1.0 {
+                rebuild = true;
+            }
+            let sb_hover_tgt = f32::from(surface.sb_hover || surface.sb_dragging);
+            if (surface.sb_hover_t - sb_hover_tgt).abs() > 0.005 {
+                surface.sb_hover_t = if reduced {
+                    sb_hover_tgt
+                } else {
+                    surface.sb_hover_t + (sb_hover_tgt - surface.sb_hover_t) * 0.22
+                };
+                surface.state.scrollbar_hover_t = surface.sb_hover_t;
+                rebuild = true;
+            } else if surface.state.scrollbar_hover_t != sb_hover_tgt {
+                surface.sb_hover_t = sb_hover_tgt;
+                surface.state.scrollbar_hover_t = sb_hover_tgt;
+                rebuild = true;
+            }
+            let sb_drag_tgt = f32::from(surface.sb_dragging);
+            if (surface.sb_drag_t - sb_drag_tgt).abs() > 0.005 {
+                surface.sb_drag_t = if reduced {
+                    sb_drag_tgt
+                } else {
+                    surface.sb_drag_t + (sb_drag_tgt - surface.sb_drag_t) * 0.24
+                };
+                surface.state.scrollbar_drag_t = surface.sb_drag_t;
+                rebuild = true;
+            } else if surface.state.scrollbar_drag_t != sb_drag_tgt {
+                surface.sb_drag_t = sb_drag_tgt;
+                surface.state.scrollbar_drag_t = sb_drag_tgt;
                 rebuild = true;
             }
             if reduced {
                 if !surface.popup_arrivals.is_empty()
                     || !surface.popup_leaving.is_empty()
                     || !surface.state.popup_enter.is_empty()
+                    || !surface.shade_arrivals.is_empty()
+                    || !surface.shade_leaving.is_empty()
+                    || !surface.state.shade_enter.is_empty()
+                    || !surface.group_anims.is_empty()
+                    || !surface.state.group_progress.is_empty()
                 {
                     finished_popups = !surface.popup_leaving.is_empty();
                     surface.popup_arrivals.clear();
                     surface.popup_leaving.clear();
                     surface.state.popup_enter.clear();
+                    surface.shade_arrivals.clear();
+                    surface.shade_leaving.clear();
+                    surface.state.shade_enter.clear();
+                    surface.group_anims.clear();
+                    surface.state.group_progress.clear();
                     rebuild = true;
                 }
                 if (surface.state.scroll_px - surface.scroll_target).abs() > 0.01 {
+                    surface.scroll_spring.retarget(surface.scroll_target);
+                    surface.scroll_spring.snap();
                     surface.state.scroll_px = surface.scroll_target;
                     rebuild = true;
                 }
             } else {
-                let now = Instant::now();
                 let ids: Vec<u32> = surface.popup_arrivals.keys().copied().collect();
                 for id in ids {
                     let Some(start) = surface.popup_arrivals.get(&id).copied() else {
@@ -421,16 +627,68 @@ impl App {
                     rebuild = true;
                     finished_popups = surface.popup_leaving.is_empty();
                 }
-                if surface.state.scroll_px != surface.scroll_target {
-                    let diff = surface.scroll_target - surface.state.scroll_px;
-                    let step = (dt * 18.0).clamp(0.0, 1.0);
-                    let next = if diff.abs() <= 0.35 || step >= 1.0 {
-                        surface.scroll_target
-                    } else {
-                        surface.state.scroll_px + diff * step
+                let shade_ids: Vec<u32> = surface.shade_arrivals.keys().copied().collect();
+                for id in shade_ids {
+                    let Some(start) = surface.shade_arrivals.get(&id).copied() else {
+                        continue;
                     };
-                    if (next - surface.state.scroll_px).abs() > 0.01 {
-                        surface.state.scroll_px = next;
+                    let t = (now.saturating_duration_since(start).as_secs_f32()
+                        / look_ms_shade_arrive.max(0.001))
+                    .clamp(0.0, 1.0);
+                    if t >= 1.0 {
+                        surface.shade_arrivals.remove(&id);
+                        surface.state.shade_enter.remove(&id);
+                    } else {
+                        surface.state.shade_enter.insert(id, t);
+                    }
+                    rebuild = true;
+                }
+                let before_shade_leave = surface.shade_leaving.len();
+                surface.shade_leaving.retain(|leaving| {
+                    let elapsed =
+                        now.saturating_duration_since(leaving.started).as_secs_f32() - leaving.delay_s;
+                    elapsed < look_ms_shade_leave.max(0.001)
+                });
+                if surface.shade_leaving.len() != before_shade_leave {
+                    rebuild = true;
+                }
+                let group_keys: Vec<String> = surface.group_anims.keys().cloned().collect();
+                for key in group_keys {
+                    let Some(anim) = surface.group_anims.get(&key).copied() else {
+                        continue;
+                    };
+                    let t = (now.saturating_duration_since(anim.started).as_secs_f32()
+                        / anim.duration_s.max(0.001))
+                    .clamp(0.0, 1.0);
+                    if t >= 1.0 {
+                        surface.group_anims.remove(&key);
+                        surface.state.group_progress.remove(&key);
+                    } else {
+                        let eased =
+                            crate::render::paint::cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0);
+                        let val = anim.from + (anim.to - anim.from) * eased;
+                        surface.state.group_progress.insert(key, val.clamp(0.0, 1.0));
+                    }
+                    rebuild = true;
+                }
+                if !surface.shade_leaving.is_empty() {
+                    rebuild = true;
+                }
+                surface.scroll_spring.retarget(surface.scroll_target);
+                if !surface.scroll_spring.is_settled() {
+                    let scaled = dt.max(0.0) * time_scale;
+                    if scaled > 0.0 {
+                        surface.scroll_spring.step(scaled);
+                    }
+                    let next = surface.scroll_spring.value;
+                    if (next - surface.state.scroll_px).abs() > 0.01
+                        || surface.scroll_spring.is_settled()
+                    {
+                        surface.state.scroll_px = if surface.scroll_spring.is_settled() {
+                            surface.scroll_target
+                        } else {
+                            next
+                        };
                         rebuild = true;
                     }
                 }
@@ -513,12 +771,28 @@ impl App {
             shade_motion: Default::default(),
             row_targets: HashMap::new(),
             popup_rects: Vec::new(),
+            shade_rects: Vec::new(),
             ui_stale: true,
             closing_at: None,
             keyboard_exclusive: false,
             input_settled: false,
-            state: NotifyUiState::default(),
+            state: NotifyUiState {
+                dnd_t: f32::from(self.notify_snapshot.dnd),
+                ..NotifyUiState::default()
+            },
             scroll_target: 0.0,
+            scroll_spring: shade_scroll_spring(0.0),
+            scroll_at: None,
+            sb_hover: false,
+            sb_dragging: false,
+            sb_hover_t: 0.0,
+            sb_drag_t: 0.0,
+            ripple_last: Instant::now(),
+            drag_snapback: None,
+            group_anims: HashMap::new(),
+            shade_arrivals: HashMap::new(),
+            shade_leaving: Vec::new(),
+            dnd_last: self.notify_snapshot.dnd,
             popup_arrivals: HashMap::new(),
             popup_leaving: Vec::new(),
             drag: None,
@@ -620,7 +894,26 @@ impl App {
                 if surface.closing_at.is_none() {
                     surface.state.scroll_px = 0.0;
                     surface.scroll_target = 0.0;
+                    surface.scroll_spring = shade_scroll_spring(0.0);
                 }
+                surface.scroll_at = Some(Instant::now());
+                surface.sb_hover = false;
+                surface.sb_dragging = false;
+                surface.sb_hover_t = 0.0;
+                surface.sb_drag_t = 0.0;
+                surface.drag_snapback = None;
+                surface.state.drag_card = None;
+                surface.state.ripple = None;
+                surface.state.dnd_t = f32::from(self.notify_snapshot.dnd);
+                surface.state.dnd_animating = false;
+                surface.state.dnd_pulse = 0.0;
+                surface.dnd_last = self.notify_snapshot.dnd;
+                surface.group_anims.clear();
+                surface.state.group_progress.clear();
+                surface.shade_arrivals.clear();
+                surface.state.shade_enter.clear();
+                surface.shade_leaving.clear();
+                surface.shade_rects.clear();
                 surface.state.clear_reply();
                 surface.state.hover = None;
                 surface.state.pressed = None;
@@ -640,10 +933,16 @@ impl App {
     }
 
     pub(super) fn refresh_notify_snapshot(&mut self) {
+        self.refresh_notify_snapshot_with_stagger(false);
+    }
+
+    pub(super) fn refresh_notify_snapshot_with_stagger(&mut self, stagger_exit: bool) {
         let snapshot = Arc::new(self.notifications.snapshot());
         if *snapshot != *self.notify_snapshot {
             let old = self.notify_snapshot.clone();
-            if !self.notifications_open {
+            if self.notifications_open {
+                self.note_shade_transitions(&old, &snapshot, stagger_exit);
+            } else {
                 self.note_popup_transitions(&old, &snapshot);
             }
             self.notify_snapshot = snapshot;
@@ -768,7 +1067,7 @@ impl App {
             }
             NotifyHit::ClearAll => {
                 self.notifications.clear();
-                self.refresh_notify_snapshot();
+                self.refresh_notify_snapshot_with_stagger(true);
             }
             NotifyHit::ToggleDnd => {
                 self.save_notification_setting(
@@ -777,9 +1076,35 @@ impl App {
                 );
             }
             NotifyHit::ToggleGroup(key) => {
+                let now = Instant::now();
+                let reduced = self.motion.reduced;
+                let unfold_s = (self.look.bar_ms(320.0) / 1000.0).max(0.05);
+                let fold_s = (self.look.bar_ms(240.0) / 1000.0).max(0.05);
                 if let Some(surface) = self.notify_surface.as_mut() {
-                    if !surface.state.expanded_groups.remove(&key) {
-                        surface.state.expanded_groups.insert(key);
+                    let was_expanded = surface.state.expanded_groups.contains(&key);
+                    let cur = surface.state.group_progress_for(&key, was_expanded);
+                    let next_expanded = if was_expanded {
+                        surface.state.expanded_groups.remove(&key);
+                        false
+                    } else {
+                        surface.state.expanded_groups.insert(key.clone());
+                        true
+                    };
+                    if reduced {
+                        surface.group_anims.remove(&key);
+                        surface.state.group_progress.remove(&key);
+                    } else {
+                        let to = f32::from(next_expanded);
+                        surface.state.group_progress.insert(key.clone(), cur);
+                        surface.group_anims.insert(
+                            key,
+                            GroupAnim {
+                                from: cur,
+                                to,
+                                started: now,
+                                duration_s: if next_expanded { unfold_s } else { fold_s },
+                            },
+                        );
                     }
                 }
                 self.invalidate_notify_ui();
@@ -805,10 +1130,16 @@ impl App {
                 }
                 if let Some(surface) = self.notify_surface.as_mut() {
                     surface.state.expanded_groups.remove(&key);
+                    surface.group_anims.remove(&key);
+                    surface.state.group_progress.remove(&key);
                 }
-                self.refresh_notify_snapshot();
+                self.refresh_notify_snapshot_with_stagger(true);
             }
             NotifyHit::ExpandAll => {
+                let now = Instant::now();
+                let reduced = self.motion.reduced;
+                let unfold_s = (self.look.bar_ms(320.0) / 1000.0).max(0.05);
+                let fold_s = (self.look.bar_ms(240.0) / 1000.0).max(0.05);
                 let mut groups: HashMap<String, usize> = HashMap::new();
                 for notification in &self.notify_snapshot.history {
                     let app = notification.app_name.trim();
@@ -832,13 +1163,28 @@ impl App {
                     let expand = multi
                         .iter()
                         .any(|key| !surface.state.expanded_groups.contains(key));
-                    if expand {
-                        for key in multi {
-                            surface.state.expanded_groups.insert(key);
+                    for key in multi {
+                        let was_expanded = surface.state.expanded_groups.contains(&key);
+                        let cur = surface.state.group_progress_for(&key, was_expanded);
+                        if expand {
+                            surface.state.expanded_groups.insert(key.clone());
+                        } else {
+                            surface.state.expanded_groups.remove(&key);
                         }
-                    } else {
-                        for key in &multi {
-                            surface.state.expanded_groups.remove(key);
+                        if reduced {
+                            surface.group_anims.remove(&key);
+                            surface.state.group_progress.remove(&key);
+                        } else if (cur - f32::from(expand)).abs() > 0.002 {
+                            surface.state.group_progress.insert(key.clone(), cur);
+                            surface.group_anims.insert(
+                                key,
+                                GroupAnim {
+                                    from: cur,
+                                    to: f32::from(expand),
+                                    started: now,
+                                    duration_s: if expand { unfold_s } else { fold_s },
+                                },
+                            );
                         }
                     }
                 }
@@ -1033,18 +1379,68 @@ impl App {
                     }
                     return;
                 }
-                let hit = self
+                let sb_dragging = self
+                    .notify_surface
+                    .as_ref()
+                    .is_some_and(|surface| surface.sb_dragging);
+                if sb_dragging {
+                    let sb_target = self
+                        .notify_surface
+                        .as_ref()
+                        .and_then(|surface| surface.ui.as_ref())
+                        .and_then(|ui| {
+                            let track = ui.scrollbar_track?;
+                            let frac = ((y - track.y) / track.h.max(1.0)).clamp(0.0, 1.0);
+                            Some(frac * ui.max_scroll.max(0.0))
+                        });
+                    if let (Some(surface), Some(target)) =
+                        (self.notify_surface.as_mut(), sb_target)
+                    {
+                        surface.scroll_target = target;
+                        surface.scroll_spring.retarget(target);
+                        surface.scroll_at = Some(Instant::now());
+                        if self.motion.reduced {
+                            surface.scroll_spring.snap();
+                            surface.state.scroll_px = target;
+                        }
+                        surface.ui_stale = true;
+                        self.dirty_notifications = true;
+                    }
+                    return;
+                }
+                let (hit, over_sb) = self
                     .notify_surface
                     .as_ref()
                     .and_then(|surface| surface.ui.as_ref())
-                    .and_then(|ui| ui.hit(x, y));
+                    .map(|ui| {
+                        (
+                            ui.hit(x, y),
+                            self.notifications_open
+                                && ui.scrollbar_track.is_some_and(|track| track.contains(x, y)),
+                        )
+                    })
+                    .unwrap_or((None, false));
                 let mut dirty = false;
                 if let Some(surface) = self.notify_surface.as_mut() {
+                    if surface.sb_hover != over_sb {
+                        surface.sb_hover = over_sb;
+                        if over_sb {
+                            surface.scroll_at = Some(Instant::now());
+                        }
+                        dirty = true;
+                    }
                     if let Some(drag) = surface.drag.as_mut() {
                         let dx = x - drag.start.0;
                         let dy = y - drag.start.1;
                         if dx.abs() > 4.0 || dy.abs() > 4.0 {
                             drag.moved = true;
+                        }
+                        if drag.moved {
+                            if let Some(id) = drag.card_id {
+                                surface.drag_snapback = None;
+                                surface.state.drag_card = Some((id, dx, dy));
+                                dirty = true;
+                            }
                         }
                     }
                     if surface.state.hover != hit {
@@ -1059,6 +1455,11 @@ impl App {
             PointerEventKind::Leave { .. } => {
                 if let Some(surface) = self.notify_surface.as_mut() {
                     surface.reply_drag = false;
+                    surface.sb_hover = false;
+                    surface.sb_dragging = false;
+                    if let Some((id, dx, dy)) = surface.state.drag_card {
+                        surface.drag_snapback = Some((id, dx, dy));
+                    }
                     let changed = surface.state.hover.take().is_some()
                         | surface.state.pressed.take().is_some()
                         | surface.drag.take().is_some();
@@ -1071,11 +1472,45 @@ impl App {
                 if !input_settled {
                     return;
                 }
-                let hit = self
+                let sb_press = self
                     .notify_surface
                     .as_ref()
                     .and_then(|surface| surface.ui.as_ref())
-                    .and_then(|ui| ui.hit(x, y));
+                    .and_then(|ui| {
+                        let track = ui.scrollbar_track?;
+                        (self.notifications_open && track.contains(x, y)).then(|| {
+                            let frac = ((y - track.y) / track.h.max(1.0)).clamp(0.0, 1.0);
+                            frac * ui.max_scroll.max(0.0)
+                        })
+                    });
+                if let Some(target) = sb_press {
+                    if let Some(surface) = self.notify_surface.as_mut() {
+                        surface.sb_dragging = true;
+                        surface.sb_hover = true;
+                        surface.scroll_target = target;
+                        surface.scroll_spring.retarget(target);
+                        surface.scroll_at = Some(Instant::now());
+                        if self.motion.reduced {
+                            surface.scroll_spring.snap();
+                            surface.state.scroll_px = target;
+                        }
+                        surface.state.hover = None;
+                        surface.state.pressed = None;
+                        surface.drag = None;
+                    }
+                    self.invalidate_notify_ui();
+                    return;
+                }
+                let (hit, hit_rect) = self
+                    .notify_surface
+                    .as_ref()
+                    .and_then(|surface| surface.ui.as_ref())
+                    .map(|ui| {
+                        let hit = ui.hit(x, y);
+                        let rect = hit.as_ref().and_then(|h| ui.hit_box(h));
+                        (hit, rect)
+                    })
+                    .unwrap_or((None, None));
                 if let Some(NotifyHit::ReplyInput(id)) = hit.clone() {
                     let double = self.notify_reply_double_clicked();
                     if let Some(surface) = self.notify_surface.as_mut() {
@@ -1091,9 +1526,21 @@ impl App {
                     surface.reply_drag = false;
                 }
                 let card_id = self.notify_card_at(x, y);
+                let ripple_scale = self.look.ms(1000.0) / 1000.0;
                 if let Some(surface) = self.notify_surface.as_mut() {
                     surface.state.hover = hit.clone();
-                    surface.state.pressed = hit;
+                    surface.state.pressed = hit.clone();
+                    if let (Some(h), Some(rect)) = (hit, hit_rect) {
+                        if h.supports_ripple() {
+                            surface.state.start_ripple(
+                                h,
+                                (x - rect.x, y - rect.y),
+                                self.motion.reduced,
+                                ripple_scale,
+                            );
+                            surface.ripple_last = Instant::now();
+                        }
+                    }
                     surface.drag = Some(NotifyDrag {
                         card_id,
                         start: (x, y),
@@ -1104,6 +1551,18 @@ impl App {
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 if !input_settled {
+                    return;
+                }
+                if self
+                    .notify_surface
+                    .as_ref()
+                    .is_some_and(|surface| surface.sb_dragging)
+                {
+                    if let Some(surface) = self.notify_surface.as_mut() {
+                        surface.sb_dragging = false;
+                        surface.scroll_at = Some(Instant::now());
+                    }
+                    self.invalidate_notify_ui();
                     return;
                 }
                 if self
@@ -1153,11 +1612,31 @@ impl App {
                     if should_dismiss {
                         self.notifications.close(id);
                         self.refresh_notify_snapshot();
+                    }
+                    if let Some(surface) = self.notify_surface.as_mut() {
+                        surface.state.drag_card = None;
+                        surface.drag_snapback = None;
+                    }
+                    if should_dismiss {
                         return;
                     }
                 }
                 if drag.as_ref().is_some_and(|drag| drag.moved) {
+                    if let Some(surface) = self.notify_surface.as_mut() {
+                        if let Some((id, dx, dy)) = surface.state.drag_card {
+                            if self.motion.reduced {
+                                surface.state.drag_card = None;
+                                surface.drag_snapback = None;
+                            } else {
+                                surface.drag_snapback = Some((id, dx, dy));
+                            }
+                        }
+                    }
                     return;
+                }
+                if let Some(surface) = self.notify_surface.as_mut() {
+                    surface.state.drag_card = None;
+                    surface.drag_snapback = None;
                 }
                 if let (Some(pressed), Some(released)) = (pressed, hit) {
                     if pressed == released {
@@ -1212,11 +1691,14 @@ impl App {
                 };
                 if let Some(surface) = self.notify_surface.as_mut() {
                     let target = (surface.scroll_target + px).clamp(0.0, max_scroll.max(0.0));
+                    surface.scroll_at = Some(Instant::now());
                     if (target - surface.scroll_target).abs() > 0.01 {
                         surface.scroll_target = target;
+                        surface.scroll_spring.retarget(target);
                         surface.state.hover = None;
                         surface.state.pressed = None;
                         if self.motion.reduced {
+                            surface.scroll_spring.snap();
                             surface.state.scroll_px = target;
                         }
                     }
@@ -1283,6 +1765,7 @@ impl App {
                 .map(|surface| surface.state.clone())
                 .unwrap_or_default();
             let leave_secs = (self.look.bar_ms(200.0) / 1000.0).max(0.001);
+            let shade_leave_secs = (self.look.bar_ms(240.0) / 1000.0).max(0.001);
             state_clone.leaving = self
                 .notify_surface
                 .as_ref()
@@ -1298,6 +1781,34 @@ impl App {
                                 notification: leaving.notification.clone(),
                                 progress: progress.clamp(0.0, 1.0),
                                 y: leaving.y,
+                                start_dy: leaving.start_dy,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            state_clone.shade_leaving = self
+                .notify_surface
+                .as_ref()
+                .map(|surface| {
+                    surface
+                        .shade_leaving
+                        .iter()
+                        .filter_map(|leaving| {
+                            let elapsed = (now
+                                .saturating_duration_since(leaving.started)
+                                .as_secs_f32()
+                                - leaving.delay_s)
+                                .max(0.0);
+                            let progress = elapsed / shade_leave_secs;
+                            (progress < 1.0).then(|| crate::notify_ui::LeavingShadeCard {
+                                notification: leaving.notification.clone(),
+                                progress: progress.clamp(0.0, 1.0),
+                                y: leaving.y,
+                                height: leaving.height,
+                                start_dx: leaving.start_dx,
+                                show_app_name: true,
+                                show_avatar: true,
                             })
                         })
                         .collect()
@@ -1305,12 +1816,23 @@ impl App {
                 .unwrap_or_default();
             let mut icons: std::collections::HashMap<u32, Arc<IconAsset>> =
                 std::collections::HashMap::new();
-            for notification in snap.history.iter().chain(snap.popups.iter()).chain(
-                self.notify_surface
-                    .as_ref()
-                    .into_iter()
-                    .flat_map(|surface| surface.popup_leaving.iter().map(|l| &l.notification)),
-            ) {
+            for notification in snap
+                .history
+                .iter()
+                .chain(snap.popups.iter())
+                .chain(
+                    self.notify_surface
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|surface| surface.popup_leaving.iter().map(|l| &l.notification)),
+                )
+                .chain(
+                    self.notify_surface
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|surface| surface.shade_leaving.iter().map(|l| &l.notification)),
+                )
+            {
                 if let Some(asset) = resolve_notification_icon(&mut self.icons, notification) {
                     icons.insert(notification.id, asset);
                 }
@@ -1337,7 +1859,10 @@ impl App {
             let max_scroll = ui.max_scroll;
             if let Some(surface) = self.notify_surface.as_mut() {
                 let mut retargeted = false;
-                if !self.motion.reduced && surface.closing_at.is_none() {
+                if !self.motion.reduced
+                    && surface.closing_at.is_none()
+                    && surface.group_anims.is_empty()
+                {
                     surface
                         .state
                         .row_offsets
@@ -1360,8 +1885,13 @@ impl App {
                     ui = build(&state_clone);
                 }
                 surface.row_targets.clone_from(&ui.row_targets);
+                surface.shade_rects.clone_from(&ui.shade_rects);
                 surface.state.scroll_px = surface.state.scroll_px.clamp(0.0, max_scroll);
                 surface.scroll_target = surface.scroll_target.clamp(0.0, max_scroll);
+                surface.scroll_spring.retarget(surface.scroll_target);
+                if max_scroll <= 0.5 {
+                    surface.scroll_at = None;
+                }
                 surface.ui = Some(ui);
                 surface.ui_stale = false;
             }
@@ -1489,9 +2019,18 @@ impl App {
                         }
                     }
                 }
-                (_, Some(background), Some(content), Some(chrome)) => self
-                    .renderer
-                    .render_layers(target, &[background, content, chrome]),
+                (_, Some(background), Some(content), Some(chrome)) => {
+                    let mut background = background.clone();
+                    if let Some(face) = background.rects.first_mut() {
+                        face.radii = self.look.bar_panel_radii(
+                            face.radii[0],
+                            (face.x, face.x + face.w),
+                            Some((anchor.x, anchor.x + anchor.w)),
+                        );
+                    }
+                    self.renderer
+                        .render_layers(target, &[&background, content, chrome])
+                }
                 _ => self.renderer.render(target, &ui.scene),
             }
         };
@@ -1512,6 +2051,22 @@ impl App {
                     }
                     keep_dirty |= !surface.popup_arrivals.is_empty()
                         || !surface.popup_leaving.is_empty()
+                        || !surface.shade_arrivals.is_empty()
+                        || !surface.shade_leaving.is_empty()
+                        || !surface.group_anims.is_empty()
+                        || !surface.state.row_offsets.is_empty()
+                        || surface.state.ripple_active()
+                        || surface.state.control_anims.values().any(|a| a.is_animating())
+                        || surface.state.card_hover.values().any(|&v| v > 0.004 && v < 0.996)
+                        || surface.state.dnd_animating
+                        || (surface.state.dnd_t - f32::from(self.notify_snapshot.dnd)).abs() > 0.004
+                        || (surface.sb_hover_t - f32::from(surface.sb_hover || surface.sb_dragging)).abs() > 0.005
+                        || (surface.sb_drag_t - f32::from(surface.sb_dragging)).abs() > 0.005
+                        || surface.drag_snapback.is_some()
+                        || surface.scroll_at.is_some_and(|at| {
+                            now.saturating_duration_since(at) < Duration::from_millis(1650)
+                        })
+                        || !surface.scroll_spring.is_settled()
                         || (surface.state.scroll_px - surface.scroll_target).abs() > 0.01;
                     if !surface.presented_logged {
                         surface.presented_logged = true;

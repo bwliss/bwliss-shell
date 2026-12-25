@@ -507,12 +507,25 @@ pub struct NotificationSurface {
     pub shade_motion: crate::notify_ui::ShadeMotion,
     pub row_targets: HashMap<crate::notify_ui::NotifyRow, f32>,
     pub popup_rects: Vec<(u32, crate::notify_ui::HitBox)>,
+    pub shade_rects: Vec<(u32, crate::notify_ui::HitBox)>,
     pub ui_stale: bool,
     pub closing_at: Option<Instant>,
     pub keyboard_exclusive: bool,
     pub input_settled: bool,
     pub state: NotifyUiState,
     pub scroll_target: f32,
+    pub scroll_spring: glint::motion::Spring,
+    pub scroll_at: Option<Instant>,
+    pub sb_hover: bool,
+    pub sb_dragging: bool,
+    pub sb_hover_t: f32,
+    pub sb_drag_t: f32,
+    pub ripple_last: Instant,
+    pub drag_snapback: Option<(u32, f32, f32)>,
+    pub group_anims: HashMap<String, GroupAnim>,
+    pub shade_arrivals: HashMap<u32, Instant>,
+    pub shade_leaving: Vec<ShadeLeaving>,
+    pub dnd_last: bool,
     pub popup_arrivals: HashMap<u32, Instant>,
     pub popup_leaving: Vec<PopupLeaving>,
     pub drag: Option<NotifyDrag>,
@@ -533,6 +546,25 @@ pub struct PopupLeaving {
     pub notification: Notification,
     pub started: Instant,
     pub y: f32,
+    pub start_dy: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ShadeLeaving {
+    pub notification: Notification,
+    pub started: Instant,
+    pub delay_s: f32,
+    pub y: f32,
+    pub height: f32,
+    pub start_dx: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GroupAnim {
+    pub from: f32,
+    pub to: f32,
+    pub started: Instant,
+    pub duration_s: f32,
 }
 
 #[derive(Clone, Debug)]

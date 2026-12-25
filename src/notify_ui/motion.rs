@@ -84,7 +84,37 @@ impl ShadeMotion {
         if !morph.animating {
             return (None, morph.done);
         }
-        let (frame, blur, _, _) = paint_panel_rect_morph(scene.clone(), face, morph);
+        let clip_rect = {
+            let x = morph.rect.x.max(face.x);
+            let y = morph.rect.y.max(face.y);
+            let right = morph.rect.right().min(face.right());
+            let bottom = morph.rect.bottom().min(face.bottom());
+            if right > x && bottom > y {
+                Rect::new(x, y, right - x, bottom - y)
+            } else {
+                morph.rect
+            }
+        };
+        let radii = look.bar_panel_radii(
+            morph.radius,
+            (clip_rect.x, clip_rect.right()),
+            Some((anchor.x, anchor.right())),
+        );
+        let (mut frame, blur, _, _) = paint_panel_rect_morph(scene.clone(), face, morph);
+        frame.clip = Some([clip_rect.x, clip_rect.y, clip_rect.w, clip_rect.h]);
+        if let Some(face_rect) = frame.rects.iter_mut().find(|rect| {
+            (rect.x - morph.rect.x).abs() < 1.0
+                && (rect.y - morph.rect.y).abs() < 1.0
+                && (rect.w - morph.rect.w).abs() < 1.0
+                && (rect.h - morph.rect.h).abs() < 1.0
+        }) {
+            face_rect.x = clip_rect.x;
+            face_rect.y = clip_rect.y;
+            face_rect.w = clip_rect.w;
+            face_rect.h = clip_rect.h;
+            face_rect.radii = radii;
+        }
+        morph.rect = clip_rect;
         (Some((frame.blurred(blur), morph)), false)
     }
 }

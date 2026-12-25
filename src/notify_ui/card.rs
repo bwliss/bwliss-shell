@@ -293,7 +293,7 @@ pub fn draw_card(
     let height = pad_y + content_h + pad_y;
 
     let radius = card_corner_radius(look, shade, height);
-    let hovered = card_hovered(&options, notification.id);
+    let hover_t = card_hover_t(&options, notification.id);
     let mut fill = card_surface(theme, look, shade);
     // A collapsed group has decorative sheets behind its front card.
     // Keep their edges from showing through the text and icon surface.
@@ -307,13 +307,26 @@ pub fn draw_card(
             if theme.is_light() { 0.22 } else { 0.14 },
         );
     }
-    if hovered {
-        fill = mix(fill, rgba(theme.on_surface, 1.0), 0.045);
+    if hover_t > 0.002 {
+        fill = mix(fill, rgba(theme.on_surface, 1.0), 0.05 * hover_t);
     }
-    let border_color = if urgent {
+    let base_border = if urgent {
         rgba(theme.error, if theme.is_light() { 0.45 } else { 0.55 })
     } else {
         card_outline(theme)
+    };
+    let border_color = if hover_t > 0.002 {
+        mix(
+            base_border,
+            if urgent {
+                rgba(theme.error, 0.72)
+            } else {
+                rgba(theme.outline, 0.55)
+            },
+            hover_t * 0.6,
+        )
+    } else {
+        base_border
     };
     scene.outlined_round_rect(x, y, width, height, radius, 1.0, fill, border_color);
 
@@ -442,14 +455,14 @@ pub fn draw_card(
                 .map(str::to_owned)
                 .unwrap_or_else(|| group_key(notification)),
         );
-        let hover = hit_hovered(&options, &toggle_hit) || hovered;
-        let pressed = hit_pressed(&options, &toggle_hit);
+        let motion = options.control(&toggle_hit);
+        let hover = motion.hover.max(hover_t);
         let count_x = close_x - look.dp(4.0) - count_w;
         let count_y = close_y + (close_size - count_h) * 0.5;
         let count_bg = mix(
             rgba(theme.surface_container_highest, 1.0),
             text_primary(theme),
-            if hover { 0.08 } else { 0.0 },
+            0.08 * hover,
         );
         scene.round_rect(count_x, count_y, count_w, count_h, count_h * 0.5, count_bg);
         scene.text_anchored(
@@ -462,28 +475,35 @@ pub fn draw_card(
             FontFamily::Sans,
             TextAnchor::Center,
         );
-        if hover || pressed {
-            scene.circle(
-                close_x + close_size * 0.5,
-                close_y + close_size * 0.5,
-                close_size * 0.5,
-                state_layer(text_primary(theme), if pressed { 0.12 } else { 0.07 }),
-            );
-        }
-        let icon_sz = look.dp(15.0).max(12.0);
-        scene.text_anchored(
-            close_x + close_size * 0.5,
-            icon_vcenter(close_y + close_size * 0.5, icon_sz),
+        let chev_color = mix(text_secondary(theme), text_primary(theme), hover);
+        let chev_rect = glint::render::Rect::new(close_x, close_y, close_size, close_size);
+        let (chev_box, chev_rad) = crate::media_dialog::draw_icon_button_animated(
+            scene,
+            chev_rect,
             "expand_more",
-            icon_sz,
-            400,
-            if hover {
-                text_primary(theme)
-            } else {
-                text_secondary(theme)
+            look.dp(15.0).max(12.0),
+            chev_color,
+            look,
+            hover,
+            motion.press,
+            motion.radius_t,
+            motion.icon_scale,
+            motion.jelly_stretch,
+            0.0,
+            None,
+        );
+        paint_ripple(
+            scene,
+            options.ripple,
+            &toggle_hit,
+            HitBox {
+                x: chev_box.x,
+                y: chev_box.y,
+                w: chev_box.w,
+                h: chev_box.h,
             },
-            FontFamily::Icons,
-            TextAnchor::Center,
+            [chev_rad; 4],
+            chev_color,
         );
         hits.push((
             HitBox {
@@ -497,28 +517,39 @@ pub fn draw_card(
     } else if options.show_close {
         let close_hit = NotifyHit::Close(notification.id);
         let motion = options.control(&close_hit);
-        if motion.layer() > 0.0 {
-            scene.circle(
-                close_x + close_size * 0.5,
-                close_y + close_size * 0.5,
-                close_size * 0.5 * motion.scale(),
-                state_layer(text_primary(theme), motion.layer()),
-            );
-        }
-        let icon_sz = look.dp(15.0).max(12.0) * motion.scale();
-        scene.text_anchored(
-            close_x + close_size * 0.5,
-            icon_vcenter(close_y + close_size * 0.5, icon_sz),
+        let resting_ink = mix(
+            state_layer(text_secondary(theme), 0.62),
+            text_primary(theme),
+            hover_t.max(motion.hover),
+        );
+        let close_rect = glint::render::Rect::new(close_x, close_y, close_size, close_size);
+        let (btn_box, btn_rad) = crate::media_dialog::draw_icon_button_animated(
+            scene,
+            close_rect,
             "close",
-            icon_sz,
-            400,
-            if motion.hover > 0.0 || hovered {
-                text_primary(theme)
-            } else {
-                state_layer(text_secondary(theme), 0.62)
+            look.dp(15.0).max(12.0),
+            resting_ink,
+            look,
+            motion.hover,
+            motion.press,
+            motion.radius_t,
+            motion.icon_scale,
+            motion.jelly_stretch,
+            0.0,
+            None,
+        );
+        paint_ripple(
+            scene,
+            options.ripple,
+            &close_hit,
+            HitBox {
+                x: btn_box.x,
+                y: btn_box.y,
+                w: btn_box.w,
+                h: btn_box.h,
             },
-            FontFamily::Icons,
-            TextAnchor::Center,
+            [btn_rad; 4],
+            resting_ink,
         );
         hits.push((
             HitBox {
@@ -647,6 +678,15 @@ pub fn draw_card(
             let pad_in = reply_input_pad_x(look);
             let send_hit = NotifyHit::ReplySend(notification.id);
             let has_text = !options.reply_text.is_empty();
+            scene.soft_shadow_round_rect(
+                text_x,
+                ay,
+                box_w,
+                reply_row_h,
+                reply_row_h * 0.5,
+                look.dp(4.0).max(2.0),
+                color_alpha(accent(theme), 0.22),
+            );
             scene.outlined_round_rect(
                 text_x,
                 ay,
@@ -684,51 +724,55 @@ pub fn draw_card(
                 NotifyHit::ReplyInput(notification.id),
             ));
             let send_x = text_x + box_w + gap;
-            let pressed = hit_pressed(&options, &send_hit);
-            let send_hover = hit_hovered(&options, &send_hit);
+            let send_motion = options.control(&send_hit);
             let send_bg = if has_text {
-                mix(
-                    accent(theme),
-                    text_primary(theme),
-                    if pressed {
-                        0.12
-                    } else if send_hover {
-                        0.06
-                    } else {
-                        0.0
-                    },
-                )
+                accent(theme)
             } else {
-                mix(
-                    rgba(theme.surface_container_highest, 1.0),
-                    text_primary(theme),
-                    if send_hover { 0.07 } else { 0.0 },
-                )
+                rgba(theme.surface_container_highest, 1.0)
             };
-            scene.round_rect(
-                send_x,
-                ay,
-                send_size,
-                reply_row_h,
-                if pressed {
-                    look.rad(10.0)
-                } else {
-                    reply_row_h * 0.5
-                },
-                send_bg,
+            let send_ink = if has_text {
+                on_accent(theme)
+            } else {
+                text_secondary(theme)
+            };
+            let (sx, sy, sw, sh) = send_motion.jelly_rect(send_x, ay, send_size, reply_row_h);
+            let send_rad = glint::widgets::press_corner_radius(
+                sh * 0.5,
+                sw.min(sh),
+                send_motion.radius_t,
             );
-            let send_icon = look.dp(17.0).max(13.0);
+            scene.round_rect(sx, sy, sw, sh, send_rad, send_bg);
+            if send_motion.layer() > 0.002 {
+                scene.round_rect(
+                    sx,
+                    sy,
+                    sw,
+                    sh,
+                    send_rad,
+                    state_layer(send_ink, send_motion.layer()),
+                );
+            }
+            paint_ripple(
+                scene,
+                options.ripple,
+                &send_hit,
+                HitBox {
+                    x: sx,
+                    y: sy,
+                    w: sw,
+                    h: sh,
+                },
+                [send_rad; 4],
+                send_ink,
+            );
+            let send_icon = look.dp(17.0).max(13.0) * send_motion.scale();
             scene.text_anchored(
-                send_x + send_size * 0.5,
-                icon_vcenter(ay + reply_row_h * 0.5, send_icon),
+                sx + sw * 0.5,
+                icon_vcenter(sy + sh * 0.5, send_icon),
                 "send",
                 send_icon,
                 400,
-                if has_text {
-                    on_accent(theme)
-                } else {
-                    text_secondary(theme)
-                },
+                send_ink,
                 FontFamily::Icons,
                 TextAnchor::Center,
             );
@@ -748,45 +792,60 @@ pub fn draw_card(
             for chip in placed_chips {
                 let chip_y = ay + chip.y;
                 let motion = options.control(&chip.hit);
-                let fill = mix(chip_surface(theme), chip_ink(theme), motion.layer());
-                let scale = motion.scale();
-                scene.round_rect(
-                    chip.x + chip.w * (1.0 - scale) * 0.5,
-                    chip_y + chip.h * (1.0 - scale) * 0.5,
-                    chip.w * scale,
-                    chip.h * scale,
-                    (chip.h * 0.5 + (look.rad(8.0) - chip.h * 0.5) * motion.press) * scale,
-                    fill,
+                let (cx0, cy0, cw, ch) = motion.jelly_rect(chip.x, chip_y, chip.w, chip.h);
+                let rad =
+                    glint::widgets::press_corner_radius(ch * 0.5, cw.min(ch), motion.radius_t);
+                let ink = chip_ink(theme);
+                scene.round_rect(cx0, cy0, cw, ch, rad, chip_surface(theme));
+                if motion.layer() > 0.002 {
+                    scene.round_rect(cx0, cy0, cw, ch, rad, state_layer(ink, motion.layer()));
+                }
+                paint_ripple(
+                    scene,
+                    options.ripple,
+                    &chip.hit,
+                    HitBox {
+                        x: cx0,
+                        y: cy0,
+                        w: cw,
+                        h: ch,
+                    },
+                    [rad; 4],
+                    ink,
                 );
-                let cy = chip_y + chip.h * 0.5;
+                let cy = cy0 + ch * 0.5;
+                let scale = motion.scale();
                 if chip.is_reply {
+                    let ri = reply_icon * scale;
+                    let asz = action_size * scale;
+                    let inner_x = cx0 + (cw - chip.w) * 0.5;
                     scene.text_anchored(
-                        chip.x + reply_pad_l + reply_icon * 0.5,
-                        icon_vcenter(cy, reply_icon),
+                        inner_x + reply_pad_l + reply_icon * 0.5,
+                        icon_vcenter(cy, ri),
                         "reply",
-                        reply_icon,
+                        ri,
                         400,
-                        chip_ink(theme),
+                        ink,
                         FontFamily::Icons,
                         TextAnchor::Center,
                     );
                     scene.text(
-                        chip.x + reply_pad_l + reply_icon + icon_gap,
-                        text_vcenter(cy, action_size),
+                        inner_x + reply_pad_l + reply_icon + icon_gap,
+                        text_vcenter(cy, asz),
                         chip.label,
-                        action_size,
+                        asz,
                         640,
-                        chip_ink(theme),
+                        ink,
                         FontFamily::Sans,
                     );
                 } else {
                     scene.text_anchored(
-                        chip.x + chip.w * 0.5,
-                        text_vcenter(cy, action_size),
+                        cx0 + cw * 0.5,
+                        text_vcenter(cy, action_size * scale),
                         chip.label,
-                        action_size,
+                        action_size * scale,
                         640,
-                        chip_ink(theme),
+                        ink,
                         FontFamily::Sans,
                         TextAnchor::Center,
                     );
