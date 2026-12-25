@@ -953,7 +953,11 @@ impl App {
                 FontFamily::Icons,
             );
         }
-        let scale = self.bar.scale.max(1.0) as f32;
+        let scale = if self.bar.scale.is_finite() && self.bar.scale > 0.0 {
+            self.bar.scale as f32
+        } else {
+            1.0
+        };
         self.renderer.spawn_text_warmup(&scene, scale);
     }
 

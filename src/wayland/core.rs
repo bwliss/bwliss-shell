@@ -1221,7 +1221,9 @@ impl App {
                 .arg("--no-block")
                 .arg("--same-dir")
                 .arg(format!("--unit={unit}"))
-                .arg("--description=Bwliss launched application");
+                .arg("--description=Bwliss launched application")
+                .arg("-p")
+                .arg("ExitType=cgroup");
             for key in [
                 "WAYLAND_DISPLAY",
                 "XDG_RUNTIME_DIR",

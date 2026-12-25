@@ -298,7 +298,7 @@ impl App {
             let scale = self
                 .settings
                 .as_ref()
-                .map_or(1.0, |settings| settings.scale.max(1.0));
+                .map_or(1.0, |settings| settings.scale);
             let (display, handle) = raw_handles(&self.conn, popup.popup.wl_surface());
             match self.renderer.create_surface(display, handle) {
                 Ok(surface) => {
