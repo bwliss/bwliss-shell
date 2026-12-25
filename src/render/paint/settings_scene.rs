@@ -136,9 +136,10 @@ impl SettingsAnim {
     }
 
     pub fn layer(&self, hit: &SettingsHit) -> Option<f32> {
+        let key = layer_hit_key(hit);
         self.layers
             .iter()
-            .find(|(candidate, _)| candidate == hit)
+            .find(|(candidate, _)| candidate == &key)
             .map(|(_, alpha)| *alpha)
     }
 
@@ -416,17 +417,22 @@ impl SettingsMotion {
             }
         }
 
+        let hover_key = hover.map(layer_hit_key);
+        let pressed_key = pressed.map(layer_hit_key);
         for (hit, spring) in &mut self.layers {
-            let hovered = hover == Some(hit);
-            let is_pressed = pressed == Some(hit);
+            let hovered = hover_key.as_ref() == Some(hit);
+            let is_pressed = pressed_key.as_ref() == Some(hit);
             spring.retarget(state_layer_target(hovered, is_pressed));
         }
-        for hit in [hover, pressed].into_iter().flatten() {
+        for hit in [hover_key.as_ref(), pressed_key.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             if self.layers.iter().any(|(candidate, _)| candidate == hit) {
                 continue;
             }
-            let hovered = hover == Some(hit);
-            let is_pressed = pressed == Some(hit);
+            let hovered = hover_key.as_ref() == Some(hit);
+            let is_pressed = pressed_key.as_ref() == Some(hit);
             let mut spring = effects(0.0, MotionRole::FastEffects);
             spring.retarget(state_layer_target(hovered, is_pressed));
             self.layers.push((hit.clone(), spring));
@@ -1450,6 +1456,13 @@ pub fn focus_neighbor(
 
 pub fn is_hot(model: &SettingsModel, hit: &SettingsHit) -> bool {
     model.hover.as_ref() == Some(hit)
+}
+
+fn layer_hit_key(hit: &SettingsHit) -> SettingsHit {
+    match hit {
+        SettingsHit::PrefValue(key, _) => SettingsHit::PrefValue(key, 0.0),
+        other => other.clone(),
+    }
 }
 
 pub fn state_layer_alpha(anim: &SettingsAnim, model: &SettingsModel, hit: &SettingsHit) -> f32 {

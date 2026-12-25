@@ -1514,10 +1514,19 @@ impl WindowHandler for App {
         settings.logical_h = height;
         settings.configured = true;
         let scale = settings.scale;
+        let wl = settings.window.wl_surface().clone();
         let device = self.renderer.device();
         if let Some(target) = settings.target.as_mut() {
             target.resize(device, width, height, scale);
         }
+        apply_buffer_scale_maps(
+            &self.surface_viewports,
+            &mut self.viewport_applied,
+            &wl,
+            width,
+            height,
+            scale,
+        );
         self.dirty_settings = true;
         if first {
             self.motion.start_settings_enter(1.0);
