@@ -535,6 +535,12 @@ impl App {
             .map_or((1.0, false), |start| {
                 crate::loading::reveal_fade_at(start.elapsed().as_secs_f32(), &self.look)
             });
+        // Unmap immediately once the reveal fade completes so no extra
+        // fullscreen transparent frame is presented into the compositor.
+        if fade_done {
+            self.destroy_loading_surface();
+            return;
+        }
 
         let bar_bottom = self.look.bar.position == "bottom";
         let outcome = {
