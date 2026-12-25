@@ -306,12 +306,12 @@ pub fn command_for(action: SessionAction, env: &SessionEnv) -> Option<CommandSpe
         },
         SessionAction::Suspend => CommandSpec {
             program: "systemctl".into(),
-            args: vec!["suspend".into()],
+            args: vec!["suspend".into(), "--no-wall".into()],
             env: Vec::new(),
         },
         SessionAction::Hibernate => CommandSpec {
             program: "systemctl".into(),
-            args: vec!["hibernate".into()],
+            args: vec!["hibernate".into(), "--no-wall".into()],
             env: Vec::new(),
         },
         SessionAction::Reboot => CommandSpec {
@@ -1890,7 +1890,7 @@ mod tests {
         };
         let suspend = command_for(SessionAction::Suspend, &env).unwrap();
         assert_eq!(suspend.program, "systemctl");
-        assert_eq!(suspend.args, ["suspend"]);
+        assert_eq!(suspend.args, ["suspend", "--no-wall"]);
         assert!(suspend.is_allowlisted());
 
         let logout = command_for(SessionAction::Logout, &env).unwrap();

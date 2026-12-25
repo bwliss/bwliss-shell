@@ -138,6 +138,9 @@ impl App {
             .kit_windows
             .iter()
             .find(|client| client.focused && !client.minimized);
+        let compositor_alive = atomical_snap
+            .as_ref()
+            .is_some_and(|s| s.is_compositor_alive());
         let live_atomical = atomical_snap
             .filter(|s| s.is_compositor_alive() && s.focused_window_id != 0);
         if let Some(snap) = live_atomical {
@@ -168,6 +171,11 @@ impl App {
                         .get(&item.key)
                         .and_then(|cached| cached.asset.clone())
                 });
+        } else if compositor_alive {
+            // Compositor explicitly reports no focused window; don't fall back
+            // to stale `kit_windows` where the dock icon may already be gone.
+            model.active_window = None;
+            model.active_window_icon = None;
         } else {
             model.active_window = focused_client
                 .and_then(|client| client.title.clone())

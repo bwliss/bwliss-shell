@@ -156,7 +156,7 @@ impl ControlCentreCommand {
             }
             Self::PowerAction(action) => match action {
                 PowerActionKind::Lock => own(&["loginctl", "lock-session"]),
-                PowerActionKind::Suspend => own(&["systemctl", "suspend"]),
+                PowerActionKind::Suspend => own(&["systemctl", "suspend", "--no-wall"]),
                 PowerActionKind::Logout => own(&[
                     "sh",
                     "-c",
