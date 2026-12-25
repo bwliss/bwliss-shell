@@ -667,6 +667,8 @@ impl App {
                         let target = self.idle.dim_level_percent();
                         if send_brightness_percent(target) {
                             self.brightness = Some(target);
+                            // Our own write must not pop the brightness OSD.
+                            self.osd_tracker.suppress_brightness(target);
                         }
                     }
                 }
@@ -674,6 +676,7 @@ impl App {
                     let restore = self.idle_restore_brightness.take().unwrap_or(100);
                     if send_brightness_percent(restore) {
                         self.brightness = Some(restore);
+                        self.osd_tracker.suppress_brightness(restore);
                     }
                 }
                 IdleAction::Lock => self.lock_session(),

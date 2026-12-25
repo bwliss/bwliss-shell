@@ -614,6 +614,14 @@ impl App {
         self.tick_clock_dialog(dt);
         self.poll_osd_locks(now);
         self.tick_osd(now, dt);
+        // Present the OSD before the heavier surface renders below:
+        // during a drag the thumb must not wait behind bar/widget
+        // renders queued in the same tick. The end-of-tick render_osd
+        // remains as the retry for Deferred acquires and for OSDs
+        // shown or advanced after this point.
+        if self.dirty_osd {
+            self.render_osd();
+        }
         self.tick_screenshot_icon_fills(dt);
 
         // Settled-track snapshot for track-change transitions (outgoing

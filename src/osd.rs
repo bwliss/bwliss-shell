@@ -625,9 +625,10 @@ fn brightness_worker() -> Option<&'static BrightnessWorker> {
 
 /// Queues a display-brightness write on a background worker so the render
 /// thread never blocks in `brightnessctl`; rapid changes coalesce to the
-/// latest percentage.
+/// latest percentage. 0 is a real level, not clamped to 1: brightnessctl
+/// writes raw 0 and the panel goes fully dark (`actual_brightness` reads 0).
 pub fn send_brightness_percent(percent: u8) -> bool {
-    let clamped = percent.clamp(1, 100);
+    let clamped = percent.clamp(0, 100);
     brightness_worker().is_some_and(|worker| worker.send(clamped))
 }
 
@@ -656,6 +657,11 @@ pub struct OsdStatusTracker {
     mic: Option<(u8, bool)>,
     brightness_seen: bool,
     brightness: Option<u8>,
+    /// Idle dim/undim writes brightness itself; observations matching
+    /// the expected percent (within 1%, sysfs quantisation) are its
+    /// echo and must not pop the brightness OSD. `(expected, polls left)`
+    /// bounds the suppression so a failed apply can't mute real changes.
+    brightness_suppress: Option<(u8, u8)>,
     locks_seen: bool,
     capslock: Option<bool>,
     numlock: Option<bool>,
@@ -679,6 +685,7 @@ impl Default for OsdStatusTracker {
             mic: None,
             brightness_seen: false,
             brightness: None,
+            brightness_suppress: None,
             locks_seen: false,
             capslock: None,
             numlock: None,
@@ -729,6 +736,14 @@ impl OsdStatusTracker {
         trigger
     }
 
+    /// Swallow brightness observations until `percent` (within 1%) is
+    /// seen: the idle dimmer/undimmer announcing its own writes.
+    pub fn suppress_brightness(&mut self, percent: u8) {
+        // ~8 changed observations max (~2s at the 250ms poll cadence),
+        // so a failed apply cannot suppress real changes for long.
+        self.brightness_suppress = Some((percent.min(100), 8));
+    }
+
     pub fn observe_brightness(&mut self, brightness: Option<u8>) -> Option<OsdModel> {
         let previous = self.brightness;
         let seen = self.brightness_seen;
@@ -736,6 +751,20 @@ impl OsdStatusTracker {
         self.brightness = brightness;
         if !seen || brightness == previous {
             return None;
+        }
+        if let Some((expected, polls_left)) = self.brightness_suppress {
+            if brightness.is_some_and(|value| value.min(100).abs_diff(expected) <= 1) {
+                self.brightness_suppress = None;
+                return None;
+            }
+            if polls_left <= 1 {
+                self.brightness_suppress = None;
+                // Expired without seeing our echo: fall through and
+                // report this as the real change it likely is.
+            } else {
+                self.brightness_suppress = Some((expected, polls_left - 1));
+                return None;
+            }
         }
         brightness
             .map(|percent| OsdModel::new(OsdKind::Brightness, f32::from(percent.min(100)), false))
@@ -1564,6 +1593,45 @@ mod tests {
         let num = tracker.observe_locks(Some(true), Some(true)).unwrap();
         assert_eq!(num.kind, OsdKind::NumLock);
         assert!(num.toggle_active());
+    }
+
+    #[test]
+    fn idle_dim_and_undim_echoes_do_not_pop_brightness_osd() {
+        let mut tracker = OsdStatusTracker::default();
+        assert!(tracker.observe_brightness(Some(80)).is_none());
+        // A real change still announces.
+        let model = tracker.observe_brightness(Some(70)).unwrap();
+        assert_eq!(model.kind, OsdKind::Brightness);
+        assert_eq!(model.value, 70.0);
+
+        // Idle dim to 10%: the poll seeing it must stay silent.
+        tracker.suppress_brightness(10);
+        assert!(tracker.observe_brightness(Some(10)).is_none());
+        // Settled dim level: no change, no OSD.
+        assert!(tracker.observe_brightness(Some(10)).is_none());
+
+        // Undim restores 70 (sysfs may quantise to 69): also silent,
+        // and suppression is consumed by the match.
+        tracker.suppress_brightness(70);
+        assert!(tracker.observe_brightness(Some(69)).is_none());
+
+        // The next real change announces again.
+        let model = tracker.observe_brightness(Some(75)).unwrap();
+        assert_eq!(model.value, 75.0);
+    }
+
+    #[test]
+    fn brightness_suppression_expires_without_its_echo() {
+        let mut tracker = OsdStatusTracker::default();
+        assert!(tracker.observe_brightness(Some(80)).is_none());
+        tracker.suppress_brightness(10);
+        // Values keep changing away from the expected echo; once the
+        // bounded suppression lapses the change must surface.
+        let mut announced = None;
+        for value in [60u8, 55, 50, 45, 40, 35, 30, 25, 20] {
+            announced = tracker.observe_brightness(Some(value));
+        }
+        assert_eq!(announced.map(|model| model.value), Some(20.0));
     }
 
     #[test]

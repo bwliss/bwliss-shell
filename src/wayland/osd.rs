@@ -590,10 +590,16 @@ impl App {
         }
         self.osd_tracker.record_audio(kind, value, false);
         if send {
+            // Applying stays on the coalescing background workers
+            // (wpctl / brightnessctl); the widget itself updates here
+            // from the model, with no process work on this thread.
             self.send_osd_audio(kind, value, false);
         }
+        // No synchronous render: pointer frames can carry many motion
+        // events, and rendering per event starves dispatch so the
+        // thumb trails the cursor. dirty_osd renders once per tick
+        // (after the dispatch batch) with the latest value.
         self.dirty_osd = true;
-        self.render_osd();
     }
 
     pub(super) fn osd_pointer(&mut self, event: &PointerEventKind, position: (f64, f64)) {
@@ -650,7 +656,6 @@ impl App {
                 self.osd_tracker.record_audio(model_kind, value, false);
                 self.send_osd_audio(model_kind, value, was_muted);
                 self.dirty_osd = true;
-                self.render_osd();
             }
             PointerEventKind::Motion { .. } => {
                 let hovering = card.contains(x, y);
@@ -698,7 +703,6 @@ impl App {
                     self.send_osd_audio(drag.kind, value, false);
                 }
                 self.dirty_osd = true;
-                self.render_osd();
             }
             PointerEventKind::Leave { .. } => {
                 if let Some(surface) = self.osd.as_mut() {
