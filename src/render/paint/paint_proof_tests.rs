@@ -175,3 +175,112 @@ fn write_visual_proofs_when_requested() {
         .expect("preview close-hover offscreen render");
     let _ = image.save_png(dir.join("dock-preview-close-hover.png"));
 }
+
+#[test]
+fn write_easing_editor_proofs_when_requested() {
+    let Some(dir) = std::env::var_os("BWLISS_PROOF_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let mut renderer = match Renderer::new_embedded() {
+        Ok(renderer) => renderer,
+        Err(err) => {
+            eprintln!("skip easing proof capture: renderer unavailable: {err}");
+            return;
+        }
+    };
+    renderer.set_font_family("Allo Variable");
+    let theme = ThemePalette::default();
+    let look = LookConfig::default();
+    let c = |rgb, a| glint::widgets::rgba(rgb, a);
+    // Direct editor widgets across the preview loop (frame-by-frame).
+    for (name, t) in [
+        ("000", 0.0f32),
+        ("025", 0.25),
+        ("050", 0.5),
+        ("075", 0.75),
+        ("100", 1.0),
+    ] {
+        let mut scene = Scene::new([0.08, 0.07, 0.09, 1.0]);
+        glint::motion_editors::paint_curve_editor(
+            &mut scene,
+            &glint::motion_editors::CurveEditorSpec {
+                rect: Rect::new(10.0, 10.0, 660.0, 200.0),
+                value: glint::motion::CubicBezier::new(0.05, 0.9, 0.1, 1.12),
+                panel: c(theme.surface_container_highest, 1.0),
+                curve: c(theme.primary, 1.0),
+                handle: c(theme.primary, 1.0),
+                grid: c(theme.outline_variant, 0.6),
+                track: c(theme.surface_container_highest, 1.0),
+                preview: c(theme.primary, 1.0),
+                on_preview: c(theme.on_primary, 1.0),
+                chip_idle: c(theme.surface_container_high, 1.0),
+                ink: c(theme.on_surface, 1.0),
+                preview_t: t,
+                active_handle: None,
+                hover_handle: None,
+                enabled: true,
+                _marker: std::marker::PhantomData,
+            },
+        );
+        glint::motion_editors::paint_spring_editor(
+            &mut scene,
+            &glint::motion_editors::SpringEditorSpec {
+                rect: Rect::new(10.0, 220.0, 660.0, 200.0),
+                params: glint::motion::SpringParams::new(190.0, 21.0, 1.0),
+                panel: c(theme.surface_container_highest, 1.0),
+                curve: c(theme.primary, 1.0),
+                grid: c(theme.outline_variant, 0.6),
+                track: c(theme.surface_container_highest, 1.0),
+                preview: c(theme.primary, 1.0),
+                on_preview: c(theme.on_primary, 1.0),
+                chip_idle: c(theme.surface_container_high, 1.0),
+                ink: c(theme.on_surface, 1.0),
+                preview_t: t,
+                enabled: true,
+                _marker: std::marker::PhantomData,
+            },
+        );
+        let image = renderer
+            .render_to_image(&scene, 680, 430)
+            .expect("easing editor offscreen render");
+        let _ = image.save_png(dir.join(format!("easing-editors-{name}.png")));
+    }
+    // The full Windows settings page with live easing rows + dim
+    // controls, scrolled to the animation-easing section.
+    let mut model = SettingsModel::new("adapter".to_owned());
+    model.page = SettingsPage::Windows;
+    model.width = 1180.0;
+    model.height = 800.0;
+    model.pref_extra.insert(
+        "animOpenEasing".into(),
+        serde_json::Value::String("curve:0.05,0.9,0.1,1.12".into()),
+    );
+    model.pref_extra.insert(
+        "animCloseEasing".into(),
+        serde_json::Value::String("spring:190,21,1".into()),
+    );
+    model.pref_extra.insert(
+        "windowDimInactive".into(),
+        serde_json::Value::Bool(true),
+    );
+    model.pref_extra.insert(
+        "windowDimAmount".into(),
+        serde_json::json!(0.55),
+    );
+    for (name, anim_t, scroll) in [("rest", 1.0f32, 1150.0), ("mid", 0.45, 2350.0)] {
+        let mut anim = SettingsAnim::snap(&model);
+        anim.easing_preview_t = anim_t;
+        let (base, content, chrome, _, _) =
+            settings_scene_layers(&model, &theme, &anim, &look, true, scroll);
+        let mut composed = Scene::new([0.08, 0.07, 0.09, 1.0]);
+        composed.append_transformed(&base, (0.0, 0.0), 1.0);
+        composed.append_transformed(&content, (0.0, 0.0), 1.0);
+        composed.append_transformed(&chrome, (0.0, 0.0), 1.0);
+        let image = renderer
+            .render_to_image(&composed, 1180, 800)
+            .expect("settings windows page offscreen render");
+        let _ = image.save_png(dir.join(format!("settings-windows-easing-{name}.png")));
+    }
+}

@@ -152,41 +152,129 @@ fn outline_color(theme: &ThemePalette) -> Rgba {
     )
 }
 
-fn text_width(text: &str, size: f32) -> f32 {
-    text.chars().count() as f32 * size * 0.56
+/// Real advance measurement via cosmic-text shaping in the
+/// configured family (cached per text/size/family). The previous
+/// flat `0.56 × size` per-char estimate over-measured lowercase text
+/// in faces like Allo Variable by ~20%, so the dialog wrapped its
+/// description into ragged short lines ("...even though there's
+/// space"). Falls back to the shared heuristic table when shaping
+/// yields nothing (unknown family / empty text).
+fn measured_width(text: &str, size: f32, family: &str) -> f32 {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    if text.is_empty() || !size.is_finite() || size <= 0.0 {
+        return 0.0;
+    }
+    static FONT_SYSTEM: OnceLock<Mutex<cosmic_text::FontSystem>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<(String, String, u32), f32>>> = OnceLock::new();
+    let key = (family.to_owned(), text.to_owned(), size.to_bits());
+    if let Some(cached) = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&key).copied())
+    {
+        return cached;
+    }
+    let measured = {
+        let mut font_system = FONT_SYSTEM
+            .get_or_init(|| Mutex::new(cosmic_text::FontSystem::new()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut buffer = cosmic_text::Buffer::new(&mut font_system, cosmic_text::Metrics::new(size, size));
+        buffer.set_size(&mut font_system, Some(f32::INFINITY), Some(size));
+        buffer.set_text(
+            &mut font_system,
+            text,
+            &cosmic_text::Attrs::new().family(cosmic_text::Family::Name(family)),
+            cosmic_text::Shaping::Advanced,
+            None,
+        );
+        buffer.shape_until_scroll(&mut font_system, false);
+        buffer
+            .line_layout(&mut font_system, 0)
+            .and_then(|lines| lines.first())
+            .map(|line| {
+                line.glyphs
+                    .iter()
+                    .map(|glyph| glyph.x + glyph.w)
+                    .fold(0.0f32, f32::max)
+            })
+            .unwrap_or(0.0)
+    };
+    let width = if measured > 0.0 {
+        measured
+    } else {
+        crate::render::paint::full_text_width(text, size, 0.0)
+    };
+    if let Ok(mut cache) = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+        cache.insert(key, width);
+    }
+    width
 }
 
-fn wrap_text(text: &str, max_width: f32, size: f32, max_lines: usize) -> Vec<String> {
+fn text_width(text: &str, size: f32, family: &str) -> f32 {
+    measured_width(text, size, family)
+}
+
+/// Splits `word` into chunks that each fit `max_width` when measured.
+fn chunk_word(word: &str, max_width: f32, size: f32, family: &str) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    for ch in word.chars() {
+        let candidate: String = current.chars().chain(std::iter::once(ch)).collect();
+        if !current.is_empty() && measured_width(&candidate, size, family) > max_width {
+            chunks.push(std::mem::take(&mut current));
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+fn wrap_text(text: &str, max_width: f32, size: f32, family: &str, max_lines: usize) -> Vec<String> {
     if max_lines == 0 {
         return Vec::new();
     }
-    let char_w = (size * 0.56).max(1.0);
-    let max_chars = ((max_width / char_w).floor() as usize).max(1);
+    let space_w = measured_width(" ", size, family);
     let mut lines: Vec<String> = Vec::new();
     for paragraph in text.lines() {
         let mut current = String::new();
+        let mut current_w = 0.0f32;
         for word in paragraph.split_whitespace() {
-            if word.chars().count() > max_chars {
+            let word_w = measured_width(word, size, family);
+            if word_w > max_width {
                 if !current.is_empty() {
                     lines.push(std::mem::take(&mut current));
+                    current_w = 0.0;
                 }
-                let chars: Vec<char> = word.chars().collect();
-                for chunk in chars.chunks(max_chars) {
-                    lines.push(chunk.iter().collect());
+                let chunks = chunk_word(word, max_width, size, family);
+                let last = chunks.len().saturating_sub(1);
+                for (i, chunk) in chunks.iter().enumerate() {
+                    if i == last {
+                        current = chunk.clone();
+                        current_w = measured_width(chunk, size, family);
+                    } else {
+                        lines.push(chunk.clone());
+                    }
                 }
                 continue;
             }
-            let extra = if current.is_empty() { 0 } else { 1 };
-            if current.chars().count() + extra + word.chars().count() <= max_chars {
-                if extra == 1 {
+            let extra_w = if current.is_empty() { 0.0 } else { space_w };
+            if current_w + extra_w + word_w <= max_width {
+                if extra_w > 0.0 {
                     current.push(' ');
                 }
                 current.push_str(word);
+                current_w += extra_w + word_w;
             } else {
                 if !current.is_empty() {
                     lines.push(std::mem::take(&mut current));
                 }
                 current.push_str(word);
+                current_w = word_w;
             }
         }
         if !current.is_empty() {
@@ -200,46 +288,69 @@ fn wrap_text(text: &str, max_width: f32, size: f32, max_lines: usize) -> Vec<Str
     lines.truncate(max_lines);
     if hidden {
         if let Some(last) = lines.last_mut() {
-            let mut chars: Vec<char> = last.chars().collect();
-            if chars.len() >= max_chars && max_chars > 0 {
-                chars.truncate(max_chars.saturating_sub(1));
+            let ellipsis_w = measured_width("…", size, family);
+            while !last.is_empty() && measured_width(last, size, family) + ellipsis_w > max_width {
+                last.pop();
             }
-            chars.push('…');
-            *last = chars.into_iter().collect();
+            last.push('…');
         }
     }
     lines
 }
 
-fn elide_right(text: &str, max_width: f32, size: f32) -> String {
-    let char_w = (size * 0.56).max(1.0);
-    let cap = (((max_width + 0.5) / char_w).floor() as usize).max(1);
-    let count = text.chars().count();
-    if count <= cap {
+fn elide_right(text: &str, max_width: f32, size: f32, family: &str) -> String {
+    if measured_width(text, size, family) <= max_width {
         return text.to_owned();
     }
-    let mut out: String = text.chars().take(cap.saturating_sub(1)).collect();
+    let ellipsis_w = measured_width("…", size, family);
+    let mut out = String::new();
+    let mut width = 0.0f32;
+    for ch in text.chars() {
+        let w = measured_width(&ch.to_string(), size, family);
+        if width + w + ellipsis_w > max_width {
+            break;
+        }
+        out.push(ch);
+        width += w;
+    }
     out.push('…');
     out
 }
 
-fn elide_middle(text: &str, max_width: f32, size: f32) -> String {
-    let char_w = (size * 0.56).max(1.0);
-    let cap = (((max_width + 0.5) / char_w).floor() as usize).max(1);
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= cap {
+fn elide_middle(text: &str, max_width: f32, size: f32, family: &str) -> String {
+    if measured_width(text, size, family) <= max_width {
         return text.to_owned();
     }
-    if cap <= 1 {
-        return "…".to_owned();
+    let ellipsis_w = measured_width("…", size, family);
+    let budget = (max_width - ellipsis_w).max(0.0);
+    let chars: Vec<char> = text.chars().collect();
+    let mut head = String::new();
+    let mut head_w = 0.0f32;
+    let mut tail = String::new();
+    let mut tail_w = 0.0f32;
+    // Grow head and tail alternately until the budget is spent.
+    let (mut hi, mut ti) = (0usize, chars.len());
+    while hi < ti {
+        if hi < ti {
+            let w = measured_width(&chars[hi].to_string(), size, family);
+            if head_w + tail_w + w > budget {
+                break;
+            }
+            head.push(chars[hi]);
+            head_w += w;
+            hi += 1;
+        }
+        if hi < ti {
+            let w = measured_width(&chars[ti - 1].to_string(), size, family);
+            if head_w + tail_w + w > budget {
+                break;
+            }
+            tail.insert(0, chars[ti - 1]);
+            tail_w += w;
+            ti -= 1;
+        }
     }
-    let keep = cap - 1;
-    let head_len = keep / 2;
-    let tail_len = keep - head_len;
-    let mut out: String = chars.iter().take(head_len).collect();
-    out.push('…');
-    out.extend(chars.iter().skip(chars.len() - tail_len));
-    out
+    format!("{head}…{tail}")
 }
 
 fn initials(identity: &PolkitIdentity) -> String {
@@ -498,7 +609,7 @@ fn build_polkit_ui_inner(
     let header_gap = look.dp(16.0);
     let col_x = pad + badge_size + header_gap;
     let col_w = (inner_w - (badge_size + header_gap)).max(40.0);
-    let headline_lines = wrap_text(&headline, col_w, title_lg, 2);
+    let headline_lines = wrap_text(&headline, col_w, title_lg, &look.font_family, 2);
     let headline_label = "Authentication required";
     let label_h = line_height(label_md);
     let title_h = headline_lines.len() as f32 * line_height(title_lg);
@@ -508,7 +619,7 @@ fn build_polkit_ui_inner(
     let body_line_h = body_md * 1.35;
     let has_message = !snapshot.message.is_empty();
     let message_lines = if has_message {
-        wrap_text(&snapshot.message, inner_w, body_md, usize::MAX)
+        wrap_text(&snapshot.message, inner_w, body_md, &look.font_family, usize::MAX)
     } else {
         Vec::new()
     };
@@ -533,7 +644,7 @@ fn build_polkit_ui_inner(
         let avatar = look.dp(26.0);
         for (index, identity) in snapshot.identities.iter().enumerate() {
             let label = identity.label();
-            let label_w = text_width(label, body_md).max(1.0);
+            let label_w = text_width(label, body_md, &look.font_family).max(1.0);
             let chip_w = avatar + look.dp(9.0) + label_w + look.dp(26.0);
             if cursor_x > 0.0 && cursor_x + chip_w > inner_w + 0.5 {
                 cursor_x = 0.0;
@@ -795,7 +906,7 @@ fn build_polkit_ui_inner(
                 );
                 let name_x = avatar_x + avatar + look.dp(9.0);
                 let name_max_w = (x + chip_w - look.dp(13.0) - name_x).max(1.0);
-                let label = elide_right(identity.label(), name_max_w, body_md);
+                let label = elide_right(identity.label(), name_max_w, body_md, &look.font_family);
                 scene.text(
                     name_x,
                     text_vcenter(avatar_cy, body_md),
@@ -840,6 +951,7 @@ fn build_polkit_ui_inner(
                 identity.label(),
                 (body_x + inner_w - name_x).max(1.0),
                 body_md,
+                &look.font_family,
             );
             scene.text(
                 name_x,
@@ -914,7 +1026,7 @@ fn build_polkit_ui_inner(
     // --- Status line ------------------------------------------------------
     if !status_text.is_empty() {
         let status_abs = body_top + status_y;
-        let line = elide_right(&status_text, inner_w, body_sm);
+        let line = elide_right(&status_text, inner_w, body_sm, &look.font_family);
         let color = if has_error {
             colors.error
         } else {
@@ -934,7 +1046,7 @@ fn build_polkit_ui_inner(
     // --- Details head and actions ----------------------------------------
     let row_cy = body_top + actions_y + btn_h * 0.5;
     let details_label = "Details";
-    let details_text_w = text_width(details_label, body_sm);
+    let details_text_w = text_width(details_label, body_sm, &look.font_family);
     let chevron_size = look.dp(16.0);
     scene.text(
         body_x,
@@ -986,8 +1098,8 @@ fn build_polkit_ui_inner(
 
     let cancel_label = "Cancel";
     let auth_label = "Authenticate";
-    let cancel_w = text_width(cancel_label, label_lg) + look.dp(26.0);
-    let auth_w = text_width(auth_label, label_lg) + look.dp(46.0);
+    let cancel_w = text_width(cancel_label, label_lg, &look.font_family) + look.dp(26.0);
+    let auth_w = text_width(auth_label, label_lg, &look.font_family) + look.dp(46.0);
     let action_spacing = look.dp(8.0);
     let actions_w = cancel_w + action_spacing + auth_w;
     let actions_x = body_x + inner_w - actions_w;
@@ -1055,9 +1167,9 @@ fn build_polkit_ui_inner(
         let mut row_y = body_top + details_y;
         for (text, middle) in &detail_rows {
             let label = if *middle {
-                elide_middle(text, inner_w, detail_size)
+                elide_middle(text, inner_w, detail_size, &look.font_family)
             } else {
-                elide_right(text, inner_w, detail_size)
+                elide_right(text, inner_w, detail_size, &look.font_family)
             };
             scene.text(
                 body_x,
@@ -1201,6 +1313,67 @@ mod tests {
 
     fn hit_center(rect: PolkitHitBox) -> (f32, f32) {
         (rect.cx(), rect.cy())
+    }
+
+    #[test]
+    fn measured_width_beats_flat_estimate_and_wraps_full() {
+        // Regression: the flat 0.56em/char estimate wrapped the
+        // pkexec description into ragged short lines with empty
+        // space at the right edge. Real shaping measures narrower
+        // for lowercase prose, so lines fill the card.
+        let family = LookConfig::default().font_family.clone();
+        let sentence = "Authentication is needed to run";
+        let measured = measured_width(sentence, 14.0, &family);
+        let flat = sentence.chars().count() as f32 * 14.0 * 0.56;
+        assert!(measured > 0.0, "shaping produced no width");
+        assert!(
+            measured < flat,
+            "measured {measured} should beat flat estimate {flat}"
+        );
+        let long = "Authentication is needed to run \u{201c}/usr/bin/echo \
+                    aadadafmsdjsdgjslgkdsjsqlfsdfjfkjsflksjfkdfjdlkfjdlksjsdlkf\u{201d} \
+                    as the super user";
+        let lines = wrap_text(long, 404.0, 14.0, &family, usize::MAX);
+        for line in &lines {
+            assert!(
+                measured_width(line, 14.0, &family) <= 404.0 + 0.5,
+                "line overflows: {line:?} = {}",
+                measured_width(line, 14.0, &family)
+            );
+        }
+        assert!(
+            lines.len() <= 3,
+            "pkexec message should take at most 3 lines at card width: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn write_polkit_long_message_proof_when_requested() {
+        let Some(dir) = std::env::var_os("BWLISS_PROOF_DIR") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let mut renderer = match crate::render::Renderer::new_embedded() {
+            Ok(renderer) => renderer,
+            Err(err) => {
+                eprintln!("skip polkit proof: renderer unavailable: {err}");
+                return;
+            }
+        };
+        renderer.set_font_family(&LookConfig::default().font_family);
+        let look = LookConfig::default();
+        let theme = ThemePalette::default();
+        let mut snap = snapshot();
+        snap.message = "Authentication is needed to run \u{201c}/usr/bin/echo \
+                        aadadafmsdjsdgjslgkdsjsqlfsdfjfkjsflksjfkdfjdlkfjdlksjsdlkf\u{201d} \
+                        as the super user"
+            .to_owned();
+        let ui = build_polkit_ui(&snap, "", true, 0.0, 1.0, false, &theme, &look, 900.0, 700.0);
+        let image = renderer
+            .render_to_image(&ui.scene, 900, 700)
+            .expect("polkit dialog offscreen render");
+        let _ = image.save_png(dir.join("polkit-long-message.png"));
     }
 
     #[test]

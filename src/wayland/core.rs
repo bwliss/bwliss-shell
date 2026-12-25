@@ -276,6 +276,7 @@ impl App {
                             bwliss_shell::prefs_schema::PrefControl::FontChoice { .. } => {}
                             bwliss_shell::prefs_schema::PrefControl::Number { .. } => {}
                             bwliss_shell::prefs_schema::PrefControl::Action { .. } => {}
+                            bwliss_shell::prefs_schema::PrefControl::Easing { .. } => {}
                         }
                     }
                 }

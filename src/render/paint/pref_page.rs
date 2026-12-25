@@ -3,14 +3,14 @@
 
 use crate::render::icon_vcenter;
 use bwliss_shell::prefs_schema::{
-    gate_open_with, gate_reason_with, glass, CurrentValue, PrefChoice, PrefControl, PrefPage,
-    PrefRow,
+    gate_open_with, gate_reason_with, glass, CurrentValue, EasingValue, PrefChoice, PrefControl,
+    PrefPage, PrefRow,
 };
 
 use super::{
-    capped_text, overlay_for, paint_hit_ripple, paint_switch, text_vcenter, with_alpha, FontFamily,
-    Palette, Rect, RippleSurface, Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel,
-    TextAnchor, TypeRole,
+    capped_text, overlay_for, paint_hit_ripple, paint_switch, text_vcenter, with_alpha,
+    EasingDragTarget, FontFamily, Palette, Rect, RippleSurface, Scene, SettingsAnim, SettingsHit,
+    SettingsLayout, SettingsModel, TextAnchor, TypeRole,
 };
 use crate::render::Rgba;
 use bwliss_shell::theme::ThemePalette;
@@ -142,7 +142,236 @@ fn row_height(control: PrefControl, width: f32, has_description: bool) -> f32 {
                 112.0
             }
         }
+        // Kind segmented + editor + spring sliders / curve chips.
+        PrefControl::Easing { .. } => {
+            if has_description {
+                448.0
+            } else {
+                430.0
+            }
+        }
     }
+}
+
+/// Height of the easing control area inside its row.
+const EASING_CONTROL_H: f32 = 414.0;
+/// Spring parameter slider ranges (stiffness, damping, mass):
+/// `(min, max, snap step)`.
+const SPRING_SLIDERS: [(f32, f32, f32); 3] = [
+    (10.0, 2000.0, 1.0),
+    (1.0, 200.0, 0.1),
+    (0.25, 10.0, 0.05),
+];
+/// Labels for the spring sliders, in [`SPRING_SLIDERS`] order.
+const SPRING_SLIDER_LABELS: [&str; 3] = ["Stiffness", "Damping", "Mass"];
+
+#[derive(Clone, Copy, Debug)]
+struct EasingLayout {
+    kind_curve: Rect,
+    kind_spring: Rect,
+    editor: Rect,
+    sliders: [Rect; 3],
+}
+
+/// Sub-geometry of an easing row's control rect: kind segmented
+/// control (top right), editor plot below it, and the spring
+/// slider stack (or curve value chips) at the bottom. Shared by
+/// painting and hit testing.
+fn easing_layout(control: Rect) -> EasingLayout {
+    let seg_w = 88.0;
+    let seg_h = 32.0;
+    let kind_spring = Rect::new(control.right() - seg_w, control.y, seg_w, seg_h);
+    let kind_curve = Rect::new(kind_spring.x - seg_w - 4.0, control.y, seg_w, seg_h);
+    let editor = Rect::new(
+        control.x,
+        control.y + seg_h + 8.0,
+        control.w,
+        184.0,
+    );
+    // Room above the first slider for its value bubble (the number
+    // slider floats it ~30px over the track).
+    let sliders_y = editor.bottom() + 42.0;
+    // Slider rects are the tracks only (label left, value right);
+    // painted by `paint_spring_slider` without a floating bubble so
+    // stacked rows never collide.
+    let sliders = [0, 1, 2].map(|i| {
+        Rect::new(
+            control.x + 124.0,
+            sliders_y + i as f32 * 48.0 + 18.0,
+            (control.w - 124.0 - 60.0).max(40.0),
+            8.0,
+        )
+    });
+    EasingLayout {
+        kind_curve,
+        kind_spring,
+        editor,
+        sliders,
+    }
+}
+
+fn easing_value_of(model: &SettingsModel, control: PrefControl) -> EasingValue {
+    let PrefControl::Easing {
+        default_curve,
+        default_spring,
+        ..
+    } = control
+    else {
+        return EasingValue::Curve([0.0, 0.0, 1.0, 1.0]);
+    };
+    match control.current_with(&model.pref_look, &model.pref_extra) {
+        CurrentValue::Choice(text) => EasingValue::parse(&text).unwrap_or_else(|| {
+            if text.starts_with("spring") {
+                EasingValue::Spring {
+                    stiffness: default_spring[0],
+                    damping: default_spring[1],
+                    mass: default_spring[2],
+                }
+            } else {
+                EasingValue::Curve(default_curve)
+            }
+        }),
+        _ => EasingValue::Curve(default_curve),
+    }
+}
+
+/// The value an easing row should paint: the live hover value while
+/// its drag is in flight, else the saved value.
+fn easing_display_value(
+    model: &SettingsModel,
+    key: &'static str,
+    control: PrefControl,
+) -> EasingValue {
+    match (&model.pressed, &model.hover) {
+        (
+            Some(SettingsHit::PrefEasingPress(pressed, _)),
+            Some(SettingsHit::PrefEasing(hovered, value)),
+        ) if *pressed == key && *hovered == key => *value,
+        _ => easing_value_of(model, control),
+    }
+}
+
+fn easing_hit(
+    model: &SettingsModel,
+    row: &PrefRowLayout,
+    x: f32,
+    y: f32,
+    key: &'static str,
+    default_curve: [f32; 4],
+    default_spring: [f32; 3],
+) -> Option<SettingsHit> {
+    let layout = easing_layout(row.control_rect);
+    let current = easing_value_of(model, row.control);
+    // Drag continuation: the pointer may leave the row mid-drag; the
+    // pressed marker routes every motion point back here.
+    if let Some(SettingsHit::PrefEasingPress(pressed, target)) = &model.pressed {
+        if *pressed == key {
+            let value = match (*target, current) {
+                (EasingDragTarget::CurveHandle(handle), EasingValue::Curve(points)) => {
+                    let glint_curve = glint::motion::CubicBezier::new(
+                        points[0], points[1], points[2], points[3],
+                    );
+                    let dragged =
+                        glint::motion_editors::curve_editor_drag(layout.editor, handle, x, y, glint_curve);
+                    EasingValue::Curve([dragged.x1, dragged.y1, dragged.x2, dragged.y2])
+                }
+                (
+                    EasingDragTarget::SpringSlider(i),
+                    EasingValue::Spring {
+                        stiffness,
+                        damping,
+                        mass,
+                    },
+                ) => {
+                    let (min, max, step) = SPRING_SLIDERS[i];
+                    let frac = crate::render::slider::fraction_at(layout.sliders[i], 4.0, x);
+                    let raw = min + frac * (max - min);
+                    let snapped = ((raw / step).round() * step).clamp(min, max);
+                    let mut params = [stiffness, damping, mass];
+                    params[i] = snapped;
+                    EasingValue::Spring {
+                        stiffness: params[0],
+                        damping: params[1],
+                        mass: params[2],
+                    }
+                }
+                _ => current,
+            };
+            return Some(SettingsHit::PrefEasing(key, value));
+        }
+    }
+    // Kind segmented control.
+    if layout.kind_curve.contains(x, y) {
+        return current
+            .is_spring()
+            .then(|| SettingsHit::PrefEasing(key, EasingValue::Curve(default_curve)));
+    }
+    if layout.kind_spring.contains(x, y) {
+        return (!current.is_spring()).then(|| {
+            SettingsHit::PrefEasing(
+                key,
+                EasingValue::Spring {
+                    stiffness: default_spring[0],
+                    damping: default_spring[1],
+                    mass: default_spring[2],
+                },
+            )
+        });
+    }
+    match current {
+        EasingValue::Curve(points) => {
+            if let Some(i) = glint::motion_editors::curve_preset_at(layout.editor, x, y) {
+                let preset = glint::motion_editors::CURVE_PRESETS[i].1;
+                return Some(SettingsHit::PrefEasing(
+                    key,
+                    EasingValue::Curve([preset.x1, preset.y1, preset.x2, preset.y2]),
+                ));
+            }
+            if layout.editor.contains(x, y) {
+                let glint_curve =
+                    glint::motion::CubicBezier::new(points[0], points[1], points[2], points[3]);
+                let handle = glint::motion_editors::curve_editor_handle_at(
+                    layout.editor,
+                    glint_curve,
+                    x,
+                    y,
+                )
+                .unwrap_or(if x < layout.editor.x + layout.editor.w * 0.5 {
+                    0
+                } else {
+                    1
+                });
+                return Some(SettingsHit::PrefEasingPress(
+                    key,
+                    EasingDragTarget::CurveHandle(handle),
+                ));
+            }
+        }
+        EasingValue::Spring { .. } => {
+            if let Some(i) = glint::motion_editors::spring_preset_at(layout.editor, x, y) {
+                let preset = glint::motion_editors::SPRING_PRESETS[i].1;
+                return Some(SettingsHit::PrefEasing(
+                    key,
+                    EasingValue::Spring {
+                        stiffness: preset.stiffness,
+                        damping: preset.damping,
+                        mass: preset.mass,
+                    },
+                ));
+            }
+            for (i, slider) in layout.sliders.iter().enumerate() {
+                // Generous grab band around the thin track.
+                let grab = Rect::new(slider.x - 8.0, slider.y - 14.0, slider.w + 16.0, 36.0);
+                if grab.contains(x, y) {
+                    return Some(SettingsHit::PrefEasingPress(
+                        key,
+                        EasingDragTarget::SpringSlider(i),
+                    ));
+                }
+            }
+        }
+    }
+    None
 }
 
 fn choice_rects(control: PrefControl, row: Rect) -> Vec<(PrefChoice, Rect)> {
@@ -200,6 +429,12 @@ fn control_rect(control: PrefControl, row: Rect) -> Rect {
             y: row.bottom() - 48.0,
             w: (row.w - ROW_PAD * 2.0).max(1.0),
             h: 44.0,
+        },
+        PrefControl::Easing { .. } => Rect {
+            x: row.x + ROW_PAD,
+            y: row.bottom() - 8.0 - EASING_CONTROL_H,
+            w: (row.w - ROW_PAD * 2.0).max(1.0),
+            h: EASING_CONTROL_H,
         },
         // Tonal pill button on the right, like Lucid's M3Button rows.
         PrefControl::Action { .. } => Rect {
@@ -514,6 +749,11 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
                     None
                 }
             }
+            PrefControl::Easing {
+                key,
+                default_curve,
+                default_spring,
+            } => easing_hit(model, row_layout, x, y, key, default_curve, default_spring),
         };
     }
     for (hit, rect, _label) in glass_action_layouts(model, layout) {
@@ -570,6 +810,7 @@ fn paint_row(
         PrefControl::Action { .. } => 176.0,
         PrefControl::Choice { .. } | PrefControl::FontChoice { .. } => 0.0,
         PrefControl::Number { .. } => 0.0,
+        PrefControl::Easing { .. } => 0.0,
     };
     let description = match &row.disabled_reason {
         Some(reason) => reason.clone(),
@@ -797,6 +1038,212 @@ fn paint_row(
             );
             if let Some(level) = glass_level {
                 paint_glass_level_labels(scene, palette, track, level, row.enabled);
+            }
+        }
+        PrefControl::Easing { key, .. } => {
+            let value = easing_display_value(model, key, row.control);
+            let layout = easing_layout(row.control_rect);
+            // Kind segmented control (Curve | Spring).
+            let style = glint::controls::SegmentedStyle {
+                gap: 2.0,
+                radius: 16.0,
+                inner_radius: 8.0,
+                font_size: palette.role_size(TypeRole::LabelLarge),
+                weight: TypeRole::LabelLarge.weight(),
+                check_size: 18.0,
+                enabled: row.enabled,
+            };
+            let mut colors = glint::controls::SegmentedColors::from_theme(&ThemePalette::default());
+            colors.idle_bg = if row.enabled {
+                palette.container_highest
+            } else {
+                with_alpha(palette.container_low, 0.5)
+            };
+            colors.selected_bg = if row.enabled {
+                palette.primary
+            } else {
+                palette.outline_variant
+            };
+            colors.idle_ink = if row.enabled {
+                palette.on_surface
+            } else {
+                palette.on_surface_variant
+            };
+            colors.selected_ink = palette.on_primary;
+            colors.state_tint = palette.on_surface;
+            for (index, (label, seg_rect, selected)) in [
+                ("Curve", layout.kind_curve, !value.is_spring()),
+                ("Spring", layout.kind_spring, value.is_spring()),
+            ]
+            .iter()
+            .enumerate()
+            {
+                glint::controls::paint_segment(
+                    scene,
+                    *seg_rect,
+                    label,
+                    None,
+                    if *selected { 1.0 } else { 0.0 },
+                    *selected,
+                    index,
+                    2,
+                    0.0,
+                    &style,
+                    &colors,
+                );
+            }
+            let active_handle = match &model.pressed {
+                Some(SettingsHit::PrefEasingPress(pk, EasingDragTarget::CurveHandle(h)))
+                    if *pk == key =>
+                {
+                    Some(*h)
+                }
+                _ => None,
+            };
+            let preview_t = anim.easing_preview_t;
+            match value {
+                EasingValue::Curve(points) => {
+                    glint::motion_editors::paint_curve_editor(
+                        scene,
+                        &glint::motion_editors::CurveEditorSpec {
+                            rect: layout.editor,
+                            value: glint::motion::CubicBezier::new(
+                                points[0], points[1], points[2], points[3],
+                            ),
+                            panel: palette.container_highest,
+                            curve: palette.primary,
+                            handle: palette.primary,
+                            grid: with_alpha(palette.outline_variant, 0.5),
+                            track: palette.container_highest,
+                            preview: palette.primary,
+                            on_preview: palette.on_primary,
+                            chip_idle: palette.container_highest,
+                            ink: palette.on_surface_variant,
+                            preview_t,
+                            active_handle,
+                            hover_handle: None,
+                            enabled: row.enabled,
+                            _marker: std::marker::PhantomData,
+                        },
+                    );
+                    // Live control-point readouts under the editor,
+                    // vertically centred in the slider area.
+                    let chips_y = layout.sliders[1].y + 5.0;
+                    let chip_w = (layout.editor.w - 18.0) / 4.0;
+                    for (i, (name, component)) in
+                        ["x1", "y1", "x2", "y2"].iter().zip(points.iter()).enumerate()
+                    {
+                        let chip = Rect::new(
+                            layout.editor.x + i as f32 * (chip_w + 6.0),
+                            chips_y,
+                            chip_w,
+                            34.0,
+                        );
+                        scene.round_rect(
+                            chip.x,
+                            chip.y,
+                            chip.w,
+                            chip.h,
+                            10.0,
+                            palette.container_highest,
+                        );
+                        scene.text_anchored(
+                            chip.cx(),
+                            text_vcenter(chip.cy(), 12.0),
+                            format!("{name} {component:.2}"),
+                            12.0,
+                            500,
+                            palette.on_surface_variant,
+                            FontFamily::Mono,
+                            TextAnchor::Center,
+                        );
+                    }
+                }
+                EasingValue::Spring {
+                    stiffness,
+                    damping,
+                    mass,
+                } => {
+                    glint::motion_editors::paint_spring_editor(
+                        scene,
+                        &glint::motion_editors::SpringEditorSpec {
+                            rect: layout.editor,
+                            params: glint::motion::SpringParams::new(stiffness, damping, mass),
+                            panel: palette.container_highest,
+                            curve: palette.primary,
+                            grid: with_alpha(palette.outline_variant, 0.5),
+                            track: palette.container_highest,
+                            preview: palette.primary,
+                            on_preview: palette.on_primary,
+                            chip_idle: palette.container_highest,
+                            ink: palette.on_surface_variant,
+                            preview_t,
+                            enabled: row.enabled,
+                            _marker: std::marker::PhantomData,
+                        },
+                    );
+                    for (i, param) in [stiffness, damping, mass].iter().enumerate() {
+                        let (min, max, _) = SPRING_SLIDERS[i];
+                        let dragging = matches!(
+                            &model.pressed,
+                            Some(SettingsHit::PrefEasingPress(pk, EasingDragTarget::SpringSlider(pi)))
+                                if *pk == key && *pi == i
+                        );
+                        let fraction = ((param - min) / (max - min)).clamp(0.0, 1.0);
+                        let track = layout.sliders[i];
+                        let cy = track.cy();
+                        let label_w = 116.0;
+                        scene.text(
+                            layout.editor.x,
+                            text_vcenter(cy, 13.0),
+                            SPRING_SLIDER_LABELS[i],
+                            13.0,
+                            500,
+                            palette.on_surface_variant,
+                            FontFamily::Sans,
+                        );
+                        let _ = label_w;
+                        scene.round_rect(
+                            track.x,
+                            track.y,
+                            track.w,
+                            track.h,
+                            track.h * 0.5,
+                            palette.container_highest,
+                        );
+                        let fill_w = (track.w * fraction).max(track.h);
+                        scene.round_rect(
+                            track.x,
+                            track.y,
+                            fill_w,
+                            track.h,
+                            track.h * 0.5,
+                            palette.primary,
+                        );
+                        // Material handle: tall pill at the value.
+                        let hx = track.x + fraction * (track.w - 4.0).max(0.0);
+                        scene.round_rect(hx, cy - 14.0, 4.0, 28.0, 2.0, palette.primary);
+                        if dragging {
+                            scene.circle(hx + 2.0, cy, 10.0, with_alpha(palette.primary, 0.25));
+                            scene.round_rect(hx, cy - 14.0, 4.0, 28.0, 2.0, palette.primary);
+                        }
+                        let value_text = match i {
+                            0 => format!("{param:.0}"),
+                            1 => format!("{param:.1}"),
+                            _ => format!("{param:.2}"),
+                        };
+                        scene.text_anchored(
+                            track.right() + 8.0,
+                            text_vcenter(cy, 12.0),
+                            value_text,
+                            12.0,
+                            500,
+                            palette.on_surface_variant,
+                            FontFamily::Mono,
+                            TextAnchor::Start,
+                        );
+                    }
+                }
             }
         }
         PrefControl::Action { key, label } => {

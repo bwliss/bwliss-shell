@@ -1228,6 +1228,38 @@ pub fn dock_scene_animated_rows_with_look(
     dock_scene_in(model, &palette, anim, look, row_energy)
 }
 
+/// Dock icon tint colour. Dark themes take the primary verbatim.
+/// Light docks normalize the primary's luminance into a mid-tone
+/// band: the mono tint shader multiplies the tint by each icon's
+/// own luminance, so a mid-dark primary (typical in light themes)
+/// compounds into near-black silhouettes, while a pastel primary
+/// would wash out against the pale dock. Mid-tone keeps the hue,
+/// stays legible after the luminance multiply, and never crushes
+/// to black.
+pub fn dock_icon_tint_color(palette: &Palette, _amount: f32) -> Rgba {
+    let luma = |c: &[f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let bg_luma = luma(&palette.container);
+    if bg_luma <= 0.55 {
+        return palette.primary;
+    }
+    let primary_luma = luma(&palette.primary);
+    let target = primary_luma.clamp(0.48, 0.62);
+    let mut tint = palette.primary;
+    if primary_luma < target {
+        let f = ((target - primary_luma) / (1.0 - primary_luma).max(1e-4)).clamp(0.0, 1.0);
+        for channel in tint.iter_mut().take(3) {
+            *channel += (1.0 - *channel) * f;
+        }
+    } else if primary_luma > target {
+        let on_luma = luma(&palette.on_surface);
+        let f = ((primary_luma - target) / (primary_luma - on_luma).max(1e-4)).clamp(0.0, 1.0);
+        for (index, channel) in tint.iter_mut().take(3).enumerate() {
+            *channel = *channel * (1.0 - f) + palette.on_surface[index] * f;
+        }
+    }
+    tint
+}
+
 pub fn dock_outline_color(palette: &Palette, look: &LookConfig) -> Rgba {
     let base = if look.bar.outline_mode == "custom" {
         parse_hex_rgb(&look.bar.outline_color)
@@ -1675,22 +1707,7 @@ pub fn dock_scene_in(
         if let Some(asset) = &entry.icon {
             scene.image(glyph.x, glyph.y, glyph.w, glyph.h, Arc::clone(asset), 1.0);
             if look.dock.icon_tint {
-                // Darken the tint toward on_surface on light themes so high
-                // tint intensity keeps icons legible against a light dock.
-                let bg_luma = 0.2126 * palette.container[0]
-                    + 0.7152 * palette.container[1]
-                    + 0.0722 * palette.container[2];
-                let tint_color = if bg_luma > 0.55 {
-                    let t = (look.dock.icon_tint_amount * 0.6).clamp(0.0, 0.55);
-                    [
-                        palette.primary[0] * (1.0 - t) + palette.on_surface[0] * t,
-                        palette.primary[1] * (1.0 - t) + palette.on_surface[1] * t,
-                        palette.primary[2] * (1.0 - t) + palette.on_surface[2] * t,
-                        palette.primary[3],
-                    ]
-                } else {
-                    palette.primary
-                };
+                let tint_color = dock_icon_tint_color(palette, look.dock.icon_tint_amount);
                 scene.tint_last_image(
                     tint_color,
                     look.dock.icon_tint_amount,

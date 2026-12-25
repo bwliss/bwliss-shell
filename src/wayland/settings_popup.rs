@@ -132,6 +132,7 @@ impl App {
             &self.xdg_shell,
         ) {
             Ok(popup) => {
+                self.track_fractional_surface(popup.wl_surface());
                 self.settings_popup = Some(SettingsPopupSurface {
                     popup,
                     target: None,

@@ -2,16 +2,16 @@
 //! Wayland protocol handler trait implementations for `App`.
 
 use super::*;
+use wayland_client::Dispatch;
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
+};
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 
-impl CompositorHandler for App {
-    fn scale_factor_changed(
-        &mut self,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        surface: &wl_surface::WlSurface,
-        new_factor: i32,
-    ) {
-        let scale = new_factor.max(1) as f64;
+impl App {
+    /// Applies a buffer scale (fractional when known, else integer)
+    /// to whichever surface `surface` is, resizing its target.
+    fn apply_surface_scale(&mut self, surface: &wl_surface::WlSurface, scale: f64) {
         match surface_kind(self, surface) {
             SurfaceKind::Bar => self.set_bar_scale(scale),
             SurfaceKind::Settings => self.set_settings_scale(scale),
@@ -21,7 +21,7 @@ impl CompositorHandler for App {
             SurfaceKind::DockVisualiser => self.set_dock_visualiser_scale(scale),
             SurfaceKind::DockMenu => {
                 if let Some(menu) = self.dock_menu.as_mut() {
-                    if Self::set_full_overlay_scale(&mut menu.surface, &self.renderer, scale) {
+                    if Self::set_full_overlay_scale(&mut menu.surface, &self.renderer, scale, &self.surface_viewports, &mut self.viewport_applied) {
                         self.dirty_dock_menu = true;
                     }
                 }
@@ -34,29 +34,51 @@ impl CompositorHandler for App {
             SurfaceKind::ControlCentre => self.set_control_centre_scale(scale),
             SurfaceKind::Session => {
                 if let Some(menu) = self.session_menu.as_mut() {
-                    if Self::set_full_overlay_scale(&mut menu.surface, &self.renderer, scale) {
+                    if Self::set_full_overlay_scale(&mut menu.surface, &self.renderer, scale, &self.surface_viewports, &mut self.viewport_applied) {
                         self.dirty_session = true;
                     }
                 }
             }
             SurfaceKind::Overview => {
                 if let Some(overlay) = self.overview_overlay.as_mut() {
-                    if Self::set_full_overlay_scale(&mut overlay.surface, &self.renderer, scale) {
+                    if Self::set_full_overlay_scale(&mut overlay.surface, &self.renderer, scale, &self.surface_viewports, &mut self.viewport_applied) {
                         self.dirty_overview = true;
                     }
                 }
             }
             SurfaceKind::Switcher => {
                 if let Some(overlay) = self.switcher_overlay.as_mut() {
-                    if Self::set_full_overlay_scale(&mut overlay.surface, &self.renderer, scale) {
+                    if Self::set_full_overlay_scale(&mut overlay.surface, &self.renderer, scale, &self.surface_viewports, &mut self.viewport_applied) {
                         self.dirty_switcher = true;
                     }
                 }
             }
             SurfaceKind::Lockscreen => {
+                let mut apply = None;
+                let mut dest = None;
                 if let Some(screen) = self.lockscreen.as_mut() {
-                    if screen.surface.set_scale(&self.renderer, scale) {
+                    if let Some(info) = screen.surface.set_scale(&self.renderer, scale) {
+                        apply = Some(info);
+                    } else if let Some(wl) = screen.surface.wl_surface_clone() {
+                        dest = Some((wl, screen.surface.logical_size()));
+                    }
+                }
+                match apply {
+                    Some((wl, (w, h), sc)) => {
+                        apply_buffer_scale_maps(
+                            &self.surface_viewports,
+                            &mut self.viewport_applied,
+                            &wl,
+                            w,
+                            h,
+                            sc,
+                        );
                         self.dirty_lockscreen = true;
+                    }
+                    None => {
+                        if let Some((wl, (w, h))) = dest {
+                            apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, &wl, w, h);
+                        }
                     }
                 }
             }
@@ -64,12 +86,21 @@ impl CompositorHandler for App {
             SurfaceKind::Polkit => self.set_polkit_scale(scale),
             SurfaceKind::ShotCard => {
                 if let Some(card) = self.shot_card.as_mut() {
-                    if (card.scale - scale).abs() >= f64::EPSILON {
+                    let (w, h) = (card.logical_w, card.logical_h);
+                    let surface_id = card.layer.wl_surface().id();
+                    let viewport_current =
+                        !self.surface_viewports.contains_key(&surface_id)
+                            || self.viewport_applied.get(&surface_id) == Some(&(w, h));
+                    if (card.scale - scale).abs() >= f64::EPSILON || !viewport_current {
                         card.scale = scale;
-                        card.layer
-                            .wl_surface()
-                            .set_buffer_scale(scale.round().max(1.0) as i32);
-                        let (w, h) = (card.logical_w, card.logical_h);
+                        apply_buffer_scale_maps(
+                            &self.surface_viewports,
+                            &mut self.viewport_applied,
+                            card.layer.wl_surface(),
+                            w,
+                            h,
+                            scale,
+                        );
                         let device = self.renderer.device();
                         if let Some(target) = card.target.as_mut() {
                             target.resize(device, w, h, scale);
@@ -84,6 +115,25 @@ impl CompositorHandler for App {
             SurfaceKind::LaunchBounce => self.set_launch_bounce_scale(scale),
             SurfaceKind::Other => {}
         }
+    }
+}
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        new_factor: i32,
+    ) {
+        // A known fractional preferred scale supersedes the integer
+        // wl_surface scale factor (which sctk derives from wl_output).
+        let scale = self
+            .surface_frac
+            .get(&surface.id())
+            .copied()
+            .unwrap_or_else(|| new_factor.max(1) as f64);
+        self.apply_surface_scale(surface, scale);
     }
 
     fn transform_changed(
@@ -170,6 +220,7 @@ impl SessionLockHandler for App {
             return;
         };
         let wl_surface = self.compositor_state.create_surface(qh);
+        self.track_fractional_surface(&wl_surface);
         let lock_surface = session_lock.create_lock_surface(wl_surface, &output, qh);
         let (display_handle, window_handle) = raw_handles(&self.conn, lock_surface.wl_surface());
         let wgpu_surface = match self.renderer.create_surface(display_handle, window_handle) {
@@ -243,8 +294,13 @@ impl SessionLockHandler for App {
         if !matches {
             return;
         }
+        let mut applied = None;
         if let Some(screen) = self.lockscreen.as_mut() {
-            screen.surface.resize(&self.renderer, configure.new_size);
+            let dims = screen.surface.resize(&self.renderer, configure.new_size);
+            applied = screen.surface.wl_surface_clone().map(|wl| (wl, dims));
+        }
+        if let Some((wl, (w, h))) = applied {
+            apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, &wl, w, h);
         }
         self.dirty_lockscreen = true;
     }
@@ -252,6 +308,7 @@ impl SessionLockHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, layer: &LayerSurface) {
+        self.untrack_fractional_surface(layer.wl_surface());
         if self
             .dock_menu
             .as_ref()
@@ -545,6 +602,13 @@ impl LayerShellHandler for App {
             if let Some(menu) = self.dock_menu.as_mut() {
                 Self::resize_full_overlay(&mut menu.surface, &self.renderer, configure.new_size);
             }
+            if let Some(surface) = self.dock_menu.as_ref().map(|menu| &menu.surface) {
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                    surface.layer.wl_surface(),
+                    surface.logical_w,
+                    surface.logical_h,
+                );
+            }
             self.dirty_dock_menu = true;
             return;
         }
@@ -557,6 +621,13 @@ impl LayerShellHandler for App {
             if let Some(state) = self.dock_preview.surface.as_mut() {
                 Self::resize_full_overlay(&mut state.surface, &self.renderer, configure.new_size);
             }
+            if let Some(surface) = self.dock_preview.surface.as_ref().map(|state| &state.surface) {
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                    surface.layer.wl_surface(),
+                    surface.logical_w,
+                    surface.logical_h,
+                );
+            }
             self.dirty_dock_preview = true;
             return;
         }
@@ -567,6 +638,13 @@ impl LayerShellHandler for App {
         {
             if let Some(menu) = self.session_menu.as_mut() {
                 Self::resize_full_overlay(&mut menu.surface, &self.renderer, configure.new_size);
+            }
+            if let Some(surface) = self.session_menu.as_ref().map(|menu| &menu.surface) {
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                    surface.layer.wl_surface(),
+                    surface.logical_w,
+                    surface.logical_h,
+                );
             }
             self.dirty_session = true;
             return;
@@ -579,6 +657,13 @@ impl LayerShellHandler for App {
             if let Some(overlay) = self.overview_overlay.as_mut() {
                 Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
             }
+            if let Some(surface) = self.overview_overlay.as_ref().map(|overlay| &overlay.surface) {
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                    surface.layer.wl_surface(),
+                    surface.logical_w,
+                    surface.logical_h,
+                );
+            }
             self.dirty_overview = true;
             return;
         }
@@ -589,6 +674,13 @@ impl LayerShellHandler for App {
         {
             if let Some(overlay) = self.switcher_overlay.as_mut() {
                 Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
+            }
+            if let Some(surface) = self.switcher_overlay.as_ref().map(|overlay| &overlay.surface) {
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                    surface.layer.wl_surface(),
+                    surface.logical_w,
+                    surface.logical_h,
+                );
             }
             self.dirty_switcher = true;
             return;
@@ -601,6 +693,13 @@ impl LayerShellHandler for App {
             if let Some(overlay) = self.loading.as_mut() {
                 Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
             }
+            if let Some(surface) = self.loading.as_ref().map(|overlay| &overlay.surface) {
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                    surface.layer.wl_surface(),
+                    surface.logical_w,
+                    surface.logical_h,
+                );
+            }
             self.dirty_loading = true;
             return;
         }
@@ -609,8 +708,13 @@ impl LayerShellHandler for App {
             .as_ref()
             .is_some_and(|screen| screen.surface.matches_layer(layer))
         {
+            let mut applied = None;
             if let Some(screen) = self.lockscreen.as_mut() {
-                screen.surface.resize(&self.renderer, configure.new_size);
+                let dims = screen.surface.resize(&self.renderer, configure.new_size);
+                applied = screen.surface.wl_surface_clone().map(|wl| (wl, dims));
+            }
+            if let Some((wl, (w, h))) = applied {
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, &wl, w, h);
             }
             self.dirty_lockscreen = true;
             return;
@@ -639,6 +743,14 @@ impl LayerShellHandler for App {
                 let scale = polkit.scale;
                 if let Some(target) = polkit.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        polkit.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
                 polkit.ui = None;
             }
@@ -671,6 +783,14 @@ impl LayerShellHandler for App {
                 let scale = launcher.scale;
                 if let Some(target) = launcher.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        launcher.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             if first {
@@ -706,6 +826,14 @@ impl LayerShellHandler for App {
                 let scale = emoji.scale;
                 if let Some(target) = emoji.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        emoji.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_emoji = true;
@@ -735,6 +863,14 @@ impl LayerShellHandler for App {
                 let scale = dock.scale;
                 if let Some(target) = dock.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        dock.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_dock = true;
@@ -764,6 +900,14 @@ impl LayerShellHandler for App {
                 let scale = strip.scale;
                 if let Some(target) = strip.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        strip.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_dock_visualiser = true;
@@ -793,6 +937,14 @@ impl LayerShellHandler for App {
                 let scale = dialog.scale;
                 if let Some(target) = dialog.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        dialog.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_media_dialog = true;
@@ -822,6 +974,14 @@ impl LayerShellHandler for App {
                 let scale = dialog.scale;
                 if let Some(target) = dialog.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        dialog.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_clock_dialog = true;
@@ -851,6 +1011,14 @@ impl LayerShellHandler for App {
                 let scale = centre.scale;
                 if let Some(target) = centre.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        centre.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_control_centre = true;
@@ -886,6 +1054,14 @@ impl LayerShellHandler for App {
                 let scale = osd.scale;
                 if let Some(target) = osd.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        osd.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_osd = true;
@@ -940,6 +1116,14 @@ impl LayerShellHandler for App {
                 let scale = shot.scale;
                 if let Some(target) = shot.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        shot.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_screenshot = true;
@@ -969,6 +1153,14 @@ impl LayerShellHandler for App {
                 let scale = card.scale;
                 if let Some(target) = card.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        card.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_shot_card = true;
@@ -998,6 +1190,14 @@ impl LayerShellHandler for App {
                 let scale = bounce.surface.scale;
                 if let Some(target) = bounce.surface.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        bounce.surface.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_launch_bounce = true;
@@ -1027,6 +1227,14 @@ impl LayerShellHandler for App {
                 let scale = notify.scale;
                 if let Some(target) = notify.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        notify.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
                 notify.ui = None;
             }
@@ -1057,6 +1265,14 @@ impl LayerShellHandler for App {
                 let scale = tray.scale;
                 if let Some(target) = tray.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        tray.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
                 tray.ui = None;
             }
@@ -1087,6 +1303,14 @@ impl LayerShellHandler for App {
                 let scale = pins.scale;
                 if let Some(target) = pins.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        pins.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.dirty_pins = true;
@@ -1116,6 +1340,14 @@ impl LayerShellHandler for App {
                 let scale = popups.scale;
                 if let Some(target) = popups.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        popups.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.mark_widgets_dirty();
@@ -1145,6 +1377,14 @@ impl LayerShellHandler for App {
                 let scale = sheets.scale;
                 if let Some(target) = sheets.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        sheets.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.mark_widgets_dirty();
@@ -1187,6 +1427,14 @@ impl LayerShellHandler for App {
                 let scale = widgets.scale;
                 if let Some(target) = widgets.target.as_mut() {
                     target.resize(device, logical_w, logical_h, scale);
+                    apply_buffer_scale_maps(
+                        &self.surface_viewports,
+                        &mut self.viewport_applied,
+                        widgets.layer.wl_surface(),
+                        logical_w,
+                        logical_h,
+                        scale,
+                    );
                 }
             }
             self.mark_widgets_dirty();
@@ -1213,6 +1461,14 @@ impl LayerShellHandler for App {
         let device = self.renderer.device();
         if let Some(target) = self.bar.target.as_mut() {
             target.resize(device, logical_w, logical_h, scale);
+            apply_buffer_scale_maps(
+                &self.surface_viewports,
+                &mut self.viewport_applied,
+                self.bar.layer.wl_surface(),
+                logical_w,
+                logical_h,
+                scale,
+            );
         }
         self.dirty_bar = true;
     }
@@ -1800,6 +2056,106 @@ impl ShmHandler for App {
         &mut self.shm
     }
 }
+
+impl App {
+    /// Creates fractional-scale + viewport objects for a new surface
+    /// (once per surface, right after creation). No-ops gracefully
+    /// when the compositor lacks either global.
+    pub(super) fn track_fractional_surface(&mut self, surface: &wl_surface::WlSurface) {
+        if let Some(manager) = &self.fractional_mgr {
+            let _ = manager.get_fractional_scale(surface, &self.qh, surface.clone());
+        }
+        if let Some(viewporter) = &self.viewporter {
+            let viewport = viewporter.get_viewport(surface, &self.qh, ());
+            self.surface_viewports.insert(surface.id(), viewport);
+        }
+    }
+
+    /// Drops fractional/viewport tracking for a destroyed surface.
+    pub(super) fn untrack_fractional_surface(&mut self, surface: &wl_surface::WlSurface) {
+        self.surface_viewports.remove(&surface.id());
+        self.surface_frac.remove(&surface.id());
+        self.viewport_applied.remove(&surface.id());
+    }
+
+}
+
+/// Viewport-destination refresh over split field borrows, for call
+/// sites already holding a surface borrow (configure arms).
+pub(super) fn apply_viewport_dest_maps(
+    viewports: &std::collections::HashMap<wayland_client::backend::ObjectId, WpViewport>,
+    applied: &mut std::collections::HashMap<wayland_client::backend::ObjectId, (u32, u32)>,
+    surface: &wl_surface::WlSurface,
+    w: u32,
+    h: u32,
+) {
+    if w == 0 || h == 0 || applied.get(&surface.id()) == Some(&(w, h)) {
+        return;
+    }
+    if let Some(viewport) = viewports.get(&surface.id()) {
+        viewport.set_destination(w as i32, h as i32);
+        applied.insert(surface.id(), (w, h));
+    }
+}
+
+/// Free-function core of [`App::viewport_current`] over split field
+/// borrows.
+pub(super) fn viewport_current_maps(
+    viewports: &std::collections::HashMap<wayland_client::backend::ObjectId, WpViewport>,
+    applied: &std::collections::HashMap<wayland_client::backend::ObjectId, (u32, u32)>,
+    surface: &wl_surface::WlSurface,
+    w: u32,
+    h: u32,
+) -> bool {
+    if !viewports.contains_key(&surface.id()) {
+        return true;
+    }
+    applied.get(&surface.id()) == Some(&(w, h))
+}
+
+pub(super) fn apply_buffer_scale_maps(
+    viewports: &std::collections::HashMap<wayland_client::backend::ObjectId, WpViewport>,
+    applied: &mut std::collections::HashMap<wayland_client::backend::ObjectId, (u32, u32)>,
+    surface: &wl_surface::WlSurface,
+    w: u32,
+    h: u32,
+    scale: f64,
+) {
+    if w > 0 && h > 0 {
+        if let Some(viewport) = viewports.get(&surface.id()) {
+            surface.set_buffer_scale(1);
+            viewport.set_destination(w as i32, h as i32);
+            applied.insert(surface.id(), (w, h));
+            return;
+        }
+    }
+    surface.set_buffer_scale(scale.round().max(1.0) as i32);
+}
+
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, wl_surface::WlSurface> for App {
+    fn event(
+        app: &mut Self,
+        _object: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        surface: &wl_surface::WlSurface,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            let fractional = f64::from(scale) / 120.0;
+            if fractional.is_finite() && fractional > 0.0 {
+                app.surface_frac.insert(surface.id(), fractional);
+                app.apply_surface_scale(surface, fractional);
+            }
+        }
+    }
+}
+
+wayland_client::delegate_noop!(
+    App: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1
+);
+wayland_client::delegate_noop!(App: ignore wp_viewporter::WpViewporter);
+wayland_client::delegate_noop!(App: ignore wp_viewport::WpViewport);
 
 delegate_registry!(App);
 

@@ -231,6 +231,7 @@ impl App {
             return Ok(());
         }
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -2850,13 +2851,14 @@ impl App {
 
     pub(super) fn set_media_dialog_scale(&mut self, scale: f64) {
         if let Some(dialog) = self.media_dialog.as_mut() {
-            if (dialog.scale - scale).abs() < f64::EPSILON {
+            let (w, h) = (dialog.logical_w, dialog.logical_h);
+            if (dialog.scale - scale).abs() < f64::EPSILON
+                && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, dialog.layer.wl_surface(), w, h)
+            {
                 return;
             }
             dialog.scale = scale;
-            let buffer_scale = scale.round().max(1.0) as i32;
-            dialog.layer.wl_surface().set_buffer_scale(buffer_scale);
-            let (w, h) = (dialog.logical_w, dialog.logical_h);
+            apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, dialog.layer.wl_surface(), w, h, scale);
             let device = self.renderer.device();
             if let Some(target) = dialog.target.as_mut() {
                 target.resize(device, w, h, scale);

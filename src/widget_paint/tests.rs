@@ -2470,3 +2470,32 @@ fn oval_band_geometry_holds_across_scales_and_states() {
         }
     }
 }
+
+#[test]
+fn progress_bars_are_static_under_hover_and_time() {
+        // Regression: hovering the Progress bars widget used to flow
+        // the waves (phase from the frame clock), so pointer motion
+        // visibly crawled across the card. The bars are pinned at
+        // phase 0: hovered/late-frame paints equal the resting paint.
+        let config = r#"{"instances":[{"uid":"wp","type":"progress","variant":"bars","wx":0,"wy":0,"bw":320,"bh":240,"zOrder":1,"opts":{"span":"day","tone":"auto"}}]}"#;
+        let b = WidgetBoard::parse(config.as_bytes()).unwrap();
+        let data = live_data();
+        let theme = ThemePalette::default();
+        let paint = |hovered: bool, frame_seconds: f32| {
+            let mut ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
+            ctx.hovered_uid = hovered.then_some("wp");
+            ctx.frame_seconds = frame_seconds;
+            paint_board(&b, &ctx)
+                .into_iter()
+                .find(|l| l.uid == "wp")
+                .expect("progress widget painted")
+        };
+        let rested = paint(false, 0.0);
+        let hovered_late = paint(true, 37.5);
+        let hovered_early = paint(true, 0.35);
+        let rested_late = paint(false, 37.5);
+        assert_eq!(polygons(&rested), polygons(&hovered_late));
+        assert_eq!(polygons(&rested), polygons(&hovered_early));
+        assert_eq!(polygons(&rested), polygons(&rested_late));
+        assert!(!polygons(&rested).is_empty(), "bars must still paint");
+    }

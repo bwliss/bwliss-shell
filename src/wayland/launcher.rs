@@ -373,6 +373,7 @@ impl App {
             (layout.panel, model.height)
         });
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -1943,13 +1944,14 @@ impl App {
 
     pub(super) fn set_launcher_scale(&mut self, scale: f64) {
         if let Some(launcher) = self.launcher.as_mut() {
-            if (launcher.scale - scale).abs() < f64::EPSILON {
+            let (w, h) = (launcher.logical_w, launcher.logical_h);
+            if (launcher.scale - scale).abs() < f64::EPSILON
+                && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, launcher.layer.wl_surface(), w, h)
+            {
                 return;
             }
             launcher.scale = scale;
-            let buffer_scale = scale.round().max(1.0) as i32;
-            launcher.layer.wl_surface().set_buffer_scale(buffer_scale);
-            let (w, h) = (launcher.logical_w, launcher.logical_h);
+            apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, launcher.layer.wl_surface(), w, h, scale);
             let device = self.renderer.device();
             if let Some(target) = launcher.target.as_mut() {
                 target.resize(device, w, h, scale);

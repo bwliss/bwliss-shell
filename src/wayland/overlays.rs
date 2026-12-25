@@ -9,6 +9,7 @@ impl App {
         namespace: &'static str,
     ) -> Result<FullOverlaySurface, String> {
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -53,6 +54,7 @@ impl App {
         namespace: &'static str,
     ) -> Result<FullOverlaySurface, String> {
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -101,14 +103,24 @@ impl App {
         surface: &mut FullOverlaySurface,
         renderer: &Renderer,
         scale: f64,
+        viewports: &std::collections::HashMap<wayland_client::backend::ObjectId, WpViewport>,
+        applied: &mut std::collections::HashMap<wayland_client::backend::ObjectId, (u32, u32)>,
     ) -> bool {
-        if (surface.scale - scale).abs() < f64::EPSILON {
+        let (w, h) = (surface.logical_w, surface.logical_h);
+        let viewport_current = !viewports.contains_key(&surface.layer.wl_surface().id())
+            || applied.get(&surface.layer.wl_surface().id()) == Some(&(w, h));
+        if (surface.scale - scale).abs() < f64::EPSILON && viewport_current {
             return false;
         }
         surface.scale = scale;
-        let buffer_scale = scale.round().max(1.0) as i32;
-        surface.layer.wl_surface().set_buffer_scale(buffer_scale);
-        let (w, h) = (surface.logical_w, surface.logical_h);
+        super::protocols::apply_buffer_scale_maps(
+            viewports,
+            applied,
+            surface.layer.wl_surface(),
+            w,
+            h,
+            scale,
+        );
         let device = renderer.device();
         if let Some(target) = surface.target.as_mut() {
             target.resize(device, w, h, scale);

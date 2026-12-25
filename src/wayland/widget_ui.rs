@@ -257,6 +257,7 @@ impl App {
         let input_region = Region::new(&self.compositor_state)
             .map_err(|err| format!("empty input region: {err}"))?;
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -2730,11 +2731,12 @@ impl App {
         .flatten()
         {
             let widgets = surface;
-            if (widgets.scale - scale).abs() >= f64::EPSILON {
+            let (w, h) = (widgets.logical_w, widgets.logical_h);
+            if (widgets.scale - scale).abs() >= f64::EPSILON
+                || !viewport_current_maps(&self.surface_viewports, &self.viewport_applied, widgets.layer.wl_surface(), w, h)
+            {
                 widgets.scale = scale;
-                let buffer_scale = scale.round().max(1.0) as i32;
-                widgets.layer.wl_surface().set_buffer_scale(buffer_scale);
-                let (w, h) = (widgets.logical_w, widgets.logical_h);
+                apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, widgets.layer.wl_surface(), w, h, scale);
                 let device = self.renderer.device();
                 if let Some(target) = widgets.target.as_mut() {
                     target.resize(device, w, h, scale);

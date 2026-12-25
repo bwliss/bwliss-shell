@@ -898,25 +898,43 @@ impl LockscreenSurface {
         }
     }
 
-    pub fn set_scale(&mut self, renderer: &Renderer, scale: f64) -> bool {
+    /// Cloned wl_surface handle (for viewport bookkeeping by the
+    /// caller, which owns the viewport maps).
+    pub fn wl_surface_clone(&self) -> Option<wl_surface::WlSurface> {
+        match self {
+            Self::Layer(surface) => Some(surface.layer.wl_surface().clone()),
+            Self::Protocol(surface) => surface
+                .lock_surface
+                .as_ref()
+                .map(|lock_surface| lock_surface.wl_surface().clone()),
+        }
+    }
+
+    /// Applies a scale change to the target; returns the
+    /// `(wl_surface, logical size, scale)` the caller must feed to
+    /// its buffer-scale helper (viewport maps live on the App), or
+    /// `None` when the scale was already current.
+    pub fn set_scale(
+        &mut self,
+        renderer: &Renderer,
+        scale: f64,
+    ) -> Option<(wl_surface::WlSurface, (u32, u32), f64)> {
         match self {
             Self::Layer(surface) => {
                 if (surface.scale - scale).abs() < f64::EPSILON {
-                    return false;
+                    return None;
                 }
                 surface.scale = scale;
-                let buffer_scale = scale.round().max(1.0) as i32;
-                surface.layer.wl_surface().set_buffer_scale(buffer_scale);
                 let (w, h) = (surface.logical_w, surface.logical_h);
                 let device = renderer.device();
                 if let Some(target) = surface.target.as_mut() {
                     target.resize(device, w, h, scale);
                 }
-                true
+                Some((surface.layer.wl_surface().clone(), (w, h), scale))
             }
             Self::Protocol(surface) => {
                 if (surface.scale - scale).abs() < f64::EPSILON {
-                    return false;
+                    return None;
                 }
                 surface.scale = scale;
                 let (w, h) = (surface.logical_w, surface.logical_h);
@@ -924,12 +942,17 @@ impl LockscreenSurface {
                 if let Some(target) = surface.target.as_mut() {
                     target.resize(device, w, h, scale);
                 }
-                true
+                surface
+                    .lock_surface
+                    .as_ref()
+                    .map(|lock_surface| (lock_surface.wl_surface().clone(), (w, h), scale))
             }
         }
     }
 
-    pub fn resize(&mut self, renderer: &Renderer, new_size: (u32, u32)) {
+    /// Resizes to `new_size`; returns the applied logical size so
+    /// the caller can refresh the viewport destination.
+    pub fn resize(&mut self, renderer: &Renderer, new_size: (u32, u32)) -> (u32, u32) {
         match self {
             Self::Layer(surface) => {
                 let (new_w, new_h) = new_size;
@@ -949,6 +972,7 @@ impl LockscreenSurface {
                 if let Some(target) = surface.target.as_mut() {
                     target.resize(device, surface.logical_w, surface.logical_h, scale);
                 }
+                (surface.logical_w, surface.logical_h)
             }
             Self::Protocol(surface) => {
                 let (new_w, new_h) = new_size;
@@ -968,6 +992,7 @@ impl LockscreenSurface {
                 if let Some(target) = surface.target.as_mut() {
                     target.resize(device, surface.logical_w, surface.logical_h, scale);
                 }
+                (surface.logical_w, surface.logical_h)
             }
         }
     }

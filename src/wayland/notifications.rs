@@ -467,6 +467,7 @@ impl App {
         let input_region = Region::new(&self.compositor_state)
             .map_err(|err| format!("empty input region: {err}"))?;
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -1556,13 +1557,14 @@ impl App {
 
     pub(super) fn set_notifications_scale(&mut self, scale: f64) {
         if let Some(surface) = self.notify_surface.as_mut() {
-            if (surface.scale - scale).abs() < f64::EPSILON {
+            let (w, h) = (surface.logical_w, surface.logical_h);
+            if (surface.scale - scale).abs() < f64::EPSILON
+                && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, surface.layer.wl_surface(), w, h)
+            {
                 return;
             }
             surface.scale = scale;
-            let buffer_scale = scale.round().max(1.0) as i32;
-            surface.layer.wl_surface().set_buffer_scale(buffer_scale);
-            let (w, h) = (surface.logical_w, surface.logical_h);
+            apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, surface.layer.wl_surface(), w, h, scale);
             let device = self.renderer.device();
             if let Some(target) = surface.target.as_mut() {
                 target.resize(device, w, h, scale);

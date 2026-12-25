@@ -1024,3 +1024,144 @@ fn dock_notch_flare_draws_side_curves_when_notch_is_flush() {
     look.dock.style = "island".to_owned();
     assert!(dock_notch_flares(&layout, &look).is_none());
 }
+
+#[test]
+fn write_dock_light_tint_proof_when_requested() {
+    let Some(dir) = std::env::var_os("BWLISS_PROOF_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let mut renderer = match crate::render::Renderer::new_embedded() {
+        Ok(renderer) => renderer,
+        Err(err) => {
+            eprintln!("skip dock tint proof: renderer unavailable: {err}");
+            return;
+        }
+    };
+    renderer.set_font_family("Allo Variable");
+    let mut look = live_look();
+    look.dock.icon_tint = true;
+    look.dock.icon_tint_amount = 1.0;
+    look.dock.icon_tint_mono = true;
+    // Light theme: pale containers, saturated mid-dark primary,
+    // near-black on_surface (the combination that crushed icons).
+    let theme = ThemePalette::default().overlay(&serde_json::json!({
+        "surface_container": "#efe9e2",
+        "surface_container_high": "#e6dfd5",
+        "surface_container_highest": "#d9d2c6",
+        "primary": "#7a4fd0",
+        "on_primary": "#ffffff",
+        "primary_container": "#e8def8",
+        "on_primary_container": "#2a1060",
+        "on_surface": "#1c1b1f",
+        "on_surface_variant": "#49454f",
+        "outline_variant": "#cac4bc",
+        "secondary_container": "#e8def8",
+        "on_secondary_container": "#1d192b"
+    }));
+    // Colorful folder-like icon: yellow body, blue tab, white cutout.
+    let (w, h) = (64u32, 64u32);
+    let mut pixels = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            let (r, g, b, a) = if y < 18 && x < 30 {
+                (52, 120, 235, 255) // blue tab
+            } else if x >= 26 && x < 38 && y >= 26 && y < 38 {
+                (255, 255, 255, 255) // white cutout dot
+            } else if x >= 6 && x < 58 && y >= 14 && y < 56 {
+                (240, 190, 60, 255) // yellow body
+            } else {
+                (0, 0, 0, 0)
+            };
+            pixels[i] = r;
+            pixels[i + 1] = g;
+            pixels[i + 2] = b;
+            pixels[i + 3] = a;
+        }
+    }
+    let asset = Arc::new(IconAsset {
+        width: w,
+        height: h,
+        pixels: Arc::from(pixels),
+        key: bwliss_shell::icons::IconKey {
+            path: std::path::PathBuf::from("/fixture/folder.svg"),
+            size: w,
+            mtime_ns: 0,
+            hash: 0xf01d,
+        },
+    });
+    let entries: Vec<DockEntry> = (0..4)
+        .map(|index| DockEntry {
+            key: format!("app-{index}"),
+            name: format!("App {index}"),
+            pinned: true,
+            running: index == 0,
+            focused: index == 0,
+            window_count: usize::from(index == 0),
+            icon: Some(Arc::clone(&asset)),
+        })
+        .chain(std::iter::once(DockEntry {
+            key: "zed".to_owned(),
+            name: "Zed".to_owned(),
+            pinned: true,
+            running: false,
+            focused: false,
+            window_count: 0,
+            icon: None,
+        }))
+        .collect();
+    let model = DockModel {
+        width: 960.0,
+        height: DOCK_SURFACE_HEIGHT,
+        entries,
+        hover: None,
+        pressed: None,
+        tip: None,
+        pointer_x: None,
+    };
+    let mut scene = dock_scene_animated_with_look(
+        &model,
+        &theme,
+        &DockAnim::snap_with_look(&model, &look),
+        &look,
+    );
+    scene.clear = [0.23, 0.21, 0.20, 1.0];
+    let image = renderer
+        .render_to_image(&scene, 960, DOCK_SURFACE_HEIGHT as u32)
+        .expect("dock light tint offscreen render");
+    let _ = image.save_png(dir.join("dock-light-tint.png"));
+}
+
+#[test]
+fn dock_icon_tint_stays_legible_not_black_in_light_mode() {
+    // Light dock, full mono tint amount: the tint must keep a
+    // mid-tone luminance (not crush toward on_surface black).
+    let theme = ThemePalette::default().overlay(&serde_json::json!({
+        "surface_container": "#efe9e2",
+        "primary": "#7a4fd0",
+        "on_surface": "#1c1b1f"
+    }));
+    let look = live_look();
+    let palette = Palette::from_theme_with_glass(&theme, look.glass_alpha);
+    let tint = dock_icon_tint_color(&palette, 1.0);
+    let luma = 0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2];
+    // Normalized into the mid-tone band (the mono shader multiplies
+    // tint by each icon's luminance, compounding darkness).
+    assert!(
+        (0.47..=0.63).contains(&luma),
+        "light-mode tint luma {luma} outside mid-tone band: {tint:?}"
+    );
+    // And it must remain recognizably the primary hue (not mostly
+    // neutral on_surface): blue channel stays the dominant channel.
+    assert!(tint[2] > tint[0] && tint[2] > tint[1], "tint lost its hue: {tint:?}");
+    // Dark dock: tint is the primary verbatim.
+    let dark = ThemePalette::default().overlay(&serde_json::json!({
+        "surface_container": "#141218",
+        "primary": "#d0bcff",
+        "on_surface": "#e6e0e9"
+    }));
+    let dark_palette = Palette::from_theme_with_glass(&dark, look.glass_alpha);
+    assert_eq!(dock_icon_tint_color(&dark_palette, 1.0), dark_palette.primary);
+}

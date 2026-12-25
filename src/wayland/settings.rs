@@ -295,6 +295,7 @@ impl App {
 
     pub(super) fn create_settings_window(&mut self) -> Result<(), String> {
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let window =
             self.xdg_shell
                 .create_window(wl_surface, WindowDecorations::ServerDefault, &self.qh);
@@ -1541,6 +1542,20 @@ impl App {
                     self.save_look_preference(key, encoded);
                 }
             }
+            SettingsHit::PrefEasing(key, value) => {
+                let encoded = value.encode();
+                let current = bwliss_shell::prefs_schema::current_choice_with(
+                    &self.look,
+                    &self.prefs.extra,
+                    key,
+                );
+                if current.as_deref() != Some(encoded.as_str()) {
+                    self.save_look_preference(key, serde_json::Value::String(encoded));
+                }
+            }
+            // Drag marker: activation only ever fires with the live
+            // `PrefEasing` value computed at the release point.
+            SettingsHit::PrefEasingPress(..) => {}
             SettingsHit::PrefChoice("colorMode", mode) => {
                 let mut prefs = self.prefs.clone();
                 prefs.extra.insert("colorMode".into(), mode.into());
@@ -2717,6 +2732,16 @@ impl App {
             }
             _ => return,
         };
+        // Easing previews loop while their row is hovered or dragged
+        // (reduced motion rests them at the end state).
+        let easing_hit = |hit: &Option<SettingsHit>| {
+            matches!(
+                hit,
+                Some(SettingsHit::PrefEasing(..) | SettingsHit::PrefEasingPress(..))
+            )
+        };
+        self.motion.settings.easing_active =
+            !self.motion.reduced && (easing_hit(&model.hover) || easing_hit(&model.pressed));
         let anim = self.motion.settings.snapshot();
         let scroll = self
             .settings
@@ -2759,13 +2784,14 @@ impl App {
 
     pub(super) fn set_settings_scale(&mut self, scale: f64) {
         if let Some(settings) = self.settings.as_mut() {
-            if (settings.scale - scale).abs() < f64::EPSILON {
+            let (w, h) = (settings.logical_w, settings.logical_h);
+            if (settings.scale - scale).abs() < f64::EPSILON
+                && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, settings.window.wl_surface(), w, h)
+            {
                 return;
             }
             settings.scale = scale;
-            let buffer_scale = scale.round().max(1.0) as i32;
-            settings.window.wl_surface().set_buffer_scale(buffer_scale);
-            let (w, h) = (settings.logical_w, settings.logical_h);
+            apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, settings.window.wl_surface(), w, h, scale);
             let device = self.renderer.device();
             if let Some(target) = settings.target.as_mut() {
                 target.resize(device, w, h, scale);
@@ -3331,6 +3357,12 @@ impl App {
                         (&pressed, &hit),
                         (SettingsHit::PrefValue(a, _), SettingsHit::PrefValue(b, _))
                             if a == b
+                    ) || matches!(
+                        (&pressed, &hit),
+                        (
+                            SettingsHit::PrefEasingPress(a, _),
+                            SettingsHit::PrefEasing(b, _)
+                        ) if a == b
                     );
                     if (pressed == hit || same_slider) && !strip_dragged {
                         self.activate_settings_hit(hit);

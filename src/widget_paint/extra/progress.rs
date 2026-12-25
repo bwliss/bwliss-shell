@@ -2,9 +2,10 @@
 //! Painting for the Progress widget kind (extracted from `extra.rs`).
 //!
 //! Faces follow Lucid `ProgressWidget.qml`: a wavy ring filling the card
-//! minus 14dp with a centred pct/of/remaining stack, four wavy bars that
-//! flow while hovered, and a year of dots with a maximum-pitch column
-//! choice.
+//! minus 14dp with a centred pct/of/remaining stack, four static wavy
+//! bars, and a year of dots with a maximum-pitch column choice. The
+//! bars never animate: hover used to flow them (phase from the frame
+//! clock), which made mere pointer movement crawl across the card.
 
 use super::*;
 
@@ -97,12 +98,10 @@ fn paint_progress_bars(
     let block_h = title_lh + canvas.u(4.0) + bar_h;
     let total_h = block_h * 4.0 + canvas.u(10.0) * 3.0;
     let mut y = ((canvas.h - total_h) * 0.5).max(pad);
-    let hovered = ctx.hovered_uid == Some(inst.uid.as_str());
-    let phase = if hovered {
-        ctx.frame_seconds * std::f32::consts::TAU / 1.4
-    } else {
-        0.0
-    };
+    // Always static: the wave phase is pinned at 0 regardless of
+    // hover or the frame clock, so resting and hovered paints are
+    // byte-identical.
+    let phase = 0.0;
     for span in spans.iter() {
         let frac = progress_fraction(ctx.data.now, *span, ctx.data.week_starts_monday);
         canvas.text_at(

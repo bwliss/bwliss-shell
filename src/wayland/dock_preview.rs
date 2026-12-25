@@ -1864,7 +1864,7 @@ impl App {
 
     pub(super) fn set_dock_preview_scale(&mut self, scale: f64) {
         if let Some(state) = self.dock_preview.surface.as_mut() {
-            if Self::set_full_overlay_scale(&mut state.surface, &self.renderer, scale) {
+            if Self::set_full_overlay_scale(&mut state.surface, &self.renderer, scale, &self.surface_viewports, &mut self.viewport_applied) {
                 self.dirty_dock_preview = true;
             }
         }

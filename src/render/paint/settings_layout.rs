@@ -493,6 +493,12 @@ pub enum SettingsHit {
     /// Choose this installed family in a font dropdown.
     PrefFontChoice(&'static str, String),
     PrefValue(&'static str, f32),
+    /// Commit an easing editor value (preset, kind switch, or the
+    /// live value under the pointer while dragging).
+    PrefEasing(&'static str, bwliss_shell::prefs_schema::EasingValue),
+    /// Press marker for an easing drag (which sub-control was
+    /// grabbed); carries no value — the hover hit computes it.
+    PrefEasingPress(&'static str, EasingDragTarget),
     /// Activate a momentary preference action button (e.g. Re-read).
     PrefAction(&'static str),
     /// Collapse or expand the navigation rail.
@@ -517,6 +523,16 @@ pub enum SettingsHit {
     TextMenuItem(usize),
 }
 
+/// Grab target inside an easing editor row, recorded at press time
+/// so pointer motion can compute the dragged value statelessly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EasingDragTarget {
+    /// Curve editor handle `0` (`x1,y1`) or `1` (`x2,y2`).
+    CurveHandle(usize),
+    /// Spring parameter slider: 0 stiffness, 1 damping, 2 mass.
+    SpringSlider(usize),
+}
+
 impl SettingsHit {
     pub fn pref_key(&self) -> Option<&'static str> {
         match self {
@@ -527,6 +543,8 @@ impl SettingsHit {
             | Self::PrefFontScrollbar(key)
             | Self::PrefFontChoice(key, _)
             | Self::PrefValue(key, _)
+            | Self::PrefEasing(key, _)
+            | Self::PrefEasingPress(key, _)
             | Self::PrefAction(key) => Some(key),
             Self::NotificationToggle(setting) | Self::NotificationValue(setting, _) => {
                 Some(setting.key())
@@ -677,6 +695,8 @@ pub fn settings_hit_rect(
             .find(|row| row.key == *key)
             .map(|row| (row.rect, false)),
         SettingsHit::PrefValue(key, _)
+        | SettingsHit::PrefEasing(key, _)
+        | SettingsHit::PrefEasingPress(key, _)
         | SettingsHit::PrefAction(key)
         | SettingsHit::PrefFontTrigger(key) => layout
             .pref_rows

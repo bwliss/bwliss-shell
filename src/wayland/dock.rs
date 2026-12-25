@@ -148,6 +148,7 @@ impl App {
             return Ok(());
         }
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -247,6 +248,7 @@ impl App {
         let input_region = Region::new(&self.compositor_state)
             .map_err(|err| format!("empty visualiser input region: {err}"))?;
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         // Top band, mapped before the dock: same-band stacking puts the
         // strip directly beneath the dock panel, so Kit's layer glass
         // captures these bars as the dock's frosted backdrop.
@@ -2751,13 +2753,14 @@ impl App {
 
     pub(super) fn set_dock_scale(&mut self, scale: f64) {
         if let Some(dock) = self.dock_surface.as_mut() {
-            if (dock.scale - scale).abs() < f64::EPSILON {
+            let (w, h) = (dock.logical_w, dock.logical_h);
+            if (dock.scale - scale).abs() < f64::EPSILON
+                && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, dock.layer.wl_surface(), w, h)
+            {
                 return;
             }
             dock.scale = scale;
-            let buffer_scale = scale.round().max(1.0) as i32;
-            dock.layer.wl_surface().set_buffer_scale(buffer_scale);
-            let (w, h) = (dock.logical_w, dock.logical_h);
+            apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, dock.layer.wl_surface(), w, h, scale);
             let device = self.renderer.device();
             if let Some(target) = dock.target.as_mut() {
                 target.resize(device, w, h, scale);
@@ -2768,13 +2771,14 @@ impl App {
 
     pub(super) fn set_dock_visualiser_scale(&mut self, scale: f64) {
         if let Some(strip) = self.dock_visualiser_surface.as_mut() {
-            if (strip.scale - scale).abs() < f64::EPSILON {
+            let (w, h) = (strip.logical_w, strip.logical_h);
+            if (strip.scale - scale).abs() < f64::EPSILON
+                && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, strip.layer.wl_surface(), w, h)
+            {
                 return;
             }
             strip.scale = scale;
-            let buffer_scale = scale.round().max(1.0) as i32;
-            strip.layer.wl_surface().set_buffer_scale(buffer_scale);
-            let (w, h) = (strip.logical_w, strip.logical_h);
+            apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, strip.layer.wl_surface(), w, h, scale);
             let device = self.renderer.device();
             if let Some(target) = strip.target.as_mut() {
                 target.resize(device, w, h, scale);

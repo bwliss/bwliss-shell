@@ -108,6 +108,7 @@ impl App {
             return Ok(());
         }
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -274,6 +275,7 @@ impl App {
         let timeout = self.shot_card_timeout();
         if self.shot_card.is_none() {
             let wl_surface = self.compositor_state.create_surface(&self.qh);
+            self.track_fractional_surface(&wl_surface);
             let layer = self._layer_shell.create_layer_surface(
                 &self.qh,
                 wl_surface,
@@ -723,17 +725,14 @@ impl App {
     pub(super) fn set_launch_bounce_scale(&mut self, scale: f64) {
         let effective = scale.max(2.0);
         if let Some(state) = self.launch_bounce.as_mut() {
-            if (state.surface.scale - effective).abs() < f64::EPSILON {
+            let (w, h) = (state.surface.logical_w, state.surface.logical_h);
+            if (state.surface.scale - effective).abs() < f64::EPSILON
+                && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, state.surface.layer.wl_surface(), w, h)
+            {
                 return;
             }
             state.surface.scale = effective;
-            let buffer_scale = effective.round().max(1.0) as i32;
-            state
-                .surface
-                .layer
-                .wl_surface()
-                .set_buffer_scale(buffer_scale);
-            let (w, h) = (state.surface.logical_w, state.surface.logical_h);
+            apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, state.surface.layer.wl_surface(), w, h, effective);
             let device = self.renderer.device();
             if let Some(target) = state.surface.target.as_mut() {
                 target.resize(device, w, h, effective);
@@ -767,6 +766,7 @@ impl App {
         };
         // Overlay surface (click-through, above everything like Lucid's).
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -1387,6 +1387,7 @@ impl App {
         let input_region = Region::new(&self.compositor_state)
             .map_err(|err| format!("empty pin input region: {err}"))?;
         let wl_surface = self.compositor_state.create_surface(&self.qh);
+        self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -2047,13 +2048,14 @@ impl App {
 
     pub(super) fn set_pins_scale(&mut self, scale: f64) {
         if let Some(surface) = self.pin_surface.as_mut() {
-            if (surface.scale - scale).abs() < f64::EPSILON {
+            let (w, h) = (surface.logical_w, surface.logical_h);
+            if (surface.scale - scale).abs() < f64::EPSILON
+                && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, surface.layer.wl_surface(), w, h)
+            {
                 return;
             }
             surface.scale = scale;
-            let buffer_scale = scale.round().max(1.0) as i32;
-            surface.layer.wl_surface().set_buffer_scale(buffer_scale);
-            let (w, h) = (surface.logical_w, surface.logical_h);
+            apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, surface.layer.wl_surface(), w, h, scale);
             let device = self.renderer.device();
             if let Some(target) = surface.target.as_mut() {
                 target.resize(device, w, h, scale);
@@ -2064,13 +2066,14 @@ impl App {
 
     pub(super) fn set_screenshot_scale(&mut self, scale: f64) {
         if let Some(surface) = self.screenshot.as_mut() {
-            if (surface.scale - scale).abs() < f64::EPSILON {
+            let (w, h) = (surface.logical_w, surface.logical_h);
+            if (surface.scale - scale).abs() < f64::EPSILON
+                && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, surface.layer.wl_surface(), w, h)
+            {
                 return;
             }
             surface.scale = scale;
-            let buffer_scale = scale.round().max(1.0) as i32;
-            surface.layer.wl_surface().set_buffer_scale(buffer_scale);
-            let (w, h) = (surface.logical_w, surface.logical_h);
+            apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, surface.layer.wl_surface(), w, h, scale);
             let device = self.renderer.device();
             if let Some(target) = surface.target.as_mut() {
                 target.resize(device, w, h, scale);

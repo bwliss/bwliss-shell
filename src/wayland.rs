@@ -92,6 +92,8 @@ use wayland_client::{
     protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface},
     Connection, Proxy, QueueHandle,
 };
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_manager_v1;
 
 use crate::clock_dialog::{
@@ -280,6 +282,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     > = globals.bind(&qh, 1..=1, KitExportManagerData).ok();
     let wlr_manager: Option<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1> =
         globals.bind(&qh, 1..=3, ForeignToplevelManagerData).ok();
+    // Fractional scaling: buffers sized logical x preferred scale,
+    // presented through wp_viewport destinations (buffer_scale 1).
+    let fractional_mgr: Option<WpFractionalScaleManagerV1> =
+        globals.bind(&qh, 1..=1, ()).ok();
+    let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
 
     let mut prefs_load_failed = false;
     let mut prefs = match Preferences::load() {
@@ -346,6 +353,23 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let wl_surface = compositor_state.create_surface(&qh);
     let layer =
         layer_shell.create_layer_surface(&qh, wl_surface, Layer::Top, Some("bwliss-bar"), None);
+    // Track the bar for fractional scaling (later surfaces go through
+    // App::track_fractional_surface once the App exists).
+    let surface_frac: HashMap<wayland_client::backend::ObjectId, f64> = HashMap::new();
+    let mut surface_viewports: HashMap<wayland_client::backend::ObjectId, WpViewport> = HashMap::new();
+    if let Some(manager) = &fractional_mgr {
+        let _ = manager.get_fractional_scale(
+            layer.wl_surface(),
+            &qh,
+            layer.wl_surface().clone(),
+        );
+    }
+    if let Some(viewporter) = &viewporter {
+        surface_viewports.insert(
+            layer.wl_surface().id(),
+            viewporter.get_viewport(layer.wl_surface(), &qh, ()),
+        );
+    }
     let initial_metrics = bar_surface_metrics(&look);
     let initial_height = initial_metrics.layer_height;
     let bar_bottom = look.bar.position == "bottom";
@@ -390,6 +414,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let idle_now_ms = unix_millis_now();
     let initial_bar_enabled = look.bar.enabled;
     let mut app = App {
+        fractional_mgr,
+        viewporter,
+        surface_frac,
+        surface_viewports,
+        viewport_applied: HashMap::new(),
         registry_state,
         seat_state,
         data_device_manager,
@@ -866,6 +895,21 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 }
 
 pub struct App {
+    /// `wp_fractional_scale_manager_v1` global (fractional preferred
+    /// scales per surface), when the compositor advertises it.
+    fractional_mgr: Option<WpFractionalScaleManagerV1>,
+    /// `wp_viewporter` global, when advertised; nil = integer
+    /// buffer-scale fallback everywhere.
+    viewporter: Option<WpViewporter>,
+    /// Preferred fractional scale per tracked surface (from
+    /// `wp_fractional_scale_v1.preferred_scale` events), keyed by
+    /// wl_surface object id.
+    surface_frac: HashMap<wayland_client::backend::ObjectId, f64>,
+    /// Live `wp_viewport` objects per tracked surface.
+    surface_viewports: HashMap<wayland_client::backend::ObjectId, WpViewport>,
+    /// Last destination size applied per viewport (so unchanged
+    /// sizes don't re-issue `set_destination` on every scale call).
+    viewport_applied: HashMap<wayland_client::backend::ObjectId, (u32, u32)>,
     registry_state: RegistryState,
     seat_state: SeatState,
     data_device_manager: DataDeviceManagerState,

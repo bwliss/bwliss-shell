@@ -462,13 +462,14 @@ impl App {
     }
 
     pub(super) fn set_bar_scale(&mut self, scale: f64) {
-        if (self.bar.scale - scale).abs() < f64::EPSILON {
+        let (w, h) = (self.bar.logical_w, self.bar.logical_h);
+        if (self.bar.scale - scale).abs() < f64::EPSILON
+            && viewport_current_maps(&self.surface_viewports, &self.viewport_applied, self.bar.layer.wl_surface(), w, h)
+        {
             return;
         }
         self.bar.scale = scale;
-        let buffer_scale = scale.round().max(1.0) as i32;
-        self.bar.layer.wl_surface().set_buffer_scale(buffer_scale);
-        let (w, h) = (self.bar.logical_w, self.bar.logical_h);
+        apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, self.bar.layer.wl_surface(), w, h, scale);
         let device = self.renderer.device();
         if let Some(target) = self.bar.target.as_mut() {
             target.resize(device, w, h, scale);

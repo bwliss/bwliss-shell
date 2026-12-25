@@ -38,6 +38,9 @@ pub struct SettingsAnim {
     pub menu_scale: f32,
     /// In-flight press ripple, clipped to its parent button at paint time.
     pub ripple: Option<SettingsRippleAnim>,
+    /// Easing-editor preview loop phase `0..=1` (1 = rested end state
+    /// when no easing row is hovered/dragged).
+    pub easing_preview_t: f32,
 }
 
 /// Which coordinate space a ripple's local press point belongs to.
@@ -128,6 +131,7 @@ impl SettingsAnim {
             menu_alpha: 1.0,
             menu_scale: 1.0,
             ripple: None,
+            easing_preview_t: 1.0,
         }
     }
 
@@ -237,6 +241,12 @@ pub struct SettingsMotion {
     pub wallpaper_sb: glint::widgets::ScrollbarMotion,
     /// Text context-menu enter tween (emphasized decel, origin-aware).
     pub text_menu: glint::widgets::MenuEnterTween,
+    /// Easing-editor preview loop phase, advanced while an easing
+    /// row is hovered or dragged (see `easing_active`).
+    pub easing_phase: f32,
+    /// Whether an easing row is currently hovered/dragged; keeps the
+    /// settings surface animating so previews loop live.
+    pub easing_active: bool,
     /// In-flight press ripple (hit, surface, local point, tween).
     pub ripple: Option<(
         SettingsHit,
@@ -271,6 +281,8 @@ impl SettingsMotion {
             wallpaper_scroll: spatial(0.0, MotionRole::DefaultSpatial),
             wallpaper_sb: glint::widgets::ScrollbarMotion::new(),
             text_menu: glint::widgets::MenuEnterTween::new(),
+            easing_phase: 0.0,
+            easing_active: false,
             ripple: None,
         }
     }
@@ -594,9 +606,13 @@ impl SettingsMotion {
             || self.wallpaper_sb.is_animating()
             || self.text_menu.is_animating()
             || self.ripple_animating()
+            || self.easing_active
     }
 
     pub fn advance(&mut self, dt: f32) -> bool {
+        if self.easing_active && dt.is_finite() && dt > 0.0 {
+            self.easing_phase = (self.easing_phase + dt / 1.6).rem_euclid(1.0);
+        }
         let was_animating = self.is_animating();
         if was_animating {
             self.nav_x.step(dt);
@@ -738,6 +754,11 @@ impl SettingsMotion {
             wallpaper_sb_press: self.wallpaper_sb.progress().1,
             menu_alpha: self.text_menu.transform().0,
             menu_scale: self.text_menu.transform().1,
+            easing_preview_t: if self.easing_active {
+                self.easing_phase
+            } else {
+                1.0
+            },
             ripple: self
                 .ripple
                 .as_ref()
@@ -1371,6 +1392,16 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
             }
             PrefControl::Action { key, .. } => {
                 order.push(SettingsHit::PrefAction(key));
+            }
+            PrefControl::Easing {
+                key,
+                default_curve,
+                ..
+            } => {
+                order.push(SettingsHit::PrefEasing(
+                    key,
+                    bwliss_shell::prefs_schema::EasingValue::Curve(default_curve),
+                ));
             }
         }
     }
