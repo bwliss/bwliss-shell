@@ -1064,6 +1064,12 @@ pub fn settings_scene_layers(
         SettingsPage::Notifications => {
             notification_settings::paint(&mut content, &palette, model, layout, anim)
         }
+        SettingsPage::Matugen => {
+            matugen_settings::paint(&mut content, &palette, model, layout, anim)
+        }
+        SettingsPage::Health => {
+            health_settings::paint(&mut content, &palette, model, layout, anim)
+        }
         SettingsPage::Search => paint_search_page(&mut content, &palette, model, layout, anim),
         SettingsPage::About => paint_about_page(&mut content, &palette, model, &layout, anim),
         _ => {

@@ -284,6 +284,8 @@ impl App {
                         reveal: None,
                         reveal_from_wall: wall_art,
                         pending_lock_unlock: true,
+                        onboarding: None,
+                        onboarding_done: true,
                     });
                     self.dirty_loading = true;
                     return;

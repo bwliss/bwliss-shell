@@ -542,6 +542,61 @@ impl App {
             return;
         }
 
+        // Onboarding runs explicitly AFTER the loading exit fade and strictly
+        // BEFORE the 3D multi-plane desktop reveal.
+        if frame.done && black_presented && !has_reveal {
+            let from_unlock = self
+                .loading
+                .as_ref()
+                .is_some_and(|o| o.reveal_from_wall.is_some());
+            let ob_active = self
+                .loading
+                .as_ref()
+                .is_some_and(|o| o.onboarding.is_some());
+            let ob_done = self
+                .loading
+                .as_ref()
+                .is_some_and(|o| o.onboarding_done);
+            if !from_unlock && !ob_done && !ob_active && self.should_run_onboarding() {
+                self.begin_onboarding();
+            }
+            if self.loading.as_ref().is_some_and(|o| o.onboarding.is_some()) {
+                self.poll_onboarding_thumbs();
+                let finished = self
+                    .loading
+                    .as_mut()
+                    .and_then(|o| o.onboarding.as_mut())
+                    .and_then(|ob| ob.tick(None));
+                if let Some(exit) = finished {
+                    self.finish_onboarding(exit);
+                    return;
+                }
+                let theme = self.motion.theme().clone();
+                let outcome = {
+                    let Some(overlay) = self.loading.as_mut() else {
+                        return;
+                    };
+                    let Some(target) = overlay.surface.target.as_mut() else {
+                        return;
+                    };
+                    let Some(ob) = overlay.onboarding.as_mut() else {
+                        return;
+                    };
+                    let scene = ob.build_scene(&theme, width, height);
+                    self.renderer.render(target, &scene)
+                };
+                if let Err(err) = outcome {
+                    atomical::log_error!("Bwliss: onboarding render failed: {err}");
+                    if let Some(o) = self.loading.as_mut() {
+                        o.onboarding = None;
+                        o.onboarding_done = true;
+                    }
+                }
+                self.dirty_loading = true;
+                return;
+            }
+        }
+
         // Once the exit fade settles on black, start window exports, wait
         // briefly on black until they finish, bake the GPU reveal, and stamp
         // bake start afterward so decode/export time never eats into playback.

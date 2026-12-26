@@ -7,6 +7,7 @@ mod control_centre;
 #[allow(dead_code)]
 mod idle;
 mod loading;
+mod onboarding;
 use bwliss_shell::render;
 #[allow(dead_code)]
 mod lockscreen;
@@ -38,6 +39,7 @@ bwliss-shell — a native Wayland shell for KitWM
 
 usage:
   bwliss-shell                 run the bar and Configure System
+  bwliss-shell --onboarding    launch with the first-run onboarding screen
   bwliss-shell --check-renderer  select the hardware Vulkan adapter and exit
   bwliss-shell --version       print the version
   bwliss-shell --help          show this help
@@ -71,7 +73,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             atomical::log_prod!("bwliss: hardware Vulkan adapter accepted");
             Ok(())
         }
+        Some("--onboarding") => wayland::run_with_onboarding(true),
         Some(other) => Err(format!("unknown argument `{other}` (try --help)").into()),
-        None => wayland::run(),
+        None => {
+            let env_onboard = std::env::var_os("BWLISS_ONBOARDING")
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            wayland::run_with_onboarding(env_onboard)
+        }
     }
 }

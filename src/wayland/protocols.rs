@@ -1792,6 +1792,14 @@ impl KeyboardHandler for App {
             return;
         }
         if self
+            .loading
+            .as_ref()
+            .is_some_and(|overlay| overlay.onboarding.is_some())
+        {
+            self.onboarding_key(&event);
+            return;
+        }
+        if self
             .session_menu
             .as_ref()
             .is_some_and(|menu| menu.state.open)
@@ -2129,7 +2137,15 @@ impl PointerHandler for App {
                 // Click-through overlay (empty input region): never
                 // targeted; the arm only keeps dispatch exhaustive.
                 SurfaceKind::LaunchBounce => {}
-                SurfaceKind::Other => {}
+                SurfaceKind::Other => {
+                    if self
+                        .loading
+                        .as_ref()
+                        .is_some_and(|o| o.onboarding.is_some() && o.surface.layer.wl_surface() == &event.surface)
+                    {
+                        self.onboarding_pointer(&event.kind, event.position);
+                    }
+                }
             }
             let shape = if matches!(event.kind, PointerEventKind::Leave { .. }) {
                 self.current_cursor_shape = None;

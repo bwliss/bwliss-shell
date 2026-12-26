@@ -7,6 +7,7 @@ use super::*;
 pub enum SettingsPage {
     General,
     Appearance,
+    Matugen,
     Glass,
     Theme,
     Colours,
@@ -40,13 +41,15 @@ pub enum SettingsPage {
     Power,
     Lock,
     Search,
+    Health,
     About,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 36] = [
+    pub const ALL: [SettingsPage; 38] = [
         SettingsPage::General,
         SettingsPage::Appearance,
+        SettingsPage::Matugen,
         SettingsPage::Glass,
         SettingsPage::Theme,
         SettingsPage::Colours,
@@ -80,6 +83,7 @@ impl SettingsPage {
         SettingsPage::Power,
         SettingsPage::Lock,
         SettingsPage::Search,
+        SettingsPage::Health,
         SettingsPage::About,
     ];
 
@@ -87,6 +91,7 @@ impl SettingsPage {
         match self {
             Self::General => "general",
             Self::Appearance => "appearance",
+            Self::Matugen => "matugen",
             Self::Glass => "glass",
             Self::Theme => "theme",
             Self::Colours => "colours",
@@ -120,6 +125,7 @@ impl SettingsPage {
             Self::Power => "power",
             Self::Lock => "lock",
             Self::Search => "search",
+            Self::Health => "health",
             Self::About => "about",
         }
     }
@@ -155,6 +161,8 @@ impl SettingsPage {
             "datetime" | "date-time" | "date" | "time" | "clock" => Self::DateTime,
             "storage" | "disks" => Self::Storage,
             "search" => Self::Search,
+            "matugen" => Self::Matugen,
+            "health" | "doctor" => Self::Health,
             "about" => Self::About,
             _ => Self::Appearance,
         }
@@ -164,6 +172,7 @@ impl SettingsPage {
         match self {
             Self::General => "Wallpaper",
             Self::Appearance => "Appearance",
+            Self::Matugen => "Matugen",
             Self::Glass => "Glass",
             Self::Theme => "Theme and Appearance",
             Self::Colours => "Colours",
@@ -197,6 +206,7 @@ impl SettingsPage {
             Self::Power => "Power & Lock",
             Self::Lock => "Lockscreen",
             Self::Search => "Search",
+            Self::Health => "Health",
             Self::About => "About",
         }
     }
@@ -208,6 +218,7 @@ impl SettingsPage {
         match self {
             Self::General => "How Bwliss looks and behaves on this desktop.",
             Self::Appearance => "Wallpaper, colour, glass, size and motion for Bwliss.",
+            Self::Matugen => "Install and configure Bwliss and KitWM Matugen templates.",
             Self::Glass => "One level for the desktop, with a separate setting for Files.",
             Self::Theme => "Colour schemes, wallpapers and themes you import.",
             Self::Colours => "How Matugen and Your colour build a palette, and which applications follow it.",
@@ -241,6 +252,7 @@ impl SettingsPage {
             Self::Power => "Battery, profile, idle stages and the lock screen.",
             Self::Lock => "The lock screen, what it shows and how unlocking is protected.",
             Self::Search => "Find any setting across every page.",
+            Self::Health => "Doctor checks for Bwliss, KitWM, fonts, portals and Matugen.",
             Self::About => "Version and credits for this Bwliss pilot.",
         }
     }
@@ -249,7 +261,7 @@ impl SettingsPage {
 /// Every settings page, in rail order (hidden pages first/last; see
 /// [`NAV_PAGES`]). This is the registry: icons, header group eyebrow and
 /// slug/title coverage look pages up here.
-pub const PAGES: [(SettingsPage, &str, &str); 36] = [
+pub const PAGES: [(SettingsPage, &str, &str); 38] = [
     (SettingsPage::Users, "Account", "account_circle"),
     (SettingsPage::General, "Appearance", "tune"),
     (SettingsPage::Theme, "Appearance", "wallpaper"),
@@ -257,6 +269,7 @@ pub const PAGES: [(SettingsPage, &str, &str); 36] = [
     (SettingsPage::Palettes, "Appearance", "colors"),
     (SettingsPage::Glass, "Appearance", "blur_on"),
     (SettingsPage::Appearance, "Appearance", "palette"),
+    (SettingsPage::Matugen, "Appearance", "auto_awesome"),
     (SettingsPage::Environment, "Appearance", "format_paint"),
     (SettingsPage::Bar, "Shell", "toolbar"),
     (SettingsPage::Dock, "Shell", "dock_to_bottom"),
@@ -284,6 +297,7 @@ pub const PAGES: [(SettingsPage, &str, &str); 36] = [
     (SettingsPage::Power, "System", "power_settings_new"),
     (SettingsPage::Idle, "System", "bedtime"),
     (SettingsPage::Lock, "System", "lock"),
+    (SettingsPage::Health, "System", "health_and_safety"),
     (SettingsPage::About, "System", "info"),
     (SettingsPage::Search, "", "search"),
 ];
@@ -302,9 +316,10 @@ pub const PAGES: [(SettingsPage, &str, &str); 36] = [
 /// into Network; Idle/Lock into Power & Lock) likewise have no entry:
 /// their sections live on their host page and their old slugs resolve to
 /// the host in [`SettingsPage::from_slug`].
-pub const NAV_PAGES: [(SettingsPage, &str, &str); 21] = [
+pub const NAV_PAGES: [(SettingsPage, &str, &str); 23] = [
     (SettingsPage::Appearance, "Appearance", "palette"),
     (SettingsPage::General, "Appearance", "wallpaper"),
+    (SettingsPage::Matugen, "Appearance", "auto_awesome"),
     (SettingsPage::Environment, "Appearance", "format_paint"),
     (SettingsPage::Bar, "Shell", "toolbar"),
     (SettingsPage::Dock, "Shell", "dock_to_bottom"),
@@ -323,6 +338,7 @@ pub const NAV_PAGES: [(SettingsPage, &str, &str); 21] = [
     (SettingsPage::DateTime, "System", "schedule"),
     (SettingsPage::Startup, "System", "start"),
     (SettingsPage::Storage, "System", "hard_drive"),
+    (SettingsPage::Health, "System", "health_and_safety"),
     (SettingsPage::About, "System", "info"),
 ];
 
@@ -342,6 +358,7 @@ impl SettingsPage {
         match self {
             Self::General => "Wallpaper",
             Self::Appearance => "Appearance",
+            Self::Matugen => "Matugen",
             Self::Glass => "Glass",
             Self::Theme => "Theme",
             Self::Colours => "Colours",
@@ -375,6 +392,7 @@ impl SettingsPage {
             Self::Power => "Power & Lock",
             Self::Lock => "Lockscreen",
             Self::Search => "Search",
+            Self::Health => "Health",
             Self::About => "About",
         }
     }
@@ -554,6 +572,10 @@ pub enum SettingsHit {
     PrefEasingPress(&'static str, EasingDragTarget),
     /// Activate a momentary preference action button (e.g. Re-read).
     PrefAction(&'static str),
+    MatugenInstall,
+    MatugenRegenerate,
+    HealthRerun,
+    HealthFix(bwliss_shell::health::HealthFix),
     /// Collapse or expand the navigation rail.
     ToggleRail,
     /// Focus the rail's settings search.
@@ -1434,7 +1456,10 @@ pub fn settings_layout_for(
             h: 0.0,
         };
     }
-    if matches!(page, SettingsPage::About | SettingsPage::Search) {
+    if matches!(
+        page,
+        SettingsPage::About | SettingsPage::Health | SettingsPage::Matugen | SettingsPage::Search
+    ) {
         layout.reset = Rect {
             x: 0.0,
             y: 0.0,
@@ -1709,7 +1734,11 @@ pub fn settings_layout_with_rail_t(
 pub fn pref_page_for(page: SettingsPage) -> Option<&'static bwliss_shell::prefs_schema::PrefPage> {
     if matches!(
         page,
-        SettingsPage::Notifications | SettingsPage::About | SettingsPage::Search
+        SettingsPage::Notifications
+            | SettingsPage::Matugen
+            | SettingsPage::Health
+            | SettingsPage::About
+            | SettingsPage::Search
     ) {
         return None;
     }
@@ -2211,6 +2240,12 @@ pub fn settings_hit_scrolled(
     let y = y + scroll;
     if model.page == SettingsPage::Notifications {
         return notification_settings::hit(model, &layout, x, y);
+    }
+    if model.page == SettingsPage::Matugen {
+        return matugen_settings::hit(model, &layout, x, y);
+    }
+    if model.page == SettingsPage::Health {
+        return health_settings::hit(model, &layout, x, y);
     }
     if model.page == SettingsPage::Search {
         let field = settings_search_field_rect(&layout);

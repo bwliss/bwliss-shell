@@ -28,11 +28,13 @@ pub use bwliss_shell::typography::TypeRole;
 mod compositor_settings;
 mod emoji;
 pub use emoji::*;
+mod health_settings;
 mod inline_edit;
 pub use inline_edit::*;
 mod launcher;
 use launcher::capped_text;
 pub use launcher::*;
+mod matugen_settings;
 
 mod bar_layout;
 mod bar_scene;

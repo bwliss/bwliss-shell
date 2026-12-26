@@ -275,11 +275,35 @@ impl SystemSampler {
         }
 
         let refresh_disk = match self.disk {
-            Some((stamp, _, _, _)) => stamp.elapsed() > Duration::from_secs(30),
+            Some((stamp, _, _, _)) => stamp.elapsed() > Duration::from_secs(5),
             None => true,
         };
         if refresh_disk {
-            if let Some((used, available, total)) = run_df("/").as_deref().and_then(parse_df_pk) {
+            let configured = configured_disk_mount();
+            let picked = match configured.as_deref() {
+                Some(path) if !path.is_empty() && path != "auto" => {
+                    run_df(path).as_deref().and_then(parse_df_pk)
+                }
+                _ => {
+                    let root = run_df("/").as_deref().and_then(parse_df_pk);
+                    let home_path = std::env::var("HOME").ok();
+                    let home = home_path
+                        .as_deref()
+                        .filter(|p| !p.is_empty())
+                        .and_then(|p| run_df(p).as_deref().and_then(parse_df_pk));
+                    match (root, home) {
+                        (Some(r), Some(h)) if r != h => {
+                            let r_ratio = r.0 as f64 / r.2.max(1) as f64;
+                            let h_ratio = h.0 as f64 / h.2.max(1) as f64;
+                            if h_ratio >= r_ratio { Some(h) } else { Some(r) }
+                        }
+                        (Some(r), _) => Some(r),
+                        (None, Some(h)) => Some(h),
+                        (None, None) => None,
+                    }
+                }
+            };
+            if let Some((used, available, total)) = picked {
                 self.disk = Some((Instant::now(), used, available, total));
             }
         }
@@ -294,6 +318,15 @@ impl SystemSampler {
         info.fans = read_hwmon_fans();
         info
     }
+}
+
+fn configured_disk_mount() -> Option<String> {
+    let path = configure_system::defaults::default_bwliss_prefs_path()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&text).ok()?;
+    val.get("storageDiskMount")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
 }
 
 /// Bounded hwmon fan scan: each `fan<N>_input` with its `name` chip label.

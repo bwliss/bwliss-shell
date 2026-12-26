@@ -891,6 +891,10 @@ pub struct LoadingOverlay {
     /// presented its first opaque wallpaper frame before releasing
     /// `self.protocol_lock` (prevents any abrupt flash of the desktop).
     pub pending_lock_unlock: bool,
+    /// Interactive M3 Expressive onboarding stage shown after loading exit
+    /// and strictly before the 3D desktop reveal.
+    pub onboarding: Option<crate::onboarding::OnboardingState>,
+    pub onboarding_done: bool,
 }
 
 pub struct SessionOverlay {

@@ -100,13 +100,12 @@ fn apply_wallpaper_palette(
     if !status.success() {
         return Err(format!("template rendering returned {status}").into());
     }
-    for script in ["sync-sddm.sh", "sync-starship.sh"] {
-        let _ = ProcessCommand::new(lucid.join(script))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
+    // TODO(2026-12 bwliss): greetd using kitwm & our widgets, derived from lockscreen
+    let _ = ProcessCommand::new(lucid.join("sync-starship.sh"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
     Ok(())
 }
 
@@ -1781,6 +1780,96 @@ impl App {
                 self.open_settings_indicator_colour()
             }
             SettingsHit::PrefAction("chooseThemeColor") => self.open_settings_colour(false),
+            SettingsHit::PrefAction("chooseWallpaperFolder") => {
+                if let Ok(out) = ProcessCommand::new("bwliss-files")
+                    .args(["--chooser", "--directory"])
+                    .stdin(Stdio::null())
+                    .output()
+                {
+                    if out.status.success() {
+                        let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                        if !picked.is_empty() && std::path::Path::new(&picked).is_dir() {
+                            let mut prefs = self.prefs.clone();
+                            prefs.extra.insert(
+                                "wallpaperFolder".to_owned(),
+                                serde_json::Value::String(picked),
+                            );
+                            self.save_preferences_direct(prefs);
+                            self.spawn_launcher_wallpapers();
+                            self.dirty_settings = true;
+                        }
+                    }
+                }
+            }
+            SettingsHit::MatugenInstall => {
+                match bwliss_shell::matugen::install_bwliss_templates() {
+                    Ok(_) => atomical::log_prod!("Bwliss: installed Matugen templates"),
+                    Err(err) => atomical::log_error!("Bwliss: Matugen install failed: {err}"),
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::MatugenRegenerate => {
+                let extra = self.prefs.extra.clone();
+                let wp = self
+                    .wallpaper
+                    .snapshot()
+                    .current
+                    .clone()
+                    .filter(|p| p.is_file())
+                    .or_else(|| {
+                        let dir = extra
+                            .get("wallpaperFolder")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("");
+                        bwliss_shell::defaults::list_onboarding_wallpapers(dir)
+                            .into_iter()
+                            .next()
+                    });
+                if let Some(wallpaper) = wp {
+                    let mode = extra
+                        .get("colorMode")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("dark")
+                        .to_owned();
+                    let scheme = extra
+                        .get("matugenScheme")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("scheme-tonal-spot")
+                        .to_owned();
+                    let contrast = extra
+                        .get("matugenContrast")
+                        .and_then(serde_json::Value::as_f64)
+                        .unwrap_or(0.0);
+                    let src_idx = extra
+                        .get("matugenSourceIndex")
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(0);
+                    let mut prefs = self.prefs.clone();
+                    prefs.extra.insert("themeId".to_owned(), "matugen".into());
+                    prefs
+                        .extra
+                        .insert("palettePreset".to_owned(), "matugen".into());
+                    self.save_preferences_direct(prefs);
+                    queue_palette_job(Box::new(move || {
+                        if let Err(err) = bwliss_shell::matugen::generate_for_wallpaper(
+                            &wallpaper, &mode, &scheme, contrast, src_idx,
+                        ) {
+                            atomical::log_error!("Bwliss: matugen generation failed: {err}");
+                        }
+                    }));
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::HealthRerun => {
+                self.dirty_settings = true;
+            }
+            SettingsHit::HealthFix(fix) => {
+                match bwliss_shell::health::apply_fix(fix) {
+                    Ok(msg) => atomical::log_prod!("Bwliss health: {msg}"),
+                    Err(err) => atomical::log_error!("Bwliss health fix failed: {err}"),
+                }
+                self.dirty_settings = true;
+            }
             SettingsHit::PrefAction("chooseTimeZone") => self.open_timezone_picker(),
             SettingsHit::PrefAction("openControlCentreStudio") => {
                 self.close_settings();
@@ -3511,6 +3600,10 @@ impl App {
                                 | SettingsHit::SearchFocus
                                 | SettingsHit::ToggleRail
                                 | SettingsHit::ResetPage(..)
+                                | SettingsHit::MatugenInstall
+                                | SettingsHit::MatugenRegenerate
+                                | SettingsHit::HealthRerun
+                                | SettingsHit::HealthFix(..)
                         )
                     );
                     self.close_font_dropdown(!chrome);

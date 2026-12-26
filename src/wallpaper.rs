@@ -457,8 +457,14 @@ pub fn default_candidates() -> Vec<PathBuf> {
 fn candidates_for_home(home: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut seen_dirs = HashSet::new();
+    let mut dirs = Vec::new();
     for name in ["Wallpapers", "wallpapers"] {
-        let dir = home.join("Pictures").join(name);
+        dirs.push(home.join("Pictures").join(name));
+    }
+    dirs.push(home.join(".local/share/wallpapers/bwliss"));
+    dirs.push(PathBuf::from("/usr/local/share/wallpapers/bwliss"));
+    dirs.push(PathBuf::from("/usr/share/wallpapers/bwliss"));
+    for dir in dirs {
         let metadata = match fs::metadata(&dir) {
             Ok(metadata) => metadata,
             Err(_) => continue,

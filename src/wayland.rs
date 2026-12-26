@@ -194,6 +194,7 @@ mod emoji;
 mod launcher;
 mod keybinds;
 mod loading;
+mod onboarding;
 mod lockscreen;
 mod media_dialog;
 mod notifications;
@@ -304,6 +305,10 @@ fn spawn_bwliss_file_portal_activation() {
 }
 
 pub fn run() -> Result<(), Box<dyn Error>> {
+    run_with_onboarding(false)
+}
+
+pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>> {
     let conn =
         Connection::connect_to_env().map_err(|err| format!("cannot connect to Wayland: {err}"))?;
     let (globals, mut event_queue) = registry_queue_init(&conn)?;
@@ -841,6 +846,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         step_wheel_at: None,
         launcher_wheel_accum: 0.0,
         launched_children: Vec::new(),
+        force_onboarding,
+        onboarding_thumbs_rx: None,
     };
     if app.atomical_shm_live {
         app.workspaces.set_paused(true);
@@ -874,6 +881,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 reveal: None,
                 reveal_from_wall: None,
                 pending_lock_unlock: false,
+                onboarding: None,
+                onboarding_done: false,
             });
             app.dirty_loading = true;
             // Pump one roundtrip and draw the loading layer right away so it
@@ -1347,6 +1356,8 @@ pub struct App {
     /// Fractional-notch remainder for launcher list/picker stepping.
     launcher_wheel_accum: f32,
     launched_children: Vec<Child>,
+    force_onboarding: bool,
+    onboarding_thumbs_rx: Option<Receiver<(usize, Arc<IconAsset>)>>,
     /// Kept last so every Wayland proxy and wgpu surface target is dropped
     /// before the connection disconnects and frees the proxy objects.
     conn: Connection,
