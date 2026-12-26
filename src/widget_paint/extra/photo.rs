@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Photo widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `PhotoWidget.qml`: full-bleed frame clipped to the
-//! card corner with a 300ms crossfade on rotation and a translucent date
-//! chip; a centred square shape cut straight on the wallpaper; and a
-//! polaroid print (faint ink wash, date caption under it).
+//! Painting for the Photo widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Photo
-// ---------------------------------------------------------------------------
 
 fn current_photo<'a>(inst: &WidgetInstance, ctx: &PaintContext<'a>) -> Option<&'a PhotoItem> {
     let count = ctx.data.photos.len();
@@ -25,9 +16,6 @@ fn current_photo<'a>(inst: &WidgetInstance, ctx: &PaintContext<'a>) -> Option<&'
     ctx.data.photos.get(pick)
 }
 
-/// Previous photo during the 300ms crossfade after a rotation boundary,
-/// with the incoming alpha. `None` when settled (or when the user just
-/// clicked to the next frame via an override).
 fn photo_crossfade<'a>(
     inst: &WidgetInstance,
     ctx: &PaintContext<'a>,
@@ -61,7 +49,7 @@ fn photo_crossfade<'a>(
 }
 
 fn paint_photo_empty(canvas: &mut Canvas, inst: &WidgetInstance, style: &Style) {
-    // Centred column: glyph over a wrapped "No pictures in {folder}".
+
     let icon_d = canvas.u(30.0);
     let text_size = canvas.u(12.0);
     let folder_text = crate::widgets::photo_folder(&inst.opts.photo_source)
@@ -153,8 +141,7 @@ pub fn paint_photo(
     let fade = photo_crossfade(inst, ctx);
     match inst.variant.as_str() {
         "shape" => {
-            // Centred square cut, straight on the wallpaper, with a
-            // surface fallback under the image.
+
             let side = canvas.w.min(canvas.h).max(1.0);
             let x = (canvas.w - side) * 0.5;
             let y = (canvas.h - side) * 0.5;
@@ -195,9 +182,7 @@ pub fn paint_photo(
             );
         }
         "polaroid" => {
-            // Print card with a faint ink wash (the card shows through),
-            // date caption in ink under it. No crossfade geometry here
-            // beyond the incoming fade subtracted below.
+
             let margin = canvas.u(12.0);
             let strip = canvas.u(34.0);
             let print_h = (canvas.h - margin * 2.0 - strip).max(1.0);
@@ -250,8 +235,7 @@ pub fn paint_photo(
             }
         }
         _ => {
-            // Frame: full-bleed, card-corner clip, faint wash behind,
-            // translucent date chip at the bottom-left.
+
             let corner = card_corner(canvas);
             canvas.rect(
                 0.0,

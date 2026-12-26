@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Control Centre model, query polling, command dispatch, drag state and input.
+//! Control Centre model, query polling, command dispatch, drag.
 
 use super::*;
 use crate::control_centre::StudioAction;
 
-/// Optimistic radio overrides stay visible until the status poll reports the
-/// new state, or up to this long. BlueZ power transitions often take several
-/// seconds; the old 3.5 s window expired first and bounced the tile backwards.
 const RADIO_OVERRIDE_TIMEOUT: Duration = Duration::from_secs(8);
-/// Upper bound for a pair/connect/disconnect row spinner before it clears.
+
 const BLUETOOTH_ACTION_TIMEOUT: Duration = Duration::from_secs(25);
 
-/// Last-known subview lists, kept across Control Centre opens so a view paints
-/// its devices immediately while a background query refreshes them.
 #[derive(Clone, Default)]
 struct CcQueryCache {
     wifi_networks: Vec<WifiNetwork>,
@@ -528,8 +523,7 @@ impl App {
             }
         }
         self.control_system_at = Instant::now();
-        // Never sample `/proc`/`df` synchronously on the UI thread here: ask
-        // the background sampler and reuse the last completed snapshot.
+
         if let Some(sample) = crate::control_centre::latest_control_centre_system_sample() {
             self.control_system = sample;
         }
@@ -587,9 +581,7 @@ impl App {
             surface.net_sample = None;
             surface.weather_checked.fire_now();
         }
-        // Seed Wi-Fi/Bluetooth lists from the startup prefetch so the
-        // panes render instantly; the per-view tick queries still
-        // refresh them in the background.
+
         let fresh: Vec<(ControlCentreQuery, String)> = [
             ControlCentreQuery::WifiList,
             ControlCentreQuery::WifiKnown,
@@ -618,8 +610,6 @@ impl App {
         }
     }
 
-    /// Pumps the background system sampler (CPU/RAM/disk/fans) off the UI
-    /// thread and publishes changed snapshots to the Control Centre.
     pub(super) fn tick_control_centre_system(&mut self, now: Instant) {
         if self.control_centre.is_none() {
             return;
@@ -765,25 +755,13 @@ impl App {
         }
     }
 
-    /// Startup prefetch (loading-screen window): runs the Wi-Fi and
-    /// Bluetooth list queries on a background thread so the Control
-    /// Centre panes open with data already in hand. Cached raw
-    /// outputs are replayed through the normal apply path on open
-    /// (fresh for 600s; per-view tick queries keep them current
-    /// afterwards); results arriving while the centre is open
-    /// apply live. No discovery scan is triggered — `devices` lists
-    /// known/paired hardware only.
     pub(super) fn spawn_net_prefetch(&mut self) {
         if self.net_prefetch_rx.is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
         self.net_prefetch_rx = Some(rx);
-        // Wi-Fi and Bluetooth prefetch on parallel threads: nmcli's
-        // list can take seconds on some systems and must not delay
-        // the (fast) bluetoothctl queries behind it. The channel
-        // disconnects only when both threads finish, which is also
-        // the loading overlay's drained signal.
+
         let run_query = |query: ControlCentreQuery, retries: u32| -> Option<String> {
             let argv = query.argv();
             let (program, args) = argv.split_first()?;
@@ -802,8 +780,7 @@ impl App {
                     return output;
                 }
                 if attempt < retries {
-                    // bluetoothd may still be activating at login;
-                    // the first post-boot calls can fail transiently.
+
                     thread::sleep(Duration::from_millis(400));
                 }
             }
@@ -880,12 +857,6 @@ impl App {
         }
     }
 
-    /// Pays the Bluetooth pane's first-paint costs (text shaping —
-    /// including font-fallback searches for exotic device names —
-    /// and Material icon glyph rasterization) once, here during
-    /// startup, by rendering a synthetic Bluetooth pane offscreen.
-    /// Without this, first opening the tab hitches the UI thread
-    /// for ~half a second while the same work happens in paint.
     pub(super) fn warm_bluetooth_paint(&mut self) {
         self.bt_warmup_done = true;
         let look = self.look.clone();
@@ -1147,8 +1118,7 @@ impl App {
                 s.audio_error = None;
             }
             ControlCentreQuery::PowerProfile => {
-                // `powerprofilesctl list` marks the active profile with '*';
-                // fall back to a bare `get` reply if that is all we got.
+
                 let mut available: Vec<PowerProfile> = Vec::new();
                 let mut active: Option<PowerProfile> = None;
                 for line in text.lines() {
@@ -1264,8 +1234,7 @@ impl App {
         let duration = (if closing {
             self.look.bar_ms(200.0)
         } else {
-            // Entry stays dirty until the delayed content fade
-            // (70+180) finishes, not just the 360ms morph.
+
             self.look
                 .bar_ms(360.0)
                 .max(self.look.bar_ms(70.0) + self.look.bar_ms(180.0))
@@ -1291,9 +1260,7 @@ impl App {
             self.motion.reduced,
         );
         let entering = !closing && !self.motion.reduced && elapsed < duration;
-        // Ripples are baked into the painted content (parent-bound,
-        // riding the morph transform); `anim.is_settled()` accounts for
-        // the ripple tween, keeping the dirty loop alive while it runs.
+
         let anim_settled = anim.is_settled();
         let mut bubble_scene = Scene::new([0.0; 4]);
         let mut tile_list_scene = Scene::new([0.0; 4]);
@@ -1632,7 +1599,7 @@ impl App {
         if ok {
             if let Some((kind, percent, muted)) = osd {
                 if matches!(command, ControlCentreCommand::VolumeSet { .. }) {
-                    // The active control already displays its value.
+
                     self.osd_tracker.record_audio(kind, percent, muted);
                 } else {
                     self.show_audio_osd(kind, percent, muted);
@@ -1751,8 +1718,7 @@ impl App {
                     return;
                 }
                 Some("keyboard") => {
-                    // Lucid opens its keyboard switcher; Bwliss cycles the
-                    // layout, as its bar chip does.
+
                     self.close_control_centre();
                     if !self.send_shm_command(atomical::ShmCommand::switch_kb_layout()) {
                         atomical::io_pool().submit(|| {
@@ -1838,8 +1804,7 @@ impl App {
             return;
         };
         let before_view = surface.state.view;
-        // Stored rows are a minimum. Resize from the visible height, so
-        // content-sized blocks respond on the first press.
+
         let mut target = target;
         if let ControlCentreTarget::Studio(StudioAction::ResizeBlock { index, dh, .. }) =
             &mut target
@@ -2348,9 +2313,7 @@ impl App {
         if !surface.configured || surface.closing_at.is_some() {
             return;
         }
-        // Ignore input during the entry morph, like the notification
-        // surface's `input_settled` gate: hit targets are still
-        // clipped to the morphing pill, not at settled coordinates.
+
         if !surface.presented_logged
             || surface
                 .anim
@@ -2606,9 +2569,7 @@ impl App {
                     return;
                 }
                 if !self.motion.reduced {
-                    // Baked ripple: record (target, candidate index, local
-                    // press point) on the anim; paint re-resolves the
-                    // parent rect every frame and draws the wave inside it.
+
                     let candidates = ripple_rect_candidates(&model, &layout, &target, &self.look);
                     if let Some(index) = candidates.iter().position(|(rect, _)| rect.contains(x, y))
                     {
@@ -2651,7 +2612,7 @@ impl App {
                             surface.state.update_studio_drag(studio, x, y, &self.look);
                         }
                         surface.state.finish_studio_drag(false);
-                        // Plain click on a custom tile directly inside edit mode opens its editor immediately.
+
                         if !was_activated {
                             if let (Some(studio), Some(idx)) =
                                 (layout.subview.studio.as_ref(), drag_index)

@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Palette widget kind (extracted from `extra.rs`).
+//! Painting for the Palette widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Palette
-// ---------------------------------------------------------------------------
 
 fn palette_roles(ctx: &PaintContext<'_>) -> [PaletteRole; 6] {
     let t = ctx.theme;
@@ -116,8 +112,7 @@ fn paint_palette_swatches(
 ) {
     paint_palette_header(canvas, style, inst, ctx);
     let roles = palette_roles(ctx);
-    // Lucid grid: 12dp side margins, 2dp spacing, blob `d` from the cell
-    // minus the caption column under it.
+
     let grid_x = canvas.u(12.0);
     let grid_y = canvas.u(42.0);
     let grid_w = canvas.w - grid_x * 2.0;
@@ -150,9 +145,7 @@ fn paint_palette_swatches(
         } else {
             0.0
         };
-        // Hover turns the blob 20 degrees (Lucid behaviour on rotation);
-        // the "Aa" label counter-turns in QML — text rotation is not in
-        // the draw list, so the label stays upright.
+
         paint_shape(
             canvas,
             shape_from_id(role.shape),
@@ -223,7 +216,7 @@ fn paint_palette_ramp(
         } else {
             0.0
         };
-        // Hover swells the stop slightly (Lucid scale 1.06).
+
         let grow = 1.0 + 0.06 * prog;
         let (w2, h2) = ((seg_w * grow).max(1.0), (bar_h * grow).max(1.0));
         let cx = x + seg_w * 0.5;
@@ -251,7 +244,7 @@ fn paint_palette_ramp(
             },
         ];
         canvas.rect_radii(cx - w2 * 0.5, cy - h2 * 0.5, w2, h2, radii, rgba(rgb, 1.0));
-        // Tone number inside the foot of the stop; showHex does not gate it.
+
         let label_color = if *tone > 55.0 {
             [0.0, 0.0, 0.0, 0.7]
         } else {

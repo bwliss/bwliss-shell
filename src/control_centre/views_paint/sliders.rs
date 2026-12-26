@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Shared Control Centre slider painting (Lucid `Slider.qml` geometry).
+//! Shared Control Centre slider painting (Lucid `Slider.
 
 use super::super::SliderLayout;
 use super::*;
 
-/// Horizontal Lucid slider used in subviews and custom layouts
-/// (`CcLyingSlider` plain look).
 #[allow(clippy::too_many_arguments)]
 pub fn paint_generic_horizontal_slider(
     scene: &mut Scene,
@@ -48,10 +46,6 @@ pub fn paint_generic_horizontal_slider(
     );
 }
 
-/// Standing (vertical) Lucid slider: `CcStandingSlider` rotates the same
-/// `Slider.qml` -90°, so the track is 38dp wide (growing to 40dp hot), the
-/// handle is a 50dp horizontal pill (4dp thick → 6dp hot → 2dp pressed), and
-/// the fill rises from the bottom.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_vertical_slider(
     scene: &mut Scene,

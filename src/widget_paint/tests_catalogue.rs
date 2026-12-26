@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Catalogue-parity tests: every widget kind/variant paints distinct, visible
-//! output from a fully populated `WidgetData`. Extracted from `widget_paint.rs`.
+//! Catalogue-parity tests: every widget kind/variant paints.
 
 use super::tests::*;
 use super::*;
-
-// -------------------------------------------------------------------
-// Full Lucid catalogue parity: every kind/variant paints, distinctly.
-// -------------------------------------------------------------------
 
 fn rich_data() -> WidgetData {
     let mut data = WidgetData::at(now());
@@ -319,12 +314,11 @@ fn every_variant_paints_visible_distinct_output() {
             let list = paint_widget(&board.instances[0].clone(), &board, &ctx);
             assert!(list.visible, "{kind:?}:{variant} invisible");
             assert!(!list.items.is_empty(), "{kind:?}:{variant} painted nothing");
-            // Line boxes overshoot their ink on bare faces (poster
-            // clock), so allow that much slack around the card.
+
             assert_within_bounds(&list, 14.0);
             seen.push((variant.to_string(), format!("{:?}", list.items)));
         }
-        // Same box for every face: outputs must still differ.
+
         for variant in kind.variant_ids() {
             let board = single_board(kind, variant, 320.0, 280.0);
             let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
@@ -339,8 +333,7 @@ fn every_variant_paints_visible_distinct_output() {
                 let _ = other;
                 let _ = other_fp;
             }
-            // Compare only against other variants painted at this size:
-            // (checked below via pairwise pass)
+
             seen.push((format!("{variant}@shared"), fingerprint));
         }
         let shared: Vec<&String> = seen
@@ -376,7 +369,7 @@ fn battery_low_warns_in_error_colour() {
         _ => false,
     });
     assert!(has_error, "low battery ring must paint in the error colour");
-    // Lucid ring: big figures and a small baseline "%" as separate runs.
+
     assert!(has_text_containing(&list, "15"));
     assert!(list
         .items
@@ -434,7 +427,7 @@ fn lyrics_karaoke_fills_prefix_and_sun_shows_times() {
     let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
     let list = paint_widget(&karaoke.instances[0].clone(), &karaoke, &ctx);
     assert!(list.visible);
-    // Karaoke paints per-word runs; a held long word rides a per-character wave.
+
     assert!(
         list.items.iter().any(|item| matches!(item, DrawItem::Text { text, .. } if !text.is_empty() && "Second".contains(text.as_str()))),
         "karaoke first word"

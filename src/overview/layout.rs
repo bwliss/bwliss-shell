@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Overview grid layout computation, hit testing and clipping helpers.
+//! Overview grid layout computation, hit testing and clipping.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Layout
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowLayout {
@@ -126,8 +122,6 @@ pub enum OverviewHit {
     Backdrop,
 }
 
-/// Computes the grid plan, tile rects, clamped window previews and stagger
-/// factors. Faithful to `Workspaces.qml`'s `gridPlan` / `slotPos` search.
 pub fn overview_layout(
     state: &OverviewState,
     look: &LookConfig,
@@ -149,7 +143,6 @@ pub fn overview_layout(
     let frame = state.frame(now_ms, look);
     let reveal = frame.reveal;
 
-    // Tile aspect from the focused monitor (fallback 16:9, clamped 0.5..3.6).
     let focus_monitor = model
         .focused_monitor
         .as_deref()
@@ -273,7 +266,6 @@ pub fn overview_layout(
     let grid_columns = best.total.max(1);
     let regular_rows = best.rows.max(1);
 
-    // Display group boxes.
     let mut boxes: Vec<(f32, f32)> = Vec::with_capacity(groups.len());
     let mut cursor_x = 0.0_f32;
     for (idx, _) in groups.iter().enumerate() {
@@ -308,7 +300,6 @@ pub fn overview_layout(
     let step_x = tile_w + tile_spacing;
     let step_y = tile_h + tile_spacing;
 
-    // Per-tile grid positions.
     let mut positions: Vec<Option<(f32, f32)>> = vec![None; model.tiles.len()];
     for (g_idx, group) in groups.iter().enumerate() {
         let Some(&(box_x, _)) = boxes.get(g_idx) else {
@@ -329,7 +320,6 @@ pub fn overview_layout(
         }
     }
 
-    // Visual order: row-major across blocks.
     let mut visual_order: Vec<usize> = (0..model.tiles.len())
         .filter(|idx| positions.get(*idx).is_some_and(Option::is_some))
         .collect();

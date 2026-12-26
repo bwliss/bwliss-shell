@@ -38,15 +38,7 @@ pub(super) fn open_atomical_ctl() -> Option<atomical::ControlChannel> {
 }
 
 impl App {
-    // -----------------------------------------------------------------
-    // Lock screen, PAM and idle daemon
-    // -----------------------------------------------------------------
 
-    /// Absolute path of the current wallpaper image for the lock/OSD
-    /// backdrops. The Lucid cache stores bare file names
-    /// (`7822316.jpg`), so relative paths resolve against the
-    /// configured wallpaper folder, then the default folders, then
-    /// the cache dir itself.
     pub(super) fn current_wallpaper_path(&self) -> Option<String> {
         let raw = self
             .wallpaper_snapshot
@@ -286,12 +278,7 @@ impl App {
             wall_art = screen.wallpaper_art.clone();
             was_leaving = screen.state.leaving;
         }
-        // Seamless unlock handoff: open the GPU-native `reveal.rs` overlay
-        // and KEEP `self.protocol_lock` + the sharp lockscreen wallpaper alive
-        // until `bwliss-loading` has received its Wayland configure AND
-        // presented its first opaque wallpaper frame. Only then does
-        // `render_loading()` unlock the session, so windows/widgets/bar/dock
-        // never flash before the 3D Dual Kawase reveal animation begins.
+
         if was_leaving && !self.motion.reduced && self.loading.is_none() {
             match self.create_full_overlay_surface("bwliss-loading") {
                 Ok(surface) => {
@@ -379,8 +366,6 @@ impl App {
         }
     }
 
-    /// Starts (or keeps) the async wallpaper decode for the lock
-    /// backdrop and collects a finished decode. Called every tick.
     pub(super) fn sync_lockscreen_wallpaper(&mut self) {
         let Some(screen) = self.lockscreen.as_mut() else {
             return;
@@ -493,20 +478,9 @@ impl App {
             now_ms,
             wallpaper_tone,
         );
-        // Backdrop: the session lock hides every other surface, so the
-        // blurred/dimmed wallpaper must be painted into this scene. The
-        // frame already carries the animated blur radius and backdrop
-        // scale; until the decode lands, an opaque scrim base stands in
-        // so no frame is ever transparent-over-black.
-        // The blurred wallpaper is its own base layer (the foreground
-        // blur composite draws last within a scene, so appending the
-        // lock UI into the blurred wrapper would bury it).
+
         let backdrop_scene = screen.wallpaper_art.clone().map(|art| {
-            // Keep wallpaper fully opaque while locked: `ext-session-lock`
-            // mandates a solid black clear beneath the lock surface, so
-            // fading alpha here would flash black. On dismiss the blur and
-            // scrim clear down to this sharp wallpaper, then `destroy_lockscreen`
-            // hands straight off to the GPU-native `reveal.rs` overlay.
+
             let mut art_scene = Scene::new([0.0; 4]);
             art_scene.image_rounded(0.0, 0.0, width, height, 0.0, art, 1.0);
             art_scene.cover_crop_last_image();
@@ -754,7 +728,7 @@ impl App {
                         let target = self.idle.dim_level_percent();
                         if send_brightness_percent(target) {
                             self.brightness = Some(target);
-                            // Our own write must not pop the brightness OSD.
+
                             self.osd_tracker.suppress_brightness(target);
                         }
                     }
@@ -896,7 +870,6 @@ impl App {
         }
     }
 
-    /// Sends one command directly to KitWM via the lock-free SHM control ring.
     pub(super) fn send_shm_command(&mut self, cmd: atomical::ShmCommand) -> bool {
         if !self.atomical_shm_live {
             return false;
@@ -909,7 +882,6 @@ impl App {
             .is_some_and(|ctl| ctl.push(cmd))
     }
 
-    /// Lock-free `&self` variant for methods that do not need mutable `App` access.
     pub(super) fn try_send_shm_command(&self, cmd: atomical::ShmCommand) -> bool {
         self.atomical_shm_live
             && self
@@ -1103,8 +1075,7 @@ impl App {
 
     pub(super) fn tick_idle(&mut self, now: Instant) {
         self.ensure_atomical_reader(now);
-        // Zero-syscall shared-memory activity check runs every tick so undim
-        // reacts immediately even between 250ms idle evaluations.
+
         self.poll_atomical_activity();
         self.sync_idle_notifications();
         if now.saturating_duration_since(self.idle_checked) < Duration::from_millis(250) {
@@ -1114,9 +1085,6 @@ impl App {
     }
 }
 
-/// Label shown in the lockscreen network chip. Mirrors the control centre:
-/// a connected Wi-Fi network is reduced to "Connected" when the hide-name
-/// preference is active, while Ethernet and offline states keep their names.
 pub(super) fn lockscreen_network_label(
     network: Option<&status::NetworkStatus>,
     wifi_hide_name: bool,
@@ -1231,10 +1199,6 @@ mod tests {
     }
 }
 
-/// Decodes the current wallpaper for the lock backdrop on a thread
-/// (downscaled to 1280px: it is only ever seen blurred). Returns `None`
-/// for missing/oversized/undecodable files (video wallpapers resolve to
-/// their extracted frame via the snapshot's `live_frame` upstream).
 pub(super) fn spawn_lockscreen_wallpaper(
     path: String,
 ) -> std::sync::mpsc::Receiver<Option<Arc<IconAsset>>> {

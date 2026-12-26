@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Native xdg_popup surface hosting the Configure System pick list.
-//!
-//! Pick lists (font family dropdowns, and any future combo row) are painted
-//! with libglint's `ComboBox`/`Menu` core on their own xdg_popup surface, so
-//! they composite above the settings window with compositor blur and can
-//! never be overdrawn by scrolled page content.
 
 use super::*;
 use crate::render::paint::{settings_layout_for, with_pref_layout, FontPanelLayout, FONT_ITEM_H};
@@ -12,11 +7,11 @@ use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positi
 
 const FONT_PANEL_PAD: f32 = 6.0;
 const FONT_SEARCH_H: f32 = 36.0;
-/// Logical pixels kept clear around a popup card for its shadow falloff.
+
 const POPUP_MARGIN: f32 = 24.0;
 
 impl App {
-    /// Window-space popup geometry for the open font dropdown.
+
     pub(super) fn settings_popup_geometry(&self) -> Option<(FontPanelLayout, Rect, bool)> {
         let settings = self.settings.as_ref()?;
         if !settings.visible || settings.font_dropdown.is_none() {
@@ -44,8 +39,6 @@ impl App {
         Some((panel, trigger, above))
     }
 
-    /// Keeps the xdg_popup in step with `settings.font_dropdown`; called from
-    /// every settings render/tick.
     pub(super) fn sync_settings_popup(&mut self) {
         if self
             .settings_popup
@@ -72,9 +65,7 @@ impl App {
             return;
         };
         let scroll = self.settings.as_ref().map_or(0.0, |s| s.scroll);
-        // The card sits inset by POPUP_MARGIN inside a larger surface so
-        // its shadow falls off inside the surface instead of clipping
-        // square at the edges.
+
         let origin = (
             panel.panel.x - POPUP_MARGIN,
             panel.panel.y - scroll - POPUP_MARGIN,
@@ -85,8 +76,7 @@ impl App {
         );
         if let Some(popup) = self.settings_popup.as_mut() {
             if popup.origin != origin {
-                // The page scrolled while the list was open; reposition by
-                // recreating the popup surface at the new anchor.
+
                 self.settings_popup = None;
             } else {
                 if popup.logical_w != size.0 || popup.logical_h != size.1 {
@@ -114,9 +104,7 @@ impl App {
         };
         let (w_i, h_i) = (size.0 as i32, size.1 as i32);
         positioner.set_size(w_i, h_i);
-        // Surface top-left lands on the inset origin; the card inside
-        // then sits exactly on the panel geometry (which already
-        // flips above the trigger when the pane bottom is near).
+
         positioner.set_anchor_rect(origin.0.round() as i32, origin.1.round() as i32, 1, 1);
         positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
         positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
@@ -149,8 +137,6 @@ impl App {
         }
     }
 
-    /// Routes pointer events received on the popup surface back through the
-    /// settings pointer handler in window coordinates.
     pub(super) fn settings_popup_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
         let origin = self
             .settings_popup
@@ -164,7 +150,6 @@ impl App {
         self.settings_pointer(kind, win);
     }
 
-    /// Builds and paints the popup scene with libglint's ComboBox/Menu core.
     pub(super) fn render_settings_popup(&mut self) {
         self.sync_settings_popup();
         let Some(mut popup) = self.settings_popup.take() else {
@@ -192,9 +177,7 @@ impl App {
             .with_surface_tint_and_darkness(self.look.surface_tint, self.look.surface_darkness);
         let glass = self.look.glass_alpha.clamp(0.94, 1.0);
         let mut scene = Scene::new([0.0; 4]);
-        // Build a glint ComboBox view from the live Bwliss font-dropdown
-        // state; its popup painter draws the card, search field and rows
-        // through the shared Menu core.
+
         let current_raw = bwliss_shell::prefs_schema::current_choice_with(
             &model.pref_look,
             &model.pref_extra,
@@ -238,8 +221,7 @@ impl App {
             first_visible: panel.first_visible,
             visible_rows: panel.visible_rows,
         };
-        // Entry indices in the full families list, so selected/checked state
-        // maps back to the right family.
+
         let query = dropdown.filter.trim().to_lowercase();
         let filtered: Vec<usize> = dropdown
             .families

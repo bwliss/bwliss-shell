@@ -9,8 +9,7 @@ use wayland_protocols::wp::fractional_scale::v1::client::{
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 
 impl App {
-    /// Applies a buffer scale (fractional when known, else integer)
-    /// to whichever surface `surface` is, resizing its target.
+
     fn apply_surface_scale(&mut self, surface: &wl_surface::WlSurface, scale: f64) {
         match surface_kind(self, surface) {
             SurfaceKind::Bar => self.set_bar_scale(scale),
@@ -126,8 +125,7 @@ impl CompositorHandler for App {
         surface: &wl_surface::WlSurface,
         new_factor: i32,
     ) {
-        // A known fractional preferred scale supersedes the integer
-        // wl_surface scale factor (which sctk derives from wl_output).
+
         let scale = self
             .surface_frac
             .get(&surface.id())
@@ -620,7 +618,7 @@ impl LayerShellHandler for App {
                 Self::resize_full_overlay(&mut menu.surface, &self.renderer, configure.new_size);
             }
             if let Some(surface) = self.dock_menu.as_ref().map(|menu| &menu.surface) {
-                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied,
                     surface.layer.wl_surface(),
                     surface.logical_w,
                     surface.logical_h,
@@ -639,7 +637,7 @@ impl LayerShellHandler for App {
                 Self::resize_full_overlay(&mut state.surface, &self.renderer, configure.new_size);
             }
             if let Some(surface) = self.dock_preview.surface.as_ref().map(|state| &state.surface) {
-                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied,
                     surface.layer.wl_surface(),
                     surface.logical_w,
                     surface.logical_h,
@@ -657,7 +655,7 @@ impl LayerShellHandler for App {
                 Self::resize_full_overlay(&mut menu.surface, &self.renderer, configure.new_size);
             }
             if let Some(surface) = self.session_menu.as_ref().map(|menu| &menu.surface) {
-                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied,
                     surface.layer.wl_surface(),
                     surface.logical_w,
                     surface.logical_h,
@@ -675,7 +673,7 @@ impl LayerShellHandler for App {
                 Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
             }
             if let Some(surface) = self.overview_overlay.as_ref().map(|overlay| &overlay.surface) {
-                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied,
                     surface.layer.wl_surface(),
                     surface.logical_w,
                     surface.logical_h,
@@ -693,7 +691,7 @@ impl LayerShellHandler for App {
                 Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
             }
             if let Some(surface) = self.switcher_overlay.as_ref().map(|overlay| &overlay.surface) {
-                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied,
                     surface.layer.wl_surface(),
                     surface.logical_w,
                     surface.logical_h,
@@ -711,7 +709,7 @@ impl LayerShellHandler for App {
                 Self::resize_full_overlay(&mut overlay.surface, &self.renderer, configure.new_size);
             }
             if let Some(surface) = self.loading.as_ref().map(|overlay| &overlay.surface) {
-                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, 
+                apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied,
                     surface.layer.wl_surface(),
                     surface.logical_w,
                     surface.logical_h,
@@ -811,7 +809,7 @@ impl LayerShellHandler for App {
                 }
             }
             if first {
-                // Play the entrance once the surface is mapped and sized.
+
                 self.motion.start_open_launcher(&self.look);
                 self.dirty_dock = true;
                 self.dirty_dock = true;
@@ -1064,8 +1062,7 @@ impl LayerShellHandler for App {
                 let first_configure = !osd.configured;
                 osd.configured = true;
                 if first_configure {
-                    // Restart entrance clock once the compositor configures the
-                    // layer surface so creation latency never eats the pop-in.
+
                     osd.started = Instant::now();
                 }
                 let scale = osd.scale;
@@ -1718,8 +1715,7 @@ impl KeyboardHandler for App {
         _surface: &wl_surface::WlSurface,
         _serial: u32,
     ) {
-        // Pointer leave may report a different surface; only clear the modal
-        // that actually owned the focus and never clear unrelated state.
+
         if let Some(widgets) = self.widget_surface.as_mut() {
             if _surface == widgets.layer.wl_surface() {
                 widgets.keyboard_focused = false;
@@ -1745,11 +1741,7 @@ impl KeyboardHandler for App {
                 self.dirty_launcher = true;
             }
         }
-        // Lucid's shade focus grab clears on focus loss (`onCleared` ->
-        // `expanded = false`, animated); a popup reply grab clears the
-        // reply only. Screenshot is a temporary modal overlay, so keep the
-        // notification state while it owns focus and let it resume when the
-        // screenshot surface is destroyed.
+
         let (leaving_notifications, closing, reply_open) = match self.notify_surface.as_ref() {
             Some(surface) => (
                 _surface == surface.layer.wl_surface(),
@@ -2106,8 +2098,7 @@ impl PointerHandler for App {
                 SurfaceKind::Launcher => self.launcher_pointer(&event.kind, event.position),
                 SurfaceKind::Emoji => self.emoji_pointer(&event.kind, event.position),
                 SurfaceKind::Dock => self.dock_pointer(&event.kind, event.position),
-                // Empty input region: pointer never targets the strip; the
-                // arm only keeps the dispatch exhaustive.
+
                 SurfaceKind::DockVisualiser => {}
                 SurfaceKind::DockMenu => self.dock_menu_pointer(&event.kind, event.position),
                 SurfaceKind::DockPreview => self.dock_preview_pointer(&event.kind, event.position),
@@ -2132,8 +2123,7 @@ impl PointerHandler for App {
                 SurfaceKind::Widgets | SurfaceKind::WidgetsSheets => {
                     self.widget_pointer(&event.kind, event.position)
                 }
-                // Click-through overlay (empty input region): never
-                // targeted; the arm only keeps dispatch exhaustive.
+
                 SurfaceKind::LaunchBounce => {}
                 SurfaceKind::Other => {
                     if self
@@ -2496,8 +2486,7 @@ impl PopupHandler for App {
             if &surface.popup != popup {
                 return;
             }
-            // SCTK's popup dispatch already acks this serial; acking again is a
-            // fatal wrong-configure-serial protocol error.
+
             if config.width > 0 && config.height > 0 {
                 surface.logical_w = config.width as u32;
                 surface.logical_h = config.height as u32;
@@ -2525,9 +2514,7 @@ impl ShmHandler for App {
 }
 
 impl App {
-    /// Creates fractional-scale + viewport objects for a new surface
-    /// (once per surface, right after creation). No-ops gracefully
-    /// when the compositor lacks either global.
+
     pub(super) fn track_fractional_surface(&mut self, surface: &wl_surface::WlSurface) {
         if let Some(manager) = &self.fractional_mgr {
             let _ = manager.get_fractional_scale(surface, &self.qh, surface.clone());
@@ -2538,7 +2525,6 @@ impl App {
         }
     }
 
-    /// Drops fractional/viewport tracking for a destroyed surface.
     pub(super) fn untrack_fractional_surface(&mut self, surface: &wl_surface::WlSurface) {
         self.surface_viewports.remove(&surface.id());
         self.surface_frac.remove(&surface.id());
@@ -2547,8 +2533,6 @@ impl App {
 
 }
 
-/// Viewport-destination refresh over split field borrows, for call
-/// sites already holding a surface borrow (configure arms).
 pub(super) fn apply_viewport_dest_maps(
     viewports: &std::collections::HashMap<wayland_client::backend::ObjectId, WpViewport>,
     applied: &mut std::collections::HashMap<wayland_client::backend::ObjectId, (u32, u32)>,
@@ -2565,8 +2549,6 @@ pub(super) fn apply_viewport_dest_maps(
     }
 }
 
-/// Free-function core of [`App::viewport_current`] over split field
-/// borrows.
 pub(super) fn viewport_current_maps(
     viewports: &std::collections::HashMap<wayland_client::backend::ObjectId, WpViewport>,
     applied: &std::collections::HashMap<wayland_client::backend::ObjectId, (u32, u32)>,

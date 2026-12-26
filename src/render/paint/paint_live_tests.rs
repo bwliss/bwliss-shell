@@ -86,7 +86,6 @@ fn full_bar_live_geometry_matches_lucid_formulas() {
         "bluetooth off and volume muted hide bt/level"
     );
 
-    // Surface metrics preserve the shipped island fallback.
     let island = LookConfig::default();
     let island_metrics = bar_surface_metrics(&island);
     assert_eq!(island_metrics.strip_height, 35.0);
@@ -142,8 +141,6 @@ fn island_geometry_joins_dividers_radii_and_outline_follow_live_settings() {
         "barPillRadius for the live settings"
     );
 
-    // Hover growth is capped at half the spacing and never grows a
-    // joined module; its hit rect follows the painted growth.
     assert_eq!(bar_hover_grow_px(&look), 1.0);
     let start_hit = placement_hit_rect(by_key(FullModuleKey::Start), &look);
     assert_eq!((start_hit.x, start_hit.w), (6.0, 33.0));
@@ -156,13 +153,12 @@ fn island_geometry_joins_dividers_radii_and_outline_follow_live_settings() {
     let palette = Palette::from_theme_with_glass(&theme, look.glass_alpha);
     let anim = BarAnim::snap_with_look(&model, &look);
     let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
-    // No full strip: the first painted rect is the start pill, outlined
-    // with the configured custom outline.
+
     let start_pill = &scene.rects[0];
     assert_eq!((start_pill.x, start_pill.w), (start.x, start.w));
     assert_eq!(start_pill.fill, palette.container);
     assert_eq!(start_pill.border, Some((0.5, rgba([255, 255, 255], 0.15))));
-    // Seam dividers where joined modules meet.
+
     for seam_x in [media.x, tray.x] {
         assert!(
             scene.rects.iter().any(|rect| {
@@ -230,8 +226,6 @@ fn notch_flares_edge_meets_and_bridges_follow_live_settings() {
             && (fillet.x, fillet.y, fillet.size, fillet.mirrored) == (1908.0, 31.0, 12.0, false)
     }));
 
-    // The window's left flare reaches halfway across the 7px gap to the
-    // start pill; joined neighbours get no flare at all.
     assert!(layout.notch_flares.iter().any(|flare| {
         flare.owner == FullModuleKey::Window
             && !flare.mirrored
@@ -285,19 +279,18 @@ fn workspace_slot_count_honours_shown_but_keeps_meaningful_workspaces() {
             .collect(),
         hidden: 0,
     };
-    // Kit defines ten tags; only 1..=3 are occupied/focused, so the
-    // configured count of 6 wins over the empty trailing tags.
+
     let ten: Vec<(u32, bool, bool)> = (1..=10).map(|id| (id, id == 2, id <= 3)).collect();
     assert_eq!(full_workspace_slot_count(&bar(&ten), &look), 6);
-    // A focused workspace past the configured count stays visible.
+
     let focused_nine: Vec<(u32, bool, bool)> = (1..=10).map(|id| (id, id == 9, id <= 3)).collect();
     assert_eq!(full_workspace_slot_count(&bar(&focused_nine), &look), 9);
-    // An occupied workspace past the count likewise.
+
     let occupied_eight: Vec<(u32, bool, bool)> = (1..=10)
         .map(|id| (id, id == 2, id <= 3 || id == 8))
         .collect();
     assert_eq!(full_workspace_slot_count(&bar(&occupied_eight), &look), 8);
-    // A larger configured count still wins outright.
+
     look.bar.workspaces_shown = 10;
     assert_eq!(full_workspace_slot_count(&bar(&ten), &look), 10);
 }
@@ -427,7 +420,7 @@ fn bottom_bar_scene_mirrors_the_strip_to_the_surface_bottom() {
         "mirrored pill y {} should sit at the surface bottom",
         pill.y
     );
-    // Text stays upright under the mirror (times still paint).
+
     assert!(scene.texts.iter().any(|text| text.text == "3"));
 }
 
@@ -461,7 +454,6 @@ fn bar_surface_metrics_follow_style_auto_hide_and_enabled() {
     );
     assert_eq!(bar_surface_metrics(&none_on).exclusive_zone, 0.0);
 
-    // A disabled bar paints nothing and answers no pointer.
     let mut model = sample_bar(1280.0, false);
     model.hover = Some(BarHit::Clock);
     assert_eq!(bar_hit_with_look(&model, 640.0, 17.0, &disabled), None);
@@ -493,7 +485,6 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     let palette = Palette::from_theme_with_glass(&theme, look.glass_alpha);
     let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
 
-    // Full-width glass strip at the very top (y=0..31), alpha .235.
     let strip = &scene.rects[0];
     assert_eq!(
         (strip.x, strip.y, strip.w, strip.h),
@@ -502,7 +493,6 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     assert_eq!(strip.fill, palette.container);
     assert!((strip.fill[3] - 0.235).abs() < 1e-6);
 
-    // Flares hang 15px below the strip at the screen corners.
     let flare_items: Vec<_> = scene
         .shapes
         .iter()
@@ -515,7 +505,6 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     assert!(flare_items.iter().any(|s| (s.x - 1905.0).abs() < 1e-4));
     assert!(flare_items.iter().all(|s| s.fill == palette.container));
 
-    // Occupied runs: slot 1 alone, slots 3-4 joined as one capsule.
     let run_color = palette.with_blur(palette.container_highest);
     let runs: Vec<_> = scene.rects.iter().filter(|r| r.fill == run_color).collect();
     assert_eq!(runs.len(), 2);
@@ -526,7 +515,6 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
         && (r.w - 44.0).abs() < 1e-4
         && (r.radii[0] - 11.0).abs() < 1e-4));
 
-    // Accent pill on focused slot 5.
     let pill = scene
         .rects
         .iter()
@@ -546,8 +534,6 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
         "Lucid containerFill primary_container tone 20 (#24323d)"
     );
 
-    // Marks use the Material shape renderer: occupied square, focused
-    // shape in fgOnFill, empty circle with half-alpha subtext.
     let mark_shapes: Vec<_> = scene
         .shapes
         .iter()
@@ -564,7 +550,6 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
         .iter()
         .any(|s| s.fill == with_alpha(palette.on_surface_variant, 0.5)));
 
-    // Media cover fallback tile + title + accent play button (paused → play_arrow).
     assert!(scene.rects.iter().any(|r| (r.x - 286.0).abs() < 0.5
         && (r.w - 18.0).abs() < 0.1
         && (r.h - 18.0).abs() < 0.1));
@@ -599,9 +584,6 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
         && t.text == "music_note"
         && t.color == palette.primary));
 
-    // Stacked clock: 3:09 PM, numeric date, weather icon + 10°.
-    // Figures use the rounded display face at extra-bold weight with
-    // tabular numerals, never the mono family.
     let hour = scene
         .texts
         .iter()
@@ -638,8 +620,7 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     assert_eq!(date.color, palette.primary);
     assert_eq!(date.weight, 700);
     assert_eq!(date.family, FontFamily::Display);
-    // Stacked centres follow Lucid's Column spacing (-barDp(2)) over
-    // the two line boxes, not fixed pixel offsets.
+
     let hour_center = hour.y + crate::render::line_height(hour.size) * 0.5;
     let date_center = date.y + crate::render::line_height(date.size) * 0.5;
     let expected_gap =
@@ -650,9 +631,7 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
         "stacked line gap {} vs expected {expected_gap}",
         date_center - hour_center
     );
-    // Weather is Lucid's filled two-tone symbol, not a glyph: the parts
-    // rasterize into one premultiplied image (per-part tessellation seams
-    // at bar sizes) drawn at round(barDp(20) * 1.18 * 1.1).
+
     let drawn = js_round(look.bar_dp(20.0) * 1.18 * 1.1);
     let weather_images = scene
         .images
@@ -682,7 +661,6 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
     assert_eq!(scene.compact_marks[0].tint, palette.primary_rgb);
     assert!((scene.compact_marks[0].height - 18.0).abs() < 1e-3);
 
-    // Right cluster: bell, US, accent wifi, muted red volume, mic, 98 pill.
     assert!(scene
         .texts
         .iter()
@@ -708,17 +686,13 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
         .iter()
         .any(|t| t.text == "bluetooth" || t.text == "bluetooth_connected"));
     let battery_text = scene.texts.iter().find(|t| t.text == "98").unwrap();
-    // At >=50% the accent fill owns the pill, so the readout uses the
-    // on-fill ink instead of the container tone.
+
     assert_eq!(battery_text.color, palette.fg_on_fill);
     assert_eq!(battery_text.family, FontFamily::Display);
     assert_eq!(battery_text.weight, BAR_ROUNDED_TEXT_WEIGHT);
     assert_eq!(battery_text.anchor, TextAnchor::Center);
     assert!(!scene.texts.iter().any(|t| t.text.contains("Configure")));
 
-    // Outline: .5px #fff at 0.15 as one perimeter shape over the whole
-    // surface (strip + flares) — no flat outline rects and no separately
-    // bordered flares doubling the seams where they met the strip.
     let corner = look.full_corner_px();
     let lw = look.bar.outline_width;
     let outlines: Vec<_> = scene
@@ -748,7 +722,7 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
 
 #[test]
 fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
-    // (line width, opacity, mode, custom colour, full-corner pref)
+
     let variants = [
         (0.5_f32, 0.15_f32, "custom", "#ffffff", 18.0_f32),
         (2.5, 0.6, "primary", "#ffffff", 24.0),
@@ -792,8 +766,7 @@ fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
         let glint::render::ShapeSource::Outline(geometry) = &outline.source else {
             panic!("outline must be a custom perimeter, not a material shape");
         };
-        // Top, right edge, right arc, bottom, left arc, left edge: the
-        // closed perimeter, with no extra flare-top seam segments.
+
         assert_eq!(geometry.cubics.len(), 6);
         let scale = |p: [f32; 2]| [p[0] * 1920.0, p[1] * (height + corner)];
         let anchors: Vec<[f32; 2]> = geometry.cubics.iter().map(|c| scale(c.anchor1())).collect();
@@ -813,11 +786,9 @@ fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
                 "perimeter anchor {got:?} != {want:?} (lw {lw}, corner {corner})"
             );
         }
-        // Screen edges continue below the strip into the flares, joined
-        // to the arcs at the meet points (no outline past them).
+
         assert!(expected_anchors[1][1] > height && expected_anchors[4][1] > height);
-        // No horizontal seam at the strip/flare boundary (y == height)
-        // and no straight segment outside the inset perimeter.
+
         for cubic in &geometry.cubics {
             let a = scale(cubic.anchor0());
             let b = scale(cubic.anchor1());
@@ -836,7 +807,7 @@ fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
                 );
             }
         }
-        // The flattened stroke path stays inside the surface.
+
         for p in geometry.flatten(0.01) {
             let [x, y] = scale(p);
             assert!(
@@ -856,7 +827,6 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
     let model = live_full_model();
     let theme = ThemePalette::default();
 
-    // No flares: the square strip outline remains one bordered rect.
     let mut look = live_full_look();
     look.bar.full_corner = 0.0;
     let lw = look.bar.outline_width;
@@ -868,7 +838,6 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
         .iter()
         .any(|r| { r.border == Some((lw, [1.0, 1.0, 1.0, 0.15])) && (r.w - 1920.0).abs() < 1e-4 }));
 
-    // Bottom position mirrors the same single perimeter shape.
     let mut look = live_full_look();
     look.bar.position = "bottom".to_owned();
     let corner = look.full_corner_px();
@@ -882,8 +851,6 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
         (0.0, 0.0, 1920.0, height + corner)
     );
 
-    // Island/notch keep per-pill rect outlines and gain no full-surface
-    // perimeter shape.
     for style in ["island", "notch"] {
         let look = live_look_with_style(style);
         let island = island_model();
@@ -896,8 +863,7 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
                 .any(|s| s.border.is_some() && s.w > 1000.0),
             "{style} must not paint a full-width outline shape"
         );
-        // Notch style paints the bar's own notched outline pill; island keeps
-        // per-pill outlines. Both must keep at least one bordered pill.
+
         let bordered = scene.rects.iter().filter(|r| r.border.is_some()).count();
         assert!(bordered >= 1, "{style} pills keep their own outlines");
     }
@@ -947,8 +913,7 @@ fn full_bar_hits_cover_modules_workspace_cells_and_keyboard_layout() {
         bar_hit_with_look(&model, layout.system.unwrap().right() - 4.0, 15.0, &look),
         Some(BarHit::System)
     );
-    // Hovering the workspaces row grows the hovered slot by lit_grow and
-    // shifts media by the same amount; hit testing follows.
+
     model.hover = Some(BarHit::Workspace(7));
     let hovered = full_bar_layout(&model, &look, 1.0, Some(6));
     assert!((hovered.slots[6].slot.w - 33.0).abs() < 1e-3);
@@ -968,7 +933,6 @@ fn full_workspaces_hover_shows_numbers_and_lit_slot_slides() {
     let mut model = live_full_model();
     let mut motion = BarMotion::new();
 
-    // Rest: shapes, no numbers.
     motion.sync_with_look(&model.workspaces, None, None, &look);
     assert!(!motion.is_animating());
     let rest = motion.snapshot();
@@ -976,7 +940,6 @@ fn full_workspaces_hover_shows_numbers_and_lit_slot_slides() {
     assert_eq!(rest.lit_slot, Some(4));
     assert!(rest.pill.is_some());
 
-    // Hover slot 7: numbers reveal, slot 7 grows, pill glides there.
     model.hover = Some(BarHit::Workspace(7));
     motion.sync_with_look(&model.workspaces, model.hover, None, &look);
     assert!(motion.is_animating());
@@ -1022,7 +985,7 @@ fn full_workspaces_hover_shows_numbers_and_lit_slot_slides() {
         .collect();
     assert_eq!(numbers.len(), 10);
     let focused_number = numbers.iter().find(|t| t.text == "5").unwrap();
-    // Focused slot stays accent while the lit pill is elsewhere.
+
     assert_eq!(focused_number.color, Palette::from_theme(&theme).primary);
     let pill = scene
         .rects
@@ -1031,8 +994,6 @@ fn full_workspaces_hover_shows_numbers_and_lit_slot_slides() {
         .expect("hovered active pill missing");
     assert!((pill.x - 180.0).abs() < 0.6);
 
-    // Leave: numbers fade out while marks fade back in (both visible
-    // mid-transition), then settle to shapes.
     model.hover = None;
     motion.sync_with_look(&model.workspaces, None, None, &look);
     motion.advance(0.12);
@@ -1095,7 +1056,7 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
         ],
         hidden: 0,
     };
-    // Sanity on the exact Lucid curve and pool.
+
     assert_eq!(lucid_default_spatial_curve(0.0), 0.0);
     assert_eq!(lucid_default_spatial_curve(1.0), 1.0);
     assert!((0..=100).any(|step| lucid_default_spatial_curve(step as f32 / 100.0) > 1.001));
@@ -1144,7 +1105,6 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
     assert!(!ws5.shape_morphing);
     assert_eq!(ws5.shape_to, pool[0]);
 
-    // Focus 1: square -> dealt focus shape, animated with curveDefaultSpatial.
     workspaces.workspaces[4].focused = false;
     workspaces.workspaces[0].focused = true;
     motion.sync_with_look(&workspaces, None, None, &look);
@@ -1173,8 +1133,6 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
             > 0.0
     );
 
-    // Interrupt mid-flight by focusing workspace 3: the new morph must
-    // start from the exact current interpolated outline's radial samples.
     workspaces.workspaces[0].focused = false;
     workspaces.workspaces[2].focused = true;
     motion.sync_with_look(&workspaces, None, None, &look);
@@ -1191,8 +1149,6 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
     assert_eq!(ws3_int.shape_to, pool[2]);
     assert_eq!(ws3_int.shape_from, MaterialShape::Square);
 
-    // Render mid-morph: shapes are drawn as outlines/morphs, never rects,
-    // and the drawn mark size eases from its old size toward the new one.
     let theme = ThemePalette::default();
     let mut model = live_full_model();
     model.workspaces = workspaces.clone();
@@ -1228,8 +1184,6 @@ fn full_workspace_focus_shapes_morph_and_interrupt() {
     let ws5 = settled.workspaces.iter().find(|w| w.id == 5).unwrap();
     assert_eq!(ws5.shape_to, MaterialShape::Circle);
 
-    // Leaving focus returns occupied -> square, empty -> circle; the new
-    // focused slot deals the next shape from the pool.
     workspaces.workspaces[2].focused = false;
     workspaces.workspaces[1].focused = true;
     motion.sync_with_look(&workspaces, None, None, &look);
@@ -1313,7 +1267,7 @@ fn full_system_bar_items_follow_live_states_and_battery_pill() {
         .texts
         .iter()
         .any(|t| t.text == "70" && t.color == palette.on_surface));
-    // Low battery uses error fill.
+
     assert!(scene.rects.iter().any(|r| r.fill == palette.error
         && (r.w - 22.0 * 0.2).abs() < 0.6
         && (r.h - 12.0).abs() < 0.1));
@@ -1332,7 +1286,6 @@ fn full_bar_hover_islands_and_press_springs_follow_layout() {
     let mut motion = BarMotion::new();
     motion.sync_with_look(&model.workspaces, None, None, &look);
 
-    // Hover media: its non-joined hover capsule lifts out of the strip.
     model.hover = Some(BarHit::Media);
     motion.sync_with_look(&model.workspaces, model.hover, None, &look);
     assert!(motion.is_animating());
@@ -1357,7 +1310,6 @@ fn full_bar_hover_islands_and_press_springs_follow_layout() {
     assert!((island.w - (media.w + 2.0)).abs() < 0.6);
     assert!((island.y - 3.0).abs() < 0.1);
 
-    // Press media capsule body: play button stays round until the button itself is pressed.
     model.pressed = Some(BarHit::Media);
     motion.sync_with_look(&model.workspaces, model.hover, model.pressed, &look);
     for _ in 0..600 {
@@ -1381,7 +1333,6 @@ fn full_bar_hover_islands_and_press_springs_follow_layout() {
         rest_button.radii[0]
     );
 
-    // Press media play button: radius morphs toward barDp(8)=6 with curveDefaultSpatial.
     motion.sync_media_play(true, true, &look);
     for _ in 0..240 {
         if !motion.is_animating() {
@@ -1404,7 +1355,6 @@ fn full_bar_hover_islands_and_press_springs_follow_layout() {
     );
     motion.sync_media_play(false, false, &look);
 
-    // Hover workspaces row also lifts the row capsule and grows lit slot.
     model.hover = Some(BarHit::Workspaces);
     model.pressed = None;
     motion.sync_with_look(&model.workspaces, model.hover, None, &look);
@@ -1491,7 +1441,7 @@ fn full_bar_tray_layout_hit_paint_and_overflow() {
         .iter()
         .any(|image| (image.w - metrics.glyph).abs() < 1e-3));
     assert!(scene.texts.iter().any(|text| text.text == "+1"));
-    // Fewer than three items: no overflow label.
+
     model.tray.truncate(2);
     let two = full_tray_metrics(&look, 2);
     assert_eq!((two.shown, two.overflow), (2, 0));
@@ -1600,12 +1550,11 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
     let mut model = SettingsModel::new(String::new());
     model.page = SettingsPage::Environment;
     model.height = 8000.0;
-    // A saved value naming a font that is not installed.
+
     model.pref_look.font_family = "Fira Code".to_owned();
     let families = font_families_with_current(&installed, "Fira Code");
     assert_eq!(families, ["Allo Variable", "Fira Code", "Geist", "Inter"]);
 
-    // Closed: the trigger shows the saved name verbatim and is clickable.
     let layout = with_pref_layout(
         settings_layout_for(&model, 8000.0, SettingsPage::Environment),
         &model,
@@ -1632,8 +1581,6 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         .iter()
         .any(|text| text.text == "Fira Code"));
 
-    // Open: the unknown value is listed, items route to PrefFontChoice,
-    // and the search field reports the installed count.
     model.font_dropdown = Some(FontDropdownModel {
         key: "fontFamily",
         filter: String::new(),
@@ -1675,8 +1622,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         settings_hit_scrolled(&model, panel.search.cx(), panel.search.cy(), 8000.0, 0.0),
         Some(SettingsHit::PrefFontSearch("fontFamily"))
     );
-    // A point on a row beneath the open panel is swallowed, not routed
-    // to the control underneath.
+
     let covered = layout
         .pref_rows
         .iter()
@@ -1702,7 +1648,6 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
     );
     assert!(open_scene.texts.iter().any(|text| text.text == "Geist"));
 
-    // Filtering narrows the list; a no-match filter paints an empty state.
     model.font_dropdown = Some(FontDropdownModel {
         key: "fontFamily",
         filter: "fir".to_owned(),
@@ -1773,7 +1718,7 @@ fn environment_font_dropdown_flips_above_trigger_near_pane_bottom() {
             "Font 00".to_owned()
         ))
     );
-    // Scrollbar drag maps the track ends to the first/last window.
+
     assert_eq!(
         pref_page::font_scroll_at(&layout, "envMonoFont", panel.track.y),
         Some(0)
@@ -1807,9 +1752,7 @@ fn declarative_settings_pages_render_their_controls() {
 #[test]
 fn every_settings_page_has_slug_title_blurb_and_renderable_scene() {
     let mut model = SettingsModel::new("adapter".to_owned());
-    // Displayable pages: rail hosts plus the hidden Users/Search.
-    // Folded variants are aliases onto hosts (checked below), so their
-    // slugs intentionally do not round-trip to themselves.
+
     let displayable: Vec<SettingsPage> = NAV_PAGES
         .iter()
         .map(|(page, _, _)| *page)
@@ -1833,8 +1776,7 @@ fn every_settings_page_has_slug_title_blurb_and_renderable_scene() {
         let scene = settings_scene(&model);
         assert!(!scene.texts.is_empty(), "{page:?} has no text");
     }
-    // Folded variants resolve to their hosts and stay in the registry
-    // for icons/groups.
+
     for (folded, host) in [
         (SettingsPage::Compositor, SettingsPage::Appearance),
         (SettingsPage::Glass, SettingsPage::Appearance),
@@ -1861,14 +1803,11 @@ fn nav_scrolls_every_page_through_one_vertical_column() {
         let mut layout = settings_layout(width, height, SettingsPage::General);
         assert!(layout.rail_scroll_limit > 0.0);
         for (index, (page, ..)) in NAV_PAGES.into_iter().enumerate() {
-            // `rail_scroll` is a pixel offset (the event loop tweens it);
-            // scrolling one 42px stride per page brings each page's row
-            // into the viewport top.
+
             layout.layout_navigation(height, SettingsPage::General, Some(index as f32 * 42.0));
             assert!(layout.nav.iter().any(|(candidate, ..)| *candidate == page));
             for (_, _, _, rect) in &layout.nav {
-                // Rows may sit part-way through either viewport edge while
-                // scrolling (by less than one stride) so they can gradient-fade.
+
                 assert!(
                     rect.y >= layout.search.bottom() - 42.0
                         && rect.y < height
@@ -1902,8 +1841,7 @@ fn nav_scrolls_every_page_through_one_vertical_column() {
 
 #[test]
 fn rail_hides_users_and_search_and_labels_stay_short() {
-    // Hidden pages keep panes/headers/slugs but no rail row: Users is
-    // reached from the account card, Search from the rail search field.
+
     for hidden in [SettingsPage::Users, SettingsPage::Search] {
         assert!(
             !NAV_PAGES.iter().any(|(page, ..)| *page == hidden),
@@ -1915,7 +1853,7 @@ fn rail_hides_users_and_search_and_labels_stay_short() {
         );
         assert_eq!(SettingsPage::from_slug(hidden.slug()), hidden);
     }
-    // Short rail labels; full titles are kept for headers.
+
     assert_eq!(SettingsPage::Theme.rail_label(), "Theme");
     assert_eq!(SettingsPage::Theme.title(), "Theme and Appearance");
     assert_eq!(SettingsPage::Capture.rail_label(), "Screenshots");
@@ -1926,7 +1864,6 @@ fn rail_hides_users_and_search_and_labels_stay_short() {
     assert_eq!(SettingsPage::Theme.group(), "Appearance");
     assert_eq!(SettingsPage::Search.group(), "");
 
-    // The rail already shows the group. The header only needs the page title.
     let mut model = SettingsModel::new("adapter".to_owned());
     model.page = SettingsPage::Theme;
     let scene = settings_scene(&model);
@@ -1971,13 +1908,12 @@ fn sidebar_collapse_search_and_reset_hits_work() {
         settings_hit(&model, collapsed.search.cx(), collapsed.search.cy()),
         Some(SettingsHit::SearchFocus)
     );
-    // Searching must NOT unfold a collapsed rail (user requirement
-    // superseding Lucid; see `settings_rail_expanded`).
+
     model.search_query = "kitty".to_owned();
     let searching = settings_layout_for(&model, 800.0, model.page);
     assert!(!searching.expanded);
     assert_eq!(searching.rail_w, 88.0);
-    // Header reset button is hit-testable and distinct from close.
+
     assert_eq!(
         settings_hit(&model, searching.reset.cx(), searching.reset.cy()),
         Some(SettingsHit::ResetPage(SettingsPage::General))
@@ -1988,8 +1924,7 @@ fn sidebar_collapse_search_and_reset_hits_work() {
     );
     model.keyboard_focus = false;
     let scene = settings_scene(&model);
-    // The folded rail fades its field label out, so the query text itself
-    // is not painted while collapsed (the search icon stays primaried).
+
     assert!(!scene.texts.iter().any(|text| text.text == "kitty"));
     assert!(scene.texts.iter().any(|text| text.text == "restart_alt"));
 }
@@ -2002,13 +1937,12 @@ fn rail_fold_layout_interpolates_geometry_and_hits() {
     assert!((layout.rail_t - 0.5).abs() < 1e-6);
     assert!((layout.rail_w - 178.0).abs() < 1e-4);
     assert!((layout.pane.x - 178.0).abs() < 1e-4);
-    // Lucid menu button x: 20*t + centred*(1-t).
+
     assert!((layout.rail_toggle.x - 43.5).abs() < 1e-4);
     assert!((layout.user_card.w - 154.0).abs() < 1e-4);
     assert!((layout.search.x - 12.0).abs() < 1e-4);
     assert!((layout.search.w - 154.0).abs() < 1e-4);
-    // Hits track the animated geometry, not either end state: the
-    // unfolded toggle centre misses, the drawn centre hits.
+
     assert_eq!(
         settings_hit(&model, 42.0, 39.0),
         None,
@@ -2037,7 +1971,6 @@ fn rail_fold_layout_interpolates_geometry_and_hits() {
         Some(SettingsHit::Nav(SettingsPage::Appearance))
     );
 
-    // Below 880 wide the three-line button is disabled, as in Lucid.
     let mut narrow = SettingsModel::new("adapter".to_owned());
     narrow.width = 720.0;
     narrow.height = 520.0;
@@ -2056,7 +1989,7 @@ fn rail_fold_layout_interpolates_geometry_and_hits() {
 #[test]
 fn rail_fold_tween_matches_lucid_dur_long_out_cubic() {
     let mut motion = SettingsMotion::new();
-    // First sync snaps (window opens at the saved fold state).
+
     motion.sync_rail(1.0, 0.45);
     assert_eq!(motion.rail_t(), 1.0);
     assert!(!motion.rail_animating());
@@ -2064,7 +1997,7 @@ fn rail_fold_tween_matches_lucid_dur_long_out_cubic() {
     motion.sync_rail(0.0, 0.45);
     assert!(motion.rail_animating());
     motion.advance(0.225);
-    // OutCubic(0.5) = 0.875, so folding is 87.5% done at half duration.
+
     assert!(
         (motion.rail_t() - 0.125).abs() < 0.01,
         "halfway fold at {}",
@@ -2072,7 +2005,6 @@ fn rail_fold_tween_matches_lucid_dur_long_out_cubic() {
     );
     assert!((motion.snapshot().rail_t - 0.125).abs() < 0.01);
 
-    // Retargeting mid-fold continues from the current progress.
     motion.sync_rail(1.0, 0.45);
     motion.advance(0.225);
     let expect = 0.125 + 0.875 * 0.875;
@@ -2087,7 +2019,6 @@ fn rail_fold_tween_matches_lucid_dur_long_out_cubic() {
     assert!(!motion.rail_animating());
     assert_eq!(motion.rail_t(), 1.0);
 
-    // Zero duration (motionScale 0) snaps, as Lucid's animation would.
     motion.sync_rail(0.0, 0.0);
     assert_eq!(motion.rail_t(), 0.0);
     assert!(!motion.rail_animating());
@@ -2098,14 +2029,14 @@ fn rail_fold_scene_fades_labels_by_threshold() {
     let mut model = SettingsModel::new("adapter".to_owned());
     model.rail_t = Some(0.25);
     let scene = settings_scene(&model);
-    // Wordmark, group headings and row labels are still invisible.
+
     assert!(!scene.texts.iter().any(|text| text.text == "Bwliss"));
     assert!(!scene
         .texts
         .iter()
         .any(|text| text.text == "Appearance" && (text.size - 14.0).abs() < 0.01));
     assert!(scene.texts.iter().any(|text| text.text == "menu"));
-    // Folded group headings shrink to Lucid's small rule.
+
     assert!(scene
         .rects
         .iter()
@@ -2118,8 +2049,7 @@ fn rail_fold_scene_fades_labels_by_threshold() {
         .iter()
         .find(|text| text.text == "Bwliss")
         .expect("wordmark missing at rail_t 0.75");
-    // Heading fade is smoothstep over [0.45, 0.95]:
-    // x = (0.75 - 0.45) / 0.5 = 0.6 -> 0.6² · (3 - 1.2) = 0.648
+
     assert!(
         (wordmark.color[3] - 0.648).abs() < 0.02,
         "wordmark alpha {}",
@@ -2130,8 +2060,7 @@ fn rail_fold_scene_fades_labels_by_threshold() {
         .iter()
         .find(|text| text.text == "Appearance" && (text.size - 14.0).abs() < 0.01)
         .expect("nav label missing at rail_t 0.75");
-    // Label fade is smoothstep over [0.30, 0.85]:
-    // x = (0.75 - 0.30) / 0.55 ≈ 0.818 -> ≈ 0.913
+
     assert!(
         (label.color[3] - 0.913).abs() < 0.02,
         "nav label alpha {}",
@@ -2176,8 +2105,7 @@ fn search_page_filters_settings_and_routes_to_matching_controls() {
         .any(|text| text.text.contains("Nothing matches")));
     model.search_query.clear();
     let idle = settings_scene(&model);
-    // Empty query: no instructional subtitle paragraph — the field's
-    // placeholder carries the prompt instead.
+
     assert!(!idle
         .texts
         .iter()
@@ -2194,8 +2122,7 @@ fn glass_page_has_summary_catalog_disabled_reason_and_extra_controls() {
     model.page = SettingsPage::Appearance;
     model.height = 8000.0;
     let layout = with_pref_layout(settings_layout_for(&model, 8000.0, model.page), &model);
-    // Shell-side Glass lives on the merged Appearance page as one locked
-    // slider row among the colour rows.
+
     let row = layout
         .pref_rows
         .iter()
@@ -2212,7 +2139,7 @@ fn glass_page_has_summary_catalog_disabled_reason_and_extra_controls() {
             if [0.15, 0.40, 0.65, 0.90].iter().any(|level| (level - value).abs() < 1e-6)
     ));
     let scene = settings_scene(&model);
-    // The four locked levels are labelled under the track, never as floats.
+
     for label in ["Low", "Medium", "Heavy", "Full"] {
         assert!(
             scene.texts.iter().any(|text| text.text == label),
@@ -2223,7 +2150,7 @@ fn glass_page_has_summary_catalog_disabled_reason_and_extra_controls() {
         .texts
         .iter()
         .any(|text| text.text.contains("0.15 · Medium")));
-    // Resetting the page is exposed through the header button.
+
     let base = settings_layout_for(&model, 800.0, model.page);
     assert_eq!(
         settings_hit(&model, base.reset.cx(), base.reset.cy()),
@@ -2235,7 +2162,7 @@ fn glass_page_has_summary_catalog_disabled_reason_and_extra_controls() {
 fn scrolling_collapses_the_header_and_helpers_focus_and_ease() {
     let mut model = SettingsModel::new("adapter".to_owned());
     model.page = SettingsPage::Appearance;
-    // The merged Appearance page is long; shrink the viewport so it scrolls.
+
     model.height = 400.0;
     let palette = ThemePalette::default();
     let anim = SettingsAnim::snap(&model);
@@ -2246,7 +2173,7 @@ fn scrolling_collapses_the_header_and_helpers_focus_and_ease() {
         .texts
         .iter()
         .any(|text| text.text == "Appearance" && text.weight == 700 && text.size > 18.0));
-    // Sticky header also carries the section's Material icon.
+
     assert!(scene
         .texts
         .iter()
@@ -2487,7 +2414,7 @@ fn title_only_rows_and_search_results_use_compact_heights() {
         .find(|row| row.key == "dockRadius")
         .expect("dock radius row");
     assert_eq!(number_row.rect.h, 82.0);
-    // A row with a disabled reason keeps its subtitle line for the reason.
+
     let gated = layout
         .pref_rows
         .iter()
@@ -2496,7 +2423,6 @@ fn title_only_rows_and_search_results_use_compact_heights() {
     assert!(!gated.enabled);
     assert_eq!(gated.rect.h, 98.0);
 
-    // 2-column ToggleGrid and Stepper widgets on Bar.
     model.page = SettingsPage::Bar;
     let bar_layout = with_pref_layout(settings_layout(model.width, 8000.0, model.page), &model);
     let start_mod = bar_layout
@@ -2515,7 +2441,6 @@ fn title_only_rows_and_search_results_use_compact_heights() {
     assert!(ws_mod.module_open.is_some());
     assert!(!bar_layout.section_chips.is_empty());
 
-    // Inside the Workspaces module view, its stepper controls live cleanly under the breadcrumb.
     model.bar_widget = Some(1);
     let ws_layout = with_pref_layout(settings_layout(model.width, 8000.0, model.page), &model);
     let ws_stepper = ws_layout
@@ -2535,7 +2460,6 @@ fn title_only_rows_and_search_results_use_compact_heights() {
     );
     model.bar_widget = None;
 
-    // Collapsible Animation curves starts collapsed on Windows and expands on toggle.
     model.page = SettingsPage::Windows;
     let win_collapsed = with_pref_layout(settings_layout_for(&model, 8000.0, model.page), &model);
     assert!(!win_collapsed

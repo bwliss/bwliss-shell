@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Simplified Matugen tab under Appearance focused on Bwliss's own Shell &
-//! KitWM templates without touching existing user templates.
+//! Simplified Matugen tab under Appearance focused on Bwliss's own.
 
 use bwliss_shell::matugen::{self, MATUGEN_SCHEMES};
 use bwliss_shell::typography::TypeRole;
@@ -32,7 +31,6 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
     let cx = layout.content_x;
     let cw = layout.content_w;
 
-    // Card 1: Templates & live palette
     let card1_h = 166.0;
     let btn_y = top + card1_h - 54.0;
     let btn_h = 38.0;
@@ -47,7 +45,6 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
         return Some(SettingsHit::MatugenRegenerate);
     }
 
-    // Card 2: Scheme + Mode + Source + Contrast slider
     let card2_top = top + card1_h + 14.0;
     let cols = if cw >= 560.0 { 3 } else { 2 };
     let gap = 8.0;
@@ -70,7 +67,6 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
     let rows = MATUGEN_SCHEMES.len().div_ceil(cols);
     let opts_y = card2_top + 56.0 + rows as f32 * (chip_h + gap) + 8.0;
 
-    // Mode pills
     let mode_w = 78.0;
     for (idx, value) in ["dark", "light", "auto"].into_iter().enumerate() {
         let r = Rect::new(
@@ -84,7 +80,6 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
         }
     }
 
-    // Source color index pills
     let src_y = opts_y + 48.0;
     let idx_w = 42.0;
     for i in 0..4 {
@@ -99,7 +94,6 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
         }
     }
 
-    // Contrast M3E slider
     let con_y = src_y + 52.0;
     let track_x = cx + 150.0;
     let track_w = (cw - 22.0 - 150.0 - 54.0).max(120.0);
@@ -126,7 +120,6 @@ pub fn paint(
     let x = layout.content_x;
     let w = layout.content_w;
 
-    // 1. Compact Templates & Palette Card
     let card1_h = 166.0;
     scene.round_rect(x, top, w, card1_h, 22.0, palette.container);
 
@@ -178,7 +171,6 @@ pub fn paint(
         FontFamily::Sans,
     );
 
-    // Compact live palette bar
     let swatches = [
         palette.primary,
         palette.secondary,
@@ -278,7 +270,6 @@ pub fn paint(
         TextAnchor::Center,
     );
 
-    // 2. Compact Scheme & Options Card
     let card2_top = top + card1_h + 14.0;
     let cols = if w >= 560.0 { 3 } else { 2 };
     let gap = 8.0;
@@ -349,7 +340,6 @@ pub fn paint(
 
     let opts_y = card2_top + 56.0 + rows as f32 * (chip_h + gap) + 8.0;
 
-    // Mode pills
     scene.text(
         x + 22.0,
         text_vcenter(opts_y + 16.0, 13.5),
@@ -399,7 +389,6 @@ pub fn paint(
         );
     }
 
-    // Source color index pills
     let src_y = opts_y + 48.0;
     scene.text(
         x + 22.0,
@@ -447,7 +436,6 @@ pub fn paint(
         );
     }
 
-    // Contrast using canonical libglint M3E Slider
     let con_y = src_y + 52.0;
     scene.text(
         x + 22.0,

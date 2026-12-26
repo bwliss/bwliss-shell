@@ -1,27 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Dedicated native Lucid-style media dialog.
-//!
-//! Wayland integration points added for parity (all additive):
-//! - Lyrics: call `load_lyrics(path)` (`.lrc` sidecar or embedded metadata),
-//!   keep a `LyricsState`, update it with the live position, and pass
-//!   `MediaDialogExtras { page: MediaDialogPage::Lyrics, lyrics: Some(state), .. }`
-//!   to `media_dialog_scene_with_extras`.
-//! - Wheel controls: feed vertical scroll deltas (in notches) into
-//!   `status::MediaWheelAccumulator` via `status::wheel_volume_step` /
-//!   `status::wheel_seek_step`, then execute `status::send_wheel_command` (or
-//!   `StatusService::seek`). `MediaDialogExtras::volume_percent` /
-//!   `seek_preview_ms` render feedback.
-//! - Multi-player/queue: `status::collect_players()` + `PlayerSwitcher`,
-//!   `StatusService::select_player(Some(instance))`, and
-//!   `status::query_mpris_queue(instance)` (off the render thread) feed
-//!   `MediaDialogExtras::{players, active_player, queue}` with
-//!   `MediaDialogPage::Queue`; clicks route through `hit_media_dialog_extras`.
-//! - Visualiser: `status::shared_visualizer()` is the single sampler handle;
-//!   call `set_active(playing)` and attach `shared.snapshot()` via
-//!   `MediaDialogExtras::with_shared_visualizer`. The same snapshot can feed
-//!   the desktop visualiser widget.
-//! - Remote covers: `MediaArtResolver::resolve` now transparently looks up and
-//!   asynchronously fills the bounded XDG cache for `http(s)` URLs.
 
 use std::sync::Arc;
 
@@ -31,7 +9,6 @@ use bwliss_shell::look::{js_round, LookConfig};
 use bwliss_shell::status::{self, MediaStatus, PlaybackState};
 use bwliss_shell::theme::ThemePalette;
 
-/// Re-exported integration APIs for wayland/widget callers.
 #[allow(unused_imports)]
 pub use bwliss_shell::status::lyrics::{
     extract_embedded_lyrics, interlude_dot_fill, interlude_dot_swell, load_lyrics,
@@ -58,9 +35,8 @@ pub use layout::*;
 pub use model::*;
 pub use paint::*;
 
-/// Widest dialog body, matching Lucid's `Theme.dp(400)` media panel cap.
 pub const PANEL_MAX_WIDTH: f32 = 400.0;
-/// Album cover tile size in Lucid toolkit pixels (96 dp).
+
 const ART_SIZE: f32 = 96.0;
 const SOURCE_PAD_X: f32 = 6.0;
 const SOURCE_ICON_GAP: f32 = 4.0;
@@ -102,8 +78,6 @@ fn text_width(text: &str, size: f32) -> f32 {
     text_width_weighted(text, size, 500)
 }
 
-/// Keeps single-line labels inside their column using real glyph advances,
-/// ending with an ellipsis.
 fn capped_text_weighted(text: &str, max_width: f32, size: f32, weight: u16) -> String {
     if max_width <= 0.0 || text.is_empty() {
         return String::new();
@@ -138,7 +112,6 @@ fn capped_text(text: &str, max_width: f32, size: f32) -> String {
     capped_text_weighted(text, max_width, size, 500)
 }
 
-/// Formats milliseconds as Lucid's `m:ss`.
 pub fn format_time_ms(ms: u64) -> String {
     let secs = ms / 1000;
     format!("{}:{:02}", secs / 60, secs % 60)
@@ -303,7 +276,7 @@ mod tests {
         let look = LookConfig::default();
         let model = sample_model();
         let layout = media_dialog_layout(&model, &look);
-        // Left-aligned to the pill's left edge (Lucid popupX default).
+
         assert!((layout.panel.x - 300.0).abs() <= 1.0);
         assert!(layout.panel.y >= 22.0 + 35.0);
         assert!(layout.panel.x >= 0.0);
@@ -505,12 +478,12 @@ mod tests {
                 .map(|item| item.color[3])
                 .unwrap_or_else(|| panic!("text {text} missing"))
         };
-        // Both halves of the header are on screen, half faded each.
+
         assert!((alpha_of("Old Song") - 0.5).abs() < 1e-4);
         assert!((alpha_of("Song") - 0.5).abs() < 1e-4);
         assert!(scene.texts.iter().any(|text| text.text == "Old Artist"));
         assert!(scene.texts.iter().any(|text| text.text == "OldPlayer"));
-        // Both covers are painted (outgoing beneath incoming).
+
         assert!(scene
             .images
             .iter()
@@ -519,9 +492,9 @@ mod tests {
             .images
             .iter()
             .any(|image| Arc::ptr_eq(&image.asset, &new_art)));
-        // Progress label blends old position (2:24) into new (1:05).
+
         assert!(scene.texts.iter().any(|text| text.text == "1:44"));
-        // Play-state flipped with the track: both glyphs crossfade.
+
         assert!((alpha_of("play_arrow") - 0.5).abs() < 1e-4);
         assert!((alpha_of("pause") - 0.5).abs() < 1e-4);
     }
@@ -627,8 +600,6 @@ mod tests {
         assert!(play.y >= pill.y && play.bottom() <= pill.bottom());
         assert!(play.w < pill.w * 0.5);
 
-        // The play button paints in every bar style, so its rect is
-        // style-independent (island included).
         let mut compact = look.clone();
         compact.bar.style = "island".to_owned();
         assert_eq!(full_bar_media_play_rect(pill, &compact), Some(play));
@@ -704,7 +675,6 @@ mod tests {
                     && line.rect.bottom() <= area.bottom() + 1e-3)
         );
 
-        // Plain lyrics scroll manually without a highlight.
         let mut plain_state = LyricsState::new(parse_lrc("a\nb\nc\nd\ne\nf\ng\n"));
         plain_state.update(500);
         let plain_geom = lyrics_view_geometry(area, &plain_state, Some(2), &look);
@@ -835,7 +805,7 @@ mod tests {
         extras.volume_percent = Some(45);
         let scene = media_dialog_scene_with_extras(&model, &theme, &look, &extras);
         assert!(scene.texts.iter().any(|text| text.text == "Vol 45%"));
-        // Existing player controls are still painted.
+
         assert!(scene.texts.iter().any(|text| text.text == "Song"));
 
         let players = vec![
@@ -1020,13 +990,13 @@ mod tests {
                 .and_then(|text| text.icon_fill)
                 .unwrap_or(-1.0)
         };
-        // Static filled transport icons stay exact 1.0, outlined chrome 0.0.
+
         assert_eq!(fill("skip_previous"), 1.0);
         assert_eq!(fill("skip_next"), 1.0);
         assert_eq!(fill("close"), 0.0);
         assert_eq!(fill("lyrics"), 0.0);
         assert_eq!(fill("list"), 0.0);
-        // Intermediate tween values reach the glyph's FILL axis without clamping.
+
         let mut test_scene = Scene::new([0.0; 4]);
         draw_icon_button(
             &mut test_scene,
@@ -1057,7 +1027,6 @@ mod tests {
         let model = sample_model();
         let layout = media_dialog_layout(&model, &look);
 
-        // No ripple by default.
         let scene =
             media_dialog_scene_with_extras(&model, &theme, &look, &MediaDialogExtras::default());
         assert!(scene
@@ -1065,8 +1034,6 @@ mod tests {
             .iter()
             .all(|r| !matches!(r.mask, glint::render::RectMask::Circle { .. })));
 
-        // Play press: ripple rect sits on the play button, mask centred on
-        // the local press point.
         let mut extras = MediaDialogExtras::default();
         extras.start_ripple(
             MediaRippleHit::Action(MediaDialogAction::PlayPause),
@@ -1087,7 +1054,6 @@ mod tests {
         );
         assert!((ripple.y - layout.play.y).abs() < 61.0);
 
-        // The tween advances in real time and clears; reduced snaps it off.
         assert!(extras.advance_ripple(0.05, false));
         assert!(extras.ripple_active());
         assert!(!extras.advance_ripple(0.05, true));
@@ -1168,7 +1134,6 @@ mod tests {
         assert!(layout.repeat.x >= layout.next.right() + look.dp(2.0) - 1e-3);
         assert!(layout.volume_slider.right() <= layout.close.x - look.dp(6.0) + 1e-3);
 
-        // Unsupported capabilities stay hidden and non-interactive.
         let mut unsupported = MediaControls::pending();
         unsupported.shuffle = None;
         unsupported.loop_status = None;
@@ -1206,7 +1171,6 @@ mod tests {
             MediaDialogAction::Noop
         );
 
-        // Full controls: shuffle on, repeat track -> repeat_one filled + accent tint.
         let full = MediaControls {
             identity: Some("Spotify Desktop".to_owned()),
             can_control: true,
@@ -1274,7 +1238,6 @@ mod tests {
             MediaDialogAction::VolumeMute
         );
 
-        // Read-only player keeps supported icons visible but dimmed and inert.
         let mut ro = full;
         ro.can_control = false;
         let scene_ro = media_dialog_scene_with_extras(
@@ -1316,7 +1279,6 @@ mod tests {
             MediaDialogAction::Noop
         );
 
-        // Active shuffle/repeat show a tonal pill container so state reads on muted palettes.
         assert!(scene_full.rects.iter().any(|r| {
             (r.x - layout.shuffle.x).abs() < 0.5
                 && (r.y - layout.shuffle.y).abs() < 0.5
@@ -1328,7 +1290,6 @@ mod tests {
                 && (r.fill[3] - 0.16).abs() < 1e-3
         }));
 
-        // Cover hover darkens the cover image in-shader and draws open_in_new.
         let mut hover_cover = model.clone();
         hover_cover.art = Some(Arc::new(
             IconAsset::from_premultiplied_rgba(2, 2, vec![255; 16]).unwrap(),
@@ -1403,7 +1364,6 @@ mod tests {
         assert!((anim.repeat.fill - 1.0).abs() < 1e-4);
         assert!((anim.shuffle.icon_scale - 0.92).abs() < 1e-3);
 
-        // Reduced motion snaps immediately with zero jelly.
         anim.sync_controls(
             &controls,
             None,

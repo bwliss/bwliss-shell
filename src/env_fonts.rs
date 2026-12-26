@@ -1,24 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Environment font settings: probe, adoption and application.
-//!
-//! The font slice of Lucid's `Env.qml` + `lucidprefs/envtool.py`:
-//!
-//! - **Probe** (`probe_fonts_at`): read what the machine currently says —
-//!   the GTK 3 `settings.ini` font name first, then the
-//!   `org.gnome.desktop.interface` gsettings fonts, with the qt6ct
-//!   `Fonts.general`/`Fonts.fixed` values as the fallback envtool uses.
-//! - **Adoption** (`adopt_into`): on first run (no `envAdopted`), Lucid
-//!   copies the probed values into its preferences and never writes them
-//!   back out (`Env.adopt` sets `adopting`, the payload is marked applied).
-//!   Keys the user already saved in Bwliss preferences are preserved, so
-//!   adopting here is a migration for older preference files, not a reset.
-//! - **Apply** (`apply_font_settings`): envtool's font writes — the GTK
-//!   font name into gtk3/gtk4 `settings.ini` and the gtk2 rc (GTK scope),
-//!   the three font names into gsettings (the live channel, always), and
-//!   the qt5ct/qt6ct `Fonts` entries (Qt scope, existing files only).
-//!   Hyprland's env module carries no fonts in envtool, so there is no
-//!   Hyprland font write. Only the keys below are touched; every other
-//!   setting and comment in those files is left where it was.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -34,9 +15,6 @@ pub const DEFAULT_APP_FONT_SIZE: f32 = 11.0;
 pub const DEFAULT_DOCUMENT_FONT_SIZE: f32 = 11.0;
 pub const DEFAULT_MONO_FONT_SIZE: f32 = 10.0;
 
-/// The three environment font roles (families and sizes), resolved the way
-/// Lucid's `Env.payload` resolves them: the application font follows the
-/// interface font while `envFontSync` is on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnvFontSettings {
     pub app_family: String,
@@ -48,8 +26,7 @@ pub struct EnvFontSettings {
 }
 
 impl EnvFontSettings {
-    /// `"Family Size"` for one role, or `None` for an empty family
-    /// (envtool writes nothing for an unset role).
+
     fn describe(family: &str, size: f32) -> Option<String> {
         let family = family.trim();
         if family.is_empty() || !size.is_finite() || size <= 0.0 {
@@ -79,9 +56,6 @@ fn font_size_label(size: f32) -> String {
     }
 }
 
-/// Which toolkits environment writes reach. Lucid's `envApplyGtk` /
-/// `envApplyQt` toggles; the gsettings fonts are written regardless, as in
-/// envtool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FontApplyScopes {
     pub gtk: bool,
@@ -95,9 +69,6 @@ pub fn scopes_for(look: &LookConfig, extra: &Map<String, Value>) -> FontApplySco
     }
 }
 
-/// The resolved settings for the current preferences: saved extra values
-/// first, then the look (Lucid prefs merged with extra), then the shipped
-/// defaults — the same precedence `font_gsettings_write` uses.
 pub fn resolved_settings(look: &LookConfig, extra: &Map<String, Value>) -> EnvFontSettings {
     let saved_family = |key: &str, fallback: &str| -> String {
         extra
@@ -121,11 +92,6 @@ pub fn resolved_settings(look: &LookConfig, extra: &Map<String, Value>) -> EnvFo
     }
 }
 
-// ---------------------------------------------------------------- parsing
-
-/// envtool's `font_split`: `'Google Sans Display 11'` ->
-/// `("Google Sans Display", 11)`. A trailing decimal truncates, as
-/// `int(float(...))` does there; no trailing size means size 0.
 pub fn font_split(desc: &str) -> (String, f32) {
     let desc = desc.trim();
     if desc.is_empty() {
@@ -145,7 +111,6 @@ pub fn font_split(desc: &str) -> (String, f32) {
     }
 }
 
-/// The QFont string qt5ct/qt6ct store fonts as (envtool's `qfont`).
 pub fn qfont_format(family: &str, size: f32) -> String {
     format!(
         "\"{family},{},-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0\"",
@@ -153,8 +118,6 @@ pub fn qfont_format(family: &str, size: f32) -> String {
     )
 }
 
-/// envtool's `qfont_parse`: the family is the first comma field, the size
-/// the second; anything unparseable is family-only with size 0.
 pub fn qfont_parse(v: &str) -> (String, f32) {
     let v = v.trim().trim_matches('"');
     if v.is_empty() {
@@ -171,7 +134,6 @@ pub fn qfont_parse(v: &str) -> (String, f32) {
     (family, size)
 }
 
-/// The value of `key` inside INI `section`, or `None` (envtool's `ini_get`).
 pub fn ini_get(content: &str, section: &str, key: &str) -> Option<String> {
     let mut current: Option<&str> = None;
     for line in content.lines() {
@@ -193,10 +155,6 @@ pub fn ini_get(content: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
-/// envtool's `ini_set` on file content: set each pair inside `section`,
-/// leaving comments and other sections alone, creating the section (and
-/// file content) when missing. Returns the new content and whether it
-/// changed.
 fn ini_set_content(content: Option<&str>, section: &str, pairs: &[(&str, &str)]) -> (String, bool) {
     let created = content.is_none();
     let mut lines: Vec<String> = match content {
@@ -261,8 +219,6 @@ fn ini_set_content(content: Option<&str>, section: &str, pairs: &[(&str, &str)])
     (join_lines(&lines), changed)
 }
 
-/// envtool's `gtk2_set` on file content: key=value with quoted strings and
-/// no sections. `pairs` carries already-rendered values.
 fn gtk2_set_content(content: Option<&str>, pairs: &[(&str, &str)]) -> (String, bool) {
     let mut lines: Vec<String> = content
         .map(|content| content.lines().map(str::to_owned).collect())
@@ -300,7 +256,6 @@ fn read_file_string(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// envtool's `write_lines`: write beside the target, then rename over it.
 fn write_file_string(path: &Path, content: &str) -> bool {
     if let Some(parent) = path.parent() {
         if std::fs::create_dir_all(parent).is_err() {
@@ -328,8 +283,6 @@ fn gtk2_set_file(path: &Path, pairs: &[(&str, &str)]) -> bool {
     changed && write_file_string(path, &content)
 }
 
-// ------------------------------------------------------------------ paths
-
 pub fn home_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").filter(|value| !value.is_empty())?;
     let home = PathBuf::from(home);
@@ -356,12 +309,6 @@ fn qt6ct_path(home: &Path) -> PathBuf {
     home.join(".config/qt6ct/qt6ct.conf")
 }
 
-// --------------------------------------------------------------- gsettings
-
-/// envtool's `gsettings_get`: the value with its surrounding quotes
-/// stripped, or `None` when the tool or key is unavailable. Bounded like
-/// envtool's subprocess timeout so a dead session bus can never stall
-/// startup adoption; the lookup itself runs on a scratch thread.
 pub fn gsettings_get(key: &str) -> Option<String> {
     let key = key.to_owned();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -392,8 +339,6 @@ fn run_gsettings_get(key: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// Set one `org.gnome.desktop.interface` key through `gsettings`.
-/// Returns whether the command succeeded.
 pub fn gsettings_set(key: &str, value: &str) -> bool {
     Command::new("gsettings")
         .args(["set", GSETTINGS_SCHEMA, key, value])
@@ -404,10 +349,6 @@ pub fn gsettings_set(key: &str, value: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-// ---------------------------------------------------------------- probing
-
-/// The raw machine values `probe_fonts_at` gathers, kept separate so the
-/// fallback chain is testable without touching the filesystem or a bus.
 #[derive(Clone, Debug, Default)]
 pub struct FontProbeSources {
     pub gtk3_font_name: Option<String>,
@@ -418,15 +359,6 @@ pub struct FontProbeSources {
     pub qt6_fixed: Option<String>,
 }
 
-/// envtool's `probe()` font fallback chain, verbatim:
-///
-/// - application: gtk3 `gtk-font-name`, else gsettings `font-name`, split
-///   into family/size; family and size each fall back to qt6ct
-///   `Fonts.general`, then to 11pt.
-/// - document: gsettings `document-font-name`; family falls back to the
-///   application family above, size likewise, then 11pt.
-/// - monospace: gsettings `monospace-font-name`; family and size fall back
-///   to qt6ct `Fonts.fixed`, then `"monospace"`/10pt at adoption time.
 pub fn probe_fonts(sources: &FontProbeSources) -> EnvFontSettings {
     let gtk_font = sources
         .gtk3_font_name
@@ -475,9 +407,7 @@ pub fn probe_fonts(sources: &FontProbeSources) -> EnvFontSettings {
         } else {
             doc_family
         },
-        // envtool folds this as `doc_size or size or 11`, where `size` is
-        // the gtk/gsettings application size above — the qt general size
-        // that filled app_size never reaches the document role.
+
         document_size: or_size(doc_size, app_size, DEFAULT_DOCUMENT_FONT_SIZE),
         mono_family: if mono_family.is_empty() {
             qt_fixed_family
@@ -488,8 +418,6 @@ pub fn probe_fonts(sources: &FontProbeSources) -> EnvFontSettings {
     }
 }
 
-/// Read the machine's current font settings under `home`, using `get` for
-/// the gsettings reads. Never writes anything.
 pub fn probe_fonts_at(home: &Path, get: &dyn Fn(&str) -> Option<String>) -> EnvFontSettings {
     let gtk3 = read_file_string(&gtk3_settings_path(home));
     let qt6 = read_file_string(&qt6ct_path(home));
@@ -510,10 +438,6 @@ pub fn probe_fonts_at(home: &Path, get: &dyn Fn(&str) -> Option<String>) -> EnvF
     probe_fonts(&sources)
 }
 
-// --------------------------------------------------------------- adoption
-
-/// Whether these preferences have adopted the machine's environment
-/// settings (Lucid's `envAdopted`).
 pub fn is_adopted(extra: &Map<String, Value>) -> bool {
     extra
         .get("envAdopted")
@@ -538,12 +462,6 @@ fn preserved_size(extra: &Map<String, Value>, key: &str) -> Option<f32> {
         .map(|value| value as f32)
 }
 
-/// The updates adoption writes into preferences, as `(key, value)` pairs.
-/// Empty when already adopted. Otherwise each font key the user has not
-/// already saved takes envtool's probed value with `Env.adopt`'s fallbacks
-/// (application/doc fall back to the interface font, monospace to
-/// `"monospace"`), keys already saved keep their values, and `envAdopted`
-/// is set so adoption happens once.
 pub fn adoption_updates(
     extra: &Map<String, Value>,
     probe: &EnvFontSettings,
@@ -632,9 +550,6 @@ pub fn adoption_updates(
     updates
 }
 
-/// Apply [`adoption_updates`] to `extra` in memory. Returns whether
-/// anything changed; the caller saves. Adoption itself writes nothing to
-/// the machine — that suppression is the point of adopting.
 pub fn adopt_into(
     extra: &mut Map<String, Value>,
     probe: &EnvFontSettings,
@@ -648,9 +563,6 @@ pub fn adopt_into(
     changed
 }
 
-/// Probe this machine and adopt its font settings into `prefs.extra`.
-/// Returns whether anything changed; the caller saves. A missing HOME
-/// (preferences themselves would be unsavable there) changes nothing.
 pub fn adopt_fonts_in_prefs(
     prefs: &mut crate::preferences::Preferences,
     interface_font: &str,
@@ -665,12 +577,6 @@ pub fn adopt_fonts_in_prefs(
     adopt_into(&mut prefs.extra, &probe, interface_font)
 }
 
-// ----------------------------------------------------------------- apply
-
-/// envtool's font writes for one settings snapshot. Returns the touched
-/// target names (`gsettings`, `gtk2`, `gtk3`, `gtk4`, `qt5ct`, `qt6ct`),
-/// sorted, as envtool's `apply` reports them. `set_gsettings` performs
-/// each live-channel write; file writes land under `home`.
 pub fn apply_font_settings(
     settings: &EnvFontSettings,
     scopes: FontApplyScopes,
@@ -702,8 +608,6 @@ pub fn apply_font_settings(
         }
     }
 
-    // The live channel: gtk apps watch gsettings even when the GTK scope
-    // is off, exactly as envtool writes it.
     let mut wrote_gsettings = false;
     if let Some(value) = settings.app_description() {
         set_gsettings("font-name", &value);
@@ -723,8 +627,7 @@ pub fn apply_font_settings(
 
     if scopes.qt {
         for (path, name) in [(qt5ct_path(home), "qt5ct"), (qt6ct_path(home), "qt6ct")] {
-            // Only files that already exist; never conjure a config for an
-            // unused toolkit.
+
             if !path.is_file() {
                 continue;
             }
@@ -756,7 +659,6 @@ pub fn apply_font_settings(
     touched
 }
 
-/// [`apply_font_settings`] with the real `gsettings` command.
 pub fn apply_font_settings_real(
     settings: &EnvFontSettings,
     scopes: FontApplyScopes,
@@ -767,10 +669,6 @@ pub fn apply_font_settings_real(
     })
 }
 
-/// envtool's `colorScheme` (the Environment page's "Light or dark"):
-/// the theme preference offered to GTK and Qt applications. `auto`
-/// follows the shell's own mode, as Lucid's `setColorMode` pinning
-/// `envColorScheme` to the picked mode does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvScheme {
     Auto,
@@ -787,10 +685,6 @@ impl EnvScheme {
         }
     }
 
-    /// Whether applications should be in dark mode. `auto` follows the
-    /// shell: the `current_mode` cache file the lucid scripts maintain
-    /// when following the wallpaper, else the saved `colorMode`, else
-    /// dark.
     pub fn effective_dark(self, extra: &Map<String, Value>, home: &Path) -> bool {
         match self {
             EnvScheme::Dark => true,
@@ -811,9 +705,6 @@ impl EnvScheme {
     }
 }
 
-/// The resolved theme-mode settings for one apply: the effective
-/// dark/light, plus the installed GTK/icon theme variants matching it
-/// (envtool/Env.qml's `variantOf` swap), when the adopted theme has one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EnvThemeSettings {
     pub dark: bool,
@@ -829,11 +720,6 @@ fn capitalize(word: &str) -> String {
     }
 }
 
-/// Env.qml's `variantOf`: the name of the opposite-mode variant of
-/// `name` (`adw-gtk3-dark` -> `adw-gtk3-light`, or the bare stem
-/// `adw-gtk3` when that is the light build), but only when `exists`
-/// confirms it is installed — setting a theme the machine has never
-/// had must never happen.
 fn theme_variant(name: &str, dark: bool, exists: &dyn Fn(&str) -> bool) -> Option<String> {
     if !name.is_ascii() || name.is_empty() {
         return None;
@@ -900,9 +786,6 @@ fn icon_theme_exists(home: &Path, name: &str) -> bool {
     .any(|dir| dir.join(name).join("index.theme").is_file())
 }
 
-/// Resolve the theme-mode settings from preferences: the effective
-/// scheme, and the installed opposite-mode variants of the adopted
-/// GTK/icon themes (envtool's probe lists, checked on disk).
 pub fn resolved_theme_settings(extra: &Map<String, Value>, home: &Path) -> EnvThemeSettings {
     let dark = EnvScheme::resolve(extra).effective_dark(extra, home);
     let saved = |key: &str| {
@@ -922,11 +805,6 @@ pub fn resolved_theme_settings(extra: &Map<String, Value>, home: &Path) -> EnvTh
     }
 }
 
-/// envtool's scheme writes: `color-scheme` (prefer-dark/prefer-light)
-/// on the live gsettings channel and `gtk-application-prefer-dark-theme`
-/// in the GTK 3/4 settings (GTK scope), plus the resolved theme-name
-/// variants when installed, with envtool's gtk-theme bounce so GTK
-/// clients repaint. Returns the touched target names.
 pub fn apply_theme_settings(
     settings: &EnvThemeSettings,
     scopes: FontApplyScopes,
@@ -974,8 +852,7 @@ pub fn apply_theme_settings(
                 touched.push(name);
             }
         }
-        // GTK clients only repaint when the theme name changes, so
-        // nudge it off and back, as envtool does.
+
         if let Some(gtk) = &settings.gtk_theme {
             set_gsettings("gtk-theme", "");
             set_gsettings("gtk-theme", gtk);
@@ -987,7 +864,6 @@ pub fn apply_theme_settings(
     touched
 }
 
-/// [`apply_theme_settings`] with the real `gsettings` command.
 pub fn apply_theme_settings_real(
     settings: &EnvThemeSettings,
     scopes: FontApplyScopes,
@@ -998,8 +874,6 @@ pub fn apply_theme_settings_real(
     })
 }
 
-/// Icon theme lookup order for Bwliss Shell surfaces: user's chosen
-/// `envIconTheme` first, then standard fallbacks (`hicolor`, `Adwaita`).
 pub fn preferred_icon_themes(extra: &Map<String, Value>) -> Vec<String> {
     let mut list = Vec::new();
     let chosen = extra
@@ -1021,8 +895,6 @@ pub fn preferred_icon_themes(extra: &Map<String, Value>) -> Vec<String> {
     list
 }
 
-/// Applies an explicitly chosen icon theme to GTK 2/3/4, gsettings,
-/// qt5ct/qt6ct, and KDE globals so both GTK and Qt apps pick it up.
 pub fn apply_explicit_icon_theme(
     theme: &str,
     home: &Path,
@@ -1068,8 +940,6 @@ pub fn apply_explicit_icon_theme_real(theme: &str, home: &Path) -> Vec<&'static 
     })
 }
 
-/// Applies an explicitly chosen cursor theme (and optional size) to
-/// gsettings, GTK 2/3/4, and `~/.icons/default/index.theme`.
 pub fn apply_explicit_cursor_theme(
     theme: &str,
     size: Option<u32>,
@@ -1127,9 +997,6 @@ pub fn apply_explicit_cursor_theme_real(
     })
 }
 
-/// One queued font apply, stamped with the generation its submitter
-/// assigned. A job whose generation is no longer the latest submitted is
-/// stale and must not run.
 #[derive(Clone, Debug)]
 pub struct FontApplyJob {
     pub generation: u64,
@@ -1139,26 +1006,13 @@ pub struct FontApplyJob {
     pub home: PathBuf,
 }
 
-/// Serialized, latest-wins execution of font applies.
-///
-/// Spawning one thread per save races: two applies can interleave their
-/// file reads/writes (sharing one tmp path) and their `gsettings` sets,
-/// landing an older snapshot last. Lucid avoids this with its single
-/// `applyProc` restarted per change, a payload dedupe and a 500ms
-/// debounce. This queue is the same shape in one worker thread: jobs run
-/// one at a time in submit order, pending jobs coalesce to the newest,
-/// and a job overtaken by a newer submit while it waited is skipped.
-/// The final state on disk therefore always reflects the latest settings
-/// submitted, however fast saves arrive.
 pub struct FontApplyQueue {
     sender: std::sync::mpsc::Sender<FontApplyJob>,
     generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl FontApplyQueue {
-    /// Spawn the worker running `apply` for each surviving job. If the
-    /// thread cannot be spawned the queue simply never applies (submits
-    /// are fire-and-forget, as Lucid's apply process is).
+
     pub fn spawn<F>(mut apply: F) -> Self
     where
         F: FnMut(&FontApplyJob) + Send + 'static,
@@ -1172,14 +1026,11 @@ impl FontApplyQueue {
         let _ = atomical::spawn_named("bwliss-env-fonts".to_owned(), move || {
                 use std::sync::atomic::Ordering;
                 while let Ok(mut job) = receiver.recv() {
-                    // Coalesce everything already queued behind this job
-                    // down to the newest pending snapshot.
+
                     while let Ok(newer) = receiver.try_recv() {
                         job = newer;
                     }
-                    // Overtaken while waiting (a newer submit bumped the
-                    // generation but its job is still in flight): skip,
-                    // the newer job applies next and wins.
+
                     if job.generation != worker_generation.load(Ordering::SeqCst) {
                         continue;
                     }
@@ -1189,9 +1040,6 @@ impl FontApplyQueue {
         Self { sender, generation }
     }
 
-    /// Queue one apply of the given snapshot. Snapshots must be submitted
-    /// in the order they were resolved from preferences; the queue then
-    /// guarantees the last one submitted is the last one applied.
     pub fn submit(
         &self,
         settings: EnvFontSettings,
@@ -1276,8 +1124,7 @@ mod tests {
 
     #[test]
     fn probe_fallback_chain_matches_envtool() {
-        // gtk3 ini wins for the application role; gsettings supplies
-        // document/monospace; qt sizes fill only their own roles.
+
         let sources = FontProbeSources {
             gtk3_font_name: Some("Cantarell 12".into()),
             gsettings_font_name: Some("Ignored 9".into()),
@@ -1291,10 +1138,6 @@ mod tests {
             settings("Cantarell", 12.0, "Serif Body", 13.0, "Fira Code", 14.0)
         );
 
-        // No gtk3/gsettings application font: qt general supplies family
-        // and size. Document family follows the gtk/gsettings application
-        // family (empty here), not qt's, and document size folds with the
-        // gtk/gsettings size (0 here), so it lands on the 11 default.
         let sources = FontProbeSources {
             qt6_general: Some("\"Qt General,15,-1,5,400\"".into()),
             qt6_fixed: Some("\"Qt Fixed,16,-1,5,400\"".into()),
@@ -1308,8 +1151,6 @@ mod tests {
         assert_eq!(probed.mono_family, "Qt Fixed");
         assert_eq!(probed.mono_size, 16.0);
 
-        // Application family without a size takes the qt size; document
-        // takes the application family and size.
         let sources = FontProbeSources {
             gsettings_font_name: Some("Named".into()),
             qt6_general: Some("\"Qt General,15,-1,5,400\"".into()),
@@ -1321,7 +1162,6 @@ mod tests {
         assert_eq!(probed.document_family, "Named");
         assert_eq!(probed.document_size, 11.0);
 
-        // Nothing anywhere: shipped defaults, empty families.
         assert_eq!(
             probe_fonts(&FontProbeSources::default()),
             settings("", 11.0, "", 11.0, "", 10.0)
@@ -1360,8 +1200,7 @@ mod tests {
 
     #[test]
     fn adoption_on_first_run_matches_env_adopt_fallbacks() {
-        // Empty machine: application falls back to the interface font,
-        // document to the application font, monospace to "monospace".
+
         let mut extra = Map::new();
         let probe = settings("", 0.0, "", 0.0, "", 0.0);
         assert!(adopt_into(&mut extra, &probe, "Allo Variable"));
@@ -1391,7 +1230,6 @@ mod tests {
         );
         assert_eq!(extra.get("envAdopted"), Some(&Value::Bool(true)));
 
-        // A probed machine supplies every role directly.
         let mut extra = Map::new();
         let probe = settings("Cantarell", 12.0, "Serif", 13.0, "Fira Code", 14.0);
         assert!(adopt_into(&mut extra, &probe, "Allo Variable"));
@@ -1415,9 +1253,7 @@ mod tests {
 
     #[test]
     fn adoption_preserves_saved_keys_and_never_readopts() {
-        // A preference file from before envAdopted existed: the user's
-        // saved document font and mono size survive adoption untouched,
-        // everything else is filled and the machine is marked adopted.
+
         let mut extra = Map::new();
         extra.insert("envDocumentFont".into(), Value::String("Mine Serif".into()));
         extra.insert("envMonoFontSize".into(), Value::from(17));
@@ -1443,8 +1279,6 @@ mod tests {
         assert_eq!(extra.get("keep"), Some(&Value::from(7)));
         assert!(is_adopted(&extra));
 
-        // Once adopted, a later machine change is not re-adopted over the
-        // user's settings (Lucid adopts only while !envAdopted).
         let changed = settings("Other", 9.0, "Other Doc", 9.0, "Other Mono", 9.0);
         assert!(!adopt_into(&mut extra, &changed, "Allo Variable"));
         assert_eq!(
@@ -1453,7 +1287,6 @@ mod tests {
         );
         assert!(adoption_updates(&extra, &changed, "Allo Variable").is_empty());
 
-        // Adopted sizes are what the size controls display.
         let look = LookConfig::default();
         assert_eq!(
             current_number_with(&look, &extra, "envMonoFontSize"),
@@ -1492,8 +1325,7 @@ mod tests {
     #[test]
     fn apply_writes_gtk_qt_and_gsettings_like_envtool() {
         let home = temp_home("apply");
-        // Existing GTK 3 file with unrelated content and a comment: only
-        // the font line changes. gtk2 keeps its other lines.
+
         fs::create_dir_all(home.join(".config/gtk-3.0")).unwrap();
         fs::write(
             home.join(".config/gtk-3.0/settings.ini"),
@@ -1501,7 +1333,7 @@ mod tests {
         )
         .unwrap();
         fs::write(home.join(".gtkrc-2.0"), "gtk-theme-name=\"Adwaita\"\n").unwrap();
-        // Existing qt6ct config; qt5ct absent and must not be conjured.
+
         fs::create_dir_all(home.join(".config/qt6ct")).unwrap();
         fs::write(
             home.join(".config/qt6ct/qt6ct.conf"),
@@ -1555,7 +1387,6 @@ mod tests {
         );
         assert!(!home.join(".config/qt5ct/qt5ct.conf").exists());
 
-        // Re-applying the same settings touches no file again.
         let mut calls: Vec<(String, String)> = Vec::new();
         let touched = apply_font_settings(
             &resolved,
@@ -1575,7 +1406,7 @@ mod tests {
     fn theme_variant_matches_envql_candidate_rules() {
         let installed =
             |names: &'static [&'static str]| move |candidate: &str| names.contains(&candidate);
-        // adw-gtk3-dark's light build is the bare stem.
+
         assert_eq!(
             theme_variant("adw-gtk3-dark", false, &installed(&["adw-gtk3"])).as_deref(),
             Some("adw-gtk3")
@@ -1584,12 +1415,12 @@ mod tests {
             theme_variant("adw-gtk3-dark", false, &installed(&["adw-gtk3-light"])).as_deref(),
             Some("adw-gtk3-light")
         );
-        // Case of the matched word maps to the replacement word.
+
         assert_eq!(
             theme_variant("FairyWren_Dark", false, &installed(&["FairyWren_Light"])).as_deref(),
             Some("FairyWren_Light")
         );
-        // No suffix: bare, underscore-capitalised and hyphen-capitalised.
+
         assert_eq!(
             theme_variant("Adwaita", true, &installed(&["Adwaita_Dark"])).as_deref(),
             Some("Adwaita_Dark")
@@ -1598,7 +1429,7 @@ mod tests {
             theme_variant("Adwaita", true, &installed(&["Adwaita-dark"])).as_deref(),
             Some("Adwaita-dark")
         );
-        // Nothing installed, empty and non-ASCII names never resolve.
+
         assert_eq!(theme_variant("Adwaita", true, &installed(&[])), None);
         assert_eq!(theme_variant("", true, &installed(&["-dark"])), None);
         assert_eq!(
@@ -1635,7 +1466,7 @@ mod tests {
         assert!(touched.contains(&"gsettings"), "{touched:?}");
         assert!(touched.contains(&"gtk3"), "{touched:?}");
         assert!(touched.contains(&"gtk4"), "{touched:?}");
-        // Live channel first, theme bounce last.
+
         assert_eq!(
             calls[0],
             ("color-scheme".to_owned(), "prefer-light".to_owned())
@@ -1663,7 +1494,6 @@ mod tests {
             "{gtk3}"
         );
 
-        // GTK scope off: only the live gsettings channel is written.
         let mut calls: Vec<(String, String)> = Vec::new();
         apply_theme_settings(
             &resolved,
@@ -1681,11 +1511,10 @@ mod tests {
     #[test]
     fn theme_resolution_follows_scheme_and_shell_mode() {
         let home = temp_home("theme-resolve");
-        // Installed variants: adw-gtk3 (light stem) + adw-gtk3-dark.
+
         fs::create_dir_all(home.join(".themes/adw-gtk3")).unwrap();
         fs::create_dir_all(home.join(".themes/adw-gtk3-dark")).unwrap();
-        // Synthetic icon name so the real /usr/share/icons cannot make
-        // the resolution nondeterministic.
+
         fs::create_dir_all(home.join(".local/share/icons/BwlissTestIcon-dark")).unwrap();
         fs::write(
             home.join(".local/share/icons/BwlissTestIcon-dark/index.theme"),
@@ -1709,14 +1538,12 @@ mod tests {
             Value::String("BwlissTestIcon-dark".to_owned()),
         );
 
-        // Explicit light: variants resolve to the light builds.
         extra.insert("envThemeMode".to_owned(), Value::String("light".to_owned()));
         let resolved = resolved_theme_settings(&extra, &home);
         assert!(!resolved.dark);
         assert_eq!(resolved.gtk_theme.as_deref(), Some("adw-gtk3"));
         assert_eq!(resolved.icon_theme.as_deref(), Some("BwlissTestIcon"));
 
-        // Auto follows the saved shell mode.
         extra.insert("envThemeMode".to_owned(), Value::String("auto".to_owned()));
         extra.insert("colorMode".to_owned(), Value::String("dark".to_owned()));
         let resolved = resolved_theme_settings(&extra, &home);
@@ -1724,7 +1551,6 @@ mod tests {
         assert_eq!(resolved.gtk_theme, None);
         assert_eq!(resolved.icon_theme, None);
 
-        // Auto + follow-the-wallpaper: current_mode file wins.
         extra.insert("autoColorMode".to_owned(), Value::Bool(true));
         fs::create_dir_all(home.join(".cache")).unwrap();
         fs::write(home.join(".cache/current_mode"), "light").unwrap();
@@ -1732,8 +1558,6 @@ mod tests {
         assert!(!resolved.dark);
         assert_eq!(resolved.gtk_theme.as_deref(), Some("adw-gtk3"));
 
-        // No adopted themes saved: names stay untouched, and with no
-        // shell mode anywhere the default is dark.
         let _ = fs::remove_file(home.join(".cache/current_mode"));
         let bare = resolved_theme_settings(&Map::new(), &home);
         assert!(bare.dark);
@@ -1752,9 +1576,6 @@ mod tests {
         )
         .unwrap();
 
-        // Both scopes off: files untouched, gsettings still written for
-        // every non-empty role; an empty application family writes no
-        // font-name and no GTK/Qt application font.
         let resolved = settings("", 11.0, "Serif", 13.0, "Fira Code", 14.0);
         let mut calls: Vec<(String, String)> = Vec::new();
         let touched = apply_font_settings(
@@ -1780,8 +1601,6 @@ mod tests {
             "[Fonts]\ngeneral=\"Old,10\"\n"
         );
 
-        // Qt scope on with an empty application family: only the fixed
-        // font is written into the existing qt6ct file.
         let mut calls: Vec<(String, String)> = Vec::new();
         let touched = apply_font_settings(
             &resolved,
@@ -1808,8 +1627,6 @@ mod tests {
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
 
-        // A fake apply that records entry order, tracks concurrency, and
-        // holds the worker briefly so later submits queue up behind it.
         let applied: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let in_flight = Arc::new(AtomicUsize::new(0));
         let max_in_flight = Arc::new(AtomicUsize::new(0));
@@ -1842,9 +1659,7 @@ mod tests {
         };
 
         submit("First");
-        // Wait until the worker has entered the first apply, then queue
-        // two more snapshots behind it: the middle one must coalesce
-        // away and the newest must land last.
+
         let deadline = Instant::now() + Duration::from_secs(5);
         while applied.lock().unwrap().is_empty() {
             assert!(Instant::now() < deadline, "first apply never started");
@@ -1860,7 +1675,7 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Give any wrongly-uncoalesced extra apply a chance to appear.
+
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(
             max_in_flight.load(Ordering::SeqCst),
@@ -1874,11 +1689,6 @@ mod tests {
         );
     }
 
-    /// Real-bus round trip: probe through `gsettings get`, apply through
-    /// `gsettings set`, against whatever private session bus and private
-    /// HOME/dconf the caller provides. Ignored by default so a plain
-    /// `cargo test` never touches the host session; run it under a private
-    /// bus (see the module docs) with `--ignored`.
     #[test]
     #[ignore = "needs a private session bus and private HOME/dconf"]
     fn real_gsettings_probe_apply_round_trip() {
@@ -1898,7 +1708,7 @@ mod tests {
         assert_eq!(probed.document_size, 13.0);
         assert_eq!(probed.mono_family, "Fira Code");
         assert_eq!(probed.mono_size, 14.0);
-        // The application role probes from the gtk3 file apply just wrote.
+
         assert_eq!(probed.app_family, "Cantarell");
         assert_eq!(probed.app_size, 12.0);
         assert_eq!(gsettings_get("font-name").as_deref(), Some("Cantarell 12"));

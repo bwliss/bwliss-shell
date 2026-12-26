@@ -16,21 +16,19 @@ pub struct SystemInfo {
     pub disk_free_gb: f32,
     pub disk_total_gb: f32,
     pub gpu_temp_c: Option<f32>,
-    /// 1-minute load average (Lucid `Sys.load1`).
+
     pub load1: f32,
-    /// Network throughput in bytes/s (Lucid `Sys.netDown`/`netUp`).
+
     pub net_down_bps: f32,
     pub net_up_bps: f32,
-    /// Ring buffers of the last 60 samples (Lucid `historyLength: 60`),
-    /// oldest first, for the graph/network spark lines.
+
     pub cpu_history: Vec<f32>,
     pub down_history: Vec<f32>,
     pub up_history: Vec<f32>,
-    /// Hwmon fans (`/sys/class/hwmon/*/fan*_input`), for Thermals.
+
     pub fans: Vec<FanInfo>,
 }
 
-/// Lucid `Sys.rate`: bytes/s as `1.2 MB/s`, `340 KB/s` or `950 B/s`.
 pub fn format_rate(bps: f32) -> String {
     if bps >= 1_048_576.0 {
         let mb = bps / 1_048_576.0;
@@ -46,10 +44,6 @@ pub fn format_rate(bps: f32) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// System readings: pure parsers plus a small read-only sampler
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CpuTimes {
     pub idle: u64,
@@ -57,13 +51,13 @@ pub struct CpuTimes {
 }
 
 impl CpuTimes {
-    /// Parses the aggregate `cpu` line of `/proc/stat`.
+
     pub fn parse_proc_stat(text: &str) -> Option<Self> {
         let line = text
             .lines()
             .find(|line| line.trim_start().starts_with("cpu "))?;
         let mut fields = line.split_whitespace();
-        fields.next()?; // "cpu"
+        fields.next()?;
         let mut values = [0u64; 8];
         for value in values.iter_mut() {
             let Some(token) = fields.next() else {
@@ -93,7 +87,6 @@ impl CpuTimes {
     }
 }
 
-/// `(total_kb, available_kb)` from `/proc/meminfo`.
 pub fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
     let mut total = None;
     let mut available = None;
@@ -123,7 +116,6 @@ pub fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
     Some((total, available.min(total)))
 }
 
-/// 1-minute load average from `/proc/loadavg` (Lucid `Sys.load1`).
 pub fn parse_loadavg(text: &str) -> Option<f32> {
     text.split_whitespace()
         .next()?
@@ -133,8 +125,6 @@ pub fn parse_loadavg(text: &str) -> Option<f32> {
         .filter(|v| v.is_finite() && *v >= 0.0)
 }
 
-/// `(rx_bytes, tx_bytes)` summed over real interfaces in `/proc/net/dev`,
-/// excluding loopback and virtual bridges (Lucid `Sys.qml` net section).
 pub fn parse_net_dev(text: &str) -> Option<(u64, u64)> {
     let mut rx = 0u64;
     let mut tx = 0u64;
@@ -179,7 +169,6 @@ fn push_history(history: &mut Vec<f32>, value: f32) {
     }
 }
 
-/// `(used_kb, available_kb, total_kb)` from `df -Pk <mount>`.
 pub fn parse_df_pk(text: &str) -> Option<(u64, u64, u64)> {
     for line in text.lines().skip(1) {
         let mut fields = line.split_whitespace();
@@ -198,9 +187,6 @@ pub fn read_text_bounded(path: &Path, max_bytes: u64) -> Option<String> {
     let bytes = read_bounded(path, max_bytes).ok()?;
     String::from_utf8(bytes).ok()
 }
-
-/// A small production-only sampler for the System widget. All parsing is
-/// available as pure functions above so tests never touch real hardware.
 
 #[derive(Clone, Debug, Default)]
 pub struct SystemSampler {
@@ -329,7 +315,6 @@ fn configured_disk_mount() -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Bounded hwmon fan scan: each `fan<N>_input` with its `name` chip label.
 pub fn read_hwmon_fans() -> Vec<FanInfo> {
     let mut out = Vec::new();
     let Ok(chips) = std::fs::read_dir("/sys/class/hwmon") else {
@@ -435,7 +420,6 @@ pub fn run_df(mount: &str) -> Option<String> {
     String::from_utf8(output.stdout).ok()
 }
 
-/// Tiny formatting helper kept here so painter and tests agree on plural text.
 pub fn plural(count: u32, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }

@@ -63,14 +63,14 @@ pub fn flare_outline(mirrored: bool) -> Arc<ShapeGeometry> {
     let build = || {
         let k = 0.552_284_8_f32;
         let cubics = if mirrored {
-            // Left bottom flare: top edge full, concave quarter arc into x=0.
+
             vec![
                 Cubic::from_points([0.0, 1.0], [0.0, 1.0 - k], [1.0 - k, 0.0], [1.0, 0.0]),
                 Cubic::straight_line(1.0, 0.0, 0.0, 0.0),
                 Cubic::straight_line(0.0, 0.0, 0.0, 1.0),
             ]
         } else {
-            // Right bottom flare: top edge full, concave quarter arc into x=1.
+
             vec![
                 Cubic::from_points([1.0, 1.0], [1.0, 1.0 - k], [k, 0.0], [0.0, 0.0]),
                 Cubic::straight_line(0.0, 0.0, 1.0, 0.0),
@@ -86,8 +86,6 @@ pub fn flare_outline(mirrored: bool) -> Arc<ShapeGeometry> {
     }
 }
 
-/// Closed perimeter outline for one bar module including optional left/right
-/// concave notch flares, normalized into `(x - lf_w, y, lf_w + w + rf_w, h)`.
 #[allow(clippy::too_many_arguments)]
 pub fn bar_module_notch_outline_geometry(
     w: f32,
@@ -225,35 +223,17 @@ pub fn bar_module_notch_outline_geometry(
     ShapeGeometry::new(cubics, [0.5, 0.5])
 }
 
-/// The full bar's outline as one closed perimeter stroke: top edge, both
-/// screen edges (continued down the flare sides), the inset bottom edge
-/// between the flares, and the two flare arcs joining them. The path is
-/// inset half the line width from the surface boundary so the centred
-/// stroke sits flush inside the painted shape, matching the straight
-/// edges the outline used to draw as separate rects. Stroking the whole
-/// perimeter (instead of flat rects plus fully bordered flare shapes,
-/// whose top edge doubled the strip's bottom line across each flare)
-/// keeps one uniform line with no doubled seams or corner overlaps.
-///
-/// Coordinates are normalized into `(0, 0, width, height + corner)`; the
-/// arcs are sub-arcs of the flare circles (centres at the flares'
-/// bottom-inner corners) grown by half the line width so they meet the
-/// inset bottom and screen edges tangentially / at their intersections.
-/// Callers guarantee `corner > 0`, `height > corner`, `width > 2*corner`
-/// and `lw < 2*corner`.
 pub fn full_bar_outline_geometry(width: f32, height: f32, corner: f32, lw: f32) -> ShapeGeometry {
     let total = height + corner;
     let half = lw * 0.5;
     let radius = corner + half;
-    // Distance from an arc centre up to where the grown arc meets the
-    // inset screen edge: sqrt(radius^2 - (corner - half)^2).
+
     let drop = (2.0 * corner * lw).sqrt();
     let norm = |x: f32, y: f32| [x / width, y / total];
     let line = |a: [f32; 2], b: [f32; 2]| {
         Cubic::straight_line(a[0] / width, a[1] / total, b[0] / width, b[1] / total)
     };
-    // Travel direction along a flare arc whose angle decreases from the
-    // top point (-90deg) toward the screen edge.
+
     let travel = |theta: f32| [theta.sin(), -theta.cos()];
     let arc = |p0: [f32; 2], theta0: f32, p1: [f32; 2], theta1: f32| {
         let span = (theta0 - theta1).abs();
@@ -295,19 +275,10 @@ pub fn hover_opacity(layer: f32) -> f32 {
     (layer / STATE_HOVER).clamp(0.0, 1.0)
 }
 
-/// Optical vertical position for the percent label beside the filled volume
-/// icon: line-box centring leaves cap-height digits about 0.10em high.
 pub fn volume_level_text_y(center_y: f32, size: f32) -> f32 {
     text_vcenter(center_y + size * 0.10, size)
 }
 
-/// Baseline-aligned top for the clock's small tokens (seconds, AM/PM)
-/// beside the larger hour/minute digits. Line-box centring
-/// (`text_vcenter`, 1.32em box) places each token's baseline at
-/// `top + ~1.26em` (the bundled display faces all sit in the
-/// 1.26–1.29 range), so a smaller token centred on the same line
-/// floats `(1.26 − 0.66) × (main − small)` above the digits' baseline.
-/// Shifting it down by that amount puts every token on one baseline.
 pub fn clock_small_token_y(center_y: f32, small_size: f32, main_size: f32) -> f32 {
     text_vcenter(center_y, small_size) + (main_size - small_size) * 0.60
 }
@@ -366,14 +337,12 @@ pub fn paint_full_clock(
                     }
                 };
                 let text = clock_token_text(clock, token);
-                // Rounded display face (configured family or bundled Fredoka)
-                // with tabular figures so the clock columns stay aligned.
+
                 let tabular = matches!(
                     token,
                     ClockToken::Hour | ClockToken::Minute | ClockToken::Seconds
                 );
-                // Small tokens share the digits' baseline instead of the
-                // line-box centre, so AM/PM never floats above the time.
+
                 let token_y = if matches!(
                     token,
                     ClockToken::SecondsColon | ClockToken::Seconds | ClockToken::Ampm
@@ -432,14 +401,11 @@ pub fn paint_full_clock(
 
     let draw_weather = |scene: &mut Scene, start_x: f32| {
         if let (Some(wx), Some(info)) = (weather_w, weather) {
-            // Slightly oversized vs the reserved slot so the symbol
-            // parts stay crisp at bar size (Lucid draws vector-sharp).
+
             let icon = look.bar_dp(20.0) * 1.18;
             let gap = look.bar_dp(3.0);
             let size = look.bar_fs(13.5);
-            // Lucid WeatherIcon: filled symbol parts, cloud/mist in the
-            // subtext ink, the rest (sun, moon, drops...) in the accent.
-            // Both tones come from palette roles, never fixed colours.
+
             let painted = paint_weather_icon(
                 scene,
                 info,
@@ -488,12 +454,7 @@ pub fn paint_full_clock(
             let row_w = time_stack_w + weather_w.map_or(0.0, |w| row_gap + w);
             let row_x = rect.cx() - row_w * 0.5;
             let time_x = row_x + (time_stack_w - time_w) * 0.5;
-            // Lucid stacks the rows in a Column with spacing
-            // `-barDp(2)`: the time line box sits `(date_line - gap) / 2`
-            // above centre and the date box `(time_line - gap) / 2`
-            // below it, so both centres follow the scaled font sizes
-            // instead of fixed pixel offsets. Without a date the time
-            // row is simply centred.
+
             let date_size = look.bar_fs(10.0);
             let (time_y, date_y) = if show_date {
                 let gap = look.bar_dp(2.0);
@@ -564,7 +525,7 @@ pub fn paint_full_clock(
             }
         }
         _ => {
-            // Accent face (shipped default): date, accent time chip, weather.
+
             let row_w = clock_row_width(look, clock, weather);
             let mut x = rect.cx() - row_w * 0.5;
             if look.bar.clock_show_date {
@@ -628,9 +589,7 @@ pub fn paint_full_battery(
     let radius = 4.5 * look.bar_content_scale;
     let empty = with_alpha(palette.on_surface, 0.28);
     let _ = charging;
-    // Accent fill at every level (Lucid reserves the accent for charging
-    // and uses text tone otherwise; the accent fill is the house style
-    // here). Low battery stays error-red so the state still reads.
+
     let fill_color = if low { palette.error } else { palette.primary };
     let level = f32::from(percent.min(100)) / 100.0;
     scene.round_rect(rect.x, rect.y, body_w, body_h, radius, empty);
@@ -681,7 +640,7 @@ fn paint_media_play(
 ) {
     let base_r = look.bar_dp(12.0).min(button.h * 0.5);
     let press_r = look.bar_dp(8.0).min(button.h * 0.5);
-    // Allow curveDefaultSpatial overshoot while clamping inside valid pill bounds.
+
     let radius = (base_r + (press_r - base_r) * anim.media_play_press)
         .clamp(look.bar_dp(4.0).min(button.h * 0.5), button.h * 0.5);
     scene.round_rect(
@@ -723,13 +682,10 @@ fn paint_media_play(
     }
 }
 
-/// Whether the pointer is over a module, for hover growth and washes.
 pub fn module_hovered(key: FullModuleKey, model: &BarModel) -> bool {
     super::bar_layout::hovered_module(model.hover) == Some(key)
 }
 
-/// State-layer wash alpha for a module from its spring (or, for the modules
-/// without springs, the same hover/press values the full bar uses).
 pub fn module_wash_alpha(key: FullModuleKey, model: &BarModel, anim: &BarAnim) -> f32 {
     let alpha = match key {
         FullModuleKey::Start => anim.launcher.layer,
@@ -771,9 +727,6 @@ pub fn module_wash_alpha(key: FullModuleKey, model: &BarModel, anim: &BarAnim) -
     alpha.clamp(0.0, STATE_PRESSED * 1.5)
 }
 
-/// Per-corner radii `[top-left, top-right, bottom-right, bottom-left]` for a
-/// pill: `barPillRadius` squared off at the top on a notch, at any joined
-/// side, and at the bottom corner where a notch module meets the screen.
 pub fn module_radii(placement: &ModulePlacement, look: &LookConfig) -> [f32; 4] {
     let base = look.bar_pill_radius().max(0.0);
     let notch = look.bar.style == "notch";
@@ -806,11 +759,6 @@ pub fn bar_outline_color(palette: &Palette, look: &LookConfig) -> Rgba {
     [base[0], base[1], base[2], look.bar.outline_opacity]
 }
 
-/// Island/notch backdrops, painted under the module contents: notch side
-/// flares and edge bridges/fillets first, then each module's pill — grown
-/// sideways on an unjoined island hover, washed in place when joined or on
-/// a notch, outlined per the bar outline prefs — and the seam divider a
-/// joined module's right-hand partner draws at its left edge.
 pub fn paint_pill_backdrops(
     scene: &mut Scene,
     palette: &Palette,
@@ -997,7 +945,7 @@ pub fn paint_full_bar(
     let hover_grow = full_hover_grow(look);
 
     if full {
-        // Full-width strip and the two hanging bottom corner flares.
+
         scene.rect(0.0, 0.0, width, height, palette.container);
         let corner = look.full_corner_px();
         if corner > 0.0 {
@@ -1042,7 +990,6 @@ pub fn paint_full_bar(
         );
     };
 
-    // Launcher / start button.
     if let Some(rect) = layout.start {
         hover_island(
             scene,
@@ -1059,8 +1006,7 @@ pub fn paint_full_bar(
         let press = anim.launcher.press.clamp(0.0, 1.2);
         let glyph = glyph * (1.0 - 0.1 * press).clamp(0.88, 1.02);
         let glyph_w = glyph * Scene::compact_mark_aspect();
-        // Lucid's start mark draws in the accent on the full bar; an explicit
-        // Bwliss logo colour choice still wins when set.
+
         scene.compact_mark(
             rect.x + (rect.w - glyph_w) * 0.5,
             rect.cy(),
@@ -1070,7 +1016,6 @@ pub fn paint_full_bar(
         );
     }
 
-    // Workspaces.
     if let Some(ws_rect) = layout.workspaces {
         if full && grow > 0.001 {
             let h = (height - inset * 2.0).max(0.0);
@@ -1087,9 +1032,7 @@ pub fn paint_full_bar(
         let anim_for = |id: u32| -> Option<&WorkspaceAnim> {
             anim.workspaces.iter().find(|workspace| workspace.id == id)
         };
-        // Runs of consecutive occupied workspaces share one capsule surface.
-        // Occupancy fades via each slot's OutCubic `run` tween, so a slot
-        // leaving still fades out before disappearing from its run.
+
         let mut index = 0;
         while index < layout.slots.len() {
             let slot = &layout.slots[index];
@@ -1134,7 +1077,6 @@ pub fn paint_full_bar(
             index = end + 1;
         }
 
-        // Accent active pill (focused workspace or hovered lit slot).
         let pill_rel = anim.pill.or_else(|| {
             let lit = anim.lit_slot?;
             let slot = layout.slots.get(lit)?;
@@ -1231,8 +1173,7 @@ pub fn paint_full_bar(
                 } else {
                     look.bar_fs(13.0)
                 };
-                // QML scales numbers 0.6 -> 1 alongside the 0 -> 1 opacity;
-                // push variable wght/ROND to max so small digits read bold and round.
+
                 let size = base_size * (0.6 + 0.4 * reveal);
                 let color = if focused && anim.lit_slot != Some(slot.index) {
                     palette.primary
@@ -1257,7 +1198,6 @@ pub fn paint_full_bar(
         }
     }
 
-    // Media.
     if let (Some(rect), Some(media)) = (layout.media, model.media.as_ref()) {
         hover_island(
             scene,
@@ -1307,11 +1247,10 @@ pub fn paint_full_bar(
                     Arc::clone(art),
                     1.0,
                 );
-                // Square thumb: crop to fill instead of stretching
-                // non-square artwork.
+
                 scene.cover_crop_last_image();
             } else {
-                // Album art fallback: tinted tile with a music note.
+
                 let tint = with_alpha(mix_rgb(palette.primary, palette.secondary, 0.35), 0.26);
                 scene.round_rect(
                     icon_rect.x,
@@ -1397,10 +1336,7 @@ pub fn paint_full_bar(
             x += spec.spacing;
             let segment = anim.media_marquee_segment;
             if segment > 0.0 {
-                // Lucid marquee: the (overflowing) title scrolls in a
-                // loop of `title + separator`, clipped to the title
-                // slot with soft edges. BarMotion only activates this
-                // while playing.
+
                 let offset = anim.media_marquee_offset.rem_euclid(segment);
                 let loop_text = format!("{}     \u{2022}     ", spec.title);
                 glint::marquee::paint_marquee_at_offset(
@@ -1530,7 +1466,6 @@ pub fn paint_full_bar(
         }
     }
 
-    // System tray (collapsed pile with rounded-rect alpha cutouts, or individual icon slots).
     if let (Some(rect), Some(metrics)) = (
         layout.tray,
         layout
@@ -1614,9 +1549,7 @@ pub fn paint_full_bar(
                 let cut_gap = look.bar_dp(2.0);
                 let cut_size = metrics.glyph + 2.0 * cut_gap;
                 let cut_radius = cut_size * 0.32;
-                // Per-icon hover highlight on the hovered pile icon (Lucid
-                // TraySlot state layer); the whole-pile island wash only
-                // shows when the pointer is on the overflow/padding area.
+
                 let hot_index = match model.hover {
                     Some(BarHit::Tray(index)) if index < metrics.shown => Some(index),
                     _ => None,
@@ -1642,8 +1575,7 @@ pub fn paint_full_bar(
                         );
                     }
                 }
-                // Draw back-to-front so the front icon overlaps the next, cutting
-                // an inverted rounded-rect hole out of behind icons (TrayPileIcon.qml).
+
                 for index in (0..metrics.shown.min(model.tray.len())).rev() {
                     let item = &model.tray[index];
                     let x = pile_x + index as f32 * metrics.step;
@@ -1723,7 +1655,6 @@ pub fn paint_full_bar(
         }
     }
 
-    // Clock.
     if let Some(rect) = layout.clock {
         hover_island(
             scene,
@@ -1748,7 +1679,6 @@ pub fn paint_full_bar(
         }
     }
 
-    // Notifications bell (+ unread badge / silenced face).
     if let Some(rect) = layout.notifications {
         hover_island(
             scene,
@@ -1867,7 +1797,6 @@ pub fn paint_full_bar(
         }
     }
 
-    // System items.
     if let Some(rect) = layout.system {
         hover_island(
             scene,
@@ -1954,7 +1883,7 @@ pub fn paint_full_bar(
                         Some(BarAudio::Normal) => ("volume_up", palette.on_surface),
                         None => ("volume_off", with_alpha(palette.on_surface_variant, 0.55)),
                     };
-                    // Filled glyph, a few px smaller than the slot (Lucid).
+
                     let size = (part.rect.w - look.bar_dp(3.0)).max(6.0);
                     scene.text_anchored(
                         part.rect.cx(),
@@ -1983,7 +1912,7 @@ pub fn paint_full_bar(
                     );
                 }
                 SystemPartKind::Mic => {
-                    // Muted (incl. 0% volume) shows the red mic_off.
+
                     let muted = model.status.mic_muted || model.status.mic_percent == Some(0);
                     let (name, color) = if muted {
                         ("mic_off", palette.error)
@@ -2016,7 +1945,6 @@ pub fn paint_full_bar(
         }
     }
 
-    // Optional extra bar modules: active window, app grid, privacy and power.
     let module_hover = |hit: BarHit| -> f32 {
         if model.pressed == Some(hit) {
             0.1
@@ -2065,7 +1993,7 @@ pub fn paint_full_bar(
             let title_alpha = (1.0 - title_slide * 0.75).clamp(0.0, 1.0);
             let icon_cy = rect.cy() + icon_slide_y;
             if empty {
-                // Rounded square backing + Material Symbols X (`close`) icon.
+
                 let box_s = look.bar_dp(18.0);
                 scene.round_rect(
                     rect.x + pad - look.bar_dp(1.0),
@@ -2130,7 +2058,7 @@ pub fn paint_full_bar(
             );
             let measured = full_text_width(display_title, text_size, 0.2);
             if !empty && measured > text_w + 1.0 && anim.window_marquee_segment > 0.0 {
-                // Match the media player widget's smooth looping marquee 1:1.
+
                 let loop_text = format!("{display_title}     \u{2022}     ");
                 let segment = anim.window_marquee_segment;
                 let offset = anim.window_marquee_offset.rem_euclid(segment);
@@ -2241,11 +2169,6 @@ pub fn paint_full_bar(
         scene.icon_fill(anim.battery_icon_fill);
     }
 
-    // Tray hover tooltip, tucked just below the strip inside the flare band
-    // when there is room; drawn as a compact label pill over the tray slot.
-    // (Island and notch surfaces end at the strip, so the tray panel itself
-    // carries this there.) Motion comes from the libglint TooltipTracker
-    // via the model, including the exit tail after hover ends.
     if full {
         if let Some(tip) = &model.tip {
             if !tip.title.trim().is_empty() {
@@ -2281,13 +2204,6 @@ pub fn paint_full_bar(
         }
     }
 
-    // Full-bar outline above the strip (width/opacity from prefs). Island
-    // and notch pills carry their own outlines in the backdrop pass.
-    // With corner flares this is a single perimeter stroke (see
-    // `full_bar_outline_geometry`): top edge, screen edges continued down
-    // the flare sides, inset bottom edge between the flares, and the
-    // flare arcs — no flat rects or fully bordered flares doubling the
-    // seams where they met.
     if full && look.bar.outline_width > 0.0 && look.bar.outline_opacity > 0.0 {
         let color = bar_outline_color(palette, look);
         let lw = look.bar.outline_width;

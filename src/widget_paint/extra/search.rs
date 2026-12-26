@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Search widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `SearchWidget.qml`: a pill with the Lucida mark,
-//! placeholder and two quick-mode shapes blooming under the pointer;
-//! and a field pill over five mode shapes that turn solid and rotate
-//! on hover. Pressed states are not in the draw list.
+//! Painting for the Search widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Search
-// ---------------------------------------------------------------------------
 
 const SEARCH_MODES: [(&'static str, &'static str, &'static str, MaterialShape); 5] = [
     ("web", "public", "Web", MaterialShape::Cookie4Sided),
@@ -48,7 +39,6 @@ fn search_hover(ctx: &PaintContext<'_>, inst: &WidgetInstance, key: &str) -> f32
     }
 }
 
-/// Lucida mark: accent ring with a four-point star (Lucid LucidaMark).
 fn paint_search_mark(canvas: &mut Canvas, cx: f32, cy: f32, size: f32, ring: Rgba, star: Rgba) {
     let x = cx - size * 0.5;
     let y = cy - size * 0.5;
@@ -101,7 +91,7 @@ fn paint_search_pill(
         TextAnchor::Start,
         Some((canvas.w - canvas.u(64.0) - canvas.u(120.0)).max(1.0)),
     );
-    // Quick modes at the right (13dp margin, 6dp spacing, 46dp boxes).
+
     let modes: Vec<(&'static str, &'static str, MaterialShape)> = ["emoji", "clipboard"]
         .iter()
         .map(|key| {
@@ -206,7 +196,7 @@ fn paint_search_bar(
         field_w,
         field_h,
     );
-    // Modes row: centred cells under the field, 52dp shapes.
+
     let modes_y = field_y + field_h + canvas.u(12.0);
     let n = SEARCH_MODES.len() as f32;
     let cell_w = ((canvas.w - canvas.u(28.0)) / n).floor().max(1.0);

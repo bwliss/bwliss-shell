@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Fetch widget kind (extracted from `extra.rs`).
-//!
-//! Card follows Lucid `FetchWidget.qml`: Bwliss mark + who-you-are head,
-//! labelled rows in a 70dp key column, fixed-size swatch chips at the
-//! foot. Terminal prints a prompt, user@host, a rule and inline
-//! `Key: value` rows (mono is not expressible in the draw list yet, so
-//! terminal text uses the sans family at mono sizes).
+//! Painting for the Fetch widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Fetch
-// ---------------------------------------------------------------------------
 
 fn fetch_colors(ctx: &PaintContext<'_>) -> [[u8; 3]; 8] {
     let t = ctx.theme;
@@ -36,7 +26,7 @@ fn paint_fetch_card(
     let _ = inst;
     let info = ctx.data.fetch.clone().unwrap_or_else(FetchInfo::sample);
     let pad = canvas.u(18.0);
-    // Bwliss mark: accent ring with star, in place of Lucid's LucidaMark.
+
     let mark_d = canvas.u(46.0);
     let mx = pad + mark_d * 0.5;
     let my = pad + mark_d * 0.5;
@@ -93,7 +83,7 @@ fn paint_fetch_card(
         TextAnchor::Start,
         Some(max_w),
     );
-    // Labelled rows: 16dp icon, 70dp key column, value after it.
+
     let rows = info.rows();
     let mut y = pad + mark_d + canvas.u(14.0);
     let key_x = pad + canvas.u(16.0) + canvas.u(10.0);
@@ -134,8 +124,7 @@ fn paint_fetch_card(
         );
         y += row_h + canvas.u(5.0);
     }
-    // Swatches: fixed 22x14 chips, 4dp spacing, end radii 7 / inner 3,
-    // anchored left at the foot of the 18dp margin box.
+
     let colors = fetch_colors(ctx);
     let sw_w = canvas.u(22.0);
     let sw_h = canvas.u(14.0);
@@ -174,7 +163,7 @@ fn paint_fetch_terminal(
     let size = canvas.u(13.0);
     let lh = line_height(size);
     let mut y = pad + lh * 0.5;
-    // Prompt: accent ❯ + dim command name.
+
     let prompt = "❯";
     canvas.text_at(
         pad,
@@ -252,7 +241,7 @@ fn paint_fetch_terminal(
         );
         y += lh + canvas.u(2.0);
     }
-    // Swatches: 20x12 squares, no spacing, at the foot.
+
     let colors = fetch_colors(ctx);
     let sy = canvas.h - pad - canvas.u(12.0);
     for (i, rgb) in colors.iter().enumerate() {

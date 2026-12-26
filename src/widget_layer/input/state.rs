@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! State accessors, hover/animation progress and desktop sheet cleanup.
+//! State accessors, hover/animation progress and desktop sheet.
 
 use super::*;
 
@@ -26,8 +26,6 @@ impl WidgetInput {
             || self.control_springs.values().any(|s| !s.is_settled())
     }
 
-    /// Reads the current spring position for a widget-sheet control, seeding
-    /// it at rest on `target` the first time it is seen.
     pub fn control_spring(&mut self, key: String, target: f32) -> f32 {
         let spring = self.control_springs.entry(key).or_insert_with(|| {
             let mut s = glint::design::spatial(target, glint::motion::MotionRole::FastSpatial);
@@ -38,7 +36,6 @@ impl WidgetInput {
         spring.value
     }
 
-    /// Interface scale for sheet geometry (1.0 until the glue syncs).
     pub fn scale(&self) -> f32 {
         if self.ui_scale.is_finite() && self.ui_scale > 0.0 {
             self.ui_scale
@@ -51,8 +48,6 @@ impl WidgetInput {
         (px * self.scale()).round()
     }
 
-    /// Syncs sheet geometry inputs from the live look config. Called every
-    /// frame by the poll loop and again at paint time.
     pub fn sync_look(&mut self, look: &LookConfig) {
         self.ui_scale = look.ui_scale;
         self.bar_bottom = look.bar.position == "bottom";
@@ -88,7 +83,6 @@ impl WidgetInput {
         };
     }
 
-    /// Immersive edit is up (explicit edit toggle or the widget panel).
     pub fn immersive(&self) -> bool {
         self.edit.is_active() || self.panel.open
     }
@@ -166,7 +160,7 @@ impl WidgetInput {
             );
             changed = true;
         }
-        // Smooth card/tile hover (fast effects 150ms, snap under reduced motion).
+
         let hover_gap = self.hover_target - self.hover_progress;
         if hover_gap.abs() > 1e-4 {
             let duration = spatial_duration_secs(look, 150.0, reduced);
@@ -183,8 +177,7 @@ impl WidgetInput {
             }
             changed = true;
         }
-        // Desktop icons: poll the scan stamp twice a second and step
-        // the confirmation dialog's progress.
+
         self.icon_poll += dt.max(0.0);
         if self.icon_poll > 0.5 {
             self.icon_poll = 0.0;
@@ -204,7 +197,6 @@ impl WidgetInput {
         self.sync_look(look);
         let secs_per_ms = spatial_duration_secs(look, 1000.0, reduced) / 1000.0;
 
-        // Shade follows immersive edit (Lucid Desktop shade).
         self.shade.retarget(
             if self.edit.is_active() { 1.0 } else { 0.0 },
             DUR_SHADE,
@@ -213,7 +205,6 @@ impl WidgetInput {
         );
         self.shade.step(dt, CURVE_OUT_CUBIC, CURVE_IN_CUBIC);
 
-        // Options sheet reveal; drop the state once faded out.
         if let Some(menu) = self.menu.as_mut() {
             menu.reveal.retarget(
                 if menu.open { 1.0 } else { 0.0 },
@@ -232,7 +223,6 @@ impl WidgetInput {
             self.edit.open_menu(None);
         }
 
-        // Panel sheet: slides away while a card is in hand or being edited.
         if self.panel.open || self.panel.reveal.value > 0.01 {
             let outward = self.panel.away(
                 self.edit.is_dragging(),
@@ -254,17 +244,13 @@ impl WidgetInput {
                 self.panel.reset_transient();
             }
         }
-        // Tab pane paging (libglint SlideView): one shared slide position
-        // drives both the sliding tab pill and the content pager below.
+
         self.panel.slides.reduced_motion = reduced;
         self.panel.slides.duration = (spatial_duration_secs(look, 340.0, reduced)).max(0.05);
         if self.panel.slides.advance(dt) {
             fired = true;
         }
 
-        // Panel scrolls ease toward their wheel targets (exponential
-        // follow, snapped under reduced motion) so touchpad
-        // micro-events glide instead of jumping per event.
         {
             let follow = |current: &mut f32, target: f32| -> bool {
                 if reduced {
@@ -294,7 +280,6 @@ impl WidgetInput {
             }
         }
 
-        // Empty-desktop menu reveal.
         self.desktop_menu.reveal.retarget(
             if self.desktop_menu.open { 1.0 } else { 0.0 },
             DUR_DESKTOP_ENTER,
@@ -310,7 +295,6 @@ impl WidgetInput {
             self.desktop_menu.pressed = None;
         }
 
-        // Spring-animated switch thumbs and sliding button-group pills.
         let mut springs_active = false;
         for spring in self.control_springs.values_mut() {
             if reduced {
@@ -325,7 +309,6 @@ impl WidgetInput {
         }
         let _ = springs_active;
 
-        // Category chip pill + gallery enter springs (see PanelState).
         for spring in [&mut self.panel.chip_pos, &mut self.panel.cat_enter] {
             if reduced {
                 if !spring.is_settled() {
@@ -338,7 +321,6 @@ impl WidgetInput {
             }
         }
 
-        // Ghost lift/drop-out motion.
         let ghost_out = DUR_GHOST_OUT * secs_per_ms;
         if let Some(ghost) = self.panel.ghost.as_mut() {
             if ghost.carried {
@@ -359,7 +341,6 @@ impl WidgetInput {
             self.panel.ghost = None;
         }
 
-        // Row-hover spot persists while the Placed row stays hovered.
         if self.panel.open {
             if let Some(PanelHit::Row(uid)) = self.panel.hover.clone() {
                 self.spot_uid = Some(uid.clone());
@@ -368,7 +349,6 @@ impl WidgetInput {
             }
         }
 
-        // Spot flash (1100ms) and remove-all arming (3000ms).
         if self.spot_timer > 0.0 {
             self.spot_timer -= dt.max(0.0);
             if self.spot_timer <= 0.0 {
@@ -383,7 +363,6 @@ impl WidgetInput {
             }
         }
 
-        // Delayed desktop-menu action (Lucid chosenTimer).
         if let Some((id, left)) = self.pending_desktop.as_mut() {
             *left -= dt.max(0.0) / secs_per_ms.max(1e-6);
             if *left <= 0.0 {
@@ -412,7 +391,6 @@ impl WidgetInput {
         self.surface_undo_at.is_some() || self.edit.can_undo()
     }
 
-    /// Drops sheet state pointing at cards that no longer exist.
     pub fn prune_missing(&mut self, board: &WidgetBoard) {
         if self
             .menu

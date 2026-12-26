@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The Calendar page painter for the clock dialog.
-
 use super::*;
 use crate::render::icon_vcenter;
 
@@ -48,7 +46,6 @@ pub fn paint_calendar(
         rgba(theme.surface_container_high, card_glass),
     );
 
-    // Month header + navigation.
     let cell = look.dp(40.0).min((left.w - look.dp(32.0)) / 7.0);
     let grid_w = cell * 7.0;
     let gx = left.cx() - grid_w * 0.5;
@@ -239,7 +236,6 @@ pub fn paint_calendar(
         }
     }
 
-    // Right side: day detail + reminder composer.
     let rx = right.x + look.dp(18.0);
     let rw = right.w - look.dp(36.0);
     let sel_mon0 = weekday_mon0(state.sel_year, state.sel_month, state.sel_day);
@@ -371,7 +367,6 @@ pub fn paint_calendar(
         }
     }
 
-    // Add reminder form.
     let add_y = right.bottom() - look.dp(52.0);
     let rep_y = add_y - look.dp(38.0);
     let field_y = rep_y - look.dp(52.0);

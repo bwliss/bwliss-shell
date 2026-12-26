@@ -69,7 +69,7 @@ pub struct LockscreenUi {
     pub layout: LockscreenLayout,
     pub frame: LockFrame,
     pub hits: Vec<LockscreenHit>,
-    /// Suggested blur radius for the wallpaper layer beneath the lock.
+
     pub wallpaper_blur: f32,
 }
 

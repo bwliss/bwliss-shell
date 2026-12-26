@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Overview model: windows, monitors, workspace groups and drag state.
+//! Overview model: windows, monitors, workspace groups and drag.
 
 use super::*;
 
@@ -15,7 +15,7 @@ pub struct OverviewWindow {
     pub h: f32,
     pub workspace: u32,
     pub monitor: String,
-    /// Compositor stacking index (`0` = bottommost).
+
     pub z_order: u32,
 }
 
@@ -63,14 +63,14 @@ impl OverviewWindow {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverviewMonitor {
-    /// Output key/name used to match `OverviewWindow::monitor`.
+
     pub key: String,
-    /// Friendly heading shown in multi-display overviews.
+
     pub label: String,
-    /// Logical dimensions of the output.
+
     pub width: f32,
     pub height: f32,
-    /// Workspace ids that belong to this display (empty = infer/assign).
+
     pub workspaces: Vec<u32>,
     pub focused: bool,
 }
@@ -112,16 +112,15 @@ impl OverviewMonitor {
     }
 }
 
-/// Clamped preview geometry of one window inside its workspace tile.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowPreviewModel {
     pub id: u64,
     pub title: String,
     pub app_id: String,
     pub icon: Option<String>,
-    /// Source geometry clamped to monitor bounds.
+
     pub clamped: [f32; 4],
-    /// Normalized `[x, y, w, h]` within the monitor (`0..=1`).
+
     pub norm: [f32; 4],
     pub z_order: u32,
 }
@@ -141,9 +140,9 @@ pub struct WorkspaceTileModel {
 pub struct OverviewGroup {
     pub key: String,
     pub label: String,
-    /// Indices into `OverviewModel::tiles` for regular workspace tiles.
+
     pub slots: Vec<usize>,
-    /// Index of the new-workspace "+" tile in shared multi-display mode.
+
     pub plus: Option<usize>,
 }
 
@@ -152,7 +151,7 @@ pub struct OverviewModel {
     pub windows: Vec<OverviewWindow>,
     pub monitors: Vec<OverviewMonitor>,
     pub active_workspace: u32,
-    /// Minimum number of regular workspace slots shown (`workspacesShown`).
+
     pub workspace_count: usize,
     pub focused_monitor: Option<String>,
     pub multi_display: bool,
@@ -204,12 +203,7 @@ pub fn clamp_preview(
 }
 
 impl OverviewModel {
-    /// Builds a workspace grid from the current windows and displays.
-    ///
-    /// `workspace_count` is the minimum number of regular workspace slots
-    /// (Lucid's `workspacesShown`). Displays are shown per-group in split mode
-    /// (default when more than one monitor exists); call
-    /// [`Self::with_workspaces_split`] to use shared workspaces instead.
+
     pub fn from_windows(
         windows: &[OverviewWindow],
         monitors: &[OverviewMonitor],
@@ -274,7 +268,7 @@ impl OverviewModel {
     }
 
     fn rebuild(&mut self) {
-        // Keep monitors sanitized and identify the focused display.
+
         if self.monitors.is_empty() {
             self.monitors = sanitize_monitors(&self.windows, &[]);
         }
@@ -291,9 +285,7 @@ impl OverviewModel {
         for window in &self.windows {
             slot_count = slot_count.max(window.workspace.max(1) as usize);
         }
-        // No explicit workspace_count is stored beyond the observed ids;
-        // callers pass `workspace_count` via from_windows which extends through
-        // this field's minimum via monitors/windows. Keep at least the active.
+
         slot_count = slot_count.max(self.active_workspace as usize);
 
         let mut assigned: Vec<usize> = vec![focused_idx; slot_count + 1];
@@ -357,9 +349,7 @@ impl OverviewModel {
                 });
             }
         } else {
-            // Shared workspaces: show workspaces that exist (have windows or
-            // are listed on the display) plus the active one; each display ends
-            // its block with a new-workspace "+" tile.
+
             let existing: HashSet<u32> = self
                 .windows
                 .iter()
@@ -499,7 +489,6 @@ pub fn sanitize_monitors(
     out
 }
 
-/// Free-function alias for [`OverviewModel::from_windows`].
 pub fn model_from_windows(
     windows: &[OverviewWindow],
     monitors: &[OverviewMonitor],
@@ -508,10 +497,6 @@ pub fn model_from_windows(
 ) -> OverviewModel {
     OverviewModel::from_windows(windows, monitors, active_workspace, workspace_count)
 }
-
-// ---------------------------------------------------------------------------
-// Pending optimistic operations and drag state
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingMove {
@@ -605,7 +590,7 @@ pub struct OverviewState {
     pub closed_at_ms: Option<u64>,
     pub opened_at: Option<Instant>,
     pub closed_at: Option<Instant>,
-    /// Bar workspaces pill rect in screen coordinates, used as the morph origin.
+
     pub anchor: Option<Rect>,
     pub pending_moves: Vec<PendingMove>,
     pub pending_swaps: Vec<PendingSwap>,
@@ -745,8 +730,6 @@ impl OverviewState {
             .map(|d| (d.target_tile, d.swap_window))
     }
 
-    /// 0 → 1 reveal driven by elapsed time (uses `Instant` when available for
-    /// sub-millisecond smoothness, else falls back to `now_ms`).
     pub fn reveal_at(&self, now_ms: u64, look: &LookConfig) -> f32 {
         if self.open {
             let dur_ms = look.ms(OVERVIEW_OPEN_MS).max(1.0);
@@ -773,8 +756,6 @@ impl OverviewState {
         self.open || self.reveal_at(now_ms, look) > 0.005
     }
 
-    /// Evaluates a damped spring from `0 -> 1` using `libglint`'s M3 Expressive
-    /// spatial/effects parameters so the overview morph feels fluid and settled.
     fn eval_spring(
         elapsed_secs: f32,
         scheme: glint::motion::MotionScheme,
@@ -792,8 +773,6 @@ impl OverviewState {
         spring.value
     }
 
-    /// Entrance/exit animation frame derived from the reveal driver + M3
-    /// Expressive springs for pill-to-card morphing.
     pub fn frame(&self, now_ms: u64, look: &LookConfig) -> OverviewFrame {
         let reveal = self.reveal_at(now_ms, look).clamp(0.0, 1.0);
         let scrim = if look.blur > 0.0 { 0.36 } else { 0.56 };
@@ -804,7 +783,7 @@ impl OverviewState {
             } else {
                 now_ms.saturating_sub(self.opened_at_ms) as f32 / 1000.0
             };
-            // Time-scale slightly to land cleanly at `reveal == 1.0`.
+
             if reveal >= 1.0 {
                 1.0
             } else {
@@ -817,20 +796,18 @@ impl OverviewState {
                 .clamp(0.0, 1.035)
             }
         } else {
-            // Smooth monotonic ease-in-out on close back into the bar pill.
+
             let t = reveal;
             t * t * (3.0 - 2.0 * t)
         };
-        // Delay and smoothstep the backdrop scrim on open so the bar pill
-        // pulls away brightly before the screen dims around it.
+
         let scrim_t = if self.open {
             let t = ((reveal - 0.16) / 0.84).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         } else {
             reveal * reveal
         };
-        // Keep the morphing pill crisp and solid right out of the bar so the
-        // expansion reads as a physical object instead of fading in late.
+
         let card_alpha = if self.anchor.is_some() {
             if self.open {
                 (reveal / 0.14).clamp(0.0, 1.0)
@@ -859,15 +836,13 @@ impl OverviewState {
         }
     }
 
-    /// Stagger factor for one tile in visual order (`Workspaces.qml::stagger`).
     pub fn stagger(&self, reveal: f32, rank: usize, order_len: usize) -> f32 {
         let start = 0.12 + rank as f32 / order_len.max(1) as f32 * 0.34;
         let t = ((reveal - start) / 0.34).clamp(0.0, 1.0);
-        // C² quintic smootherstep for silky tile arrival.
+
         t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
     }
 
-    /// Base windows with pending moves/swaps overlaid (optimistic preview).
     pub fn effective_windows(&self) -> Vec<OverviewWindow> {
         let mut windows = self.model.windows.clone();
         for window in &mut windows {
@@ -897,8 +872,6 @@ impl OverviewState {
         windows
     }
 
-    /// Drops pending entries once the compositor reports the target state or
-    /// after [`PENDING_TIMEOUT_MS`]. Returns true when anything was removed.
     pub fn prune_pending(&mut self, now_ms: u64) -> bool {
         let before = self.pending_moves.len() + self.pending_swaps.len();
         let windows = self.model.windows.clone();
@@ -959,7 +932,6 @@ impl OverviewState {
         self.model.free_workspace_id()
     }
 
-    /// Hover update when no drag is in progress. Returns the hovered window.
     pub fn set_hover(&mut self, x: f32, y: f32, layout: &OverviewLayout) -> Option<u64> {
         if self.is_dragging() {
             return None;
@@ -1135,7 +1107,6 @@ impl OverviewState {
         }
     }
 
-    /// Keyboard navigation across the visual grid (`Workspaces.moveSelection`).
     pub fn move_selection(&mut self, dx: i32, dy: i32, layout: &OverviewLayout) {
         let order = &layout.visual_order;
         if order.is_empty() {
@@ -1194,7 +1165,6 @@ impl OverviewState {
         }
     }
 
-    /// Enter/Space/click on a tile: focuses a workspace or creates a new one.
     pub fn activate_tile(&mut self, tile: usize, now_ms: u64) -> Option<OverviewOutcome> {
         let model_tile = self.model.tiles.get(tile)?;
         let outcome = if model_tile.plus {

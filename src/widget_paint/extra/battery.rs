@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Battery widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `BatteryWidget.qml`: centre-stacked ring with small
-//! baseline percent, flush stadium bar with in-cell readout and nub,
-//! detail head with icon box + wavy-while-charging bar + bottom stats,
-//! and device rows with the computer first.
+//! Painting for the Battery widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Battery
-// ---------------------------------------------------------------------------
 
 fn battery_tint(
     batt: Option<&BatteryInfo>,
@@ -18,8 +9,7 @@ fn battery_tint(
     style: &Style,
     ctx: &PaintContext<'_>,
 ) -> Rgba {
-    // Lucid `low`: warnLow on, not charging/held, level at most 20%.
-    // Presence is not part of the test, so an absent battery tints error.
+
     let (frac, charging, held) = match batt {
         Some(b) => (
             b.fraction(),
@@ -68,8 +58,7 @@ fn paint_battery_ring(
     let d = canvas.w.min(canvas.h) - canvas.u(20.0);
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
-    // Lucid backdrop: circle at alpha .08 idle, cookie9 at .16 turning
-    // over 16s while charging.
+
     if charging {
         let rotation = (ctx.frame_seconds * 360.0 / 16.0) % 360.0;
         paint_shape(
@@ -102,7 +91,7 @@ fn paint_battery_ring(
         with_alpha(style.ink, 0.10),
         true,
     );
-    // Centre column (spacing -4dp): icon, percent row, sub-label.
+
     let icon_name = if charging {
         "bolt"
     } else if battery_is_low(batt, inst) {
@@ -115,7 +104,7 @@ fn paint_battery_ring(
     let pct_lh = line_height(pct_size);
     let small_size = canvas.u(14.0);
     let small_lh = line_height(small_size);
-    let sub_size = canvas.u(11.0); // labelSmall
+    let sub_size = canvas.u(11.0);
     let sub_lh = line_height(sub_size);
     let total_h = line_height(icon_d) - canvas.u(4.0) + pct_lh - canvas.u(4.0) + sub_lh;
     let mut y = cy - total_h * 0.5;
@@ -152,7 +141,7 @@ fn paint_battery_ring(
         None,
     );
     if present {
-        // Baseline-aligned with the big figures.
+
         let sym_cy = pct_cy + (pct_lh - small_lh) * 0.5;
         canvas.text_at(
             cx - row_w * 0.5 + pct_w,
@@ -214,10 +203,10 @@ fn paint_battery_bar(
         [radius; 4],
         with_alpha(style.ink, 0.10),
     );
-    // Flush fill, at least a 32dp stub (Lucid).
+
     let fill_w = (cell_w * frac).max(canvas.u(32.0)).min(cell_w);
     canvas.rect_radii(x, y, fill_w, cell_h, [radius; 4], tint);
-    // Terminal nub.
+
     let nub_color = if frac >= 0.999 {
         tint
     } else {
@@ -231,7 +220,7 @@ fn paint_battery_bar(
         canvas.u(2.5),
         nub_color,
     );
-    // In-cell readout: bolt while charging + percent, colours flip on-fill.
+
     let on_fill = frac > 0.25;
     let read_x = x + canvas.u(14.0);
     let read_cy = y + cell_h * 0.5;
@@ -271,7 +260,7 @@ fn paint_battery_bar(
         TextAnchor::Start,
         Some((x + cell_w - cur_x - canvas.u(8.0)).max(1.0)),
     );
-    // Bottom row: state left in ink, time right in dim.
+
     let label_size = canvas.u(14.0);
     let label_lh = line_height(label_size);
     let by = canvas.h - pad - label_lh * 0.5;
@@ -314,7 +303,7 @@ fn paint_battery_detail(
     let frac = batt.map_or(0.0, |b| b.fraction());
     let pad = canvas.u(18.0);
     let content_w = canvas.w - pad * 2.0;
-    // Head: 44dp tinted icon box + percent/state column.
+
     let box_d = canvas.u(44.0);
     let head_y = pad;
     canvas.rect(
@@ -367,7 +356,7 @@ fn paint_battery_detail(
         TextAnchor::Start,
         Some((canvas.w - pad - col_x).max(1.0)),
     );
-    // Charge bar under the head, wavy while charging.
+
     let bar_cy = head_y + box_d + canvas.u(14.0) + canvas.u(3.0);
     let phase = if charging {
         ctx.frame_seconds * std::f32::consts::TAU / 1.4
@@ -387,7 +376,7 @@ fn paint_battery_detail(
         with_alpha(style.ink, 0.10),
         tint,
     );
-    // Stats anchored to the bottom: label over value per column.
+
     let stats: Vec<(String, String)> = match batt {
         Some(b) if b.present => b
             .stats(inst.opts.show_time)

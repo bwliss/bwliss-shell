@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Dialog state, persistence and date helpers for the clock dialog.
-
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,11 +89,10 @@ pub enum ClockHit {
     WorldRemove(String),
     WorldToggleSearch,
     WorldCloseSearch,
-    /// The chooser search field (its own hit so panel hover never
-    /// highlights the input box).
+
     WorldSearchField,
     WorldAddZone(String),
-    /// Background of the chooser grid: swallows clicks and starts paging drags.
+
     WorldGrid,
     WorldPrevPage,
     WorldNextPage,
@@ -131,11 +128,6 @@ impl Reminder {
     }
 }
 
-/// Eased per-second rotation for analog dials, matching Lucid
-/// `AnalogClock.qml`: on each wall-second tick the hand glides to the new
-/// second over 260ms with `Easing.OutBack` (overshoot 2.2), then rests
-/// exactly on the second. Driven by `tick(dt)` so intermediate frames are
-/// painted while the transition runs; reduced motion snaps instantly.
 #[derive(Clone, Debug, Default)]
 pub struct SecondHandAnim {
     angle_deg: f32,
@@ -154,8 +146,6 @@ impl SecondHandAnim {
         Self::default()
     }
 
-    /// Current hand angle in degrees clockwise from 12 (may overshoot the
-    /// rest angle slightly mid-transition).
     pub fn angle_deg(&self) -> f32 {
         self.angle_deg
     }
@@ -164,8 +154,6 @@ impl SecondHandAnim {
         self.delta_deg != 0.0 && self.elapsed_s < Self::DURATION_S
     }
 
-    /// Advances by `dt` seconds against wall time `now`. Returns true when
-    /// the displayed angle changed (new transition started or in flight).
     pub fn advance(&mut self, dt: f32, now: DateTime, reduced: bool) -> bool {
         let total = now.naive_unix_seconds();
         let target = (total.rem_euclid(60) as f32) * 6.0;
@@ -183,8 +171,7 @@ impl SecondHandAnim {
             self.from_deg = self.angle_deg.rem_euclid(360.0);
             let delta = (target - self.from_deg).rem_euclid(360.0);
             if reduced || delta == 0.0 || delta > 12.0 {
-                // Reduced motion, same second revisited (fall-back), or a
-                // discontinuous jump: land exactly on the second.
+
                 self.angle_deg = target;
                 self.from_deg = target;
                 self.delta_deg = 0.0;
@@ -229,7 +216,7 @@ pub struct ClockDialogState {
     tab_indicator_from: f32,
     tab_indicator_elapsed: f32,
     tab_indicator_animating: bool,
-    /// Horizontal slide view for the five tab pages.
+
     pub tab_slides: glint::SlideView,
     pub view_year: i32,
     pub view_month: u8,
@@ -241,7 +228,7 @@ pub struct ClockDialogState {
     pub month_slide_dir: f32,
     pub today_hover_t: f32,
     pub draft_title: String,
-    /// Shared edit caret/anchor byte indices into `draft_title`.
+
     pub draft_cursor: usize,
     pub draft_anchor: usize,
     pub draft_history: glint::text_input::TextEditHistory,
@@ -260,9 +247,7 @@ pub struct ClockDialogState {
     pub pomo_rounds: u8,
     pub pomo_remaining_secs: f32,
     pub pomo_running: bool,
-    /// Configured phase lengths (`pomodoroFocus`/`pomodoroBreak`
-    /// minutes, synced from prefs by the shell) and whether the
-    /// next phase auto-starts (`clockPomodoroAutoStart`).
+
     pub pomo_focus_secs: f32,
     pub pomo_break_secs: f32,
     pub pomo_auto_start: bool,
@@ -270,19 +255,18 @@ pub struct ClockDialogState {
     pub sw_elapsed_secs: f64,
     pub sw_laps: Vec<f64>,
     pub zones: Vec<String>,
-    /// Chooser visibility: stays true through the slide-out, so dismissal is
-    /// deferred until the slide reaches the bottom.
+
     pub world_searching: bool,
     pub world_query: String,
-    /// Shared edit caret/anchor byte indices into `world_query`.
+
     pub world_cursor: usize,
     pub world_anchor: usize,
     pub world_history: glint::text_input::TextEditHistory,
-    /// Target of the chooser slide: `true` while the chooser should be open.
+
     pub world_open: bool,
-    /// Vertical open/close slide for the chooser sheet (page 0 closed, 1 open).
+
     pub world_sheet: glint::SlideView,
-    /// Horizontal pager for the 3×4 city chooser gallery.
+
     pub world_pager: glint::SlideView,
     pub zone_catalog: Vec<String>,
     pub zone_catalog_source: String,
@@ -293,11 +277,9 @@ pub struct ClockDialogState {
     second_hand: SecondHandAnim,
     pub hover: Option<ClockHit>,
     pub pressed: Option<ClockHit>,
-    /// In-flight press ripple (hit, press point relative to the hit rect,
-    /// tween), baked into paint by `state_overlay` so it follows its
-    /// parent element through slides/drags/entrance transforms.
+
     pub ripple: Option<(ClockHit, (f32, f32), glint::widgets::RippleTween)>,
-    /// Blink phase shared by the dialog's editable fields.
+
     pub caret_blink: glint::widgets::CaretBlink,
 }
 
@@ -376,9 +358,6 @@ impl ClockDialogState {
         }
     }
 
-    /// Starts (or restarts) a press ripple for `hit` at `local` (press
-    /// point relative to the hit rect). `scale` is the look's motion scale
-    /// (`look.ms(1000)/1000`); reduced motion suppresses the ripple.
     pub fn start_ripple(&mut self, hit: ClockHit, local: (f32, f32), reduced: bool, scale: f32) {
         if reduced {
             self.ripple = None;
@@ -459,13 +438,11 @@ impl ClockDialogState {
 
     pub fn sync_zones(&mut self, zones_csv: &str) {
         self.zones = parse_zones(zones_csv);
-        // Saved zones are always searchable, even before any catalog load.
+
         let zones = self.zones.clone();
         self.zone_catalog = merge_zones(&[&zones, &self.zone_catalog]);
     }
 
-    /// Search results for the chooser grid: ranked matches for the current
-    /// query, or the first catalog zones (browse) while the field is empty.
     pub fn world_results(&self, limit: usize) -> Vec<String> {
         if self.world_query.trim().is_empty() {
             self.zone_catalog
@@ -479,7 +456,6 @@ impl ClockDialogState {
         }
     }
 
-    /// Total chooser matches (drives the footer count and page count).
     pub fn world_match_count(&self) -> usize {
         if self.world_query.trim().is_empty() {
             self.zone_catalog
@@ -497,15 +473,12 @@ impl ClockDialogState {
         }
     }
 
-    /// 3 columns × 4 rows of zones per gallery page.
     pub const WORLD_PAGE_SIZE: usize = 12;
 
-    /// Number of gallery pages (never zero).
     pub fn world_page_count(&self) -> usize {
         (self.world_match_count() + Self::WORLD_PAGE_SIZE - 1) / Self::WORLD_PAGE_SIZE
     }
 
-    /// Zones on the current page, already clamped to the available pages.
     #[cfg(test)]
     pub fn world_page_results(&self) -> Vec<String> {
         let all = self.world_results(usize::MAX);
@@ -520,7 +493,6 @@ impl ClockDialogState {
             .collect()
     }
 
-    /// Clamps the current page after the query or catalog changes.
     pub fn clamp_world_page(&mut self) {
         let pages = self.world_page_count().max(1);
         self.world_pager.set_page_count(pages);
@@ -548,9 +520,7 @@ impl ClockDialogState {
     }
 
     pub fn begin_world_drag(&mut self, x: f32, page_w: f32) {
-        // Dragging only makes sense on the settled-open chooser; a grab
-        // mid-settle finishes that settle instantly (position snaps to the
-        // target page, a sub-page jump the user immediately overrides).
+
         if !self.world_open || self.world_slide() < 0.999 || page_w <= 0.0 {
             return;
         }
@@ -562,23 +532,16 @@ impl ClockDialogState {
         self.world_pager.update_drag(x)
     }
 
-    /// Releases a drag: past `threshold` px it settles onto the neighbouring
-    /// page, otherwise it settles back. The painted position continues from
-    /// wherever the finger left it — no snap. Returns true when the target
-    /// page actually changed.
     pub fn end_world_drag(&mut self, threshold: f32, _page_w: f32, reduced: bool) -> bool {
         self.world_pager.reduced_motion = reduced;
         self.world_pager.end_drag(threshold)
     }
 
-    /// Abandons a drag (pointer leave / cancelled press): the gallery
-    /// settles smoothly back to the current page from the live position.
     pub fn cancel_world_drag(&mut self, reduced: bool) {
         self.world_pager.reduced_motion = reduced;
         self.world_pager.cancel_drag();
     }
 
-    /// Cached UTC offset (minutes) for a zone, refreshed hourly in `tick`.
     pub fn zone_offset(&self, zone: &str) -> Option<i32> {
         self.zone_offsets.get(zone).map(|(_, offset)| *offset)
     }
@@ -636,11 +599,6 @@ impl ClockDialogState {
         self.tab_indicator_animating = false;
     }
 
-    /// Icon-fill blend for tab `idx`: only the outgoing and incoming
-    /// tabs morph (source drains, destination fills); tabs the
-    /// indicator merely passes over stay unfilled/inactive. (The old
-    /// triangular kernel filled whichever tab the indicator was over,
-    /// flashing Calendar accent-coloured on a Today→Timer switch.)
     pub fn tab_icon_fill(&self, idx: usize) -> f32 {
         let dest = self.tab.index() as f32;
         if !self.tab_indicator_animating || (self.tab_indicator_from - dest).abs() < 0.001 {
@@ -734,13 +692,10 @@ impl ClockDialogState {
         }
     }
 
-    /// Eased second-hand angle (degrees clockwise from 12) shared by the
-    /// Today dial rotation and the World mini-clock second hands.
     pub fn second_angle_deg(&self) -> f32 {
         self.second_hand.angle_deg()
     }
 
-    /// Chooser slide progress: 0 = fully down, 1 = fully up.
     pub fn world_slide(&self) -> f32 {
         self.world_sheet.position()
     }
@@ -763,12 +718,9 @@ impl ClockDialogState {
     pub fn tick(&mut self, dt: f32, now: DateTime, look: &LookConfig, reduced: bool) -> bool {
         let dt = dt.clamp(0.0, 0.1);
         let mut changed = false;
-        // Analog second hands glide over 260ms on the tick (all tabs, so
-        // the angle is already synced when switching to Today/World).
+
         changed |= self.second_hand.advance(dt, now, reduced);
-        // Press-ripple tween advances in real time with the frame clock;
-        // reduced motion snaps it off. Painting reads the same tween, so
-        // the wave always matches the parent element's current rect.
+
         let mut ripple_finished = false;
         if let Some((_, _, tween)) = &mut self.ripple {
             if reduced {
@@ -781,9 +733,7 @@ impl ClockDialogState {
         if ripple_finished {
             self.ripple = None;
         }
-        // Daily background refresh of the IANA catalog and hourly DST-aware
-        // prefetch of all zone offsets so the World chooser never stalls on
-        // "Looking it up…".
+
         let unix_now = unix_now_secs();
         self.zone_fetcher.ensure_fresh(self.zone_catalog_at);
         let mut catalog_changed = false;
@@ -795,8 +745,7 @@ impl ClockDialogState {
                 catalog_changed = true;
                 changed = true;
             }
-            // Record the fetch time even when nothing changed, so the
-            // daily cadence holds instead of refetching every tick.
+
             self.zone_catalog_at = unix_now;
             save_catalog(&self.zone_catalog, "iana.org", self.zone_catalog_at);
         }
@@ -921,8 +870,7 @@ impl ClockDialogState {
         if self.world_pager.advance(dt) {
             changed = true;
         }
-        // The chooser slide runs even if the user leaves the World tab mid
-        // exit, so deferred dismissal always completes.
+
         let world_slide_dur = if reduced {
             0.0
         } else {
@@ -933,8 +881,7 @@ impl ClockDialogState {
         if self.world_sheet.advance(dt) {
             changed = true;
         }
-        // Dismissal is deferred: clear the query only once the chooser has
-        // finished sliding back down.
+
         if !self.world_open && self.world_sheet.position() <= 0.001 && self.world_searching {
             self.world_searching = false;
             self.world_query.clear();
@@ -967,7 +914,7 @@ impl ClockDialogState {
         }
         self.start_world_slide(false, reduced);
         if reduced {
-            // Reduced motion snaps the slide home, so dismissal is immediate.
+
             self.world_searching = false;
             self.world_query.clear();
             self.world_cursor = 0;

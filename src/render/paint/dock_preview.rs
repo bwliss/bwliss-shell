@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Pure layout, pointer state and painting for Windows-like dock previews.
+//! Pure layout, pointer state and painting for Windows-like dock.
 
 use super::*;
 use std::collections::HashMap;
@@ -22,32 +22,30 @@ const CLOSE_SIZE: f32 = 28.0;
 const CLOSE_INSET: f32 = 7.0;
 const CLOSE_HIT_SIZE: f32 = 34.0;
 
-/// One actual window preview card.
 #[derive(Clone, Debug)]
 pub struct DockPreviewCard {
     pub window_id: u64,
     pub title: String,
-    /// First workspace tag assigned to the window, when known.
+
     pub workspace: Option<u32>,
     pub focused: bool,
     pub minimized: bool,
-    /// Latest live capture for this window, if one has arrived.
+
     pub thumbnail: Option<Arc<IconAsset>>,
 }
 
-/// Input to the pure preview layout and painter.
 #[derive(Clone, Debug)]
 pub struct DockPreviewModel {
-    /// Logical output width.
+
     pub width: f32,
-    /// Logical output height.
+
     pub height: f32,
     pub app_name: String,
     pub app_icon: Option<Arc<IconAsset>>,
     pub cards: Vec<DockPreviewCard>,
-    /// Screen x of the hovered dock icon's centre.
+
     pub anchor_x: f32,
-    /// Screen y of the dock panel's top edge.
+
     pub dock_top: f32,
     pub hover: Option<usize>,
     pub close_hover: Option<usize>,
@@ -63,7 +61,7 @@ pub enum DockPreviewHit {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DockPreviewLayout {
     pub panel: Rect,
-    /// Transparent hover bridge spanning the gap to the dock panel.
+
     pub bridge: Rect,
     pub cards: Vec<Rect>,
     pub thumbs: Vec<Rect>,
@@ -302,7 +300,6 @@ pub fn dock_preview_layout(model: &DockPreviewModel, look: &LookConfig) -> DockP
     }
 }
 
-/// Close wins over activation whenever the two hit regions overlap.
 pub fn dock_preview_hit(layout: &DockPreviewLayout, x: f32, y: f32) -> Option<DockPreviewHit> {
     for (index, rect) in layout.close_hit.iter().enumerate() {
         if rect.contains(x, y) {
@@ -812,8 +809,6 @@ mod tests {
         assert_eq!(released.action, Some(DockPreviewAction::Close(0)));
         assert_eq!(state.pressed, None);
 
-        // A press that starts on the card and releases over its close
-        // button must neither activate nor close.
         apply_dock_preview_pointer(
             &mut state,
             DockPreviewPointerEvent::PressLeft(Some(DockPreviewHit::Card(1))),
@@ -824,7 +819,6 @@ mod tests {
         );
         assert_eq!(moved.action, None);
 
-        // A normal card click activates that exact card.
         apply_dock_preview_pointer(
             &mut state,
             DockPreviewPointerEvent::PressLeft(Some(DockPreviewHit::Card(1))),

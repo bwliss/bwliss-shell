@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Data models and pure helpers for the remaining Lucid widget kinds
-//! (battery detail, thermal, network, toggles, lyrics helpers, games,
-//! shortcuts, weather detail, sun, notes, todo, palette, phone, timer,
-//! photo, fetch and day-progress). Live wiring fills these from the
-//! existing status/sampler/dock sources; every parser here is pure.
+//! Data models and pure helpers for the remaining Lucid widget.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Battery detail
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BatteryState {
@@ -43,7 +35,6 @@ pub struct BatteryDevice {
     pub plugged: bool,
 }
 
-/// Lucid's eight-step battery glyph for a charge level.
 pub fn battery_level_glyph(fraction: f32, charging: bool, full: bool) -> &'static str {
     if charging {
         return "battery_charging_full";
@@ -65,7 +56,6 @@ pub fn battery_level_glyph(fraction: f32, charging: bool, full: bool) -> &'stati
     steps[idx.min(7)]
 }
 
-/// `1 h 5 m left` / `25 m to full`, or `estimating…` when no estimate yet.
 pub fn battery_time_text(minutes: Option<u32>, charging: bool) -> String {
     match minutes {
         None => "estimating…".to_string(),
@@ -83,10 +73,6 @@ pub fn battery_time_text(minutes: Option<u32>, charging: bool) -> String {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Progress (day / week / month / year elapsed)
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProgressSpan {
@@ -126,16 +112,13 @@ impl ProgressSpan {
     }
 }
 
-/// Fraction of the span containing `now` that has elapsed, `0..=1`.
-/// Time-of-day counts for day/week/month/year, matching Lucid's
-/// continuous ProgressWidget (its `doy` day index plus the day fraction).
 pub fn progress_fraction(now: DateTime, span: ProgressSpan, monday_first: bool) -> f32 {
     let day_frac =
         (now.hour as f32 * 3600.0 + now.minute as f32 * 60.0 + now.second as f32) / 86400.0;
     match span {
         ProgressSpan::Day => day_frac.clamp(0.0, 1.0),
         ProgressSpan::Week => {
-            let wd = now.weekday() as f32; // Monday = 0
+            let wd = now.weekday() as f32;
             let idx = if monday_first { wd } else { (wd + 1.0) % 7.0 };
             ((idx + day_frac) / 7.0).clamp(0.0, 1.0)
         }
@@ -152,7 +135,6 @@ pub fn progress_fraction(now: DateTime, span: ProgressSpan, monday_first: bool) 
     }
 }
 
-/// Whole days elapsed in the year (0-based, Lucid's `doy`) and total days.
 pub fn year_day_index(now: DateTime) -> (usize, usize) {
     let doy =
         (days_from_civil(now.year, now.month, now.day) - days_from_civil(now.year, 1, 1)) as usize;
@@ -160,12 +142,10 @@ pub fn year_day_index(now: DateTime) -> (usize, usize) {
     (doy, total)
 }
 
-/// Lucid `pctOf`: floored percent of a span.
 pub fn progress_pct_floor(frac: f32) -> i64 {
     (frac.clamp(0.0, 1.0) * 100.0).floor() as i64
 }
 
-/// Lucid `title(kind)` for the bars face.
 pub fn progress_title(now: DateTime, span: ProgressSpan) -> String {
     match span {
         ProgressSpan::Day => "Today".to_string(),
@@ -175,7 +155,6 @@ pub fn progress_title(now: DateTime, span: ProgressSpan) -> String {
     }
 }
 
-/// Lucid `of(kind)` for the ring centre.
 pub fn progress_of_text(now: DateTime, span: ProgressSpan) -> String {
     match span {
         ProgressSpan::Day => "of the day".to_string(),
@@ -185,13 +164,12 @@ pub fn progress_of_text(now: DateTime, span: ProgressSpan) -> String {
     }
 }
 
-/// End of the span containing `now`, as a naive day count (Lucid `bounds`).
 fn progress_span_end_days(now: DateTime, span: ProgressSpan, monday_first: bool) -> i64 {
     let today = days_from_civil(now.year, now.month, now.day);
     match span {
         ProgressSpan::Day => today + 1,
         ProgressSpan::Week => {
-            let wd = now.weekday() as i64; // Monday = 0
+            let wd = now.weekday() as i64;
             let back = if monday_first { wd } else { (wd + 1) % 7 };
             today - back + 7
         }
@@ -207,7 +185,6 @@ fn progress_span_end_days(now: DateTime, span: ProgressSpan, monday_first: bool)
     }
 }
 
-/// Lucid `remaining(kind)`: "45 min left", "2 h 5 min left", "3 days left".
 pub fn progress_remaining(now: DateTime, span: ProgressSpan, monday_first: bool) -> String {
     let end_secs = progress_span_end_days(now, span, monday_first) * 86_400;
     let mins = ((end_secs - now.naive_unix_seconds()).max(0) / 60).max(0);
@@ -231,7 +208,6 @@ pub fn progress_remaining(now: DateTime, span: ProgressSpan, monday_first: bool)
     }
 }
 
-/// Zero-based month (0 = January) of the year-day at `index`.
 pub fn month_of_year_day(year: i32, index: usize) -> u8 {
     let mut rest = index as i64;
     for month in 1..=12u8 {
@@ -244,16 +220,10 @@ pub fn month_of_year_day(year: i32, index: usize) -> u8 {
     11
 }
 
-// ---------------------------------------------------------------------------
-// Sun
-// ---------------------------------------------------------------------------
-
 pub fn wrap_minutes(value: i32) -> i32 {
     value.rem_euclid(1440)
 }
 
-/// Sun position for `now_min` between `rise` and `set` (minutes of day):
-/// `day_pos` 0..1 across the lit arc, `up` whether the sun is up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SunPosition {
     pub up: bool,
@@ -291,7 +261,6 @@ pub fn sun_position(now_min: u16, rise: u16, set: u16, tomorrow_rise: u16) -> Su
     }
 }
 
-/// Lucid `span(min)`: "45 min", "2 h" or "2 h 5 min" (no zero minutes).
 pub fn sun_span(minutes: u16) -> String {
     let h = minutes / 60;
     let m = minutes % 60;
@@ -304,7 +273,6 @@ pub fn sun_span(minutes: u16) -> String {
     }
 }
 
-/// `2 h 5 m` / `25 m` countdown text for the next sun event.
 pub fn sun_countdown(minutes: u16) -> String {
     if minutes >= 60 {
         format!("{} h {} m", minutes / 60, minutes % 60)
@@ -313,22 +281,16 @@ pub fn sun_countdown(minutes: u16) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Thermal
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct FanInfo {
     pub name: String,
     pub rpm: f32,
-    /// Reported `fanN_max` ceiling when the hwmon chip exposes one
-    /// (0 = unknown; Lucid then scales by the fastest seen, floored
-    /// at 4000 rpm).
+
     pub peak_rpm: f32,
 }
 
 impl FanInfo {
-    /// Lucid per-fan level: rpm over its own peak.
+
     pub fn level(&self) -> f32 {
         let top = if self.peak_rpm > 0.0 {
             self.peak_rpm.max(self.rpm)
@@ -373,7 +335,6 @@ impl ThermalInfo {
         self.gpu_temp_c.is_some() || self.gpu_load.is_some()
     }
 
-    /// Mean of the per-fan levels (Lucid's rings fan arc).
     pub fn fan_level(&self) -> f32 {
         if self.fans.is_empty() {
             return 0.0;
@@ -390,8 +351,6 @@ impl ThermalInfo {
     }
 }
 
-/// Parses one hwmon fan line of the form `label|fan1_input|rpm` files are
-/// read by the sampler; this pure helper parses a `name=rpm` sample line.
 pub fn parse_fan_sample(line: &str) -> Option<FanInfo> {
     let (name, rpm) = line.split_once('=')?;
     let rpm = rpm.trim().parse::<f32>().ok()?;
@@ -404,10 +363,6 @@ pub fn parse_fan_sample(line: &str) -> Option<FanInfo> {
         peak_rpm: 0.0,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Network detail
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NetworkInfo {
@@ -427,7 +382,6 @@ impl NetworkInfo {
     }
 }
 
-/// Lucid NetworkWidget `rate()`: bytes/s rendered as MB/s or Mbit/s.
 pub fn format_network_rate(bytes_per_sec: f32, bits: bool) -> String {
     let base = if bits { 1000.0 } else { 1024.0 };
     let units: [&str; 4] = if bits {
@@ -451,10 +405,6 @@ pub fn format_network_rate(bytes_per_sec: f32, bits: bool) -> String {
         format!("{} {}", v.round() as i64, units[i])
     }
 }
-
-// ---------------------------------------------------------------------------
-// Quick toggles
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToggleInfo {
@@ -486,10 +436,6 @@ pub fn toggle_label(key: &str) -> &'static str {
         _ => "",
     }
 }
-
-// ---------------------------------------------------------------------------
-// Todo (stored as JSON [{"t":..,"d":..}] in the `items` opt, Lucid format)
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TodoItem {
@@ -526,10 +472,8 @@ pub fn parse_todo_items(raw: &str) -> Vec<TodoItem> {
     out
 }
 
-/// Serialises back to Lucid's exact `items` string format.
 pub fn todo_items_to_opt(items: &[TodoItem]) -> String {
-    // Manual build: Lucid's exact `{"t":...,"d":...}` key order (serde's
-    // Map would sort keys alphabetically without preserve_order).
+
     let parts: Vec<String> = items
         .iter()
         .take(MAX_TODO_ITEMS)
@@ -549,7 +493,6 @@ impl TodoItem {
         items.iter().filter(|it| it.done).count()
     }
 
-    /// First open item with its index in the full list.
     pub fn next_up(items: &[TodoItem]) -> Option<(usize, &str)> {
         items
             .iter()
@@ -558,8 +501,6 @@ impl TodoItem {
             .map(|(i, it)| (i, it.text.as_str()))
     }
 
-    /// Rows to show, each carrying its index in the full list so a duplicate
-    /// title cannot toggle its twin (Lucid's `shown`).
     pub fn shown(items: &[TodoItem], hide_done: bool) -> Vec<(usize, &TodoItem)> {
         items
             .iter()
@@ -568,10 +509,6 @@ impl TodoItem {
             .collect()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Notes helpers
-// ---------------------------------------------------------------------------
 
 pub fn note_word_count(text: &str) -> usize {
     let trimmed = text.trim();
@@ -582,7 +519,6 @@ pub fn note_word_count(text: &str) -> usize {
     }
 }
 
-/// Lucid NotesWidget `ago()`: relative edit time from epoch milliseconds.
 pub fn note_edited_ago(edited_ms: u64, now_ms: u64) -> String {
     if edited_ms == 0 || now_ms <= edited_ms {
         return String::new();
@@ -595,15 +531,10 @@ pub fn note_edited_ago(edited_ms: u64, now_ms: u64) -> String {
     } else if secs < 86400 {
         format!("edited {} h ago", secs / 3600)
     } else {
-        // `edited d MMM` needs a civil date; the painters pass formatted
-        // text for the long form, this stays deterministic for tests.
+
         format!("edited {} d ago", secs / 86400)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Palette
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaletteRole {
@@ -619,10 +550,6 @@ pub const PALETTE_SCHEME_STEPS: [f32; 5] = [75.0, 62.0, 50.0, 38.0, 28.0];
 pub fn rgb_to_hex(rgb: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
 }
-
-// ---------------------------------------------------------------------------
-// Phone (KDE Connect model; live pairing is not wired, see limitations)
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhoneInfo {
@@ -647,7 +574,6 @@ impl PhoneInfo {
         }
     }
 
-    /// Lucid `statusLine`: "Connected · 5G · charging" (bits joined).
     pub fn status_line(&self) -> String {
         if !self.connected {
             return String::new();
@@ -662,10 +588,6 @@ impl PhoneInfo {
         bits.join(" · ")
     }
 }
-
-// ---------------------------------------------------------------------------
-// Timer
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TimerInfoData {
@@ -697,22 +619,16 @@ pub fn parse_timer_presets(raw: &str) -> Vec<u32> {
     }
 }
 
-/// `1:05` / `25:00` countdown text (Lucid Chrono style: no hour rollover).
 pub fn format_countdown_ms(ms: u64) -> String {
     let total_secs = (ms + 999) / 1000;
     format!("{}:{:02}", total_secs / 60, total_secs % 60)
 }
 
-/// `1:23.45` stopwatch text with hundredths.
 pub fn format_stopwatch_ms(ms: u64) -> String {
     let secs = ms / 1000;
     let hundredths = (ms % 1000) / 10;
     format!("{}:{:02}.{:02}", secs / 60, secs % 60, hundredths)
 }
-
-// ---------------------------------------------------------------------------
-// Photo frame
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhotoItem {
@@ -723,8 +639,6 @@ pub struct PhotoItem {
 pub const MAX_PHOTOS: usize = 512;
 pub const MAX_PHOTO_SCAN_BYTES: u64 = 64 * 1024;
 
-/// Scans `folder` (non-recursive, like Lucid's FolderListModel) for images,
-/// oldest-modified first (Lucid sorts by time ascending).
 pub fn scan_photos(folder: &Path) -> Vec<PhotoItem> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
@@ -757,9 +671,6 @@ pub fn scan_photos(folder: &Path) -> Vec<PhotoItem> {
     out
 }
 
-/// Which photo shows at `now_secs`: rotates every `every_minutes` when > 0,
-/// otherwise always the first. Deterministic rotation instead of Lucid's
-/// random shuffle so frames are stable across repaints.
 pub fn photo_pick(count: usize, now_secs: i64, every_minutes: u32) -> usize {
     if count == 0 {
         return 0;
@@ -771,7 +682,6 @@ pub fn photo_pick(count: usize, now_secs: i64, every_minutes: u32) -> usize {
     (step as usize) % count
 }
 
-/// `18 December 2026` caption (Lucid frame chip / polaroid date).
 pub fn photo_date_label(modified_secs: i64) -> String {
     if modified_secs <= 0 {
         return String::new();
@@ -784,8 +694,7 @@ pub fn photo_folder(source: &str) -> Option<PathBuf> {
     let home = home_dir()?;
     match source {
         "wallpapers" => {
-            // Bwliss keeps wallpapers under the same XDG pictures dir by
-            // default; the configured dir wins when set via env override.
+
             if let Some(dir) = std::env::var_os("BWLISS_WALLPAPER_DIR") {
                 let path = PathBuf::from(dir);
                 if path.is_absolute() {
@@ -798,10 +707,6 @@ pub fn photo_folder(source: &str) -> Option<PathBuf> {
         _ => Some(home.join("Pictures")),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Games (Steam library, ported from Lucid's steam-library.py semantics)
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GameInfo {
@@ -829,8 +734,6 @@ pub fn games_ordered(games: &[GameInfo], by_name: bool) -> Vec<GameInfo> {
     out
 }
 
-/// Minimal VDF tokenizer matching steam-library.py's `parse_vdf`:
-/// nested `"key" "value"` / `"key" { ... }` maps with lower-cased keys.
 pub fn parse_vdf_flat(text: &str) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     let mut key: Option<String> = None;
@@ -846,8 +749,6 @@ pub fn parse_vdf_flat(text: &str) -> std::collections::HashMap<String, String> {
     out
 }
 
-/// Every value stored under `want` (case-insensitive), in file order —
-/// libraryfolders.vdf repeats `path` per library.
 pub fn vdf_all_values(text: &str, want: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut key: Option<String> = None;
@@ -927,9 +828,6 @@ pub fn parse_appmanifest(text: &str) -> Option<GameInfo> {
     })
 }
 
-/// Scans the first Steam root that has a `steamapps` dir (native, then
-/// flatpak), mirroring steam-library.py's root search. Returns
-/// `(found_steam, games)` sorted most-recent-first.
 pub fn scan_steam_library() -> (bool, Vec<GameInfo>) {
     let Some(home) = home_dir() else {
         return (false, Vec::new());
@@ -957,7 +855,6 @@ pub fn scan_steam_library() -> (bool, Vec<GameInfo>) {
         return (false, Vec::new());
     };
 
-    // library folders: root plus every `path` in libraryfolders.vdf
     let mut libraries = vec![root.clone()];
     if let Some(text) = read_text_bounded(&root.join("steamapps/libraryfolders.vdf"), 256 * 1024) {
         for path in vdf_all_values(&text, "path") {
@@ -968,7 +865,6 @@ pub fn scan_steam_library() -> (bool, Vec<GameInfo>) {
         }
     }
 
-    // last-played history across users (latest wins)
     let mut history: std::collections::HashMap<String, (u64, u64)> =
         std::collections::HashMap::new();
     let userdata = root.join("userdata");
@@ -978,9 +874,7 @@ pub fn scan_steam_library() -> (bool, Vec<GameInfo>) {
             let Some(text) = read_text_bounded(&cfg, 1024 * 1024) else {
                 continue;
             };
-            // Per-app maps are flattened away by the flat parser; recover
-            // (lastplayed, playtime) pairs by scanning tokens sequentially:
-            // the appid key sits two tokens before its "lastplayed" entry.
+
             let tokens = vdf_tokens(&text);
             let mut i = 0usize;
             while i + 2 < tokens.len() {
@@ -1048,7 +942,7 @@ pub fn scan_steam_library() -> (bool, Vec<GameInfo>) {
                                 if f.file_name().to_string_lossy() == *candidate {
                                     return f.path().to_string_lossy().to_string();
                                 }
-                                // hashed subfolders (newer clients)
+
                                 if f.path().is_dir() {
                                     let p = f.path().join(candidate);
                                     if p.is_file() {
@@ -1071,20 +965,12 @@ pub fn scan_steam_library() -> (bool, Vec<GameInfo>) {
     (true, games_ordered(&games, false))
 }
 
-// ---------------------------------------------------------------------------
-// Shortcuts (dock pinned apps)
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShortcutApp {
     pub name: String,
     pub icon: String,
     pub app_id: String,
 }
-
-// ---------------------------------------------------------------------------
-// Fetch
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FetchInfo {
@@ -1123,7 +1009,7 @@ impl FetchInfo {
             },
         );
         add("terminal", "Shell", self.shell.clone());
-        // Bwliss is the shell showing the desktop; Hyprland/KitWM is the WM.
+
         add("dashboard", "WM", "Bwliss".to_string());
         let cpu = if self.cpu_model.is_empty() {
             String::new()
@@ -1174,7 +1060,6 @@ pub fn format_duration_secs(secs: u64) -> String {
     }
 }
 
-/// Parses `/etc/os-release` style `KEY=value` lines (quotes stripped).
 pub fn parse_os_release(text: &str) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     for line in text.lines() {
@@ -1196,7 +1081,6 @@ pub fn parse_uptime_secs(text: &str) -> Option<u64> {
         .map(|v| v as u64)
 }
 
-/// `model name` lines from `/proc/cpuinfo` plus a core count.
 pub fn parse_cpu_model(text: &str) -> (String, String) {
     let mut model = String::new();
     let mut cores = 0u32;
@@ -1214,8 +1098,6 @@ pub fn parse_cpu_model(text: &str) -> (String, String) {
     (model, cores.to_string())
 }
 
-/// Best-effort live fetch snapshot from /proc + /etc/os-release. Pure
-/// parsers above cover the testable surface; this only reads bounded files.
 pub fn sample_fetch_info(system: &SystemInfo) -> FetchInfo {
     let mut info = FetchInfo {
         ram_used_gb: system.ram_used_gb,
@@ -1231,7 +1113,7 @@ pub fn sample_fetch_info(system: &SystemInfo) -> FetchInfo {
             .unwrap_or_default();
     }
     if let Some(text) = read_text_bounded(Path::new("/proc/version"), 4096) {
-        // "Linux version 6.x ..." -> kernel release is the third token.
+
         if let Some(release) = text.split_whitespace().nth(2) {
             info.kernel = bounded_text(release, 64);
         }

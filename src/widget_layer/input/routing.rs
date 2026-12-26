@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Desktop-layer press/motion/release/wheel/key routing entry points.
+//! Desktop-layer press/motion/release/wheel/key routing entry.
 
 use super::*;
 
 impl WidgetInput {
-    /// Left press routing for the desktop layer. Order mirrors Lucid's
-    /// stacking: text field, options sheet, desktop menu, panel sheet,
-    /// immersive toolbar, remove badge, media controls, then card
-    /// drag/resize, then the empty-desktop marquee.
+
     #[allow(clippy::too_many_arguments)]
     pub fn press_left(
         &mut self,
@@ -23,8 +20,6 @@ impl WidgetInput {
         let mut result = RouteResult::default();
         self.sync_edit_screen(w, h, primary);
 
-        // Inline field: a press inside keeps focus; anywhere else follows
-        // the field's click-away rule, then the press itself continues.
         if self.text_edit.is_some() {
             let field_action = self.field_action();
             let inside = self.context_target(x, y).is_some_and(|(uid, action)| {
@@ -44,15 +39,12 @@ impl WidgetInput {
             self.text_press_outside(board, x, y, w, h, &mut result);
         }
 
-        // Desktop-icon confirmation modal owns the desktop while up.
         if self.icon_confirm.is_some() {
             self.icon_confirm_press(x, y);
             result.consumed = true;
             return result;
         }
 
-        // Options sheet (overlay): inside presses target the sheet,
-        // outside presses dismiss it. A fading sheet takes no input.
         if self.menu.as_ref().is_some_and(|menu| menu.open) {
             if let Some(layout) = self.menu_layout_for(board, w, h, screens, primary) {
                 if layout.card.contains(x, y) {
@@ -70,7 +62,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Empty-desktop menu (overlay): same dismiss rule.
         if self.desktop_menu.open {
             let layout = desktop_layout(&self.desktop_menu, w, h, self.scale(), self.reserved);
             if layout.card.contains(x, y) {
@@ -83,7 +74,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Panel sheet.
         if self.panel.open {
             let layout = panel_layout(&self.panel, board, w, h, self.scale(), primary);
             if layout.sheet.contains(x, y) {
@@ -120,8 +110,7 @@ impl WidgetInput {
                 result.consumed = true;
                 return result;
             }
-            // Outside the sheet: cards below still take the press; an
-            // empty press closes the panel (deck catcher parity).
+
             if self.badge_at(board, x, y, w, h).is_some() {
                 self.badge_pressed = self.badge_at(board, x, y, w, h);
                 result.consumed = true;
@@ -129,7 +118,6 @@ impl WidgetInput {
             }
         }
 
-        // Immersive toolbar.
         if self.edit.is_active() && self.edit.drag.is_none() {
             let changed = self.changed_now(board);
             if let Some(tool) = self.toolbar_at(x, y, w, h, self.toolbar_can_undo(), changed) {
@@ -139,23 +127,17 @@ impl WidgetInput {
             }
         }
 
-        // Desktop icons sit under the widgets (the grid avoids their
-        // cells) but over the bare desktop: a press on one selects it
-        // instead of starting a marquee.
         if !self.edit.is_active() && self.icon_press(board, x, y, w, h, primary, additive) {
             result.consumed = true;
             return result;
         }
 
-        // Media controls win over card drags (Lucid bodies over dragArea).
         self.press(x, y);
         if self.pressed.is_some() {
             result.consumed = true;
             return result;
         }
 
-        // Inline fields (GitHub user, Notes body, Todo adder) take focus
-        // instead of starting a drag.
         if let Some((uid, action)) = self.context_target(x, y) {
             let field = match action {
                 WidgetAction::GithubEditUser => Some(TextFieldKind::GithubUser),
@@ -179,7 +161,7 @@ impl WidgetInput {
                 self.place_inline_caret_at(board, w, h, x, y, false);
                 self.text_press = true;
                 self.text_drag = true;
-                // Release must not re-fire the field as a click action.
+
                 self.cancel();
                 result.consumed = true;
                 return result;
@@ -248,8 +230,7 @@ impl WidgetInput {
                     result.consumed = true;
                     return result;
                 }
-                // Any press on bare desktop lets the selected widgets go
-                // (Lucid clears even for an additive marquee).
+
                 let _ = additive;
                 self.edit.select(None);
                 self.icon_selected.clear();
@@ -270,8 +251,6 @@ impl WidgetInput {
         result
     }
 
-    /// Right press routing: sheet transfer/dismiss, panel swallow,
-    /// card right-drag candidate, or empty-desktop menu request.
     pub fn press_right(
         &mut self,
         board: &mut WidgetBoard,
@@ -286,8 +265,7 @@ impl WidgetInput {
         if self.text_edit.is_some() {
             self.text_press_outside(board, x, y, w, h, &mut result);
         }
-        // An open sheet's overlay takes the press: right-press carries it
-        // to another card, anything else just closes it.
+
         if self.menu.as_ref().is_some_and(|menu| menu.open) || self.desktop_menu.open {
             let target = match self.edit.hit_test(board, x, y, w, h, 1.0) {
                 EditHit::Widget { ref uid, .. } | EditHit::Resize { ref uid, .. } => {
@@ -323,7 +301,7 @@ impl WidgetInput {
                 return result;
             }
         }
-        // Right press on an icon opens its menu (rows from the glue).
+
         if !self.edit.is_active() && self.icon_confirm.is_none() {
             if let Some(key) = self.icon_at(board, x, y, w, h, primary) {
                 self.icon_select(&key, false);
@@ -356,7 +334,7 @@ impl WidgetInput {
                 result.consumed = true;
             }
             EditHit::Empty => {
-                // Any press on bare desktop lets the selected widgets go.
+
                 self.edit.select(None);
                 if self.panel.open {
                     self.close_panel();
@@ -371,8 +349,6 @@ impl WidgetInput {
         result
     }
 
-    /// Motion routing. Always refreshes media/widget hover first; sheets,
-    /// drags and the marquee then consume what they need.
     #[allow(clippy::too_many_arguments)]
     pub fn route_motion(
         &mut self,
@@ -398,8 +374,6 @@ impl WidgetInput {
             self.icon_hover = None;
         }
 
-        // Icon drags follow the pointer 1:1 until release snaps them
-        // to a cell (see `icon_release`).
         if self.icon_drag_motion(board, x, y, w, h, primary) {
             result.consumed = true;
             return result;
@@ -442,8 +416,7 @@ impl WidgetInput {
                     .get(*index)
                     .is_some_and(|row| !row.disabled)
             });
-            // Keep the last highlight across thin separator gaps inside
-            // the card so moving between sections never blinks.
+
             let next = if hit.is_none() && layout.card.contains(x, y) {
                 self.desktop_menu.lit
             } else {
@@ -456,7 +429,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Gallery tile becoming a carried ghost.
         if self.panel.open && self.panel.ghost.is_none() {
             if let Some((kind, variant, px, py, preview)) = self.panel.tile_press.clone() {
                 if (x - px).abs() > 6.0 || (y - py).abs() > 6.0 {
@@ -541,7 +513,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Right-drag candidate becomes a drag past Lucid's 4px threshold.
         if let Some(drag) = self.press_drag.as_ref() {
             if drag.via_right && !drag.started {
                 let travel_x = (x - drag.press.0).abs();
@@ -561,8 +532,7 @@ impl WidgetInput {
                 return result;
             }
             if drag.started {
-                // Tap slop (Lucid WidgetTap): a wiggle under 4px still
-                // counts as a tap; past it the card follows the pointer.
+
                 let slop = !drag.resize
                     && !drag.via_right
                     && !self.board_changed_since(board, drag)
@@ -570,7 +540,7 @@ impl WidgetInput {
                 if !slop {
                     self.edit.pointer_motion(board, x, y);
                 }
-                // Release persists the final position. Motion only updates the preview.
+
                 let moved_now = self.board_changed_since(board, drag);
                 if let Some(active) = self.press_drag.as_mut() {
                     active.moved = moved_now || active.moved;
@@ -585,7 +555,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Marquee.
         if let Some(mut marquee) = self.marquee.clone() {
             marquee.bx = x.clamp(0.0, w);
             marquee.by = y.clamp(0.0, h);
@@ -597,8 +566,7 @@ impl WidgetInput {
             if marquee.dragging {
                 let rect = marquee.rect();
                 self.edit.marquee = Some(rect);
-                // The press already let the old selection go; the box
-                // alone decides what is caught now.
+
                 let _ = marquee.additive;
                 self.edit.apply_marquee(board, rect, w, h, 1.0);
                 if !self.edit.is_active() && self.edit.selection.is_empty() {
@@ -623,7 +591,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Panel scrollbar drag follows the pointer 1:1.
         if self.panel.open && self.panel.pressed == Some(PanelHit::Scrollbar) {
             let layout = panel_layout(&self.panel, board, w, h, self.scale(), primary);
             self.panel_scrollbar_to(&layout, y);
@@ -631,8 +598,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Panel hover (sheet rows/tiles) and badge hover. Hovering a
-        // Placed row outlines its card on the desktop (Lucid `spotUid`).
         if self.panel.open {
             let layout = panel_layout(&self.panel, board, w, h, self.scale(), primary);
             if layout.sheet.contains(x, y) {
@@ -673,9 +638,6 @@ impl WidgetInput {
         result
     }
 
-    /// Left release routing. Returns `consumed` when the desktop layer
-    /// handled the release; otherwise the glue runs its normal
-    /// media/widget/calendar release flow (click without travel).
     #[allow(clippy::too_many_arguments)]
     pub fn release_left(
         &mut self,
@@ -702,8 +664,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Desktop-icon confirmation, then icon activation (double-click
-        // opens); both sit above every card release path below.
         if self.icon_confirm_release(x, y, &mut result) {
             result.consumed = true;
             return result;
@@ -760,7 +720,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Ghost drop/abandon.
         if self.panel.ghost.as_ref().is_some_and(|ghost| ghost.carried) {
             let ghost = self.panel.ghost.clone().unwrap();
             let before = board.clone();
@@ -777,7 +736,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Panel sheet release.
         if self.panel.open && self.panel.pressed.is_some() {
             let layout = panel_layout(&self.panel, board, w, h, self.scale(), primary);
             let hit = self.panel_hit_at(&layout, x, y);
@@ -785,7 +743,7 @@ impl WidgetInput {
             let tile_candidate = self.panel.tile_press.clone();
             if pressed == hit {
                 if let Some(PanelHit::Tile(kind, variant)) = pressed.clone() {
-                    // Click-add only when the press never became a carry.
+
                     if tile_candidate.is_some() {
                         self.panel.tile_press = None;
                         let executed = self.execute_panel_hit(
@@ -812,7 +770,6 @@ impl WidgetInput {
             self.panel.tile_press = None;
         }
 
-        // Toolbar release.
         if self.toolbar_pressed.is_some() {
             let pressed = self.toolbar_pressed.take();
             let changed = self.changed_now(board);
@@ -828,7 +785,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Remove badge release.
         if self.badge_pressed.is_some() {
             let pressed = self.badge_pressed.take();
             let hit = self.badge_at(board, x, y, w, h);
@@ -846,7 +802,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Marquee release keeps the selection.
         if self.marquee.is_some() {
             self.marquee = None;
             self.edit.marquee = None;
@@ -854,7 +809,6 @@ impl WidgetInput {
             return result;
         }
 
-        // Card drag/resize release.
         if let Some(drag) = self.press_drag.take() {
             self.edit.pointer_release(board);
             let moved = drag.moved || self.board_changed_since(board, &drag);
@@ -865,7 +819,7 @@ impl WidgetInput {
                 result.consumed = true;
             } else {
                 result.board_changed = drag.raised_changed;
-                // Click without travel: glue runs the normal release flow.
+
                 result.consumed = false;
             }
             return result;
@@ -874,8 +828,6 @@ impl WidgetInput {
         result
     }
 
-    /// Right release routing: right-drag ends the move; a still press
-    /// toggles the card's sheet at the press point.
     pub fn release_right(&mut self, board: &mut WidgetBoard, x: f32, y: f32) -> RouteResult {
         let mut result = RouteResult::default();
         let Some(drag) = self.press_drag.take() else {
@@ -900,8 +852,6 @@ impl WidgetInput {
         result
     }
 
-    /// Jumps the panel scroll to the scrollbar track position `y`
-    /// (press/drag on the thumb, 1:1 like the settings pane bar).
     pub(super) fn panel_scrollbar_to(
         &mut self,
         layout: &super::super::desktop::PanelLayout,
@@ -929,7 +879,6 @@ impl WidgetInput {
         self.panel.scroll_targets[index] = next;
     }
 
-    /// Wheel routing for sheets. Returns true when consumed.
     pub fn route_wheel(
         &mut self,
         board: &WidgetBoard,
@@ -982,7 +931,6 @@ impl WidgetInput {
         false
     }
 
-    /// Keyboard routing for the desktop layer. Returns `(consumed, result)`.
     #[allow(clippy::too_many_arguments)]
     pub fn route_key(
         &mut self,
@@ -996,20 +944,16 @@ impl WidgetInput {
         let mut result = RouteResult::default();
         self.sync_edit_screen(w, h, primary);
 
-        // Inline fields (GitHub user, Notes body, Todo adder). Each field
-        // owns the keys while it is up, using the shared edit state for
-        // selection, navigation, clipboard shortcuts and undo/redo.
         if self.text_edit.is_some() {
             match key {
                 DesktopKey::Escape => {
                     match self.text_kind {
-                        // Notes text is already saved per keystroke; Esc
-                        // just finishes (Lucid commits + ends).
+
                         TextFieldKind::Notes => {
                             self.commit_notes_keystroke(board, &mut result);
                             self.end_text();
                         }
-                        // GitHub discards; Todo clears its draft (Lucid).
+
                         _ => self.cancel_text(),
                     }
                     return (true, result);
@@ -1038,7 +982,6 @@ impl WidgetInput {
             }
         }
 
-        // Empty-desktop menu keys.
         if self.desktop_menu.open {
             let state = &self.desktop_menu;
             let at = state.lit;
@@ -1094,14 +1037,10 @@ impl WidgetInput {
             }
         }
 
-        // Desktop-icon keys (confirm dialog, selection, delete/open).
         if self.route_icon_key(key, w, h, &mut result) {
             return (true, result);
         }
 
-        // Options sheet keyboard: Escape closes, arrows/Tab/Home/End move
-        // the lit target, Enter/Space activates it; anything else falls
-        // through (Ctrl+Z still undoes the edit underneath).
         if self.menu.as_ref().is_some_and(|menu| menu.open) {
             match key {
                 DesktopKey::Escape => {
@@ -1136,7 +1075,6 @@ impl WidgetInput {
             }
         }
 
-        // Widget panel keys.
         if self.panel.open {
             if self.panel.search_focus {
                 if let Some((handled, changed)) = self.apply_panel_text_key(&key, &mut result) {
@@ -1207,7 +1145,6 @@ impl WidgetInput {
             }
         }
 
-        // Immersive edit keys.
         if self.edit.is_active() {
             match key {
                 DesktopKey::CtrlZ => {
@@ -1244,8 +1181,7 @@ impl WidgetInput {
             return None;
         }
         let usable = |index: usize| !rows[index].disabled;
-        // Signed wrap: From::None + Down is the first row, + Up the last;
-        // Some(at) steps with wrap in the pressed direction.
+
         let start: i64 = match from {
             Some(at) => at as i64,
             None => {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The live Control Centre with a selection layer and editing controls.
+//! The live Control Centre with a selection layer and editing.
 
 use super::super::{
     capped_text, ControlCentreAnim, ControlCentreBlockKind, CustomTileField, GaugeRole,
@@ -238,7 +238,7 @@ pub fn paint_studio_context_overlay(
                 paint_custom_tile_editor(&mut ov, model, theme, look, editor);
             } else {
                 let vp = ctx.tile_viewport;
-                // Crisp hairline divider above the scrollable tile list.
+
                 ov.round_rect(
                     vp.x,
                     vp.y - look.dp(4.0),
@@ -265,7 +265,6 @@ pub fn paint_studio_context_overlay(
                     (clip_y1 - clip_y0).max(0.0),
                 ]);
 
-                // Animated Material 3 scrollbar beside the tile list when content overflows.
                 if let Some(metrics) = ctx.tile_scrollbar {
                     glint::widgets::scrollbar_animated(
                         &mut ov,
@@ -278,7 +277,6 @@ pub fn paint_studio_context_overlay(
                     );
                 }
 
-                // Hairline divider separating the scrollable list from [+ Custom tile].
                 ov.round_rect(
                     vp.x,
                     vp.bottom() + look.dp(3.5),
@@ -459,11 +457,11 @@ fn paint_live_panel(
         }
     }
     if page.custom.is_none() {
-        // The legacy page can show an extra power row when supported.
+
         super::super::paint_power_block(scene, model, page, theme, look, anim);
     }
     let drag = model.studio_drag.as_ref().filter(|drag| drag.activated);
-    // Animated dimmed destination ghost preview showing where the dragged widget will land.
+
     if anim.studio_ghost_alpha > 0.01 {
         if let Some([gx, gy, gw, gh]) = anim.studio_ghost_rect {
             let ga = anim.studio_ghost_alpha.clamp(0.0, 1.0);
@@ -537,7 +535,7 @@ fn paint_live_panel(
             rgba(theme.primary, lift * 0.10),
             rgba(theme.primary, alpha * (1.0 - 0.35 * lift)),
         );
-        // Floating hover/selected controls: `×` remove (top-left), `edit` (top-right), resize (bottom-right).
+
         let badge_t = anim
             .studio_hover_badge(kind)
             .max(if selected && drag.is_none() { 1.0 } else { 0.0 });
@@ -640,7 +638,7 @@ fn paint_live_panel(
                 );
             }
         }
-        // Floating W × H badge pill while resizing this widget.
+
         if let Some(d) = drag.filter(|d| d.resizing && d.index == index) {
             let spot = d
                 .resize_target_spot()
@@ -871,7 +869,6 @@ fn paint_studio_inspector(
     );
     ctrl!(insp.remove, "delete", StudioAction::RemoveBlock(insp.index));
 
-    // Style chips row
     if let Some((_, _, first)) = insp.style_chips.first() {
         let lbl_sz = look.fs(9.5).max(8.0);
         scene.text(
@@ -1087,7 +1084,6 @@ fn paint_custom_tile_editor(
         color_alpha(rgba(theme.primary, 1.0), 0.4),
     );
 
-    // Live Tile Preview Pill
     let pr = editor_layout.preview;
     scene.round_rect(
         pr.x,
@@ -1137,7 +1133,6 @@ fn paint_custom_tile_editor(
         TextAnchor::End,
     );
 
-    // Interactive Text Fields (with caret blink on the active field)
     let text_sz = look.fs(11.5).max(9.0);
     for &(field, fr) in &editor_layout.fields {
         let focused_field = editor.field == field;
@@ -1208,7 +1203,6 @@ fn paint_custom_tile_editor(
         }
     }
 
-    // Quick Material Icon Picker Chips
     for &(glyph, ir) in &editor_layout.icon_chips {
         let active = tile.icon.trim() == glyph;
         let target = ControlCentreTarget::Studio(StudioAction::PickCustomTileIcon(glyph));
@@ -1248,7 +1242,6 @@ fn paint_custom_tile_editor(
         );
     }
 
-    // Done button
     paint_small_chip(
         scene,
         editor_layout.done,

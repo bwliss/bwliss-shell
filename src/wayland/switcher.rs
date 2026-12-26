@@ -4,9 +4,6 @@
 use super::*;
 
 impl App {
-    // -----------------------------------------------------------------
-    // Window switcher
-    // -----------------------------------------------------------------
 
     pub(super) fn switcher_windows_now(&self) -> Vec<SwitcherWindow> {
         let active_workspace = self

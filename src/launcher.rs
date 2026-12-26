@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Launcher query state, ranked desktop results and the Lucid search modes.
+//! Launcher query state, ranked desktop results and the Lucid.
 
 use std::collections::HashMap;
 use std::fs;
@@ -28,13 +28,9 @@ const MAX_CLIPBOARD_BYTES: u64 = 512 * 1024;
 const MAX_DESKTOP_ACTION_BYTES: u64 = 256 * 1024;
 
 pub const EMBEDDED_ICON: &str = "\u{2022}";
-/// Glyph marker used by the calculator result card. The painter recognises
-/// this value and draws the row in display type; it survives the wayland
-/// bridge through `LauncherRow::glyph` without changing `LauncherRow`.
+
 pub const CALC_GLYPH: &str = "calculate";
-/// Trailing-value prefix carrying the Return action label ("Open", "Copy",
-/// "Switch", "Settings", "Browser", "Run", "Terminal") through
-/// `LauncherResult::trailing` and `LauncherRow::trailing`.
+
 pub const TRAILING_HINT_PREFIX: &str = "hint:";
 
 mod modes;
@@ -58,7 +54,6 @@ pub struct LauncherTheme {
     pub description: String,
 }
 
-/// The built-in catalogue from Lucid `Prefs.builtinThemes`.
 #[must_use]
 pub fn builtin_themes() -> Vec<LauncherTheme> {
     [
@@ -99,9 +94,7 @@ pub struct ClipboardEntry {
     pub subtitle: String,
     pub glyph: String,
     pub mime: Option<String>,
-    /// Decoded preview for image entries (cliphist binary payload,
-    /// downscaled for the row badge); `None` for text/other entries or
-    /// when decoding was skipped/failed.
+
     pub thumb: Option<std::sync::Arc<IconAsset>>,
 }
 
@@ -127,33 +120,27 @@ pub struct EmojiEntry {
     pub keywords: String,
 }
 
-/// The immersive wallpaper picker's layout and key behaviour (Lucid
-/// `Prefs.wallpaperPickerStyle` and friends, Settings → Theme →
-/// "Wallpaper picker"). Values are stored normalised to Lucid's keys so a
-/// saved preference round-trips unchanged; unknown values fall back to the
-/// Lucid defaults (strip, left/right arrows).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WallpaperPickerConfig {
-    /// `"strip" | "pills" | "tiles" | "bento"`.
+
     pub style: String,
-    /// `"sides"` (left/right) or `"updown"`.
+
     pub picker_keys: String,
-    /// Pills: `"uniform" | "full" | "wave"`.
+
     pub pills_shape: String,
-    /// Strip: `"soft" | "normal" | "steep"`.
+
     pub strip_steps: String,
-    /// Strip: neighbours shown on each side (2 or 3).
+
     pub strip_sides: u32,
-    /// Tiles: grid rows (2..=5).
+
     pub tiles_rows: u32,
-    /// Tiles: `"square" | "wide"`.
+
     pub tiles_aspect: String,
-    /// Bento: `"small" | "medium" | "large"`.
+
     pub bento_hero: String,
-    /// Bento: keep the two wallpapers before the selected one at the edge.
+
     pub bento_prev: bool,
-    /// `"horizontal"` (sideways touchpad swipes scroll the strip; the
-    /// wheel falls back) or `"vertical"` (up/down scrolling).
+
     pub scroll_axis: String,
 }
 
@@ -185,8 +172,6 @@ impl WallpaperPickerConfig {
         self.picker_keys == "updown"
     }
 
-    /// Hero share of the panel width for the bento layout (Lucid
-    /// `WallpaperBento.heroShare`).
     #[must_use]
     pub fn bento_hero_share(&self) -> f32 {
         match self.bento_hero.as_str() {
@@ -196,8 +181,6 @@ impl WallpaperPickerConfig {
         }
     }
 
-    /// Strip neighbour width shares (Lucid `Dock.wallSteps`): mid and small
-    /// as shares of the hero width.
     #[must_use]
     pub fn strip_step_shares(&self) -> (f32, f32) {
         match self.strip_steps.as_str() {
@@ -212,8 +195,6 @@ impl WallpaperPickerConfig {
         self.tiles_rows.clamp(2, 5)
     }
 
-    /// Read the picker keys from `Preferences.extra`, falling back to
-    /// Lucid's saved `prefs.json` (never written) per key.
     #[must_use]
     pub fn from_preferences(prefs: &Preferences) -> Self {
         let mut config = Self::default();
@@ -287,7 +268,6 @@ impl WallpaperPickerConfig {
     }
 }
 
-/// Result and search preferences fed from `LookConfig` and `Preferences.extra`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LauncherOptions {
     pub frequent_first: bool,
@@ -324,7 +304,7 @@ impl Default for LauncherOptions {
 }
 
 impl LauncherOptions {
-    /// Read the look-backed launcher switches (matches Lucid's defaults).
+
     #[must_use]
     pub fn from_look(look: &LookConfig) -> Self {
         let mut options = Self::default();
@@ -344,10 +324,6 @@ impl LauncherOptions {
         self.power_search = look.launcher.power_search;
     }
 
-    /// Read Bwliss/Lucid extra preferences (`launcherHiddenApps`,
-    /// `launcherSearchEngine`). Bwliss `Preferences.extra` wins; when a key is
-    /// absent there, Lucid's `prefs.json` is read (never written) so migrating
-    /// users keep their hidden applications and search engine.
     pub fn update_from_preferences(&mut self, prefs: &Preferences) {
         let hidden_value = prefs
             .extra
@@ -405,20 +381,17 @@ impl LauncherOptions {
     }
 }
 
-/// One open window offered to the launcher's window search / `>windows` mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LauncherWindow {
-    /// Stable KitWM client id (decimal string or any opaque id understood by
-    /// the compositor integration).
+
     pub id: String,
     pub title: String,
-    /// Application id/class, matched against desktop entries for founder
-    /// scoring and icons.
+
     pub app: String,
-    /// Human-readable workspace label, e.g. `Workspace 2` or `music`.
+
     pub workspace: String,
     pub focused: bool,
-    /// Lower is more recent (used after the focused penalty).
+
     pub focus_order: u32,
 }
 
@@ -435,7 +408,6 @@ impl LauncherWindow {
         }
     }
 
-    /// Build a launcher window from a polled Kit client snapshot.
     #[must_use]
     pub fn from_kit_client(client: &KitClient, order: usize) -> Self {
         let app = client
@@ -481,10 +453,6 @@ impl LauncherWindow {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Configure System search catalogue
-// ---------------------------------------------------------------------------
-
 struct SettingsPageEntry {
     slug: &'static str,
     title: &'static str,
@@ -525,9 +493,6 @@ fn settings_page_entry(slug: &str) -> Option<&'static SettingsPageEntry> {
         .find(|entry| entry.slug == slug)
 }
 
-/// Search Configure System pages and controls. Page hits carry the page slug;
-/// control hits carry both the page slug and the control key in
-/// [`LauncherResult::settings_key`].
 fn search_settings_results(query: &str, limit: usize) -> Vec<LauncherResult> {
     let normalized = prefs_schema::normalize_search(query);
     let words: Vec<&str> = normalized
@@ -568,7 +533,7 @@ fn search_settings_results(query: &str, limit: usize) -> Vec<LauncherResult> {
         } else if keys.contains(&normalized) {
             score = 70;
         }
-        // Prefer earlier page order on ties via a tiny deterministic penalty.
+
         score -= page_index as i32 / 100;
         let mut row = LauncherResult::row_kind(
             LauncherResultKind::Setting,
@@ -629,12 +594,6 @@ fn search_settings_results(query: &str, limit: usize) -> Vec<LauncherResult> {
     hits.into_iter().map(|hit| hit.result).collect()
 }
 
-// ---------------------------------------------------------------------------
-// Mixed-height launcher scroll metrics
-// ---------------------------------------------------------------------------
-
-/// Row geometry derived from `LookConfig`, shared by the model's scroll math
-/// and the painter's layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LauncherRowMetrics {
     pub scale: f32,
@@ -717,19 +676,19 @@ pub struct LauncherScrollbar {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LauncherScrollWindow {
-    /// Index into `results` of the first visible row.
+
     pub start: usize,
-    /// Exclusive end index into `results`.
+
     pub end: usize,
     pub indices: Vec<usize>,
-    /// Current pixel scroll offset within the full result list.
+
     pub offset: f32,
     pub max_offset: f32,
     pub content_height: f32,
     pub viewport_height: f32,
-    /// Height of every result row in `results` order.
+
     pub row_heights: Vec<f32>,
-    /// Top of every result row relative to list content start.
+
     pub row_tops: Vec<f32>,
     pub scrollbar: Option<LauncherScrollbar>,
 }
@@ -751,7 +710,6 @@ fn result_has_visible_subtitle(result: &LauncherResult, options: &LauncherOption
     !result.subtitle.trim().is_empty()
 }
 
-/// Height of one result row using the same rules as the painter.
 #[must_use]
 pub fn launcher_result_height(
     result: &LauncherResult,
@@ -769,7 +727,6 @@ pub fn launcher_result_height(
     }
 }
 
-/// Compute the clamped scroll offset that keeps `selected_row` visible.
 #[must_use]
 pub fn scroll_offset_for_selection(
     row_heights: &[f32],
@@ -805,7 +762,6 @@ pub fn scroll_offset_for_selection(
     offset.clamp(0.0, max_offset)
 }
 
-/// Pure mixed-height scroll math shared by the launcher model and painter.
 #[must_use]
 pub fn launcher_scroll_window(
     row_heights: &[f32],
@@ -935,13 +891,12 @@ pub fn launcher_scroll_window(
 #[derive(Clone, Debug)]
 pub struct Launcher {
     pub query: String,
-    /// Shared edit caret/anchor byte indices into `query` (see glint's
-    /// `text_input::TextEdit`), kept in sync by keyboard and pointer edits.
+
     query_cursor: usize,
     query_anchor: usize,
     query_history: glint::text_input::TextEditHistory,
     pub results: Vec<LauncherResult>,
-    /// Index into [`Self::results`], always a selectable row when one exists.
+
     pub selected: usize,
     pub index: Option<AppIndex>,
     pub loading: bool,
@@ -959,7 +914,7 @@ pub struct Launcher {
     pub armed_power: Option<PowerAction>,
     pub options: LauncherOptions,
     pub windows: Vec<LauncherWindow>,
-    /// Last scroll offset persisted by [`Self::ensure_selected_visible`].
+
     pub scroll_offset: f32,
     actions: HashMap<usize, Vec<DesktopAction>>,
 }
@@ -1008,22 +963,18 @@ impl Launcher {
         launcher
     }
 
-    /// Replace all launcher search options and recompute.
     pub fn set_options(&mut self, options: LauncherOptions) {
         self.options = options;
         let selected = self.selected_action();
         self.recompute_keep(selected);
     }
 
-    /// Apply look-backed preferences (called by the shell when preferences
-    /// load or change). Extra preferences remain untouched.
     pub fn set_look(&mut self, look: &LookConfig) {
         self.options.update_from_look(look);
         let selected = self.selected_action();
         self.recompute_keep(selected);
     }
 
-    /// Apply extra preferences (`launcherHiddenApps`, `launcherSearchEngine`).
     pub fn set_preferences(&mut self, prefs: &Preferences) {
         let before_hidden = self.options.hidden_apps.clone();
         let before_engine = self.options.search_engine;
@@ -1038,7 +989,6 @@ impl Launcher {
         }
     }
 
-    /// Apply both `LookConfig` and `Preferences.extra` in one call.
     pub fn apply_preferences(&mut self, look: &LookConfig, prefs: &Preferences) {
         self.options.update_from_look(look);
         self.options.update_from_preferences(prefs);
@@ -1076,8 +1026,6 @@ impl Launcher {
         self.options.hidden_apps_csv()
     }
 
-    /// Hide one indexed application by desktop base id, returning the stored
-    /// id for settings persistence.
     pub fn hide_app(&mut self, entry_index: usize) -> Option<String> {
         let base = normalize_desktop_base(&self.index.as_ref()?.get(entry_index)?.id);
         if base.is_empty() {
@@ -1091,7 +1039,6 @@ impl Launcher {
         Some(base)
     }
 
-    /// Remove one desktop base id from the hidden list.
     pub fn unhide_app(&mut self, id: &str) -> bool {
         let base = normalize_desktop_base(id);
         let before = self.options.hidden_apps.len();
@@ -1120,7 +1067,6 @@ impl Launcher {
         }
     }
 
-    /// Populate the window list straight from a polled Kit snapshot.
     pub fn set_kit_windows(&mut self, clients: &[KitClient]) {
         let windows = clients
             .iter()
@@ -1279,23 +1225,19 @@ impl Launcher {
         self.recompute();
     }
 
-    /// Restarts the query caret blink visible at `now_ms`.
     pub fn reset_query_blink(&mut self, now_ms: u64) {
         self.query_history.reset_blink(now_ms);
     }
 
-    /// Whether the query caret is visible at `now_ms`.
     #[must_use]
     pub fn query_caret_visible_at(&self, now_ms: u64) -> bool {
         self.query_history.blink_visible_at(now_ms)
     }
 
-    /// Notices the query caret phase at `now_ms`; true on a flip.
     pub fn tick_query_blink(&mut self, now_ms: u64) -> bool {
         self.query_history.tick_blink(now_ms)
     }
 
-    /// Shared edit-state snapshot for the query field.
     #[must_use]
     pub fn query_edit(&self) -> glint::text_input::TextEdit {
         glint::text_input::TextEdit::from_parts_with_history(
@@ -1306,8 +1248,6 @@ impl Launcher {
         )
     }
 
-    /// Stores an edited query/caret/selection. Returns whether the query
-    /// text itself changed (cursor-only moves keep the result list intact).
     pub fn store_query_edit(&mut self, edit: glint::text_input::TextEdit) -> bool {
         let history = edit.history();
         let (query, cursor, anchor) = edit.into_parts();
@@ -1380,7 +1320,6 @@ impl Launcher {
         self.selected = selectable[next];
     }
 
-    /// Selectable result indices, in order (the picker's stepping order).
     #[must_use]
     pub fn selectable_indices(&self) -> Vec<usize> {
         self.results
@@ -1390,9 +1329,6 @@ impl Launcher {
             .collect()
     }
 
-    /// Step the selection by `delta` selectable rows, clamped at both ends
-    /// (no wrap): the wallpaper picker's arrow behaviour in Lucid
-    /// (`WallpaperSlots.step`). Returns whether the selection moved.
     pub fn step_selection_clamped(&mut self, delta: i32) -> bool {
         let selectable = self.selectable_indices();
         if selectable.is_empty() {
@@ -1408,8 +1344,6 @@ impl Launcher {
         moved
     }
 
-    /// Tiles-grid vertical step: one row inside the current column, never
-    /// leaving the column (Lucid `WallpaperTiles.stepVertical`).
     pub fn step_selection_vertical(&mut self, delta: i32) -> bool {
         let rows = self.options.wallpaper_picker.tiles_rows_clamped() as i32;
         if rows <= 1 || delta == 0 {
@@ -1435,7 +1369,6 @@ impl Launcher {
         self.row_indices_for(VISIBLE_ROWS)
     }
 
-    /// Rows that fit the current layout window, centred on the selection.
     #[must_use]
     pub fn row_indices_for(&self, max_rows: usize) -> Vec<usize> {
         if self.results.is_empty() || max_rows == 0 {
@@ -1457,9 +1390,6 @@ impl Launcher {
             .collect()
     }
 
-    /// Mixed-height viewport window for the current results. The offset is
-    /// computed so the selected row is always visible, from `scroll_offset`
-    /// (call [`Self::ensure_selected_visible`] to persist it).
     #[must_use]
     pub fn visible_window(
         &self,
@@ -1486,8 +1416,6 @@ impl Launcher {
         )
     }
 
-    /// Update [`Self::scroll_offset`] so the selected row stays in view for a
-    /// viewport of `viewport_height` pixels with `metrics` row heights.
     pub fn ensure_selected_visible(
         &mut self,
         metrics: &LauncherRowMetrics,
@@ -1498,8 +1426,6 @@ impl Launcher {
         window
     }
 
-    /// Visible results for a mixed-height viewport, including the computed
-    /// scroll offset and scrollbar metrics.
     #[must_use]
     pub fn visible_results_window(
         &self,
@@ -1787,7 +1713,6 @@ impl Launcher {
             .unwrap_or(0)
     }
 
-    /// Optimistically removes a clipboard entry by id and recomputes results.
     pub fn remove_clipboard_entry(&mut self, id: &str) -> bool {
         let before = self.clipboard.len();
         self.clipboard.retain(|entry| entry.id != id);
@@ -1799,7 +1724,6 @@ impl Launcher {
         removed
     }
 
-    /// Delete-key action for the selected clipboard row.
     #[must_use]
     pub fn selected_clipboard_remove(&self) -> Option<LauncherAction> {
         let action = self.selected_action()?;

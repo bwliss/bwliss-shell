@@ -4,8 +4,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-/// Web search engines offered by the launcher, matching Lucid's
-/// `launcherSearchEngine` values.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SearchEngine {
     #[default]
@@ -135,7 +133,6 @@ pub fn normalise_url(q: &str) -> String {
     }
 }
 
-/// RFC 3986 / JS `encodeURIComponent` compatible UTF-8 percent encoding.
 #[must_use]
 pub fn percent_encode(text: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";

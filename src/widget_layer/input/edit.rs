@@ -4,9 +4,6 @@
 use super::*;
 
 impl WidgetInput {
-    // ------------------------------------------------------------------
-    // Lucid edit mode glue (additive; wayland enables and routes pointers)
-    // ------------------------------------------------------------------
 
     pub fn edit_state(&self) -> &WidgetEditState {
         &self.edit
@@ -174,10 +171,6 @@ impl WidgetInput {
         self.edit.set_screen_name(primary);
     }
 
-    /// Records the surface size for fullscreen input-region geometry
-    /// without routing through a pointer/key event (the glue calls
-    /// this at build time so the desktop-field grab has correct
-    /// dimensions from the first frame).
     pub fn set_screen_size(&mut self, w: f32, h: f32, primary: &str) {
         self.sync_edit_screen(w, h, primary);
     }

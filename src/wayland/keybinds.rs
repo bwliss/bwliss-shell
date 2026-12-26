@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Event handlers, spring animations, and live `libatomical` keybind sync
-//! for Configure System -> Input.
+//! Event handlers, spring animations, and live `libatomical`.
 
 use bwliss_shell::keybinds::{
     canonical_mods, find_conflict, load_user_keybinds, presets_for, save_user_keybinds,
@@ -72,11 +71,9 @@ impl App {
         let mut dirty = false;
         let kb = &mut s.keybinds;
 
-        // Section fold spring
         let fold_target = if kb.open { 1.0 } else { 0.0 };
         dirty |= step_exp(&mut kb.fold_t, fold_target, 14.0, dt, reduced);
 
-        // Composer open/close spring
         let comp_target = if kb.draft.is_some() { 1.0 } else { 0.0 };
         dirty |= step_exp(&mut kb.composer_t, comp_target, 15.0, dt, reduced);
         if kb.draft.is_none() && kb.composer_t <= 0.004 && kb.closing_draft.is_some() {
@@ -84,7 +81,6 @@ impl App {
             dirty = true;
         }
 
-        // Sliding category filter pill + draft category pill
         let filter_target = filter_cat_index(kb.filter_category) as f32;
         dirty |= step_exp(&mut kb.filter_pill_idx, filter_target, 17.0, dt, reduced);
         if let Some(d) = kb.draft.as_ref().or(kb.closing_draft.as_ref()) {
@@ -92,7 +88,6 @@ impl App {
             dirty |= step_exp(&mut kb.draft_pill_idx, draft_target, 17.0, dt, reduced);
         }
 
-        // SlideView transitions + crossfade recovery after tab/filter change
         if reduced {
             kb.filter_slide.snap_to(kb.filter_slide.page());
             kb.draft_slide.snap_to(kb.draft_slide.page());
@@ -103,7 +98,6 @@ impl App {
         dirty |= step_exp(&mut kb.tab_fade, 1.0, 12.0, dt, reduced);
         dirty |= step_exp(&mut kb.draft_tab_fade, 1.0, 12.0, dt, reduced);
 
-        // Smooth container height morph (re-uses approximate content width from window)
         let content_w = (s.logical_w as f32 - 310.0).clamp(320.0, 1100.0);
         let natural_h = compute_natural_body_h(kb, content_w);
         kb.target_body_h = natural_h;
@@ -113,14 +107,12 @@ impl App {
             dirty |= step_exp(&mut kb.animated_body_h, natural_h, 14.0, dt, reduced);
         }
 
-        // Per-row switch springs
         for bind in &kb.binds {
             let target = if bind.enabled { 1.0 } else { 0.0 };
             let entry = kb.switch_anim.entry(bind.id.clone()).or_insert(target);
             dirty |= step_exp(entry, target, 18.0, dt, reduced);
         }
 
-        // Hover & press radius/scale morph springs for every interactive keybind control
         let hover_active = s.hover.as_ref().and_then(hit_key);
         let press_active = s.pressed.as_ref().and_then(hit_key);
         if let Some(k) = hover_active.as_ref() {

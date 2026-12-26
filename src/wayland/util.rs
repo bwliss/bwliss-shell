@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Shared constants and small free helpers for the Wayland shell process.
+//! Shared constants and small free helpers for the Wayland shell.
 
 use super::*;
 
 pub const BTN_LEFT: u32 = 0x110;
 pub const BTN_RIGHT: u32 = 0x111;
 pub const BTN_MIDDLE: u32 = 0x112;
-/// Foreground animation cadence (~120 Hz) while any spring is unsettled.
+
 pub const ANIM_TICK: Duration = Duration::from_micros(8_333);
-/// Idle cadence (~30 Hz) so lock-free SHM compositor changes stay responsive while settled.
+
 pub const IDLE_TICK: Duration = Duration::from_millis(33);
 pub const CLOCK_INTERVAL: Duration = Duration::from_secs(1);
 pub const WATCH_INTERVAL: Duration = Duration::from_secs(1);
@@ -64,8 +64,7 @@ pub fn bounce_add_tokens(out: &mut Vec<String>, value: &str) {
     if let Some(slash) = v.rfind('/') {
         bounce_add_tokens(out, &v[slash + 1..]);
     }
-    // Every dot segment is a match token (e.g. "discordapp" in
-    // "com.discordapp.Discord"), not just the last one.
+
     for segment in v.split('.') {
         if !segment.is_empty() && !out.contains(&segment.to_owned()) {
             out.push(segment.to_owned());
@@ -98,9 +97,6 @@ pub fn bounce_client_matches(tokens: &[String], app_id: &str) -> bool {
         .any(|segment| !segment.is_empty() && tokens.iter().any(|t| t == segment))
 }
 
-/// KDE hop from LaunchBounceLayer: phase 0..1 of the 500ms bounce gives
-/// the vertical offset (dp units, +8 rest .. -16 apex) and the
-/// squash/stretch amount on a 64dp basis.
 pub fn bounce_phase_shape(phase: f32) -> (f32, f32) {
     let phase = phase.clamp(0.0, 1.0);
     let bounce_y = ((phase + 1.0) * std::f32::consts::PI).sin() * 24.0 + 8.0;
@@ -188,23 +184,12 @@ pub fn tick_delay(animating: bool) -> Duration {
     }
 }
 
-/// Exponential rate (per second) of the corner-scale animation: fast
-/// enough to settle in a few hundred milliseconds at motion scale 1.
 pub const CORNER_ANIM_RATE: f32 = 12.0;
 
-/// Whether corner animation snaps straight to the preference target:
-/// reduced motion was requested, or the motion scale is near zero.
 pub fn corner_motion_snap(motion_scale: f32, reduced_motion: bool) -> bool {
     reduced_motion || !motion_scale.is_finite() || motion_scale <= 0.01
 }
 
-/// One exponential step of the animated corner scale toward the
-/// preference target. Motion-scaled like every other tick rate (scale
-/// 1.0 is the identity, no baseline factor); settles exactly on the
-/// target once within 0.0005, and lands there immediately under snap
-/// conditions. Paint paths read `look.corner_scale` via `rad`/`pill`,
-/// so stepping the stored look morphs every radius without touching
-/// paint code.
 pub fn step_corner_scale(
     current: f32,
     target: f32,
@@ -231,17 +216,10 @@ pub fn step_corner_scale(
     current + (target - current) * factor
 }
 
-/// Whether a corner retarget should discard the idle time accumulated
-/// before the new target was observed: only when the previous animation
-/// had settled (`current == previous_target`); a mid-flight retarget keeps
-/// its normal frame dt so continuous drags stay smooth.
 pub fn corner_retarget_resets_dt(current: f32, previous_target: f32, next_target: f32) -> bool {
     next_target != previous_target && current == previous_target
 }
 
-/// Look equality with `corner_scale` masked out. Preference polling and
-/// save paths compare this way so a corner-only change updates the
-/// animation target instead of resetting (and repainting) the look.
 pub fn looks_equal_except_corner(a: &LookConfig, b: &LookConfig) -> bool {
     let mut a = a.clone();
     let mut b = b.clone();
@@ -494,8 +472,7 @@ pub fn read_uptime_secs() -> u64 {
 }
 
 pub fn lock_weather_from_info(info: &WeatherInfo) -> LockWeather {
-    // Kind bands come from the shared Lucid `kindFor` mapping in
-    // `weather_kind`; only the lockscreen kind names are local here.
+
     let kind = match info.kind() {
         WeatherKind::Clear => "clear",
         WeatherKind::PartlyCloudy => "partly",
@@ -726,7 +703,7 @@ pub fn raw_handles(
     conn: &Connection,
     surface: &wl_surface::WlSurface,
 ) -> (RawDisplayHandle, RawWindowHandle) {
-    // SAFETY: both pointers come from live Wayland objects owned by the loop.
+
     let display = NonNull::new(conn.backend().display_ptr() as *mut std::ffi::c_void)
         .expect("wl_display pointer must be non-null");
     let window = NonNull::new(surface.id().as_ptr() as *mut std::ffi::c_void)
@@ -747,7 +724,7 @@ mod tests {
 
     #[test]
     fn corner_step_is_monotonic_motion_scaled_and_settles_exactly() {
-        // Monotonic approach without overshoot from below.
+
         let mut value = 0.0;
         for _ in 0..30 {
             let next = step_corner_scale(value, 1.5, 0.0083, 1.0, false);
@@ -755,12 +732,12 @@ mod tests {
             value = next;
         }
         assert!(value > 1.3 && value < 1.5, "value={value}");
-        // Settles exactly on the target (no perpetual near-miss).
+
         for _ in 0..600 {
             value = step_corner_scale(value, 1.5, 0.0083, 1.0, false);
         }
         assert_eq!(value, 1.5);
-        // And from above.
+
         let mut value = 1.5;
         for _ in 0..600 {
             let next = step_corner_scale(value, 0.25, 0.0083, 1.0, false);
@@ -768,18 +745,17 @@ mod tests {
             value = next;
         }
         assert_eq!(value, 0.25);
-        // Scale 2 is slower than 1.0 over the same dt; 0.5 is faster;
-        // 1.0 matches the unscaled exponential (no baseline factor).
+
         let slow = step_corner_scale(0.0, 1.0, 0.016, 2.0, false);
         let normal = step_corner_scale(0.0, 1.0, 0.016, 1.0, false);
         let fast = step_corner_scale(0.0, 1.0, 0.016, 0.5, false);
         assert!(slow < normal && normal < fast, "{slow} {normal} {fast}");
         let expected = 1.0 - (-0.016 * CORNER_ANIM_RATE).exp();
         assert!((normal - expected).abs() < 1e-9);
-        // Zero dt never moves (outside snap); settled value stays put.
+
         assert_eq!(step_corner_scale(0.4, 1.2, 0.0, 1.0, false), 0.4);
         assert_eq!(step_corner_scale(1.0, 1.0, 0.016, 2.0, false), 1.0);
-        // Non-finite target keeps current; non-finite current adopts target.
+
         assert_eq!(step_corner_scale(0.7, f32::NAN, 0.016, 1.0, false), 0.7);
         assert_eq!(
             step_corner_scale(f32::INFINITY, 1.2, 0.016, 1.0, false),
@@ -810,16 +786,16 @@ mod tests {
         assert!(!corner_motion_snap(0.5, false));
         assert!(!corner_motion_snap(1.0, false));
         assert!(!corner_motion_snap(2.0, false));
-        // Even a zero dt lands on target when snapping.
+
         assert_eq!(step_corner_scale(0.2, 1.4, 0.0, 1.0, true), 1.4);
     }
 
     #[test]
     fn corner_retarget_only_resets_dt_when_settled() {
         assert!(corner_retarget_resets_dt(1.0, 1.0, 0.5));
-        // Mid-flight retarget keeps the normal frame delta.
+
         assert!(!corner_retarget_resets_dt(0.8, 1.0, 0.5));
-        // Same target is not a retarget.
+
         assert!(!corner_retarget_resets_dt(1.0, 1.0, 1.0));
     }
 
@@ -827,12 +803,12 @@ mod tests {
     fn masked_look_equality_ignores_only_the_corner() {
         let base = default_look();
         assert!(looks_equal_except_corner(&base, &base.clone()));
-        // Corner-only difference is masked (poll must not reset it).
+
         let mut cornered = base.clone();
         cornered.corner_scale = base.corner_scale + 0.75;
         assert!(looks_equal_except_corner(&base, &cornered));
         assert!(looks_equal_except_corner(&cornered, &base));
-        // Any other field difference is still a real change.
+
         let mut motioned = base.clone();
         motioned.motion_scale += 0.5;
         assert!(!looks_equal_except_corner(&base, &motioned));

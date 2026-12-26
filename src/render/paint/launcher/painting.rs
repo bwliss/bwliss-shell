@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Low-level launcher painting: mode bar, empty state, calc rows and content.
+//! Low-level launcher painting: mode bar, empty state, calc rows.
 
 use super::*;
 use crate::render::icon_vcenter;
@@ -29,8 +29,7 @@ pub(super) fn paint_launcher_mode_bar(
     let px = |value: f32| look.dp(value * scale);
     let scaled = |value: f32| (value * scale * look.type_scale).round().max(1.0);
     let pill_h = layout.home.h;
-    // On narrow windows the whole row fit-scales; glyph, label and paddings
-    // follow so the text still fits the shrunk pills.
+
     let tab_scale = layout.mode_tab_scale.clamp(0.05, 1.0);
     let glyph = px(20.0) * tab_scale;
     let label_size = scaled(LABEL_LARGE) * tab_scale;
@@ -72,9 +71,6 @@ pub(super) fn paint_launcher_mode_bar(
         1.0,
     );
 
-    // Animated rects: each tab's width follows its expansion spring, so the
-    // row slides as the active pill grows/shrinks (Lucid `Behavior on
-    // width`). Settled snapshots land exactly on the layout rects.
     let expansions: Vec<(LauncherMode, f32)> = LauncherMode::TABS
         .iter()
         .map(|mode| {
@@ -98,8 +94,7 @@ pub(super) fn paint_launcher_mode_bar(
             .find(|(candidate, _)| candidate == mode)
             .map_or(if on { 1.0 } else { 0.0 }, |(_, value)| *value)
             .clamp(0.0, 1.0);
-        // Staggered entrance (Lucid `arrive`): the whole pill scales from
-        // 0.6 about its centre and fades in, per tab in row order.
+
         let (entrance_scale, entrance_alpha) = anim.tab_entrance(*mode).unwrap_or((1.0, 1.0));
         let entrance_alpha = entrance_alpha.clamp(0.0, 1.0);
         if entrance_alpha <= 0.005 {
@@ -142,8 +137,7 @@ pub(super) fn paint_launcher_mode_bar(
             );
         }
         let content = mix_rgb(palette.on_surface_variant, palette.fg_on_fill, alpha);
-        // Press ripple (Lucid `StateLayer`): a growing circle clipped to the
-        // pill, tinted with the tab's content colour, under the icon/label.
+
         if let Some(ripple) = anim
             .tab_ripple
             .filter(|ripple| ripple.mode == *mode && !ripple.is_finished())
@@ -555,9 +549,6 @@ pub(super) fn paint_launcher_calc_row(
     );
 }
 
-/// Solid accent disc asset for the applied badge: rects draw below
-/// images and the icon font's `circle` is a ring, so the filled disc
-/// Lucid draws is an image (rounded-clipped) under the check glyph.
 fn accent_disc_asset(rgb: [u8; 3]) -> Arc<IconAsset> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -594,10 +585,6 @@ fn accent_disc_asset(rgb: [u8; 3]) -> Arc<IconAsset> {
     asset
 }
 
-/// The immersive wallpaper picker: every card glides between slots (the
-/// layout's settled slots lerped from the motion's captured pre-step rects),
-/// with the applied wallpaper's badge and a name/counter caption — Lucid
-/// `WallpaperSlots`/`WallpaperTiles`/`WallpaperStrip` painting.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_wallpaper_picker(
     scene: &mut Scene,
@@ -617,8 +604,7 @@ pub(super) fn paint_wallpaper_picker(
     let is_tiles = picker.config.is_tiles();
     let is_3d_style = picker.config.style == "3d";
     let t = anim.picker_t.clamp(0.0, 1.0);
-    // Draw back-to-front so outer flanking wings never paint over closer cards
-    // or the centered hero (fixes right-side reverse overlap).
+
     let mut order: Vec<usize> = (0..layout.picker_slots.len()).collect();
     if is_3d_style {
         order.sort_by(|&a, &b| {
@@ -693,7 +679,7 @@ pub(super) fn paint_wallpaper_picker(
                 h,
             };
         }
-        // Cinematic 3D perspective tilt ONLY when the explicit "3d" style is selected.
+
         let is_3d = picker.config.style == "3d";
         let is_vertical = picker.config.scroll_axis == "vertical";
         let area = layout.picker_area;
@@ -720,9 +706,7 @@ pub(super) fn paint_wallpaper_picker(
         let r = radius.min(rect.w.min(rect.h) * 0.5);
         let clip_rect = if is_vertical { Some(area) } else { None };
         let use_3d_border = is_3d && item.thumb.is_some();
-        // Selection ring: flat 2D outset frame for non-3D styles / placeholders;
-        // 3D cards render their border analytically in perspective on the card
-        // plane so it never drifts out of sync with tilt or Z recession.
+
         if is_current && !use_3d_border {
             let bw = look.dp(3.0).max(2.5);
             let outer_r = r + bw;
@@ -835,9 +819,7 @@ pub(super) fn paint_wallpaper_picker(
                 );
             }
         }
-        // Hover/press veil: a rect, so it only shows over the placeholder
-        // background — over a loaded photo the renderer would cover it
-        // with the image anyway (scale feedback above still applies).
+
         if (hot || pressed) && item.thumb.is_none() {
             scene.round_rect(
                 rect.x,
@@ -851,10 +833,7 @@ pub(super) fn paint_wallpaper_picker(
                 ),
             );
         }
-        // Applied badge: a filled accent disc (image, so it draws above
-        // the photo like Lucid's) with the check glyph over it. Respects
-        // both vertical and horizontal edge gradient fades + viewport clip
-        // so the checkmark never pops outside faded cards.
+
         if item.applied {
             let wide = rect.w >= px(70.0);
             let disc_rgb = [
@@ -945,7 +924,6 @@ pub(super) fn paint_wallpaper_picker(
         }
     }
 
-    // Caption for the hovered or selected wallpaper.
     let hovered = match model.hover {
         Some(LauncherHit::Entry(entry)) => picker
             .items
@@ -955,8 +933,7 @@ pub(super) fn paint_wallpaper_picker(
     };
     let index = hovered.unwrap_or(picker.current);
     if let Some(item) = picker.items.get(index) {
-        // Lucid caption sizes (fontBody / fontLabel) at ui scale, not the
-        // launcher content scale, so they stay legible at 0.8 content scale.
+
         let size = look.dp(15.0);
         let counter_size = look.dp(12.0);
         let counter = format!("{} / {}", index + 1, picker.items.len());
@@ -968,8 +945,7 @@ pub(super) fn paint_wallpaper_picker(
         let area = layout.picker_area;
         let cy = area.bottom() + px(12.0) + launcher_line_height(size) * 0.5;
         let name_w = item.name.chars().count() as f32 * size * TEXT_CHAR_WIDTH;
-        // Slack so a name measured at exactly its own width is not
-        // float-elided to `chars-2 + …`.
+
         let name = capped_text(
             &item.name,
             name_w.min((area.w - px(200.0)).max(px(60.0))) * 1.05 + 4.0,
@@ -1014,10 +990,6 @@ pub(super) fn paint_wallpaper_picker(
             FontFamily::Sans,
         );
 
-        // Scrollbar matches the active scroll axis: vertical on the far right
-        // edge of the launcher panel when `scroll_axis == "vertical"`, else
-        // horizontal underneath the caption. Geometry is shared with the
-        // shell's drag hit-testing via `wallpaper_scrollbar_band*`.
         let count = picker.items.len();
         if count > 1 {
             let frac = anim
@@ -1093,9 +1065,6 @@ pub(super) fn paint_wallpaper_picker(
     }
 }
 
-/// Everything below the mode head: search field, results and footer. The
-/// scene builders compose this separately from the head so a mode switch
-/// can slide/fade the body while the tab row stays put.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_launcher_body(
     scene: &mut Scene,
@@ -1316,8 +1285,6 @@ pub(super) fn paint_launcher_body(
         paint_wallpaper_picker(scene, palette, model, layout, anim, look, &metrics);
     }
 
-    // Selection highlight slides between rows as one interruptible spatial
-    // spring; render it before all row text and badges.
     let selection_alpha = anim.selection_alpha.clamp(0.0, 1.0);
     if !picker_active && selection_alpha > 0.0005 {
         let h = model
@@ -1443,9 +1410,7 @@ pub(super) fn paint_launcher_body(
             h: badge_size,
         };
         if let Some(thumb) = &row.thumb {
-            // Clipboard image preview: the picture itself fills the badge,
-            // rounded and cover-cropped. The selection ring is drawn
-            // outset (rects sit below images in the renderer).
+
             if selected {
                 let bw = px(2.0).max(1.5);
                 scene.round_rect(
@@ -1642,8 +1607,7 @@ pub(super) fn paint_launcher_body(
                 FontFamily::Icons,
                 TextAnchor::Center,
             );
-            // Material Symbols Rounded at a bolder weight: the thin
-            // 400-weight glyph read as a stray unicode arrow.
+
             if let Some(last) = scene.texts.last_mut() {
                 last.icon_variant = glint::icons::IconVariant::Rounded;
             }
@@ -1717,8 +1681,6 @@ pub(super) fn paint_launcher_body(
         );
     }
 
-    // Errors still surface in the footer; the keyboard-note hints
-    // that used to sit at the bottom-left on every mode are gone.
     if let Some(error) = &model.error {
         let footer_size = scaled(LABEL_SMALL);
         scene.text(

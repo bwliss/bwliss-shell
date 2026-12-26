@@ -72,7 +72,7 @@ fn launcher_layout_stays_bounded_and_selectable_across_sizes() {
             "panel, field, rows and badges missing"
         );
         assert!(scene.texts.iter().any(|text| text.text == "app"));
-        // No keyboard-note footer hints at the bottom-left anymore.
+
         assert!(scene
             .texts
             .iter()
@@ -220,14 +220,14 @@ fn launcher_caret_and_selection_follow_model_state() {
     assert!(scene.rects.iter().any(|rect| {
         (rect.x - expected_caret).abs() < 1.0 && rect.w == type_px(1.5) && rect.h == type_px(18.0)
     }));
-    // The selected prefix "fi" paints a highlight behind the text.
+
     let selected_w = full_text_width("fi", query_size, 0.0);
     assert!(scene.rects.iter().any(|rect| {
         (rect.x - text_x).abs() < 1.0
             && (rect.w - selected_w).abs() < 1.0
             && rect.h == type_px(20.0)
     }));
-    // Blink phase hides the caret without hiding the selection.
+
     model.caret_visible = false;
     let hidden_caret = launcher_scene(&model);
     assert!(!hidden_caret.rects.iter().any(|rect| {
@@ -408,7 +408,6 @@ fn launcher_motion_entrance_selection_slide_and_row_layers_are_springy() {
     assert!(panel_mid.w < layout.panel.w && panel_mid.w > layout.panel.w * 0.95);
     assert!(panel_mid.h < layout.panel.h && panel_mid.h > layout.panel.h * 0.95);
 
-    // Selection highlight slides and retargets mid-flight preserving value.
     model.selected_entry = Some(2);
     motion.sync(&model, &LookConfig::default());
     assert_eq!(motion.snapshot().selection_y, row0_y);
@@ -429,7 +428,6 @@ fn launcher_motion_entrance_selection_slide_and_row_layers_are_springy() {
     assert!((settled.content - 1.0).abs() < 1e-4);
     assert_eq!(settled.selection_y, row0_y);
 
-    // Row hover layer uses fast effects opacity.
     model.hover = Some(LauncherHit::Entry(1));
     motion.sync(&model, &LookConfig::default());
     motion.advance(1.0 / 120.0);
@@ -490,8 +488,6 @@ fn launcher_tab_slide_travels_18pct_and_settles_calmly() {
     motion.sync(&model, &look);
     assert_eq!(motion.snapshot().content_slide_x, 0.0);
 
-    // Apps -> Commands is one tab forward: the incoming body enters
-    // from +travel (18% of the panel width).
     model.mode = LauncherMode::Commands;
     motion.sync(&model, &look);
     let start_x = motion.snapshot().content_slide_x;
@@ -500,9 +496,6 @@ fn launcher_tab_slide_travels_18pct_and_settles_calmly() {
         "entry offset {start_x} != 18% travel {travel}"
     );
 
-    // Calm arrival: still on the entry side after 0.2s (the old spec
-    // crossed centre at ~0.19s), overshoot past centre stays under 1%
-    // of travel but remains perceptible, and it settles within 1s.
     let mut min_x = start_x;
     let mut x_at_200ms = None;
     for step in 1..=120 {
@@ -528,8 +521,6 @@ fn launcher_tab_slide_travels_18pct_and_settles_calmly() {
         motion.snapshot().content_slide_x
     );
 
-    // Reduced motion path (MotionState snaps after sync): a tab switch
-    // lands settled with no outgoing body, never mid-slide.
     let mut reduced = LauncherMotion::new();
     reduced.sync(&model, &look);
     model.mode = LauncherMode::Clipboard;

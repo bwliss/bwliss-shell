@@ -86,8 +86,6 @@ impl QuickAction {
     }
 }
 
-/// Pointer target in control-centre coordinates. `Outside` is the modal
-/// barrier that dismisses the panel; `Panel` swallows clicks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlCentreHit {
     Close,
@@ -122,16 +120,13 @@ impl ControlCentreHit {
     }
 }
 
-/// State painted by one control-centre frame. The Wayland shell owns the live
-/// optimistically-updated override fields; everything else comes from the
-/// status, notification and system-info pipelines.
 #[derive(Clone, Debug)]
 pub struct ControlCentreModel {
     pub date: String,
     pub uptime: String,
     pub screen_w: f32,
     pub screen_h: f32,
-    /// Screen-space rect of the System pill in the bar, when visible.
+
     pub anchor: Option<Rect>,
     pub volume_percent: u8,
     pub volume_muted: bool,
@@ -147,7 +142,7 @@ pub struct ControlCentreModel {
     pub bluetooth_enabled: Option<bool>,
     pub bluetooth_connected: usize,
     pub dnd: bool,
-    /// Lucid small-tile switches mirrored from preferences.
+
     pub keep_awake: bool,
     pub dark_mode: bool,
     pub airplane_mode: bool,
@@ -162,36 +157,34 @@ pub struct ControlCentreModel {
     pub pressed: Option<ControlCentreHit>,
     pub dragging: Option<SliderKind>,
     pub armed_power_off: bool,
-    /// Active view (Main or one of the subviews/PanelStudio).
+
     pub view: ControlCentreView,
-    /// Generic hover/pressed targets used by subviews, custom main layouts and
-    /// the new target-based input API.
+
     pub hover_target: Option<ControlCentreTarget>,
     pub pressed_target: Option<ControlCentreTarget>,
     pub focus: Option<ControlCentreTarget>,
     pub dragging_ext: Option<ControlCentreSlider>,
     pub wifi_networks: Vec<WifiNetwork>,
     pub wifi_scanning: bool,
-    /// A Wi-Fi query is in flight in the background worker.
+
     pub wifi_loading: bool,
     pub wifi_connecting: Option<String>,
     pub wifi_password: Option<WifiPasswordPrompt>,
-    /// Blink phase for the focused password input (set by the shell each
-    /// frame; defaults to visible for model-only paint tests).
+
     pub caret_visible: bool,
     pub wifi_error: Option<String>,
     pub bluetooth_devices: Vec<BluetoothDevice>,
     pub bluetooth_discovering: bool,
-    /// A Bluetooth device query is in flight in the background worker.
+
     pub bluetooth_loading: bool,
     pub bluetooth_error: Option<String>,
     pub audio_outputs: Vec<AudioSink>,
     pub output_meter: Option<u8>,
     pub audio_streams: Vec<AudioStream>,
-    /// An audio device/stream query is in flight in the background worker.
+
     pub audio_loading: bool,
     pub audio_error: Option<String>,
-    /// A power-profile query is in flight in the background worker.
+
     pub power_loading: bool,
     pub brightness_percent: u8,
     pub brightness_available: bool,
@@ -349,9 +342,7 @@ impl ControlCentreModel {
     }
 
     pub fn wifi_subtitle(&self) -> String {
-        // Lucid WifiPanel.statusText: just the network name (or Ethernet /
-        // Connecting... / Disconnected); no signal percentage. With the
-        // hide-name option the name is replaced by the bare status.
+
         if self.wifi_hide_name {
             if self.wifi_connecting.is_some() {
                 return "Connecting".to_owned();
@@ -395,10 +386,10 @@ pub struct SliderLayout {
     pub row: Rect,
     pub icon: Rect,
     pub track: Rect,
-    /// Inner bar geometry; the handle centre travels from left to right.
+
     pub bar: Rect,
     pub value: Rect,
-    /// Trailing foot button (volume's output picker), when present.
+
     pub foot: Option<Rect>,
 }
 
@@ -421,8 +412,7 @@ pub struct SmallTileLayout {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MediaLayout {
     pub card: Rect,
-    /// Card background rect; fills the grid box when the media card is
-    /// centred in a taller one, otherwise equal to `card`.
+
     pub bg: Rect,
     pub art: Rect,
     pub art_radius: f32,
@@ -447,7 +437,6 @@ pub struct QuickActionLayout {
     pub rect: Rect,
 }
 
-/// Resolved control-centre geometry in output logical pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlCentreLayout {
     pub panel: Rect,
@@ -471,18 +460,16 @@ pub struct ControlCentreLayout {
     pub media: MediaLayout,
     pub gauges: Rect,
     pub gauges_layout: [GaugeLayout; 4],
-    /// Power-profile segmented block (main view, when >1 profile exists):
-    /// head row rect plus one button rect per available profile.
+
     pub power_head: Option<Rect>,
     pub power_profile_buttons: Vec<(PowerProfile, Rect)>,
     pub actions: Rect,
     pub quick: Vec<QuickActionLayout>,
-    /// Active view this layout was computed for.
+
     pub view: ControlCentreView,
-    /// Geometry for the active subview (empty in the default main view).
+
     pub subview: SubviewLayout,
-    /// Dynamic main-column layout used when PanelStudio config differs from
-    /// the built-in default; `None` keeps the exact legacy layout.
+
     pub custom: Option<CustomMainLayout>,
 }
 
@@ -494,13 +481,12 @@ impl ControlCentreLayout {
             .unwrap_or(self.media)
     }
 
-    /// True when the panel is showing the configurable PanelStudio column.
     pub fn is_custom_layout(&self) -> bool {
         self.custom.is_some()
     }
 }
 impl ControlCentreModel {
-    /// Updates a slider from a pointer position and returns the command to run.
+
     pub fn drag_slider_to(
         &mut self,
         layout: &ControlCentreLayout,
@@ -512,8 +498,6 @@ impl ControlCentreModel {
         self.set_slider_percent(slider, percent)
     }
 
-    /// Convenience for the panel header power button: arms on the first press
-    /// and returns the shutdown command on the confirming press.
     pub fn activate_main_quick(&mut self, action: QuickAction) -> Option<ControlCentreCommand> {
         self.activate_target(ControlCentreTarget::Main(ControlCentreHit::Quick(action)))
     }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Configure System window: model, font dropdown, preference apply/save, settings input and rendering.
+//! Configure System window: model, font dropdown, preference.
 
 use super::*;
 
@@ -96,11 +96,11 @@ fn apply_wallpaper_palette(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .status()?;
-    // Exit 2 means the generator applied but one or more application templates failed.
+
     if !status.success() {
         return Err(format!("template rendering returned {status}").into());
     }
-    // TODO(2026-12 bwliss): greetd using kitwm & our widgets, derived from lockscreen
+
     let _ = ProcessCommand::new(lucid.join("sync-starship.sh"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -109,9 +109,6 @@ fn apply_wallpaper_palette(
     Ok(())
 }
 
-/// `#rrggbb` seed colour -> (hue degrees, saturation %) snapped to the My
-/// colour sliders' 5-unit steps, for seeding the editor on first use.
-/// Achromatic or malformed input yields `None` (editor defaults stand).
 fn hex_to_hue_sat(hex: &str) -> Option<(f64, f64)> {
     let hex = hex.strip_prefix('#')?;
     if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -134,8 +131,7 @@ mod colour_editor_tests {
 
     #[test]
     fn seeds_editor_sliders_from_stored_seed_colour() {
-        // Lucid's default purple and the machine's stored green seed both
-        // land on the sliders' 5-unit grid, in range.
+
         for hex in ["#6750a4", "#1e8e3e", "#ff0000"] {
             let (hue, saturation) = hex_to_hue_sat(hex).expect("chromatic seed");
             assert!((0.0..360.0).contains(&hue), "{hex} hue {hue}");
@@ -148,7 +144,7 @@ mod colour_editor_tests {
         }
         let (hue, _) = hex_to_hue_sat("#ff0000").unwrap();
         assert_eq!(hue, 0.0);
-        // Achromatic and malformed seeds leave the editor defaults alone.
+
         assert_eq!(hex_to_hue_sat("#808080"), None);
         assert_eq!(hex_to_hue_sat("green"), None);
         assert_eq!(hex_to_hue_sat("#12345"), None);
@@ -156,10 +152,7 @@ mod colour_editor_tests {
 }
 
 impl App {
-    /// Whether KitWM currently draws compositor titlebars (which already
-    /// provide the window close button). KitWM publishes this flag live in
-    /// the runtime directory so toggling titlebars updates existing windows;
-    /// fall back to the saved Bwliss preference when no runtime file exists.
+
     pub(super) fn kit_titlebars_enabled(&self) -> bool {
         if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
             let path = PathBuf::from(runtime).join("kit-titlebars.enabled");
@@ -235,7 +228,7 @@ impl App {
         }
         if start_enter {
             self.motion.start_settings_enter(1.0);
-            // Reopening starts at the saved fold state, not mid-fold.
+
             if let Some(settings) = self.settings.as_ref() {
                 let target = settings_rail_target_t(
                     settings.logical_w as f32,
@@ -342,8 +335,7 @@ impl App {
             scroll_target: 0.0,
             scroll_limit: 0.0,
             content_height: SETTINGS_DEFAULT_H as f32,
-            // The KitWM/Hyprland head choice persists like the rail
-            // fold; it is view state, so it lives outside the page rows.
+
             hyprland_tab: self
                 .prefs
                 .extra
@@ -402,7 +394,7 @@ impl App {
             health_loaded: false,
             health_rx: None,
         });
-        // First open starts at the saved fold state, with no fold animation.
+
         let collapsed = self
             .settings
             .as_ref()
@@ -477,10 +469,7 @@ impl App {
         self.settings_popup = None;
         if let Some(mut settings) = self.settings.take() {
             if settings.visible {
-                // Destroy the Vulkan surface before the xdg_toplevel, the
-                // toplevel before its xdg_surface, and the wl_surface last.
-                // Null-buffer unmapping would leave a mapped-able shell window
-                // registered with the compositor.
+
                 drop(settings.target.take());
                 drop(settings.window);
                 atomical::log_prod!("Bwliss: Configure System closed");
@@ -604,8 +593,7 @@ impl App {
     }
 
     pub(super) fn open_font_dropdown(&mut self, key: &'static str) {
-        // A gated-off trigger (Application font while synced) has no
-        // painted panel; opening it would strand invisible input state.
+
         if !bwliss_shell::prefs_schema::gate_open_with(
             &self.look,
             &self.prefs.extra,
@@ -636,8 +624,7 @@ impl App {
                 let idx = list.iter().position(|item| item == &current).unwrap_or(0);
                 (std::sync::Arc::new(list), idx)
             } else {
-                // Key-aware list: the titlebar row also offers KitWM's bundled
-                // faces, which need not be installed as system fonts.
+
                 let families = std::sync::Arc::new(bwliss_shell::prefs_schema::font_families_for(
                     key, &current,
                 ));
@@ -684,9 +671,6 @@ impl App {
         }
     }
 
-    /// Jump the open font list to the scrollbar window for screen `y`
-    /// (a press on the track, then drags). The highlight is pulled into
-    /// that window so painting keeps the requested window.
     pub(super) fn pane_scrollbar_to(&mut self, y: f32) {
         let Some(model) = self.settings_model_for(None, None, String::new()) else {
             return;
@@ -711,12 +695,6 @@ impl App {
         }
     }
 
-    /// Horizontal strip scroll limit + metrics for the current model.
-    /// Built from the painted content layout (`wallpaper_content_layout`
-    /// at the rendered content height), never the window-height layout:
-    /// tile height and the stacked/columns choice depend on the height
-    /// fed in, so a window-height layout gives a different strip/track
-    /// than the one painted — drags then jump to the wrong offset.
     fn wallpaper_strip_geometry(&self) -> Option<(crate::render::paint::SettingsLayout, f32, f32)> {
         let model = self.settings_model_for(None, None, String::new())?;
         let content_height = self
@@ -742,11 +720,6 @@ impl App {
             == Some("vertical")
     }
 
-    /// Sets the wallpaper strip scroll offset, marking the surface dirty
-    /// on change. `direct` (active drags) snaps the spring so tiles and
-    /// thumb stay glued to the pointer 1:1 instead of trailing it;
-    /// wheel steps keep the spring ease. Always snaps under reduced
-    /// motion.
     fn set_wallpaper_scroll(&mut self, next: f32, direct: bool) {
         let spring = &mut self.motion.settings.wallpaper_scroll;
         if (spring.target() - next).abs() > 0.05 || (spring.value - next).abs() > 0.05 {
@@ -758,10 +731,6 @@ impl App {
         }
     }
 
-    /// Press on the wallpaper strip's bottom scrollbar track: on the
-    /// thumb, grab in place (no jump); on the bare track, jump so the
-    /// thumb centres on the pointer. Records the drag origin either
-    /// way, so subsequent motion follows by delta from the grab point.
     pub(super) fn wallpaper_scrollbar_press(&mut self, x: f32, y: f32) {
         let Some((layout, limit, scroll)) = self.wallpaper_strip_geometry() else {
             return;
@@ -846,8 +815,6 @@ impl App {
         self.set_wallpaper_scroll(next, true);
     }
 
-    /// Drag-follow for the picker strip: 1:1 offset from the press point,
-    /// clamped to the strip extent on either horizontal or vertical axis.
     pub(super) fn wallpaper_strip_drag_to(&mut self, x: f32, y: f32) {
         let Some(drag) = self
             .settings
@@ -893,8 +860,7 @@ impl App {
         };
         let next = glint::widgets::scrollbar_offset_at(metrics, y, layout.rail_scroll_limit);
         if let Some(settings) = self.settings.as_mut() {
-            // Dragging is immediate (Lucid ScrollBar drag): set both the
-            // animated position and its target, in pixels.
+
             let clamped = next.clamp(0.0, layout.rail_scroll_limit);
             settings.rail_scroll = Some(clamped);
             settings.rail_scroll_current = clamped;
@@ -902,7 +868,6 @@ impl App {
         }
     }
 
-    /// Builds the shared edit state for a text field from its storage.
     pub(super) fn field_edit(
         &self,
         field: SettingsTextField,
@@ -929,7 +894,6 @@ impl App {
         })
     }
 
-    /// Writes a shared edit state back to its field's storage.
     pub(super) fn store_field_edit(
         &mut self,
         field: SettingsTextField,
@@ -958,9 +922,6 @@ impl App {
         }
     }
 
-    /// Applies a clipboard outcome from a finished edit (copy out, or
-    /// paste in when requested) and stores the result. Returns whether
-    /// the field text changed.
     pub(super) fn finish_field_edit(
         &mut self,
         field: SettingsTextField,
@@ -989,10 +950,6 @@ impl App {
         self.caret_blink.reset(unix_millis_now());
     }
 
-    /// Keyboard handling for the settings search field (rail + Search
-    /// page share one query/edit state): typing, caret movement,
-    /// selection, Ctrl+A/C/X/V/Z, word jumps. Returns whether the key was
-    /// consumed (Tab falls through to page focus cycling).
     pub(super) fn settings_search_key(&mut self, event: &KeyEvent) -> bool {
         let field = if self.page == SettingsPage::Search {
             SettingsTextField::SearchPage
@@ -1070,7 +1027,6 @@ impl App {
         }
     }
 
-    /// Opens the right-click text menu for `field` at window `(x, y)`.
     pub(super) fn open_text_menu(&mut self, field: SettingsTextField, x: f32, y: f32) {
         let has_selection = self
             .field_edit(field)
@@ -1101,8 +1057,6 @@ impl App {
         }
     }
 
-    /// Runs text-menu item `index` (0 Cut, 1 Copy, 2 Paste, 3 Select all)
-    /// on the field the menu was opened for, then closes the menu.
     pub(super) fn activate_text_menu_item(&mut self, index: usize) {
         let Some(field) = self
             .settings
@@ -1224,9 +1178,6 @@ impl App {
         }
     }
 
-    /// Keyboard handling while a font dropdown is open: arrows move the
-    /// highlight, typing filters, Enter chooses, Escape cancels. Consumes
-    /// every key so page navigation and rail search stay out of the list.
     pub(super) fn font_dropdown_key(&mut self, event: &KeyEvent) {
         let Some(key) = self.font_dropdown_open_key() else {
             return;
@@ -1273,8 +1224,7 @@ impl App {
                 return;
             }
             Keysym::Tab => {
-                // Tab out of the open list: close it and move keyboard
-                // focus to the next font trigger (not merely close).
+
                 self.close_font_dropdown(true);
                 self.settings_tab(if self.shift_pressed { -1 } else { 1 });
                 return;
@@ -1286,9 +1236,7 @@ impl App {
             }
             _ => {}
         }
-        // Text-editing keys for the filter field go through the shared
-        // edit state (caret movement, selection, Ctrl+A/C/X/V/Z, word
-        // jumps); Up/Down/Page/Home/End keep driving the list below.
+
         {
             use glint::text_input::TextInputKey;
             let text_key =
@@ -1454,9 +1402,6 @@ impl App {
         true
     }
 
-    /// Adopt the machine's current font settings into preferences
-    /// without writing anything back out (Lucid's `Env.adopt`, reached
-    /// when a reset clears `envAdopted`). No-op once adopted.
     pub(super) fn adopt_env_fonts_now(&mut self) {
         if env_fonts::is_adopted(&self.prefs.extra) {
             return;
@@ -1475,23 +1420,15 @@ impl App {
         self.dirty_settings = true;
     }
 
-    /// Reset every Environment preference (Lucid's `resetKeys(envKeys)`)
-    /// and adopt the machine's settings afresh, writing nothing back
-    /// out. Shared by the page reset and the Re-read action's confirm.
     pub(super) fn reset_environment_and_adopt(&mut self) {
         self.close_font_dropdown(false);
         let mut prefs = self.prefs.clone();
         if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, "environment") {
             self.save_preferences_direct(prefs);
         }
-        // Even when nothing was cleared (already at defaults with no
-        // envAdopted), an explicit re-read still adopts.
+
         self.adopt_env_fonts_now();
-        // Adoption itself writes nothing back, but the reset must not
-        // leave the environment scheme stale: envThemeMode just
-        // cleared to its auto default, so re-apply the resolved
-        // settings (auto follows the shell mode) and the adopted
-        // fonts, exactly as a fresh adopted startup does.
+
         spawn_env_font_apply(&self.look, &self.prefs.extra);
     }
 
@@ -1590,9 +1527,7 @@ impl App {
         if self.activate_keybinds_hit(hit.clone()) {
             return;
         }
-        // Momentary actions arm on first click and run on the second
-        // (Lucid's confirm step, kept inline here). Any other activation
-        // disarms; the arm also expires in `tick`.
+
         let previously_armed = self
             .settings
             .as_mut()
@@ -1614,11 +1549,11 @@ impl App {
             SettingsHit::WallpaperNext => self.cycle_wallpaper(1),
             SettingsHit::WallpaperTile(index) => {
                 if let Some(path) = self.wallpaper_candidates.get(index).cloned() {
-                    // A tile click also keeps the Prev/Next cycle coherent.
+
                     self.apply_wallpaper_path(&path);
                 }
             }
-            // Scrollbar activation is drag-only (press jumps, motion drags).
+
             SettingsHit::WallpaperScrollbar => {}
             SettingsHit::NotificationToggle(setting) => {
                 let enabled = setting.value(&self.notification_prefs) == 0;
@@ -1669,8 +1604,7 @@ impl App {
                     key,
                 );
                 if current.is_none_or(|current| (current - value).abs() > 0.0001) {
-                    // Lucid persists the capture-card lifetime as an
-                    // integer number of seconds.
+
                     let encoded = if key == "shotPreviewSeconds" {
                         serde_json::Value::from(value.round() as i64)
                     } else {
@@ -1690,8 +1624,7 @@ impl App {
                     self.save_look_preference(key, serde_json::Value::String(encoded));
                 }
             }
-            // Drag marker: activation only ever fires with the live
-            // `PrefEasing` value computed at the release point.
+
             SettingsHit::PrefEasingPress(..) => {}
             SettingsHit::PrefChoice("timeZone", _) => {
                 self.open_timezone_picker();
@@ -1753,8 +1686,7 @@ impl App {
                         );
                     }
                 } else if matches!(key, "recordCountdown" | "recordFps") {
-                    // Lucid persists these segmented choices as integers,
-                    // not strings.
+
                     if let Ok(value) = choice.parse::<i64>() {
                         if current.as_deref() != Some(choice) {
                             self.save_look_preference(key, serde_json::Value::from(value));
@@ -1772,8 +1704,7 @@ impl App {
                 }
             }
             SettingsHit::PrefFontSearch(_) => {
-                // Clicking the search field only focuses it; typing is
-                // routed by font_dropdown_key while the list is open.
+
                 if let Some(settings) = self.settings.as_mut() {
                     settings.search_focus = false;
                 }
@@ -1885,8 +1816,7 @@ impl App {
             }
             SettingsHit::PrefAction(key) => {
                 if action_confirmed {
-                    // Lucid's confirm dialog resolving to its action:
-                    // Re-read resets the env keys and adopts afresh.
+
                     if key == "envReRead" {
                         self.reset_environment_and_adopt();
                     } else if key == "unpinAllCaptures" {
@@ -1980,7 +1910,7 @@ impl App {
                         settings.scroll_target = scroll;
                     }
                 }
-                // Reveal newly expanded rows when a collapsible section opens near the bottom.
+
                 if !was_open {
                     if let Some(model) = self.settings_model_for(None, None, String::new()) {
                         let layout = crate::render::paint::with_pref_layout(
@@ -2125,9 +2055,6 @@ impl App {
         self.dirty_settings = true;
     }
 
-    /// Writes Bwliss's KitWM overrides and reloads the compositor config when
-    /// anything changed. Called on every save path, on external preference
-    /// changes, and whenever the palette follows a new wallpaper.
     pub(super) fn apply_kit_preferences(&mut self, force_reload: bool) {
         let Some(home) = env_fonts::home_dir() else {
             return;
@@ -2180,9 +2107,6 @@ impl App {
         });
     }
 
-    /// Re-reads the palette cache; when it changed, starts the theme
-    /// transition, refreshes every shell surface and re-applies KitWM's
-    /// titlebar colours from the new palette.
     pub(super) fn refresh_palette_if_changed(&mut self) -> bool {
         let palette = self.theme.refresh();
         if palette == self.theme {
@@ -2314,11 +2238,7 @@ impl App {
                     }
                 }
             }
-            // Lucid's environment apply for fonts (envtool.py): the
-            // resolved settings go to gsettings always, to the GTK
-            // settings files under the GTK scope and to existing
-            // qt5ct/qt6ct configs under the Qt scope. Fire-and-forget on
-            // a thread, as envtool's apply is.
+
             "envIconTheme" => {
                 self.refresh_icon_theme();
                 if let Some(theme) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -2365,8 +2285,7 @@ impl App {
             | "envApplyQt"
             | "envThemeMode" => {
                 spawn_env_font_apply(&self.look, &self.prefs.extra);
-                // Syncing turns the Application font row off; drop its
-                // keyboard focus so the invisible ring cannot strand it.
+
                 if key == "envFontSync" && value.as_bool() == Some(true) {
                     if let Some(settings) = self.settings.as_mut() {
                         if settings.font_focus_key == Some("envAppFont") {
@@ -2386,7 +2305,7 @@ impl App {
                                 .stdout(Stdio::null())
                                 .stderr(Stdio::null())
                                 .status();
-                            // Mirror to EasyEffects virtual sink when running (silent no-op otherwise).
+
                             let pct_arg = format!("{pct}%");
                             let _ = ProcessCommand::new("pactl")
                                 .args(["set-sink-volume", "easyeffects_sink", pct_arg.as_str()])
@@ -2400,10 +2319,7 @@ impl App {
             "matugenScheme" | "matugenContrast" | "matugenSourceImage" | "matugenSourceIndex"
             | "themeColour" | "colorMode" | "autoColorMode" | "themeId" | "palettePreset"
             | "paletteHue" | "paletteSaturation" => {
-                // One canonical colour source: mirror the legacy preset key,
-                // and rebuild the custom seed from the editor sliders before
-                // regenerating so either switch (to My colour or back to
-                // Matugen) and every slider move take effect.
+
                 if key == "themeId" {
                     if let Some(id) = value.as_str() {
                         self.mirror_colour_source(id);
@@ -2417,8 +2333,7 @@ impl App {
                     self.sync_theme_colour_from_hsl();
                 }
                 self.spawn_palette_regeneration(key);
-                // envThemeMode=auto follows the shell mode: re-apply
-                // the environment scheme with the new effective mode.
+
                 if matches!(key, "colorMode" | "autoColorMode") {
                     spawn_env_font_apply(&self.look, &self.prefs.extra);
                 }
@@ -2440,12 +2355,6 @@ impl App {
         }
     }
 
-    /// Keeps the colour-source keys in step: `themeId` is canonical (the
-    /// merged Appearance page has one source row), `palettePreset` is its
-    /// legacy mirror. Switching to My colour also seeds the hue/saturation
-    /// sliders from the stored `themeColour` once, so the editor opens on
-    /// the colour that is actually in use. Direct writes only — no
-    /// re-entrant preference effects.
     fn mirror_colour_source(&mut self, theme_id: &str) {
         let mut prefs = self.prefs.clone();
         prefs.extra.insert(
@@ -2482,10 +2391,6 @@ impl App {
         self.refresh_prefs_after_save();
     }
 
-    /// The legacy My colour controls: derive the one-colour seed (`themeColour`,
-    /// the value Lucid's colour theme actually builds from) from the
-    /// hue/saturation sliders, so moving them visibly rebuilds the palette
-    /// instead of regenerating with a stale stored colour.
     fn sync_theme_colour_from_hsl(&mut self) {
         let number = |name: &str, default: f64| -> f64 {
             self.prefs
@@ -2548,8 +2453,7 @@ impl App {
         let source_image = text("matugenSourceImage", "");
         let source_index = number("matugenSourceIndex", 0.0).round() as i64;
         let theme_colour = text("themeColour", "#6750A4");
-        // Every request carries the full source so coalescing can discard an
-        // older source switch without losing it.
+
         let theme_id = text("themeId", "matugen");
         queue_palette_job(Box::new(move || {
             let lucid = home.join(".config/lucid");
@@ -2590,10 +2494,7 @@ impl App {
             );
             let renderer = lucid.join("render-templates.sh");
             if target == "matugen" && renderer.is_file() {
-                // Lucid's wallpaper dedup key is only (theme, mode, file,
-                // mtime). It survives a visit to My colour and ignores
-                // Matugen scheme/contrast edits, so invoke the generator
-                // directly for an explicit Settings change.
+
                 if let Err(err) = apply_wallpaper_palette(
                     &cache,
                     &lucid,
@@ -2625,11 +2526,6 @@ impl App {
         }));
     }
 
-    /// Keeps the matugen keys in Lucid's prefs file — which the lucid
-    /// scripts read whenever a wallpaper change regenerates colours
-    /// without Bwliss passing them in the environment — in step with
-    /// Bwliss's own preferences. Only touches the file when it already
-    /// exists and preserves every other key.
     fn mirror_lucid_palette_prefs(
         home: &Path,
         scheme: &str,
@@ -2693,10 +2589,6 @@ impl App {
         self.dirty_settings = true;
     }
 
-    /// `Preferences::save` merges against the snapshot its baselines describe, so
-    /// refresh them from disk after every write; otherwise a later write back to
-    /// the original value would be treated as "unchanged" and lose to stale disk
-    /// state.
     pub(super) fn refresh_prefs_after_save(&mut self) {
         match Preferences::load() {
             Ok(loaded) => self.prefs = loaded,
@@ -2708,9 +2600,7 @@ impl App {
         self.prefs_stamp = preferences_file_stamp();
         self.apply_notification_preferences();
         self.idle.config = IdleConfig::load(&self.prefs.extra);
-        // Every save path (including page resets, which never reach
-        // `apply_saved_preference_effect`) refreshes the capture
-        // settings the overlay and recorder read.
+
         self.screenshot_settings = screenshot::CaptureSettings::from_prefs_json(
             &serde_json::to_vec(&serde_json::Value::Object(self.prefs.extra.clone()))
                 .unwrap_or_default(),
@@ -2719,18 +2609,14 @@ impl App {
     }
 
     pub(super) fn apply_look_config(&mut self, next_look: LookConfig) {
-        // Corner scale animates toward the preference (item 8): always
-        // adopt it as the animation target, but compare with the corner
-        // masked so a corner-only change neither resets the in-flight
-        // value nor re-runs the whole apply (fonts/dock sync/etc.).
+
         let next_corner_target = next_look.corner_scale;
         if corner_retarget_resets_dt(
             self.look.corner_scale,
             self.corner_target,
             next_corner_target,
         ) {
-            // The first step toward a newly observed target must not use
-            // the idle interval that elapsed before the poll saw it.
+
             self.corner_reset_dt = true;
         }
         self.corner_target = next_corner_target;
@@ -2748,8 +2634,7 @@ impl App {
         self.renderer.set_font_family(&next_look.font_family);
         self.renderer.set_mono_family(&next_look.mono_font);
         self.renderer.set_type_scale(next_look.type_scale);
-        // Keep the in-flight animated corner; tick_corner_scale keeps
-        // stepping it toward the (just recorded) preference target.
+
         let animated_corner = self.look.corner_scale;
         self.look = next_look;
         self.look.corner_scale = animated_corner;
@@ -2766,9 +2651,7 @@ impl App {
         self.sync_dock_visibility();
         self.sync_dock_visualiser();
         let new_metrics = bar_surface_metrics(&self.look);
-        // Re-anchor whenever the surface geometry or the edge it hangs from
-        // changes: a top/bottom (`barPosition`) flip keeps the same metrics
-        // but must still move the layer anchor and margins.
+
         let bar_reanchored = old_metrics != new_metrics
             || old_look_bar_position != self.look.bar.position
             || old_look_bar_style != self.look.bar.style
@@ -2815,11 +2698,6 @@ impl App {
         self.mark_widgets_dirty();
     }
 
-    /// Steps the animated corner scale toward the preference target and,
-    /// only while it actually moves, dirties the usual surface set (the
-    /// same surfaces `apply_look_config` dirties whose paint reads
-    /// `look.rad`/`look.pill`). Settling is exact: once stepped onto
-    /// the target this becomes a no-op and nothing repaints.
     pub(super) fn tick_corner_scale(&mut self, dt: f32) {
         let step_dt = if self.corner_reset_dt {
             self.corner_reset_dt = false;
@@ -2867,9 +2745,6 @@ impl App {
         self.mark_widgets_dirty();
     }
 
-    /// Recomputes effective notification preferences from `self.prefs`
-    /// (Bwliss `extra` overrides over read-only Lucid defaults/config) and
-    /// applies them live to the daemon model, bar state and overlay.
     pub(super) fn apply_notification_preferences(&mut self) {
         let next = NotificationPrefs::from_preferences(&self.prefs);
         if next == self.notification_prefs {
@@ -2886,15 +2761,10 @@ impl App {
         }
     }
 
-    /// Re-applies layer-surface geometry after Lucid look changes (bar
-    /// height, top margin, exclusive zone).
     pub(super) fn apply_bar_look_state(&mut self) {
         let metrics = bar_surface_metrics(&self.look);
         let height = metrics.layer_height;
-        // Only a height change invalidates the configure handshake:
-        // toggling `enabled` (or style flags) at the same size sends
-        // no new configure, and latching `configured = false` there
-        // would freeze the last presented frame on screen forever.
+
         if height as u32 != self.bar.logical_h {
             self.bar.configured = false;
         }
@@ -3031,9 +2901,7 @@ impl App {
 
     pub(super) fn poll_theme_and_preferences(&mut self) {
         if self.weather_checked.poll() {
-            // First-party Open-Meteo fetch (15-minute freshness, background
-            // thread); the fetcher writes Lucid's cache file, and the
-            // readers below keep the last cached report while offline.
+
             let location = WeatherLocation::from_prefs_extra(&self.prefs.extra);
             self.weather_fetcher.ensure_recent(&location);
             if let Some(info) = self.weather_fetcher.poll() {
@@ -3064,9 +2932,7 @@ impl App {
                         self.prefs = loaded;
                         self.prefs_stamp = stamp;
                         if extra_changed {
-                            // Lucid applies on any payload change and
-                            // re-adopts when envAdopted clears; mirror
-                            // both for the font slice.
+
                             if !env_fonts::is_adopted(&self.prefs.extra) {
                                 self.adopt_env_fonts_now();
                             } else if FONT_PREFERENCE_KEYS
@@ -3090,9 +2956,7 @@ impl App {
                     }
                 }
             }
-            // Apply look and compositor state after loading, so an external
-            // change (configure-system --set) lands on the same tick instead
-            // of one poll later.
+
             let next_look = LookConfig::load_with_extra(&self.prefs.extra);
             self.apply_look_config(next_look);
             if extra_changed {
@@ -3209,8 +3073,7 @@ impl App {
             }
             _ => return,
         };
-        // Easing previews loop while their row is hovered or dragged
-        // (reduced motion rests them at the end state).
+
         let easing_hit = |hit: &Option<SettingsHit>| {
             matches!(
                 hit,
@@ -3280,9 +3143,6 @@ impl App {
         self.dirty_settings = true;
     }
 
-    /// Geometry of a text field: its rect, text-start x and font size.
-    /// RailSearch rects are window coordinates; the others are unscrolled
-    /// content coordinates.
     pub(super) fn text_field_geometry(
         &self,
         field: SettingsTextField,
@@ -3329,9 +3189,6 @@ impl App {
         }
     }
 
-    /// Places (or extends) a field's caret from a pointer x. `y` is only
-    /// needed by callers that already hit-tested the field; geometry is
-    /// re-derived here so click, drag and right-click agree.
     pub(super) fn place_field_caret(
         &mut self,
         field: SettingsTextField,
@@ -3352,8 +3209,6 @@ impl App {
         index
     }
 
-    /// A left press on a text field: focus it, put the caret under the
-    /// pointer, and select the word on a double-click.
     pub(super) fn field_press(&mut self, field: SettingsTextField, x: f32, y: f32) {
         let now = Instant::now();
         let double = self
@@ -3380,9 +3235,6 @@ impl App {
         self.dirty_settings = true;
     }
 
-    /// A right press on a text field: focus it, preserve a selection when
-    /// the click lands inside it (so the context menu's Cut/Copy act on
-    /// that selection), otherwise place the caret under the pointer.
     pub(super) fn field_right_press(&mut self, field: SettingsTextField, x: f32, _y: f32) {
         let Some((_, text_x, size)) = self.text_field_geometry(field) else {
             return;
@@ -3407,7 +3259,6 @@ impl App {
         self.dirty_settings = true;
     }
 
-    /// Which text field (if any) owns window point `(x, y)`.
     pub(super) fn text_field_at(&self, x: f32, y: f32) -> Option<SettingsTextField> {
         if self.font_dropdown_open_key().is_some()
             && matches!(
@@ -3452,9 +3303,7 @@ impl App {
                 horizontal,
                 ..
             } => {
-                // Canonical libglint normalization: fractional
-                // notches (v120-first) converted content-wise —
-                // a notch scrolls a tenth of the visible page.
+
                 let notches_v = glint::scroll::axis_notches(
                     vertical.absolute,
                     vertical.discrete,
@@ -3471,9 +3320,7 @@ impl App {
                     .map_or(800.0, |settings| settings.logical_h as f32);
                 let delta = glint::scroll::scroll_px(notches_v, viewport_h);
                 if self.font_dropdown_open_key().is_some() {
-                    // Modal over the pane: the wheel scrolls the list (by
-                    // whole rows) over an item or the scrollbar, and is
-                    // eaten everywhere else.
+
                     let over_list = matches!(
                         self.settings_hit_at(x, y),
                         Some(SettingsHit::PrefFontChoice(..) | SettingsHit::PrefFontScrollbar(..))
@@ -3496,9 +3343,7 @@ impl App {
                     }
                     return;
                 }
-                // Wheel/touchpad anywhere inside the wallpaper viewport scrolls
-                // along the active axis; build layout once to avoid cloning the
-                // model three times per notch during bulk scrolling.
+
                 if let Some((layout, limit, _scroll)) = self.wallpaper_strip_geometry() {
                     if limit > 0.0 {
                         let scroll_y = self.settings.as_ref().map_or(0.0, |s| s.scroll);
@@ -3545,9 +3390,7 @@ impl App {
                     .filter(|layout| x < layout.rail_w && y >= layout.search.bottom())
                 {
                     if let Some(settings) = self.settings.as_mut() {
-                        // Wheel accumulates onto the *target* (Lucid
-                        // `base = navFlick.running ? navFlick.to : contentY`);
-                        // the tick eases the current offset toward it.
+
                         let base = settings.rail_scroll.unwrap_or(layout.rail_scroll);
                         let next = (base + delta).clamp(0.0, layout.rail_scroll_limit);
                         settings.rail_scroll = Some(next);
@@ -3607,7 +3450,7 @@ impl App {
                     }
                     _ => {}
                 }
-                // Text-menu hover follows the pointer while it is open.
+
                 if let Some(menu) = self.settings.as_ref().and_then(|s| s.text_menu) {
                     let item = crate::render::paint::settings_text_menu_item_at(
                         &menu,
@@ -3629,7 +3472,7 @@ impl App {
                         return;
                     }
                 }
-                // Dragging inside a text field extends its selection.
+
                 let drag_field =
                     self.settings
                         .as_ref()
@@ -3685,9 +3528,7 @@ impl App {
                 }
             }
             PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => {
-                // Right-click on a text field focuses it (caret under the
-                // pointer) and opens the Cut/Copy/Paste/Select-all menu;
-                // right-click anywhere else just dismisses the menu.
+
                 if let Some(field) = self.text_field_at(x, y) {
                     self.field_right_press(field, x, y);
                     self.open_text_menu(field, x, y);
@@ -3701,8 +3542,7 @@ impl App {
             }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
                 let hit = self.settings_hit_at(x, y);
-                // An open text menu captures the next left press: a menu
-                // item runs, anything else only dismisses.
+
                 if self
                     .settings
                     .as_ref()
@@ -3726,10 +3566,7 @@ impl App {
                         )
                     )
                 {
-                    // Window chrome (close, rail navigation, search, reset)
-                    // still works and dismisses the dropdown on the way;
-                    // a first click elsewhere in the pane only dismisses it
-                    // and does not also activate what is underneath.
+
                     let chrome = matches!(
                         hit,
                         Some(
@@ -3755,9 +3592,7 @@ impl App {
                         return;
                     }
                 }
-                // Press ripple anchored to the hit's painted rect (local
-                // press point in the rect's own coordinate space), plus
-                // text-field caret placement / focus clearing.
+
                 if let Some(hit_ref) = &hit {
                     let (content_height, scroll) = self
                         .settings
@@ -3795,10 +3630,7 @@ impl App {
                         }
                     }
                 }
-                // A press on a scrollbar track jumps the view to that
-                // position if it lands outside the thumb; on the thumb
-                // it grabs in place. Subsequent motion drags by delta
-                // from the grab point.
+
                 if let Some(SettingsHit::PrefFontScrollbar(_)) = &hit {
                     self.font_scrollbar_to(y, true);
                 } else if matches!(hit, Some(SettingsHit::PaneScrollbar)) {
@@ -3830,8 +3662,7 @@ impl App {
                     .settings
                     .as_mut()
                     .and_then(|settings| settings.pressed.take());
-                // A picker-strip drag that actually scrolled must not also
-                // apply the tile under the release point.
+
                 let strip_dragged = self
                     .settings
                     .as_mut()

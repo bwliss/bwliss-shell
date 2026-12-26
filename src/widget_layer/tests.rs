@@ -23,8 +23,7 @@ fn fixture_now() -> DateTime {
 }
 
 fn empty_adapter() -> WidgetAdapter {
-    // No search paths means icon lookups are guaranteed misses with no
-    // filesystem reads at all.
+
     WidgetAdapter::new()
 }
 
@@ -63,8 +62,7 @@ fn paint_uses_look_glass_alpha_and_corner_scale() {
     let theme = fixture_theme();
     let mut look = LookConfig::from_parts(LucidPrefs::default(), 0.5);
     look.corner_scale = 0.5;
-    // Blur 0.5 snaps to the locked Medium glass level (0.40), so the
-    // shell alpha is 1 - 0.40 * 0.85 = 0.66 (see `prefs_glass::LEVELS`).
+
     assert!((look.glass_alpha - 0.66).abs() < 1e-5);
     let mut adapter = empty_adapter();
     let lists = adapter.paint_draw_lists(&board, &data, &theme, &look, 1920.0, 1080.0, "", true);
@@ -88,7 +86,6 @@ fn paint_uses_look_glass_alpha_and_corner_scale() {
     }
     assert!(has_visible_draws(&lists));
 
-    // An idle visualiser with idleFade is not visible content.
     let visual = WidgetBoard::parse(
         br#"{"instances":[{"uid":"vis","type":"visualiser","variant":"bars","wx":0,"wy":0,"bw":320,"bh":80}]}"#,
     )
@@ -131,9 +128,9 @@ fn glance_shadow_text_weight_follows_persisted_font_family() {
             })
             .collect::<Vec<u16>>()
     };
-    // Persisted live family: Lucid ShadowText renders at Normal.
+
     assert_eq!(date_weight("Allo Variable"), vec![400, 400]);
-    // Brand aliases resolve to the Flex family: snapped wght axis.
+
     assert_eq!(date_weight(""), vec![550, 550]);
     assert_eq!(date_weight("Google Sans"), vec![550, 550]);
 }
@@ -192,9 +189,7 @@ fn shadow_text_items_use_sans_family() {
     let list = fixture_list(vec![temp(10.0, true), temp(60.0, false)], 5, true);
     let scene = adapter.scene_from_draw_lists(&[list], 200.0, 200.0, 1.0);
     assert_eq!(scene.texts.len(), 2);
-    // Lucid ShadowText and plain LText alike always use
-    // Theme.fontFamily (sans): a compact degree stat is proportional
-    // sans, not mono (fixture lists are not Fetch-terminal).
+
     assert_eq!(scene.texts[0].family, FontFamily::Sans);
     assert_eq!(scene.texts[1].family, FontFamily::Sans);
 }
@@ -332,14 +327,13 @@ fn adapter_maps_all_draw_items_and_fallbacks() {
     );
     let scene = adapter.scene_from_draw_lists(&[list], 200.0, 200.0, 1.0);
     assert_eq!(scene.clear, [0.0, 0.0, 0.0, 0.0]);
-    // Explicit rect + polygon fallback rect + 3 polyline round
-    // cap/joint discs (the trailing rect is offscreen culled).
+
     assert_eq!(scene.rects.len(), 5);
     let rect = &scene.rects[0];
     assert_eq!((rect.x, rect.y, rect.w, rect.h), (10.0, 20.0, 50.0, 30.0));
     assert_eq!(rect.radii, [4.0, 5.0, 6.0, 7.0]);
     assert_eq!(rect.border, Some((2.0, [1.0, 1.0, 1.0, 0.5])));
-    // Invalid polygon fell back to its rounded rect.
+
     assert_eq!((scene.rects[1].x, scene.rects[1].y), (150.0, 150.0));
     assert_eq!(scene.texts.len(), 2);
     let text = &scene.texts[0];
@@ -348,9 +342,9 @@ fn adapter_maps_all_draw_items_and_fallbacks() {
     assert_eq!(text.color, [1.0, 0.0, 0.0, 0.5]);
     assert_eq!(text.max_width, None);
     assert_eq!(text.family, FontFamily::Sans);
-    // Missing icon and unsupported image are both skipped.
+
     assert!(scene.images.is_empty());
-    // Triangle + two polyline segments.
+
     assert_eq!(scene.shapes.len(), 3);
     let triangle = scene.shapes[0].source.geometry();
     assert!(triangle.flatten(0.01).len() >= 3);
@@ -482,7 +476,6 @@ fn status_conversion_is_honest_about_missing_art_and_progress() {
     };
     assert!(!media_from_status(Some(&paused)).unwrap().playing);
 
-    // Lucid falls back to the player identity when a track has no artist.
     let unnamed = MediaStatus {
         player: "Spotify".to_string(),
         artist: String::new(),
@@ -535,7 +528,7 @@ fn media_animator_interpolates_position_and_flows_wave() {
     assert!(animator.advance(0.0, Some(&paused), &look, false, true));
     let frozen = animator.paint_animation().unwrap();
     let wave_at_pause = frozen.wave_time_secs;
-    // The play button morphs circle-ward over durDefaultSpatial.
+
     assert!(animator.is_animating());
     assert!(animator.advance(look.ms(500.0) / 1000.0, Some(&paused), &look, false, true));
     let rested = animator.paint_animation().unwrap();
@@ -544,7 +537,6 @@ fn media_animator_interpolates_position_and_flows_wave() {
     assert!(!animator.is_animating());
     assert!((rested.live_position_secs - 10.5).abs() < 1e-6);
 
-    // Paused ticks do not move live progress or flow the wave.
     assert!(!animator.advance(1.0, Some(&paused), &look, false, true));
     let still = animator.paint_animation().unwrap();
     assert!((still.live_position_secs - 10.5).abs() < 1e-6);
@@ -570,7 +562,7 @@ fn media_animator_eases_seeks_and_snaps_track_shape_changes() {
     };
     assert!(animator.advance(0.0, Some(&seeked), &look, false, true));
     let jump_start = animator.paint_animation().unwrap();
-    // Large discontinuity starts at the old displayed position and eases.
+
     assert!((jump_start.live_position_secs - 30.0).abs() < 1e-6);
     assert!(animator.is_animating());
     let jump_duration = look.ms(320.0) / 1000.0;
@@ -581,7 +573,6 @@ fn media_animator_eases_seeks_and_snaps_track_shape_changes() {
     let landed = animator.paint_animation().unwrap();
     assert!((landed.live_position_secs - f64::from(90.0 + jump_duration)).abs() < 1e-3);
 
-    // A small poll correction (<1.5 s) snaps without a jump.
     let corrected = MediaInfo {
         position_secs: landed.live_position_secs + 0.5,
         playing: false,
@@ -591,7 +582,6 @@ fn media_animator_eases_seeks_and_snaps_track_shape_changes() {
     let snapped = animator.paint_animation().unwrap();
     assert!((snapped.live_position_secs - corrected.position_secs).abs() < 1e-6);
 
-    // Changing track snaps progress and morphs the cover shape.
     let next = MediaInfo {
         title: "yes, and?".to_string(),
         artist: "Ariana Grande".to_string(),
@@ -617,7 +607,6 @@ fn media_animator_eases_seeks_and_snaps_track_shape_changes() {
     assert_eq!(shape_done.shape_to, MaterialShape::Pentagon);
     assert_eq!(shape_done.shape_morph, 0.0);
 
-    // The same track stays on its hash-selected shape.
     let same_shape = media_track_shape_for(Some(&next));
     assert_eq!(same_shape, MaterialShape::Pentagon);
 }
@@ -647,8 +636,7 @@ fn adapter_layers_polygons_after_images_above_the_cover() {
         true,
     );
     let scene = adapter.scene_from_draw_lists(&[list], 200.0, 200.0, 2.0);
-    // The polygon was converted to an image pushed after the cover slot so
-    // it paints above the artwork in the scene's image pass.
+
     assert_eq!(scene.images.len(), 1);
     let overlay = &scene.images[0];
     assert!((overlay.x - 95.0).abs() < 1e-3);
@@ -706,12 +694,11 @@ fn github_html_parser_extracts_days_counts_streaks_and_errors() {
     assert_eq!(report.days[0].count, 3);
     assert_eq!(report.days[0].level, 2);
     assert_eq!(report.days[1].count, 0);
-    // Today (Dec 18) with no contribution yet keeps yesterday's streak.
+
     assert_eq!(report.streak, 1);
     assert_eq!(report.longest, 1);
     assert!(!report.stale);
 
-    // Answer JSON stays compatible with the existing parser and cache path.
     let answer = github_report_answer_json(&report, false);
     assert_eq!(
         GithubStatus::from_answer(answer.as_bytes(), "BUWRYME"),
@@ -719,7 +706,6 @@ fn github_html_parser_extracts_days_counts_streaks_and_errors() {
     );
     assert!(parse_cached_github(answer.as_bytes(), "buwryme").is_some());
 
-    // Errors.
     assert_eq!(
         parse_github_contributions_html("", "buwryme", (2026, 12, 18)),
         GithubStatus::Error(GithubError::Parse)
@@ -733,7 +719,6 @@ fn github_html_parser_extracts_days_counts_streaks_and_errors() {
         GithubStatus::Error(GithubError::NotFound)
     );
 
-    // Full run: streak breaks on a gap and longest picks the best run.
     let page = r#"<span id="js-contribution-activity-description">6 contributions</span>
         <tool-tip for="a">1 contribution</tool-tip>
         <tool-tip for="b">2 contributions</tool-tip>
@@ -748,8 +733,7 @@ fn github_html_parser_extracts_days_counts_streaks_and_errors() {
     };
     assert_eq!(run.days.len(), 5);
     assert!(valid_github_user("u"));
-    // 14,15 have contributions, 16 has level but no tooltip count -> 0;
-    // 17,18 zero. longest=2, streak=0.
+
     assert_eq!(run.longest, 2);
     assert_eq!(run.streak, 0);
 }
@@ -772,8 +756,7 @@ fn github_fetcher_invalid_is_immediate_and_poll_cadence_is_bounded() {
 
 #[test]
 fn live_github_page_parses_when_fixture_present() {
-    // Manual/live verification hook: point BWLISS_TEST_GITHUB_HTML at a
-    // saved https://github.com/users/<user>/contributions page.
+
     let Ok(path) = std::env::var("BWLISS_TEST_GITHUB_HTML") else {
         return;
     };
@@ -848,10 +831,7 @@ fn adapter_edit_glue_drags_widgets_and_exposes_full_screen_regions() {
 
 #[test]
 fn desktop_field_grabs_bare_desktop_on_widgets_surface_only() {
-    // Bare-desktop right-clicks (context menu) reach the shell only
-    // if the Bottom widgets surface holds the desktop-field
-    // fullscreen grab; the Overlay sheets surface must stay empty
-    // in that state or it would swallow every pointer event.
+
     let mut adapter = empty_adapter();
     adapter.input.desktop_field = true;
     adapter.input.set_screen_size(1920.0, 1080.0, "DP-1");
@@ -898,7 +878,7 @@ fn status_builders_cover_network_toggles_and_shortcuts() {
     assert!(info.online() && info.wifi);
     assert_eq!(info.connection, "HomeNet");
     assert_eq!(info.signal, Some(82));
-    // Hide-name mode: the SSID never reaches the widget model.
+
     let hidden = network_from_status(Some(&net), true).unwrap();
     assert!(hidden.online() && hidden.wifi);
     assert_eq!(hidden.connection, "Connected");
@@ -1005,15 +985,15 @@ fn search_mode_queries_match_launcher_prefixes() {
 
 #[test]
 fn photo_next_advances_and_wraps() {
-    // No override: rotates from the time-based pick.
+
     let first = next_photo_index(4, 0, 0, None).unwrap();
     assert_eq!(first, 1);
-    // With an override it advances from there, wrapping at the end.
+
     assert_eq!(next_photo_index(4, 0, 0, Some(1)), Some(2));
     assert_eq!(next_photo_index(4, 0, 0, Some(3)), Some(0));
     assert_eq!(next_photo_index(4, 0, 0, Some(9)), Some(2));
     assert_eq!(next_photo_index(0, 0, 0, None), None);
-    // Timed rotation (every 15m): step boundary at 900s.
+
     assert_eq!(next_photo_index(4, 899, 15, None), Some(1));
     assert_eq!(next_photo_index(4, 900, 15, None), Some(2));
 }
@@ -1049,9 +1029,6 @@ fn todo_toggle_and_later_preserve_order_and_bounds() {
     assert!(todo_later(items, 9).is_none());
 }
 
-/// Isolated visual proof for the oval clock band/ink fix. Opt-in:
-/// `BWLISS_OVAL_PROOF_DIR=/tmp/oval-proof cargo test --bin bwliss-shell oval_proof`
-/// writes one PNG per palette/scale case for parent review.
 #[test]
 fn oval_clock_proof_when_requested() {
     use bwliss_shell::widget_paint::{paint_widget, PaintContext};

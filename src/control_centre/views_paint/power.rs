@@ -210,10 +210,6 @@ pub fn paint_audio(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Power and profiles
-// ---------------------------------------------------------------------------
-
 pub fn paint_power(
     scene: &mut Scene,
     model: &ControlCentreModel,

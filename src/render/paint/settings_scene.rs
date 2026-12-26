@@ -4,16 +4,15 @@
 use super::*;
 use crate::render::icon_vcenter;
 
-/// Animated values consumed by the Configure System painter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsAnim {
-    /// Sliding active-navigation indicator in window coordinates.
+
     pub nav: Rect,
-    /// Horizontal slide offset of incoming page content (px).
+
     pub page_offset: f32,
-    /// Fade opacity of incoming page content 0..1.
+
     pub page_alpha: f32,
-    /// Navigation rail fold progress: 0 folded .. 1 unfolded (Lucid `railT`).
+
     pub rail_t: f32,
     pub layers: Vec<(SettingsHit, f32)>,
     pub presses: Vec<(SettingsHit, f32)>,
@@ -23,38 +22,34 @@ pub struct SettingsAnim {
     pub toggle_pos: Vec<(String, f32)>,
     pub choice_sel: Vec<(String, f32)>,
     pub section_fold: Vec<(String, f32)>,
-    /// Animated scrollbar hover/press progress (pane, rail, font list).
+
     pub pane_sb_hot: f32,
     pub pane_sb_press: f32,
     pub rail_sb_hot: f32,
     pub rail_sb_press: f32,
     pub font_sb_hot: f32,
     pub font_sb_press: f32,
-    /// Animated wallpaper strip scroll offset + bottom scrollbar progress.
+
     pub wallpaper_scroll: f32,
     pub wallpaper_sb_hot: f32,
     pub wallpaper_sb_press: f32,
-    /// Text-menu enter transform (alpha, scale about its anchor).
+
     pub menu_alpha: f32,
     pub menu_scale: f32,
-    /// In-flight press ripple, clipped to its parent button at paint time.
+
     pub ripple: Option<SettingsRippleAnim>,
-    /// Easing-editor preview loop phase `0..=1` (1 = rested end state
-    /// when no easing row is hovered/dragged).
+
     pub easing_preview_t: f32,
 }
 
-/// Which coordinate space a ripple's local press point belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RippleSurface {
-    /// Window coordinates (rail, header chrome painted in the base layer).
+
     Window,
-    /// Unscrolled content coordinates (pane pages, transformed later).
+
     Content,
 }
 
-/// One press ripple snapshot: the hit it belongs to, the press point
-/// relative to that hit's rect, and Lucid StateLayer grow/fade progress.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsRippleAnim {
     pub hit: SettingsHit,
@@ -196,8 +191,7 @@ pub fn snap_spring(spring: &mut Spring, value: f32) {
 }
 
 pub fn settings_page_index(page: SettingsPage) -> usize {
-    // Rail order drives the page-transition direction. Hidden pages
-    // (Users/Search) have no rail row, so they fall back to the top.
+
     NAV_PAGES
         .iter()
         .position(|(entry, _, _)| *entry == page)
@@ -215,8 +209,6 @@ pub fn uses_press_shape(hit: &SettingsHit) -> bool {
     )
 }
 
-/// Persistent Configure System motion: switch, nav indicator, page transition,
-/// state layers, press shape morph and logo-chip selection radius.
 #[derive(Clone, Debug)]
 pub struct SettingsMotion {
     pub nav_x: Spring,
@@ -234,25 +226,23 @@ pub struct SettingsMotion {
     pub choice_sel: Vec<(String, Spring)>,
     pub section_fold: Vec<(String, Spring)>,
     pub nav_initialized: bool,
-    /// Rail fold tween (Lucid `Behavior on rail.width`, durLong OutCubic).
+
     pub rail: EaseTween,
     pub rail_initialized: bool,
-    /// Animated scrollbar hover/press (Lucid durQuick width+color tweens).
+
     pub pane_sb: glint::widgets::ScrollbarMotion,
     pub rail_sb: glint::widgets::ScrollbarMotion,
     pub font_sb: glint::widgets::ScrollbarMotion,
-    /// Wallpaper picker strip horizontal scroll (drag/wheel/scrollbar).
+
     pub wallpaper_scroll: Spring,
     pub wallpaper_sb: glint::widgets::ScrollbarMotion,
-    /// Text context-menu enter tween (emphasized decel, origin-aware).
+
     pub text_menu: glint::widgets::MenuEnterTween,
-    /// Easing-editor preview loop phase, advanced while an easing
-    /// row is hovered or dragged (see `easing_active`).
+
     pub easing_phase: f32,
-    /// Whether an easing row is currently hovered/dragged; keeps the
-    /// settings surface animating so previews loop live.
+
     pub easing_active: bool,
-    /// In-flight press ripple (hit, surface, local point, tween).
+
     pub ripple: Option<(
         SettingsHit,
         RippleSurface,
@@ -293,7 +283,6 @@ impl SettingsMotion {
         }
     }
 
-    /// Starts (or restarts) the text-menu enter animation.
     pub fn open_text_menu(&mut self) {
         self.text_menu.open();
     }
@@ -302,8 +291,6 @@ impl SettingsMotion {
         self.text_menu.is_animating()
     }
 
-    /// Starts a press ripple for `hit` at `local` (press point relative to
-    /// the hit rect, in `surface` coordinates) — Lucid `StateLayer`.
     pub fn start_ripple(&mut self, hit: SettingsHit, surface: RippleSurface, local: (f32, f32)) {
         let mut tween = glint::widgets::RippleTween::new();
         tween.start();
@@ -316,7 +303,6 @@ impl SettingsMotion {
             .is_some_and(|(_, _, _, tween)| tween.is_active())
     }
 
-    /// Current rail fold progress (0 folded .. 1 unfolded).
     pub fn rail_t(&self) -> f32 {
         self.rail.value.clamp(0.0, 1.0)
     }
@@ -325,11 +311,6 @@ impl SettingsMotion {
         self.rail.is_animating()
     }
 
-    /// Drives the rail fold toward `target` (0 or 1) over `duration` seconds
-    /// with Lucid's durLong OutCubic. The first call snaps: opening Configure
-    /// System starts at the saved fold state, with no fold animation of its
-    /// own. Retargeting mid-fold continues from the current progress over a
-    /// fresh duration, exactly like the QML `Behavior on width`.
     pub fn sync_rail(&mut self, target: f32, duration: f32) {
         let target = target.clamp(0.0, 1.0);
         if !self.rail_initialized {
@@ -340,7 +321,6 @@ impl SettingsMotion {
         self.rail.retarget(target, duration);
     }
 
-    /// Snaps the rail to `target` without animating (window (re)open).
     pub fn snap_rail_to(&mut self, target: f32) {
         self.rail.set_value(target.clamp(0.0, 1.0));
         self.rail_initialized = true;
@@ -388,9 +368,6 @@ impl SettingsMotion {
             pressed == Some(&SettingsHit::WallpaperScrollbar),
         );
 
-        // The pill targets the row as drawn at the current fold progress, so
-        // it rides the rail while headings shrink and rows reflow. A scrolled
-        // rail lays its rows out at the scroll offset, and so must the pill.
         let mut layout = settings_layout_with_rail_t(width, height, page, self.rail_t());
         if rail_scroll.is_some() {
             layout.layout_navigation(height, page, rail_scroll);
@@ -399,11 +376,7 @@ impl SettingsMotion {
         {
             let rect = *rect;
             if self.nav_initialized && self.rail.is_animating() {
-                // Mid-fold the target row itself is moving every frame;
-                // springing after it only lags and overshoots (the pill
-                // then needs clamping at the rail edge). Glue the pill
-                // to the row while the fold runs; springs resume once
-                // the rail settles.
+
                 snap_spring(&mut self.nav_x, rect.x);
                 snap_spring(&mut self.nav_y, rect.y);
                 snap_spring(&mut self.nav_w, rect.w);
@@ -453,8 +426,7 @@ impl SettingsMotion {
             {
                 continue;
             }
-            // Size-aware press spring: small buttons snap, large ones
-            // settle calmer (see `glint::motion::press_morph_spring`).
+
             let min_side = match hit {
                 SettingsHit::Close => layout.close.w.min(layout.close.h),
                 SettingsHit::ToggleRail => layout.rail_toggle.w.min(layout.rail_toggle.h),
@@ -547,8 +519,6 @@ impl SettingsMotion {
         self.start_page_enter(direction);
     }
 
-    /// Starts the incoming page transition from `direction` (+1 = from the
-    /// right, -1 = from the left). Also used for the first window open.
     pub fn start_page_enter(&mut self, direction: f32) {
         let direction = if direction < 0.0 { -1.0 } else { 1.0 };
         self.page_slide.value = direction * PAGE_SLIDE_DISTANCE;
@@ -870,9 +840,7 @@ pub fn settings_scene_layers(
     scroll: f32,
 ) -> (Scene, Scene, Scene, f32, f32) {
     let palette = Palette::from_theme_with_look(palette, look);
-    // Transparent clear: the pane below paints at glass alpha, so the
-    // compositor can frost the desktop behind Configure System. An
-    // opaque clear made the whole window opaque at every glass level.
+
     let mut scene = Scene::new([0.0; 4]);
     let layout = settings_layout_for(model, model.height, model.page);
 
@@ -889,16 +857,13 @@ pub fn settings_scene_layers(
 
     paint_rail(&mut scene, &palette, model, &layout, anim);
 
-    // Page title and body share one slide + fade transition while the
-    // rail and close control stay fixed.
     let mut content = Scene::new(hex(0x000000, 0.0));
     let content_height = if allow_scroll {
         model.height.max(900.0)
     } else {
         model.height
     };
-    // The dropdown flip test needs the live scroll offset, which arrives as
-    // a parameter rather than on the model.
+
     let mut content_model = model.clone();
     content_model.content_scroll = scroll;
     let content_layout = with_pref_layout(
@@ -1096,8 +1061,6 @@ pub fn settings_scene_layers(
     let scroll_limit = (content_bottom + 20.0 - viewport.bottom()).max(0.0);
     let scroll = scroll.clamp(0.0, scroll_limit);
 
-    // Scrolling page content as its own layer, hardware-scissored to the
-    // pane (inset a hair so rows cannot square over the pane outline).
     let mut clipped = Scene::new(hex(0x000000, 0.0));
     clipped.append_transformed(
         &content,
@@ -1111,9 +1074,6 @@ pub fn settings_scene_layers(
         (viewport.h - 2.0).max(1.0),
     ]);
 
-    // Overlay above the content: smooth top & bottom scroll-edge gradient fades
-    // (matching Open With's item list) so rows dissolve instead of hard-clipping,
-    // then the collapsed sticky title bar, then the pane/rail scrollbars.
     let mut overlay = Scene::new(hex(0x000000, 0.0));
     let smooth01 = |v: f32| {
         let t = v.clamp(0.0, 1.0);
@@ -1163,8 +1123,7 @@ pub fn settings_scene_layers(
         ];
         overlay.rect(bar_x, layout.pane.y + 1.0, bar_w, 56.0, opaque_header);
     }
-    // Keep section jump-chip shortcuts pinned right below the sticky header
-    // bar once scrolled past their natural position so they are always at hand.
+
     if allow_scroll && !layout.section_chips.is_empty() {
         let pinned_y = layout.pane.y + 62.0;
         let chips_top = layout
@@ -1286,9 +1245,7 @@ pub fn settings_scene_layers(
             FontFamily::Sans,
         );
     }
-    // The tooltip-theme conversion drops `primary` back to the default
-    // palette (a peachy red) — restore the live accent so a held scrollbar
-    // turns accent-coloured, never red.
+
     let mut tip_theme = palette.to_tooltip_theme();
     tip_theme.primary = palette.primary_rgb;
     if let Some(metrics) = settings_pane_scrollbar_metrics(&content_model, scroll, scroll_limit) {
@@ -1314,8 +1271,7 @@ pub fn settings_scene_layers(
             8.0,
         );
     }
-    // Header action buttons live in the overlay layer so scrolled page
-    // cards/text can never cover them; they stay fixed over the sticky bar.
+
     paint_header_close(&mut overlay, &palette, model, &base_layout, anim);
     if model.keyboard_focus {
         if let Some((mut rect, fixed)) = model
@@ -1345,8 +1301,6 @@ pub fn settings_scene_layers(
     (scene, clipped, overlay, content_height, scroll_limit)
 }
 
-/// The right-click text menu (Cut/Copy/Paste/Select all), entering with
-/// the shared Lucid emphasized-decel tween about its anchor point.
 pub fn paint_text_menu(
     scene: &mut Scene,
     palette: &Palette,
@@ -1357,9 +1311,7 @@ pub fn paint_text_menu(
     let Some(menu) = &model.text_menu else {
         return;
     };
-    // Painted by the shared libglint menu core (the same ContextMenu
-    // every other popup uses): glass card + icons + state layers,
-    // entering with the shared tween about the anchor.
+
     let rect = settings_text_menu_rect(model.width, model.height, menu.x, menu.y);
     let labels = [
         ("cut", "Cut", "Ctrl+X", "content_cut"),
@@ -1474,8 +1426,7 @@ pub fn paint_search_page(
         &colors,
     );
     if query.is_empty() {
-        // No instructional subtitle: the field's own placeholder says
-        // what to type, and results appear as soon as there is a query.
+
         return;
     }
     let rows = search_result_layouts(model, layout, model.height);
@@ -1593,8 +1544,6 @@ pub fn paint_search_page(
     }
 }
 
-/// Keyboard focus order for the current layout: header actions, search, rail,
-/// then page controls in reading order.
 pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> Vec<SettingsHit> {
     let mut order = Vec::new();
     order.push(SettingsHit::ToggleRail);
@@ -1605,8 +1554,7 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
     if layout.close.w > 0.0 {
         order.push(SettingsHit::Close);
     }
-    // The account card is the way into Users (no rail row for it), so it
-    // keeps its tab stop here ahead of the rail destinations.
+
     order.push(SettingsHit::Nav(SettingsPage::Users));
     for (page, .., _) in &layout.nav {
         order.push(SettingsHit::Nav(*page));
@@ -1667,8 +1615,6 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
     order
 }
 
-/// Scroll offset that reveals a settings control on `page`, for search
-/// result navigation and keyboard focus scrolling.
 pub fn settings_reveal_scroll(model: &SettingsModel, page: SettingsPage, key: &str) -> Option<f32> {
     if key.is_empty() {
         return Some(0.0);
@@ -1769,11 +1715,6 @@ pub fn overlay_for(
     Some(with_alpha(content, alpha))
 }
 
-/// Paints the in-flight press ripple for `hit` clipped to `rect`'s exact
-/// rounded rect `radii` (Lucid `StateLayer`): the wave grows from the
-/// press point recorded at press time (`local`, in the same coordinate
-/// space as `rect`) and can never spill or drift from its parent button.
-/// Call right after the button's state-layer wash.
 pub fn paint_hit_ripple(
     scene: &mut Scene,
     anim: &SettingsAnim,
@@ -1814,9 +1755,7 @@ pub fn paint_rail(
     layout: &SettingsLayout,
     anim: &SettingsAnim,
 ) {
-    // Everything inside the rail interpolates with the fold progress
-    // (Lucid `railT`): labels and headings fade on their own thresholds,
-    // icons slide between their folded and unfolded anchors.
+
     let rail_t = layout.rail_t;
     let label_fade = settings_rail_label_fade(rail_t);
     let heading_fade = settings_rail_heading_fade(rail_t);
@@ -1824,7 +1763,7 @@ pub fn paint_rail(
 
     let toggle_hit = SettingsHit::ToggleRail;
     let toggle_rect = layout.rail_toggle;
-    // Lucid disables the button below 880 wide (opacity 0.38, no hover).
+
     let toggle_enabled = settings_expanded(model.width);
     if heading_fade > 0.01 {
         let mark_x = toggle_rect.right() + 12.0;
@@ -1885,7 +1824,6 @@ pub fn paint_rail(
         TextAnchor::Center,
     );
 
-    // Account card (Lucid UserCard): avatar, name and the way into Users.
     {
         let card = layout.user_card;
         let selected = model.page == SettingsPage::Users;
@@ -1917,7 +1855,7 @@ pub fn paint_rail(
             palette.on_surface_variant
         };
         let avatar_size = 40.0;
-        // Lucid UserCard.avatarX: 20 per expanded rail, centred when folded.
+
         let avatar_x = card.x + 20.0 * rail_t + ((card.w - avatar_size) * 0.5) * (1.0 - rail_t);
         let avatar_rect = Rect {
             x: avatar_x,
@@ -2012,8 +1950,7 @@ pub fn paint_rail(
             rect,
             [rect.h * 0.5; 4],
         );
-        // The magnifier slides from the field's left edge (unfolded) to its
-        // centre (folded); the text rides the label fade.
+
         let icon_cx = rect.cx() + (rect.x + 20.0 - rect.cx()) * rail_t;
         let icon_size = 19.0 - rail_t;
         scene.text_anchored(
@@ -2039,8 +1976,7 @@ pub fn paint_rail(
                 cursor: model.search_cursor,
                 anchor: model.search_anchor,
                 placeholder: "Search settings",
-                // Only the focused surface draws a caret: on the Search page
-                // the large field owns it.
+
                 caret_visible: model.search_focus
                     && model.page != SettingsPage::Search
                     && model.caret_visible,
@@ -2094,9 +2030,7 @@ pub fn paint_rail(
         } else {
             *rect
         };
-        // Mid-fold the pill springs lag the rail width; never let it spill
-        // past the rail's right edge into the pane, nor past the rail
-        // viewport while the rail scrolls.
+
         nav.w = nav.w.min((layout.rail_w - nav.x).max(0.0));
         let pill_y = nav.y.max(nav_view_top);
         let pill_bottom = nav.bottom().min(nav_view_bottom);
@@ -2135,10 +2069,7 @@ pub fn paint_rail(
         let hit = SettingsHit::Nav(*page);
         let active = model.page == *page;
         let radius = rect.h * 0.5;
-        // Rows slide continuously through the rail viewport. Their visible
-        // slice is gradient-faded at the top and bottom edges (the OpenWith
-        // list treatment), and glyphs fade with the same gradient so nothing
-        // pops in or out at a hard clip line.
+
         let vis_y = rect.y.max(nav_view_top);
         let vis_bottom = rect.bottom().min(nav_view_bottom);
         if vis_bottom <= vis_y {
@@ -2192,8 +2123,6 @@ pub fn paint_rail(
         };
         let label_ink = if active { palette.secondary } else { icon_ink };
 
-        // Group heading: printed while unfolded, a short rule once folded
-        // (Lucid's heading item shrinks to the rule).
         let page_index = NAV_PAGES
             .iter()
             .position(|(candidate, ..)| candidate == page)
@@ -2228,8 +2157,7 @@ pub fn paint_rail(
         if content_a <= 0.02 || rect.cy() < nav_view_top || rect.cy() > nav_view_bottom {
             continue;
         }
-        // Icon + label painted by the shared navigation-rail row widget;
-        // the animated selection pill above supplies the active fill.
+
         let tight = rect.w < 100.0;
         let open_size = if tight { 17.0 } else { 20.0 };
         let folded_size = (rect.h * 0.56).clamp(14.0, 22.0);
@@ -2256,9 +2184,7 @@ pub fn paint_rail(
             selected: active,
             filled: false,
         };
-        // The animated state layer above already paints hover/press for this
-        // row; hand the widget zero progress so it only draws the shared
-        // icon/label geometry and never snaps a duplicate hover fill on top.
+
         glint::navigation::paint_nav_item_progress(
             scene, *rect, &item, label_fade, 0.0, 0.0, &style,
         );
@@ -2407,12 +2333,10 @@ pub fn paint_header_close(
     );
 }
 
-/// Large top app bar collapse progress (`0` tall, `1` compact) on scroll.
 pub fn settings_header_collapse(scroll: f32) -> f32 {
     (scroll.max(0.0) / 72.0).clamp(0.0, 1.0)
 }
 
-/// Frame-rate independent smooth scroll easing toward a target.
 pub fn smooth_scroll_step(current: f32, target: f32, dt: f32) -> f32 {
     glint::views::smooth_scroll_step(current, target, dt)
 }
@@ -2477,9 +2401,6 @@ fn apply_preview_number(look: &mut LookConfig, key: &str, value: f32) {
     }
 }
 
-/// Look used by the live preview: the saved look, overridden by the
-/// slider value under an active drag so the preview tracks the pointer
-/// frame by frame before the release commits the preference.
 fn preview_look(model: &SettingsModel) -> LookConfig {
     let mut look = model.pref_look.clone();
     if let (
@@ -3208,15 +3129,11 @@ pub fn paint_wallpaper_section(
         palette.on_surface_variant,
         inner_w,
     );
-    // Picker strip: cover-cropped thumbnails in a horizontally scrolling
-    // row (drag / wheel / bottom scrollbar), geometry-clipped to the
-    // strip rect (inset by the card padding on both sides, like the
-    // LOGO COLOUR chips above). A tile click applies that wallpaper; the
-    // selected tile wears the accent ring (Lucid `WallpaperTile`).
+
     {
         let strip = wallpaper.strip;
         let mut tiles = Scene::new([0.0; 4]);
-        // Subtle theatrical viewport backing so the 3D gallery pops cleanly.
+
         tiles.outlined_round_rect(
             strip.x,
             strip.y,
@@ -3247,8 +3164,6 @@ pub fn paint_wallpaper_section(
         let scroll_y = wallpaper_scroll_to_vertical(anim.wallpaper_scroll);
         let base_h_h = WALLPAPER_TILE_H.min((strip.h - 28.0).max(48.0));
 
-        // Collect visible cards first and sort back-to-front (outermost first,
-        // centered hero last) so perspective wings sit naturally behind the hero.
         struct CardEntry {
             index: usize,
             norm_signed: f32,
@@ -3443,8 +3358,7 @@ pub fn paint_wallpaper_section(
             }
         }
         scene.append_transformed(&tiles, (0.0, 0.0), 1.0);
-        // Scrollbar matches the active scroll axis (vertical beside the column,
-        // horizontal underneath the strip).
+
         let mut tip_theme = palette.to_tooltip_theme();
         tip_theme.primary = palette.primary_rgb;
         if vertical_mode {
@@ -3560,7 +3474,7 @@ pub fn paint_bar_breadcrumb(
         .map_or(("Module", "Bar module"), |p| (p.title, p.blurb));
     let hit = SettingsHit::BarWidgetBack;
     let press_t = anim.press(&hit).unwrap_or(0.0).clamp(0.0, 1.0);
-    // Exact match to Edit Mode's 46×46 back badge (`r = 17` -> `12` on press).
+
     let radius = (17.0 + (12.0 - 17.0) * press_t).max(8.0);
     scene.outlined_round_rect(
         back.x,
@@ -4367,7 +4281,6 @@ pub fn paint_about_page(
     let x = layout.content_x;
     let w = layout.content_w;
 
-    // Clean editorial hero card: no dark backing disk behind the mark, no "Pilot" tag.
     scene.round_rect(x, top, w, hero_h, 24.0, palette.container_high);
     scene.mark(
         x + w - 34.0 - 92.0,
@@ -4423,7 +4336,6 @@ pub fn paint_about_page(
         FontFamily::Sans,
     );
 
-    // System specifications grid.
     let mut y = top + hero_h + 28.0;
     scene.text(
         x + 4.0,
@@ -4497,7 +4409,6 @@ pub fn paint_about_page(
     );
     y += card_h + 30.0;
 
-    // Licenses & credits.
     y = paint_license_group(
         scene,
         palette,
@@ -4554,8 +4465,6 @@ pub fn paint_about_page(
         ],
     );
 
-    // Small pill-shaped "Reopen Onboarding" button, centered with accent outline,
-    // size-based spring press morph, corner-radius morph, and click ripple.
     let base_rect = Rect::new(x + (w - 186.0_f32.min(w)) * 0.5, end_y + 14.0, 186.0_f32.min(w), 36.0);
     let hit = SettingsHit::ReopenOnboarding;
     let hov = anim.layer(&hit).unwrap_or(if model.hover == Some(hit.clone()) { 1.0 } else { 0.0 });
@@ -4566,7 +4475,7 @@ pub fn paint_about_page(
     let bh = base_rect.h * scale_h;
     let bx = base_rect.cx() - bw * 0.5;
     let by = base_rect.cy() - bh * 0.5;
-    // Pill morphs toward a softer rounded rect under spring press.
+
     let br = (bh * 0.5) * (1.0 - 0.42 * press) + 9.0 * press;
     let fill = if hov > 0.01 || press > 0.01 {
         with_alpha(palette.primary, (0.09 * hov + 0.14 * press).clamp(0.0, 0.24))

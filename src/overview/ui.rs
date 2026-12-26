@@ -13,15 +13,14 @@ pub struct OverviewSnapshots<'a> {
 #[derive(Clone, Debug)]
 pub struct OverviewUi {
     pub scene: Scene,
-    /// When morphing (`reveal < 0.999`), the card content clipped cleanly to
-    /// the morphing pill shape, composited as a layer above `scene`.
+
     pub clipped_content: Option<Scene>,
-    /// Drag ghost drawn above `clipped_content` so it never clips.
+
     pub ghost: Option<Scene>,
     pub layout: OverviewLayout,
     pub frame: OverviewFrame,
     pub blur_radius: f32,
-    /// Card region (screen coordinates) for backdrop blur.
+
     pub blur_region: Rect,
 }
 
@@ -82,8 +81,6 @@ fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
     }
 }
 
-/// Paints the overview overlay with entrance/exit frames, backdrop scrim,
-/// workspace tiles, clamped window previews, drag ghost and hit targets.
 pub fn build_overview_ui(
     state: &OverviewState,
     theme: &ThemePalette,
@@ -103,8 +100,6 @@ pub fn build_overview_ui(
     )
 }
 
-/// Paints the overview overlay using pre-composited workspace thumbnails and
-/// framed per-window captures supplied by `kit_window_export_v1`.
 pub fn build_overview_ui_with_snapshots(
     state: &OverviewState,
     theme: &ThemePalette,
@@ -163,8 +158,7 @@ pub fn build_overview_ui_with_snapshots(
         (scaled, settled_radius)
     };
     let card_alpha = frame.card_alpha.clamp(0.0, 1.0);
-    // Keep the card translucent enough for compositor blur to shine through,
-    // with a brief primary-tinted rim while morphing out of the bar pill.
+
     let glass = look.glass_alpha.clamp(0.42, 0.90);
     let morph_glow = if state.anchor.is_some() && reveal < 0.99 {
         (1.0 - reveal).clamp(0.0, 1.0) * (reveal / 0.14).clamp(0.0, 1.0)
@@ -203,7 +197,6 @@ pub fn build_overview_ui_with_snapshots(
     let content_alpha = frame.content_alpha.clamp(0.0, 1.0);
     let mut content = Scene::new([0.0; 4]);
 
-    // Header bar: title + hovered window / summary + Esc hint.
     if content_alpha > 0.005 {
         let head = layout.header;
         let title_size = look.fs(13.5).max(11.0);
@@ -286,7 +279,6 @@ pub fn build_overview_ui_with_snapshots(
         }
     }
 
-    // Group headings (multi-display only).
     if state.model.multi_display && content_alpha > 0.005 {
         let head_size = look.fs(12.0).max(9.0);
         for group in &layout.groups {
@@ -378,7 +370,7 @@ pub fn build_overview_ui_with_snapshots(
                 TextAnchor::Center,
             );
         } else if tile.windows.is_empty() {
-            // Empty workspace: bold rounded Display numeral watermark.
+
             let ghost_size = (preview.h * 0.44).clamp(18.0, look.dp(54.0));
             tile_scene.text_rond(100.0);
             tile_scene.text_anchored(
@@ -393,8 +385,7 @@ pub fn build_overview_ui_with_snapshots(
             );
             tile_scene.text_rond(0.0);
         } else if let Some(composite) = ws_composite {
-            // Pre-composited static workspace snapshot with real decor, z-order
-            // and exact screen alignment.
+
             let inset = 1.5;
             tile_scene.image_rounded(
                 preview.x + inset,
@@ -405,7 +396,7 @@ pub fn build_overview_ui_with_snapshots(
                 Arc::clone(composite),
                 alpha,
             );
-            // Subtle hover/swap outline overlay over the active target window.
+
             for window in &tile.windows {
                 if !window.hovered && !window.swap_target {
                     continue;
@@ -437,8 +428,7 @@ pub fn build_overview_ui_with_snapshots(
                 );
             }
         } else {
-            // Individual framed window captures (or sleek fallback cards when
-            // a window hasn't been captured yet).
+
             let mut any_visible = false;
             for window in &tile.windows {
                 let rect = clamp_to(window.rect, preview, look.dp(3.0).max(1.0));
@@ -542,7 +532,6 @@ pub fn build_overview_ui_with_snapshots(
             }
         }
 
-        // Tile label under the preview: active workspace gets a primary pill.
         let label = if tile.plus {
             "New workspace".to_owned()
         } else if state.model.multi_display {
@@ -598,7 +587,7 @@ pub fn build_overview_ui_with_snapshots(
             );
             tile_scene.text_rond(0.0);
         }
-        // Subtle occupied dot to the right of the label for non-empty tiles.
+
         if !tile.windows.is_empty() && !tile.plus && !state.model.multi_display {
             let dot_r = look.dp(2.5).max(2.0);
             tile_scene.round_rect(
@@ -631,9 +620,6 @@ pub fn build_overview_ui_with_snapshots(
         );
     }
 
-    // Clip card content to the morphing rounded pill while opening/closing so
-    // tiles never spill past the rounded corners. At rest (`reveal >= 0.999`)
-    // merge directly into `scene` for a single pass.
     let clipped_content = if reveal < 0.999 {
         let clip = BlurClip {
             rect: [card.x, card.y, card.w, card.h],
@@ -646,8 +632,6 @@ pub fn build_overview_ui_with_snapshots(
         None
     };
 
-    // Dragged window ghost under the pointer (uses captured window asset when
-    // available for a tactile, real-window drag feel).
     let mut ghost_scene = Scene::new([0.0; 4]);
     let mut has_ghost = false;
     if let (Some(window_id), Some((px, py))) = (state.dragged_window(), state.drag_pointer()) {
@@ -797,17 +781,17 @@ mod tests {
         assert!(model.tiles[1].active == false);
         let ws1 = &model.tiles[0].windows;
         assert_eq!(ws1.len(), 2);
-        // Partially offscreen window is clamped to monitor bounds: x=-500..300 -> 0..300.
+
         assert_eq!(ws1[0].clamped, [0.0, 0.0, 300.0, 200.0]);
         assert_eq!(ws1[0].norm[0], 0.0);
         assert!((ws1[0].norm[2] - 300.0 / 1920.0).abs() < 1e-6);
-        // Huge window fills the monitor.
+
         assert_eq!(ws1[1].clamped, [0.0, 0.0, 1920.0, 1080.0]);
         assert_eq!(ws1[1].norm, [0.0, 0.0, 1.0, 1.0]);
-        // Invalid/NaN windows are skipped (zero size / fallback w>0 for NaN x but y)
+
         let ws2 = &model.tiles[1].windows;
         assert!(ws2.iter().all(|w| w.id != 3));
-        // A window fully outside produces no preview.
+
         let far = vec![
             OverviewWindow::new(9, "Far", "app", 1, "").with_rect(5000.0, 5000.0, 100.0, 100.0)
         ];
@@ -839,7 +823,7 @@ mod tests {
         assert!(split.groups.iter().all(|g| g.plus.is_none()));
         assert_eq!(split.tiles[0].monitor, "DP-1");
         assert_eq!(split.tiles[2].monitor, "HDMI-A-1");
-        // Window 4 on workspace 3 appears under the right panel tile.
+
         let ws3 = split.tile_for_workspace(3).unwrap();
         assert_eq!(ws3.windows.len(), 1);
         assert_eq!(ws3.windows[0].id, 4);
@@ -849,8 +833,7 @@ mod tests {
         assert!(!shared.workspaces_split);
         assert_eq!(shared.groups.len(), 2);
         assert!(shared.groups.iter().all(|g| g.plus.is_some()));
-        // Shared mode shows existing workspaces (listed on a display, holding
-        // a window, or active) plus one "+" tile per display.
+
         let regular: Vec<u32> = shared.tiles.iter().filter_map(|t| t.workspace).collect();
         assert_eq!(regular, vec![1, 2, 3, 4]);
         let plus_tiles: Vec<&WorkspaceTileModel> = shared.tiles.iter().filter(|t| t.plus).collect();
@@ -872,7 +855,7 @@ mod tests {
         assert!(layout.card.x >= 0.0 && layout.card.right() <= 1920.0);
         assert!(layout.card.y >= 0.0 && layout.card.bottom() <= 1080.0);
         assert!(layout.tile_w > 24.0 && layout.preview_h > 16.0);
-        // No overlapping tiles.
+
         for (i, a) in layout.tiles.iter().enumerate() {
             for b in layout.tiles.iter().skip(i + 1) {
                 let overlap = a.tile.x < b.tile.right()
@@ -882,7 +865,7 @@ mod tests {
                 assert!(!overlap, "tiles {i} and {} overlap", b.index);
             }
         }
-        // Window previews stay inside their tile preview.
+
         for tile in &layout.tiles {
             for window in &tile.windows {
                 assert!(window.rect.x >= tile.preview.x - 0.01);
@@ -891,7 +874,7 @@ mod tests {
                 assert!(window.rect.bottom() <= tile.preview.bottom() + 0.01);
             }
         }
-        // Hit testing.
+
         let ws2 = layout
             .tiles
             .iter()
@@ -924,7 +907,7 @@ mod tests {
         let mut state = OverviewState::new(model);
         state.open_at(0);
         let layout = overview_layout(&state, &look, 1600.0, 900.0, 500);
-        // Active workspace 1 is selected initially.
+
         assert_eq!(
             state.model.tiles[state.selected.unwrap()].workspace,
             Some(1)
@@ -934,10 +917,10 @@ mod tests {
         assert_ne!(state.selected, Some(start));
         state.move_selection(-1, 0, &layout);
         assert_eq!(state.selected, Some(start));
-        // Wrap around backwards.
+
         state.move_selection(-1, 0, &layout);
         assert_eq!(state.selected, layout.visual_order.last().copied());
-        // Vertical navigation reaches another row when the grid wraps.
+
         let mut wide_windows = windows.clone();
         wide_windows.truncate(3);
         let model = model_from_windows(&wide_windows, &[monitor()], 1, 6);
@@ -946,9 +929,9 @@ mod tests {
         let layout = overview_layout(&state, &look, 1600.0, 900.0, 500);
         state.select(0);
         state.move_selection(0, 1, &layout);
-        // Either moved to a tile on the next row or stayed on the same row if single row.
+
         assert!(state.selected.is_some());
-        // Activating a workspace emits FocusWorkspace and closes.
+
         state.select(1);
         let outcome = state.activate_selection(&layout, 1_000);
         assert!(matches!(
@@ -989,12 +972,12 @@ mod tests {
             state.pointer_press(start.0, start.1, &layout, 100),
             DragOutcome::Pressed { window: window.id }
         );
-        // Small movement below threshold does nothing.
+
         assert_eq!(
             state.pointer_move(start.0 + 1.0, start.1, &layout, 110),
             DragOutcome::None
         );
-        // Move over workspace 3 tile (other monitor, empty area).
+
         let target = (ws3_tile.preview.x + 8.0, ws3_tile.preview.y + 8.0);
         match state.pointer_move(target.0, target.1, &layout, 120) {
             DragOutcome::Dragging {
@@ -1022,7 +1005,7 @@ mod tests {
         assert!(!state.is_dragging());
         assert_eq!(state.pending_moves.len(), 1);
         assert_eq!(state.pending_moves[0].to_workspace, 3);
-        // Effective windows and layout reflect the optimistic move.
+
         let effective = state.effective_windows();
         let moved = effective.iter().find(|w| w.id == window.id).unwrap();
         assert_eq!(moved.workspace, 3);
@@ -1062,7 +1045,7 @@ mod tests {
             .unwrap();
         let win1 = &ws1.windows[0];
         let win2 = &ws2.windows[0];
-        // Press and drag win1 onto win2's thumbnail -> swap.
+
         let a = (win1.rect.cx(), win1.rect.cy());
         let b = (win2.rect.cx(), win2.rect.cy());
         state.pointer_press(a.0, a.1, &layout, 10);
@@ -1110,7 +1093,6 @@ mod tests {
             [orig1.x, orig1.y, orig1.w, orig1.h]
         );
 
-        // Drag to same tile -> cancels with no outcome.
         let layout2 = overview_layout(&state, &look, 1920.0, 1080.0, 40);
         let ws1b = layout2
             .tiles
@@ -1124,13 +1106,13 @@ mod tests {
             state.pointer_release(w.rect.cx() + 20.0, w.rect.cy() + 20.0, &layout2, 70),
             DragOutcome::None
         );
-        // Click without drag reports Clicked.
+
         state.pointer_press(w.rect.cx(), w.rect.cy(), &layout2, 80);
         assert_eq!(
             state.pointer_release(w.rect.cx(), w.rect.cy(), &layout2, 90),
             DragOutcome::Clicked { window: w.id }
         );
-        // Pending entries prune after timeout.
+
         assert!(state.prune_pending(10_000));
         assert!(state.pending_swaps.is_empty());
     }
@@ -1165,7 +1147,7 @@ mod tests {
         state.pointer_press(win.rect.cx(), win.rect.cy(), &layout, 10);
         let target = (plus_rect.cx(), plus_rect.cy());
         state.pointer_move(target.0, target.1, &layout, 20);
-        // New workspace id is the lowest unused (3 here since 1 and 2 exist).
+
         let outcome = state.pointer_release(target.0, target.1, &layout, 30);
         assert_eq!(
             outcome,
@@ -1176,13 +1158,13 @@ mod tests {
                 to_monitor: Some("DP-1".into()),
             }
         );
-        // Once the base model catches up, prune drops the pending move.
+
         if let Some(w) = state.model.windows.iter_mut().find(|w| w.id == 1) {
             w.workspace = 3;
         }
         assert!(state.prune_pending(40));
         assert!(state.pending_moves.is_empty());
-        // Activation of plus tile emits NewWorkspace.
+
         let mut state = OverviewState::new(
             OverviewModel::from_windows(&windows, &monitors, 1, 2).with_workspaces_split(false),
         );
@@ -1217,14 +1199,13 @@ mod tests {
         let f_end = state.frame(1_700, &look);
         assert_eq!(f_end.reveal, 1.0);
         assert_eq!(f_end.scrim_alpha, state.frame(2000, &look).scrim_alpha);
-        // Stagger: later visual ranks arrive later.
+
         let early = state.stagger(0.3, 0, 3);
         let late = state.stagger(0.3, 2, 3);
         assert!(early >= late);
         assert_eq!(state.stagger(1.0, 2, 3), 1.0);
         assert_eq!(state.stagger(0.0, 0, 3), 0.0);
 
-        // Scene at full reveal has tiles, previews and hit targets.
         let ui = build_overview_ui(&state, &theme, &look, 1920.0, 1080.0, 2_000);
         assert!(!ui.scene.rects.is_empty());
         assert!(!ui.scene.texts.is_empty());
@@ -1237,7 +1218,7 @@ mod tests {
                 window: win.id
             }
         );
-        // Exit animation frame.
+
         state.close(2_100);
         assert!(!state.open);
         assert!(state.is_visible(2_150, &look));
@@ -1268,7 +1249,7 @@ mod tests {
         assert!(ui.scene.texts.iter().any(|t| t.text == "Left Panel"));
         assert!(ui.scene.texts.iter().any(|t| t.text == "Right Panel"));
         assert!(ui.scene.texts.iter().any(|t| t.text == "Workspace 3"));
-        // Cross-monitor drag ghost renders while dragging.
+
         let ws1 = ui
             .layout
             .tiles
@@ -1281,8 +1262,7 @@ mod tests {
         state.pointer_press(win.rect.cx(), win.rect.cy(), &layout, 10);
         state.pointer_move(win.rect.cx() + 50.0, win.rect.cy() + 10.0, &layout, 20);
         let ui = build_overview_ui(&state, &theme, &look, 1920.0, 1080.0, 300);
-        // Mid-morph: scrim + morphing card in `scene`, rounded-clipped tiles
-        // in `clipped_content`, and drag ghost in `ghost`.
+
         assert!(ui.scene.rects.len() >= 2);
         assert!(ui.clipped_content.is_some());
         assert!(ui.ghost.is_some());

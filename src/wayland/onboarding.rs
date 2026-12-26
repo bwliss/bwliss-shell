@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Wayland integration for the cinematic onboarding overlay shown between the
-//! startup loading screen and the 3D desktop reveal (and reopenable from
-//! Settings → About).
+//! Wayland integration for the cinematic onboarding overlay shown.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
@@ -91,13 +89,10 @@ impl App {
             overlay.onboarding_done = false;
         }
 
-        // Kick off live matugen dry-run extraction for the first wallpaper right away
-        // (falls back cleanly to embedded iris-bloom purple palette until it arrives).
         if let Some(wp) = first_wp {
             self.spawn_onboarding_palette(wp, None);
         }
 
-        // Decode wallpaper thumbnails off the main thread for the 3D carousel & live preview
         let (tx, rx) = mpsc::channel::<(usize, std::sync::Arc<IconAsset>)>();
         self.onboarding_thumbs_rx = Some(rx);
         let _ = atomical::spawn_named("bwliss-onboard-thumbs".to_owned(), move || {
@@ -236,7 +231,6 @@ impl App {
         };
         self.onboarding_folder_rx = None;
 
-        // Restore onboarding above normal windows and reclaim keyboard/pointer input.
         if let Some(overlay) = self.loading.as_mut() {
             overlay.surface.layer.set_layer(Layer::Overlay);
             overlay
@@ -353,7 +347,7 @@ impl App {
                         }
                     });
                     if let Some(wp) = draft.wallpaper.clone() {
-                        // Actually set the live desktop wallpaper right away.
+
                         self.apply_wallpaper_path(&wp);
                         let mode = draft.color_mode.clone();
                         let scheme = draft.matugen_scheme.clone();
@@ -363,7 +357,7 @@ impl App {
                                 &wp, &mode, &scheme, contrast, 0,
                             );
                         });
-                        // Also schedule an immediate palette refresh check on the next loop tick.
+
                         self.refresh_palette_if_changed();
                     }
                 }
@@ -426,8 +420,7 @@ impl App {
                 if self.onboarding_folder_rx.is_some() {
                     return;
                 }
-                // Demote onboarding below normal windows and release input so the
-                // XDG / bwliss-files chooser window opens cleanly on top with focus.
+
                 if let Some(overlay) = self.loading.as_mut() {
                     overlay.surface.layer.set_layer(Layer::Bottom);
                     overlay
@@ -617,8 +610,6 @@ fn parse_hex_rgb(s: &str) -> Option<Rgb> {
     Some([r, g, b])
 }
 
-/// Runs `matugen --dry-run --json hex` for live onboarding preview without
-/// touching the host shell's `~/.cache/bwliss/matugen.json`.
 fn run_matugen_preview_palette(
     wallpaper: &Path,
     mode: &str,

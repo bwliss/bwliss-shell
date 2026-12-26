@@ -3,16 +3,14 @@
 
 use super::*;
 
-/// Animated values consumed by the bar painter.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PillAnim {
-    /// State-layer opacity in `0..=STATE_PRESSED`.
+
     pub layer: f32,
-    /// Press progress in `0..1` (spatial spring, may overshoot slightly).
+
     pub press: f32,
 }
 
-/// Lucid `Workspaces.qml` `focusShapes` order.
 pub const FULL_FOCUS_SHAPE_IDS: [&str; 18] = [
     "slanted",
     "oval",
@@ -91,12 +89,10 @@ pub fn cubic_bezier_ease(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     bezier(t, y1, y2)
 }
 
-/// Lucid `Theme.curveDefaultSpatial = [0.38, 1.21, 0.22, 1, 1, 1]`.
 pub fn lucid_default_spatial_curve(x: f32) -> f32 {
     cubic_bezier_ease(x, 0.38, 1.21, 0.22, 1.0)
 }
 
-/// Lucid dock `morphCurve = [0.4, 0, 0.2, 1, 1, 1]`.
 pub fn lucid_morph_curve(x: f32) -> f32 {
     cubic_bezier_ease(x, 0.4, 0.0, 0.2, 1.0)
 }
@@ -121,25 +117,24 @@ pub fn mix_radial(
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceAnim {
     pub id: u32,
-    /// Dot↔active-pill width progress (spatial).
+
     pub focus: f32,
-    /// Occupied/empty→primary colour progress (effects).
+
     pub color: f32,
-    /// State-layer opacity (effects).
+
     pub layer: f32,
-    /// Filled run-surface opacity (`0..=1`, OutCubic).
+
     pub run: f32,
     pub shape_from: MaterialShape,
     pub shape_to: MaterialShape,
-    /// Eased morph progress (Lucid curveDefaultSpatial, may overshoot).
+
     pub shape_progress: f32,
     pub shape_morphing: bool,
-    /// When a morph was interrupted mid-flight, the exact current outline's
-    /// radial samples; the next morph starts from these instead of snapping.
+
     pub shape_radial_from: Option<[f32; RADIAL_SAMPLES]>,
-    /// Animated mark size as a fraction of the Lucid workspace cell size.
+
     pub mark_scale: f32,
-    /// Quiet-to-strong mark ink progress (`0..=1`, Lucid 200 ms OutCubic).
+
     pub ink: f32,
 }
 
@@ -192,42 +187,38 @@ pub struct BarAnim {
     pub media_prev_layer: f32,
     pub media_next_press: f32,
     pub media_next_layer: f32,
-    /// Animated extra title-slot width while a player/title switch settles
-    /// (ease from the previous width to the new one, slight overshoot).
+
     pub media_width_delta: f32,
-    /// Bar-media marquee scroll offset in px (0 when inactive/paused).
+
     pub media_marquee_offset: f32,
-    /// Marquee segment width (title + separator) in px, 0 when inactive.
+
     pub media_marquee_segment: f32,
-    /// Active-window marquee scroll offset in px (0 when inactive).
+
     pub window_marquee_offset: f32,
-    /// Active-window marquee segment width (title + separator) in px, 0 when inactive.
+
     pub window_marquee_segment: f32,
-    /// Active-window slide-in progress (`1.0` at change -> `0.0` settled).
+
     pub window_title_slide: f32,
     pub window_icon_slide: f32,
-    /// Animated Material Symbols FILL for the bar power/battery icon.
+
     pub battery_icon_fill: f32,
     pub notifications: PillAnim,
     pub notification_badge: Option<(u32, bool, f32)>,
     pub system: PillAnim,
     pub tray: PillAnim,
     pub workspaces: Vec<WorkspaceAnim>,
-    /// Workspaces row hover / numbers reveal tween (`0..=1`, OutCubic).
+
     pub row_hover: f32,
-    /// Slot whose width includes `lit_grow * row_hover`.
+
     pub grow_slot: Option<usize>,
-    /// Slot covered by the accent active pill (focused or hovered).
+
     pub lit_slot: Option<usize>,
-    /// Per-slot hover growth in `0..=1` (Lucid 300 ms OutCubic width).
+
     pub slot_growth: Vec<f32>,
-    /// Animated active pill rect in workspaces dots-row coordinates.
+
     pub pill: Option<Rect>,
 }
 
-/// Bar-media marquee offset: 0 during the hold, then constant-speed
-/// scroll wrapping over the segment. Speed is in px/s (callers stamp
-/// 1dp/35ms through `look.bar_dp`), hold in seconds.
 pub fn marquee_offset(elapsed: f32, segment_w: f32, speed: f32, hold: f32) -> f32 {
     glint::marquee::marquee_offset(elapsed, segment_w, speed, hold)
 }
@@ -242,10 +233,6 @@ pub fn state_layer_target(hovered: bool, pressed: bool) -> f32 {
     }
 }
 
-/// Press corner morph for pill-shaped buttons: the pressed target is
-/// a size-aware fraction of the rest radius (see
-/// `glint::widgets::press_corner_radius`), with the pill's height as
-/// the smaller side.
 pub fn pressed_radius(full: f32, press: f32) -> f32 {
     glint::widgets::press_corner_radius(full, full * 2.0, press)
 }
@@ -266,7 +253,6 @@ impl BarAnim {
         anim
     }
 
-    /// Static snapshot for a full-style bar on a given look (no motion).
     #[allow(dead_code)]
     pub fn snap_with_look(model: &BarModel, look: &LookConfig) -> Self {
         let mut anim = Self::snap_parts(model.hover, model.pressed, &model.workspaces);
@@ -468,10 +454,10 @@ impl EaseCurve {
         let t = t.clamp(0.0, 1.0);
         match self {
             Self::OutCubic => lucid_out_cubic(t),
-            // Lucid `Theme.curveStandard = [0.2, 0, 0, 1, 1, 1]`.
+
             Self::Standard => cubic_bezier_ease(t, 0.2, 0.0, 0.0, 1.0),
             Self::DefaultSpatial => lucid_default_spatial_curve(t),
-            // Lucid `Theme.curveEmphasizedDecel = [0.05, 0.7, 0.1, 1, 1, 1]`.
+
             Self::EmphasizedDecel => cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0),
         }
     }
@@ -781,8 +767,6 @@ impl WorkspaceSprings {
     }
 }
 
-/// Persistent spring state for bar hover, press, workspace focus, row hover
-/// growth, active-pill glide and focus-shape morphing.
 #[derive(Clone, Debug)]
 pub struct BarMotion {
     module_growth: [EaseTween; BAR_MODULE_COUNT],
@@ -795,15 +779,11 @@ pub struct BarMotion {
     pub media_prev_layer: EaseTween,
     pub media_next_press: EaseTween,
     pub media_next_layer: EaseTween,
-    /// Title-width delta tween for player/title switches (see
-    /// `BarAnim::media_width_delta`); `media_last_*` remember the previous
-    /// settled spec so a switch starts from the on-screen width.
+
     pub media_delta: EaseTween,
     pub media_last_title_w: Option<f32>,
     pub media_last_key: Option<String>,
-    /// Bar-media marquee: Lucid scrolls an overflowing title at a
-    /// constant speed after a 900ms hold, only while playing. The
-    /// speed/hold are stamped at sync time (snapshot has no `look`).
+
     pub media_marquee_key: Option<String>,
     pub media_marquee_started: Option<std::time::Instant>,
     pub media_marquee_segment: f32,
@@ -832,9 +812,7 @@ pub struct BarMotion {
     pub slot_growth: Vec<EaseTween>,
     pub grow_slot: Option<usize>,
     pub lit_slot: Option<usize>,
-    /// Slot the lit pill is pinned to after focus changed under a
-    /// stationary pointer (wheel switching); cleared when the pointer
-    /// actually moves to another slot.
+
     pub focus_pin: Option<usize>,
     pub prev_active_slot: Option<usize>,
     pub prev_hovered_slot: Option<usize>,
@@ -924,8 +902,6 @@ impl BarMotion {
         self.sync_with_look(workspaces, hover, pressed, &LookConfig::default());
     }
 
-    /// Look-aware sync used by the live shell: adds workspace row growth,
-    /// active pill geometry and focus-shape morph timing from `LookConfig`.
     pub fn sync_with_look(
         &mut self,
         workspaces: &WorkspaceBar,
@@ -1092,8 +1068,7 @@ impl BarMotion {
                     self.pill_off_r
                         .set_value(current_right - (target.x + target.w));
                     self.pill_off_h.set_value(current_height - target.h);
-                    // Hover follows the pointer on the short curve; a
-                    // workspace switch stretches the leading edge first.
+
                     let switch_curve = !row_hovered || self.focus_pin.is_some();
                     let lead = look.bar_ms(if switch_curve { 400.0 } else { 160.0 }) / 1000.0;
                     let trail = lead * 1.5;
@@ -1123,9 +1098,8 @@ impl BarMotion {
         }
     }
 
-    /// Retargets the full-bar media play button separately from the capsule.
     pub fn sync_media_play(&mut self, hovered: bool, pressed: bool, look: &LookConfig) {
-        // Small button: snappier than the 350ms base (size-scaled).
+
         let press_dur = look.ms(glint::motion::press_morph_duration_ms(
             look.bar_dp(24.0),
             350.0,
@@ -1169,13 +1143,6 @@ impl BarMotion {
             .retarget(state_layer_target(next_hovered, next_pressed), layer_dur);
     }
 
-    /// Animates the media pill's title width when the player or track
-    /// changes: the width delta eases from the previous on-screen width
-    /// to the new one on the default-spatial curve (slight overshoot), so
-    /// the pill and its neighbours glide instead of snapping. Same-width
-    /// switches need no motion (nothing moves).
-    /// Updates the active-window title marquee so overflowing titles tick
-    /// smoothly on every frame (matching `sync_media`).
     pub fn update_window_marquee(&mut self, model: &BarModel, look: &LookConfig) {
         if !look.bar.show_window {
             self.window_marquee_key = None;
@@ -1243,10 +1210,7 @@ impl BarMotion {
             "{}|{:?}|{}|{}|{}|{}",
             media.player, media.status, media.title, media.artist, spec.show_play, spec.cover
         );
-        // Marquee stamp: constant-speed scroll (dp/s) after a 900ms
-        // hold, only while playing with an overflowing title. A key
-        // change (player/track/play-state) restarts the hold, so the
-        // title snaps to its start instead of sliding.
+
         {
             let natural = media_text_width(&spec.title, spec.title_size);
             let separator = media_text_width("     \u{2022}     ", spec.title_size);
@@ -1280,8 +1244,6 @@ impl BarMotion {
         self.media_last_key = Some(key);
     }
 
-    /// Retargets the power/battery icon's Material Symbols FILL axis when
-    /// charging or the >=95% full tier changes.
     pub fn sync_battery(
         &mut self,
         battery: Option<BarBattery>,
@@ -1358,8 +1320,6 @@ impl BarMotion {
             || self.pill_off_h.is_animating()
     }
 
-    /// Steps every spring by `dt`; returns true when anything was in motion
-    /// before or after the step so the caller can mark the surface dirty.
     pub fn advance(&mut self, dt: f32) -> bool {
         let was_animating = self.is_animating();
         if was_animating {
@@ -1566,16 +1526,16 @@ mod marquee_tests {
     #[test]
     fn marquee_holds_then_scrolls_at_constant_speed_and_wraps() {
         let seg = 280.0;
-        let speed = 1000.0 / 35.0; // 1dp per 35ms
+        let speed = 1000.0 / 35.0;
         assert_eq!(marquee_offset(0.0, seg, speed, 0.9), 0.0);
         assert_eq!(marquee_offset(0.9, seg, speed, 0.9), 0.0);
         let one_sec = marquee_offset(1.9, seg, speed, 0.9);
         assert!((one_sec - speed).abs() < 1e-3, "{one_sec}");
-        // Same elapsed scroll time ⇒ same offset regardless of segment.
+
         let a = marquee_offset(3.0, 200.0, speed, 0.9);
         let b = marquee_offset(3.0, 500.0, speed, 0.9);
         assert!((a - b).abs() < 1e-3);
-        // Wraps into [0, segment).
+
         let looped = marquee_offset(100.0, seg, speed, 0.9);
         assert!(looped >= 0.0 && looped < seg);
         assert_eq!(marquee_offset(100.0, 0.0, speed, 0.9), 0.0);

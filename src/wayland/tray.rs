@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Tray service polling, surface lifecycle, menu, animations and overlay rendering.
+//! Tray service polling, surface lifecycle, menu, animations and.
 
 use super::*;
 
@@ -117,8 +117,7 @@ impl App {
     }
 
     pub(super) fn tray_bar_anchor(&self, slot: Option<usize>) -> Option<TrayBox> {
-        // The tray module's placed rect (and slot) in every style, in screen
-        // coordinates so a bottom bar anchors its panel above the bar.
+
         let model = self.bar_hover_model();
         let anim = self.motion.bar.snapshot();
         let layout = full_bar_layout(&model, &self.look, anim.row_hover, anim.grow_slot);
@@ -261,7 +260,7 @@ impl App {
         if let Some(surface) = self.tray_surface.as_mut() {
             if surface.closing_at.is_none() {
                 surface.closing_at = Some(Instant::now());
-                // Pass clicks through immediately while the tray animates out.
+
                 if let Ok(region) = Region::new(&self.compositor_state) {
                     surface
                         .layer
@@ -674,8 +673,7 @@ impl App {
     }
 
     pub(super) fn tray_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
-        // Ignore input while closing or entering, matching the
-        // notification surface's `input_settled` gate.
+
         if self.tray_surface.as_ref().is_some_and(|surface| {
             !panel_pointer_settled(
                 surface.shown_at,
@@ -916,9 +914,7 @@ impl App {
                 self.dirty_tray = false;
                 return;
             };
-            // Panel and menu card share the notification-shade
-            // enter/exit motion via `panel_transition_params`
-            // (320ms morph, delayed fade, 220ms accel exit).
+
             let face = ui.card.or(ui.panel);
             let anchor_rect = self
                 .tray_anchor
@@ -937,8 +933,7 @@ impl App {
                         h: face.h,
                     })
                 });
-            // Control-centre-style rect morph: panel rect grows from
-            // the tray pill (right edge pinned), content unscaled.
+
             let face_rect = face.map(|face| Rect {
                 x: face.x,
                 y: face.y,
@@ -969,8 +964,7 @@ impl App {
                 (face_rect, morph.filter(|m| m.animating))
             {
                 if surface.closing_at.is_none() {
-                    // Clip input to the morphing panel while entering;
-                    // closing already emptied the region at close time.
+
                     if let Ok(region) = Region::new(&self.compositor_state) {
                         let x = morph.rect.x.floor() as i32;
                         let y = morph.rect.y.floor() as i32;

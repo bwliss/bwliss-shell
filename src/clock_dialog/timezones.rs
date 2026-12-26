@@ -1,19 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Timezone catalog, search and UTC offsets for the World clock chooser.
-//!
-//! The catalog is never a hardcoded short list. Sources, in order:
-//! 1. a cached copy of IANA's official zone list (`zone1970.tab` inside
-//!    `tzdata-latest.tar.gz` from iana.org), refreshed in the background at
-//!    most weekly and stored under `~/.cache/bwliss/timezones.json`;
-//! 2. the machine's authoritative tzdata: `timedatectl list-timezones`, or a
-//!    walk of `/usr/share/zoneinfo` (the same fallback Lucid's World page
-//!    uses) — this works fully offline;
-//! 3. zones already saved in preferences, so existing picks always survive.
-//!
-//! Offsets come from parsing the system TZif files directly, so DST is
-//! correct for the queried instant with no subprocess and no network.
-
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,9 +7,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// Online IANA refresh cadence (daily so zone updates and DST rules stay current).
 pub const ZONE_ONLINE_TTL_SECS: i64 = 24 * 3600;
-/// Retry floor after a failed online refresh.
+
 const ZONE_FETCH_RETRY_SECS: u64 = 3600;
 const MAX_ZONE_BYTES: u64 = 1024 * 1024;
 const MAX_CATALOG_ENTRIES: usize = 8192;
@@ -51,8 +36,6 @@ pub fn catalog_path() -> Option<PathBuf> {
     cache_base().map(|base| base.join("bwliss/timezones.json"))
 }
 
-/// A zone name must be a safe relative tzdata key: no traversal, no absolute
-/// paths, sane characters only.
 pub fn valid_zone_name(name: &str) -> bool {
     if name.is_empty() || name.len() > 64 || name.starts_with('/') || name.ends_with('/') {
         return false;
@@ -87,8 +70,6 @@ pub fn merge_zones(lists: &[&[String]]) -> Vec<String> {
     set.into_iter().collect()
 }
 
-/// Parses an IANA `zone1970.tab`/`zone.tab` body: the zone name is the third
-/// tab-separated column (`CC<TAB>coords<TAB>zone<TAB>comments`).
 pub fn parse_zone_tab(text: &str) -> Vec<String> {
     let mut zones = Vec::new();
     for line in text.lines() {
@@ -114,8 +95,6 @@ fn read_bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
-/// Walks a zoneinfo tree (`/usr/share/zoneinfo` normally), skipping the
-/// `posix/` and `right/` duplicate trees and top-level metadata files.
 pub fn zoneinfo_zones(root: &Path) -> Vec<String> {
     const SKIP_FILES: &[&str] = &[
         "localtime",
@@ -168,8 +147,6 @@ pub fn zoneinfo_zones(root: &Path) -> Vec<String> {
     merge_zones(&[&zones])
 }
 
-/// `timedatectl list-timezones` with the zoneinfo walk as fallback (Lucid
-/// uses the same pair, via a shell command).
 pub fn system_zones() -> Vec<String> {
     if let Some(zones) = timedatectl_zones() {
         if zones.len() >= 100 {
@@ -214,8 +191,7 @@ pub struct ZoneCatalog {
 }
 
 impl ZoneCatalog {
-    /// Cached catalog merged with the system tzdata list. Falls back to a
-    /// bare `UTC` only when neither source produced anything.
+
     pub fn load() -> Self {
         let cached = load_cached_catalog(catalog_path().as_deref());
         let system = system_zones();
@@ -340,7 +316,6 @@ fn fetch_iana_tab(member: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Fetches IANA's official zone list. Blocking; worker threads only.
 pub fn fetch_iana_zones_blocking() -> Option<Vec<String>> {
     for member in ["zone1970.tab", "zone.tab"] {
         let Some(text) = fetch_iana_tab(member) else {
@@ -354,8 +329,6 @@ pub fn fetch_iana_zones_blocking() -> Option<Vec<String>> {
     None
 }
 
-/// Background online refresh for the catalog: one worker thread, weekly
-/// cadence, hourly retry floor after failures.
 pub struct ZoneFetcher {
     tx: Sender<Option<Vec<String>>>,
     rx: Receiver<Option<Vec<String>>>,
@@ -377,7 +350,7 @@ impl Default for ZoneFetcher {
 
 impl Clone for ZoneFetcher {
     fn clone(&self) -> Self {
-        // A cloned dialog state gets a fresh channel; fetches are not shared.
+
         let (tx, rx) = mpsc::channel();
         Self {
             tx,
@@ -397,8 +370,7 @@ impl std::fmt::Debug for ZoneFetcher {
 }
 
 impl ZoneFetcher {
-    /// Starts a refresh when the catalog is older than the online TTL (or
-    /// absent). Returns true if work started.
+
     pub fn ensure_fresh(&mut self, fetched_at: i64) -> bool {
         if self.in_flight {
             return false;
@@ -436,10 +408,6 @@ impl ZoneFetcher {
     }
 }
 
-/// Background prefetcher for all catalog UTC offsets.
-/// Computes DST-accurate offsets from local TZif files off the main thread
-/// at startup and whenever the hour rolls over (so DST transitions update
-/// automatically without blocking rendering).
 pub struct OffsetPrefetcher {
     tx: Sender<(i64, Vec<(String, i32)>)>,
     rx: Receiver<(i64, Vec<(String, i32)>)>,
@@ -481,8 +449,7 @@ impl std::fmt::Debug for OffsetPrefetcher {
 }
 
 impl OffsetPrefetcher {
-    /// Starts a background prefetch when the hour stamp changed (or `force`
-    /// is true after a catalog refresh). Returns true if work started.
+
     pub fn ensure_fresh(&mut self, zones: &[String], unix: i64, force: bool) -> bool {
         if self.in_flight || zones.is_empty() {
             return false;
@@ -525,10 +492,6 @@ impl OffsetPrefetcher {
     }
 }
 
-/// Ranked search over the catalog. Ranking mirrors Lucid's World page:
-/// city-name prefixes first, then city substrings, then full-name matches.
-/// Spaces become underscores (`new york` finds `America/New_York`); matching
-/// is case-insensitive and already-saved zones are excluded.
 pub fn search_zones(
     catalog: &[String],
     query: &str,
@@ -586,7 +549,6 @@ pub fn region_of(zone: &str) -> String {
     }
 }
 
-/// `UTC+05:30` style label (Lucid `ClockMath.utcText`).
 pub fn utc_text(offset_min: i32) -> String {
     let sign = if offset_min < 0 { "-" } else { "+" };
     let abs = offset_min.abs();
@@ -607,7 +569,7 @@ fn etc_offset(zone: &str) -> Option<i32> {
                     None => return None,
                 },
             };
-            // Etc/GMT+5 is UTC-5: the sign is inverted by definition.
+
             let hours: i32 = digits.parse().ok()?;
             if !(0..=14).contains(&hours) {
                 return None;
@@ -634,8 +596,6 @@ struct TtInfo {
     isdst: bool,
 }
 
-/// Reads the given TZif block (v1 seconds or v2+ 64-bit seconds starting at
-/// `base`) and returns the UTC offset in seconds at `unix`.
 fn tzif_offset_at(bytes: &[u8], base: usize, wide: bool, unix: i64) -> Option<i32> {
     let count =
         |off: usize| -> Option<usize> { be32(bytes, base + off).map(|v| v.max(0) as usize) };
@@ -691,7 +651,7 @@ fn tzif_offset_at(bytes: &[u8], base: usize, wide: bool, unix: i64) -> Option<i3
     }
     match chosen {
         Some(idx) => pick(idx),
-        // Before the first recorded transition: standard-time rule.
+
         None => infos
             .iter()
             .find(|info| !info.isdst)
@@ -708,7 +668,7 @@ fn parse_tzif(bytes: &[u8], unix: i64) -> Option<i32> {
     if version == 0 {
         return tzif_offset_at(bytes, 0, false, unix);
     }
-    // Skip the v1 block, then parse the 64-bit block that follows.
+
     let count = |off: usize| -> Option<usize> { be32(bytes, off).map(|v| v.max(0) as usize) };
     let v1_size = 44usize
         .checked_add(count(32)?.checked_mul(4)?)?
@@ -724,8 +684,6 @@ fn parse_tzif(bytes: &[u8], unix: i64) -> Option<i32> {
     tzif_offset_at(bytes, v1_size, true, unix)
 }
 
-/// UTC offset in minutes for `zone` at instant `unix`, from the system
-/// tzdata. Returns `None` for unknown zones (callers show a placeholder).
 pub fn offset_minutes_at(zone: &str, unix: i64) -> Option<i32> {
     if let Some(offset) = etc_offset(zone) {
         return Some(offset);
@@ -779,10 +737,10 @@ XX\t+0000\t../escape\n";
         .iter()
         .map(|s| s.to_string())
         .collect();
-        // Prefix tier (London) wins over substring tiers.
+
         let hits = search_zones(&catalog, "lon", &[], 5);
         assert_eq!(hits.first().map(String::as_str), Some("Europe/London"));
-        // Space and compact spellings find New_York-style names.
+
         let hits = search_zones(&catalog, "los angeles", &[], 5);
         assert_eq!(
             hits.first().map(String::as_str),
@@ -793,10 +751,10 @@ XX\t+0000\t../escape\n";
             hits.first().map(String::as_str),
             Some("America/Los_Angeles")
         );
-        // Region match lands in the last tier.
+
         let hits = search_zones(&catalog, "asia", &[], 5);
         assert_eq!(hits, vec!["Asia/Tokyo".to_string()]);
-        // Saved zones are excluded.
+
         let hits = search_zones(&catalog, "a", &["Asia/Tokyo".to_string()], 5);
         assert!(!hits.contains(&"Asia/Tokyo".to_string()));
         assert!(search_zones(&catalog, "  ", &[], 5).is_empty());
@@ -823,7 +781,7 @@ XX\t+0000\t../escape\n";
 
     #[test]
     fn tzif_offsets_are_dst_correct() {
-        // Instant helpers without a date crate: 2026-01-15T12:00Z / 2026-07-15T12:00Z.
+
         let winter = 1768478400i64;
         let summer = winter + 181 * 86400;
         if !Path::new("/usr/share/zoneinfo/Europe/London").exists() {

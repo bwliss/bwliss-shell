@@ -173,9 +173,7 @@ pub fn paint_wifi(
         return;
     }
     for row in &sub.rows {
-        // Cull rows far outside the panel: shaping/rasterizing every
-        // discovered network on first paint froze the panel for
-        // seconds in busy RF environments (once per session).
+
         if row.rect.bottom() < layout.panel.y - 80.0 || row.rect.y > layout.panel.bottom() + 80.0 {
             continue;
         }
@@ -270,9 +268,7 @@ pub fn paint_wifi(
             .unwrap_or(row.rect.right() - look.dp(8.0));
         let name_w = (right_limit - name_x - look.dp(6.0)).max(30.0);
         let name_size = look.fs(12.5).max(10.0);
-        // Inside the Wi-Fi tab the network name is always shown (the
-        // hide-name preference only applies outside this tab: home
-        // tile, widgets, lockscreen).
+
         let row_name = network.ssid.clone();
         scene.text(
             name_x,
@@ -392,7 +388,7 @@ pub fn paint_password(
     let inner_w = (password.input.w - look.dp(24.0)).max(20.0);
     match prompt {
         Some(p) if !p.reveal && !p.input.is_empty() => {
-            // Match the lockscreen's shared geometric password beads.
+
             let count = p.input.chars().count().min(32);
             let bead_size = (password.input.h * 0.28).clamp(6.0, 9.0);
             let gap = (bead_size * 0.65).max(4.0);
@@ -669,8 +665,7 @@ pub fn paint_bluetooth(
         return;
     }
     for row in &sub.rows {
-        // Cull rows far outside the panel (see the Wi-Fi list): first
-        // Bluetooth paint shaped/rasterized every discovered device.
+
         if row.rect.bottom() < layout.panel.y - 80.0 || row.rect.y > layout.panel.bottom() + 80.0 {
             continue;
         }

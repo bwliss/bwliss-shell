@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Emoji picker registry, Discord-prioritized search ranking and persistent state.
+//! Emoji picker registry, Discord-prioritized search ranking and.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -51,14 +51,13 @@ pub const KAOMOJI_GROUP_ICONS: [&str; 12] = [
     "【】",
 ];
 
-/// Fitzpatrick skin-tone swatch colors matching Lucid's tone picker.
 pub const SKIN_TONE_COLORS: [Rgb; 6] = [
-    [0xff, 0xc8, 0x3d], // 0: default yellow
-    [0xf7, 0xde, 0xce], // 1: light
-    [0xf3, 0xd2, 0xa2], // 2: medium-light
-    [0xd5, 0xab, 0x88], // 3: medium
-    [0xaf, 0x7e, 0x57], // 4: medium-dark
-    [0x7c, 0x53, 0x3e], // 5: dark
+    [0xff, 0xc8, 0x3d],
+    [0xf7, 0xde, 0xce],
+    [0xf3, 0xd2, 0xa2],
+    [0xd5, 0xab, 0x88],
+    [0xaf, 0x7e, 0x57],
+    [0x7c, 0x53, 0x3e],
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -433,7 +432,7 @@ fn normalize_query(raw: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    // Preserve exact emoticon tokens like ":)", ":(", ":D", ":'(", "<3".
+
     let looks_like_emoticon = trimmed.len() <= 5
         && !trimmed.chars().any(char::is_whitespace)
         && trimmed
@@ -451,7 +450,7 @@ fn score_emoji(
     q: &str,
     words: &[&str],
 ) -> Option<(u8, usize, usize)> {
-    // 0: exact emoticon (case-sensitive or lowercased, e.g. "<3", ":)", "xD")
+
     if entry
         .emoticons
         .iter()
@@ -464,19 +463,19 @@ fn score_emoji(
     }
 
     let q_slug = q.replace(' ', "_");
-    // 1: exact primary Discord shortcode
+
     if entry.shortcode == q || entry.shortcode == q_slug {
         return Some((1, entry.shortcode.len(), entry.search_name.len()));
     }
-    // 2: exact alias shortcode
+
     if entry.shortcodes.iter().any(|s| s == q || s == &q_slug) {
         return Some((2, entry.shortcode.len(), entry.search_name.len()));
     }
-    // 3: prefix match on primary Discord shortcode
+
     if entry.shortcode.starts_with(q) || entry.shortcode.starts_with(&q_slug) {
         return Some((3, entry.shortcode.len(), entry.search_name.len()));
     }
-    // 4: prefix match on alias shortcode
+
     if let Some(sc) = entry
         .shortcodes
         .iter()
@@ -484,11 +483,11 @@ fn score_emoji(
     {
         return Some((4, sc.len(), entry.search_name.len()));
     }
-    // 5: canonical name starts with query
+
     if entry.search_name.starts_with(q) {
         return Some((5, entry.search_name.len(), entry.shortcode.len()));
     }
-    // 6: word-boundary match in name or underscore-boundary in shortcodes
+
     let name_word = format!(" {q}");
     let sc_part = format!("_{q_slug}");
     if entry.search_name.contains(&name_word)
@@ -496,7 +495,7 @@ fn score_emoji(
     {
         return Some((6, entry.search_name.len(), entry.shortcode.len()));
     }
-    // 7: word-boundary match in keywords/synonyms
+
     if entry.search_keywords == q
         || entry
             .search_keywords
@@ -505,7 +504,7 @@ fn score_emoji(
     {
         return Some((7, entry.search_name.len(), entry.shortcode.len()));
     }
-    // 8: multi-word AND match across name, shortcodes and keywords
+
     if words.len() > 1 {
         let matched = words.iter().all(|w| {
             entry.search_name.contains(w)
@@ -516,7 +515,7 @@ fn score_emoji(
             return Some((8, entry.search_name.len(), entry.shortcode.len()));
         }
     }
-    // 9: substring fallback
+
     if entry.shortcodes.iter().any(|s| s.contains(&q_slug))
         || entry.search_name.contains(q)
         || entry.search_keywords.contains(q)
@@ -723,7 +722,7 @@ impl EmojiPrefs {
                 }
             }
         }
-        // Seed once from Lucid's existing state.json without modifying it.
+
         if let Some(dir) = lucidmoji_dir() {
             if let Some(text) = read_file_bounded(&dir.join("state.json"), MAX_STATE_BYTES) {
                 if let Ok(mut prefs) = serde_json::from_str::<Self>(&text) {
@@ -789,7 +788,7 @@ impl EmojiPrefs {
 
 pub struct EmojiPickerState {
     pub tab: EmojiTab,
-    /// Rail index: 0 = Recent, 1 = Favourites, 2+ = groups.
+
     pub category: usize,
     pub query: String,
     pub query_cursor: usize,

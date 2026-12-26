@@ -124,10 +124,6 @@ pub(super) fn many_dock_entries() -> Vec<DockEntry> {
     entries
 }
 
-// ---------------------------------------------------------------------
-// Lucid full bar
-// ---------------------------------------------------------------------
-
 pub(super) const LIVE_FULL_PREFS: &[u8] = br##"{
     "uiScale": 0.85,
     "cornerScale": 1.25,
@@ -179,14 +175,11 @@ pub(super) const LIVE_FULL_PREFS: &[u8] = br##"{
 
 pub(super) fn live_full_look() -> LookConfig {
     let mut look = LookConfig::from_json(LIVE_FULL_PREFS, Some(LIVE_BLUR));
-    // Historical Lucid fixture predates `windowFixedWidth` keeping the empty
-    // active-window pill visible.
+
     look.bar.window_fixed_width = false;
     look
 }
 
-/// The live bar prefs with only the style swapped, so island/notch
-/// geometry is checked against the same saved settings as full.
 pub(super) fn live_look_with_style(style: &str) -> LookConfig {
     let json = String::from_utf8_lossy(LIVE_FULL_PREFS).replace(
         "\"barStyle\": \"full\"",

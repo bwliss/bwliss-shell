@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Client bindings for KitWM's `hyprland_toplevel_export_v1` protocol.
+//! Client bindings for KitWM's `hyprland_toplevel_export_v1`.
 
 #[allow(
     dead_code,

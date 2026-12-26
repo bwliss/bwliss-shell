@@ -55,8 +55,6 @@ impl VisualizerFrame {
     }
 }
 
-/// Parses one cava raw-ascii frame (`0..100` separated by spaces/newlines)
-/// and normalises each band to `0..1`. Returns an empty vec for blank lines.
 pub fn parse_cava_frame(line: &str) -> Vec<f32> {
     line.split_whitespace()
         .take(VISUALIZER_MAX_BANDS)
@@ -71,7 +69,6 @@ pub fn parse_cava_frame(line: &str) -> Vec<f32> {
         .collect()
 }
 
-/// Beat jump / ramp fall smoothing matching Lucid's Cava.qml.
 pub fn smooth_visualizer_levels(previous: &[f32], current: &[f32]) -> Vec<f32> {
     current
         .iter()
@@ -99,7 +96,6 @@ pub fn smooth_visualizer_levels(previous: &[f32], current: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// Naive Goertzel-band energy estimate for raw mono s16le PCM.
 pub fn compute_pcm_bands(samples: &[i16], sample_rate: u32, bands: usize) -> Vec<f32> {
     let bands = bands.clamp(0, VISUALIZER_MAX_BANDS);
     if bands == 0 {
@@ -150,7 +146,6 @@ pub fn compute_pcm_bands(samples: &[i16], sample_rate: u32, bands: usize) -> Vec
     out
 }
 
-/// Cava configuration matching Lucid's raw ascii output shape.
 pub fn cava_config_text(bands: usize) -> String {
     let bands = bands.clamp(VISUALIZER_MIN_BANDS, VISUALIZER_MAX_BANDS);
     format!(
@@ -551,9 +546,6 @@ impl Drop for VisualizerInner {
     }
 }
 
-/// Cloneable shared handle to one live visualiser sampler. Both the media
-/// dialog and desktop visualiser widget should clone/read the singleton
-/// from [`shared_visualizer`] instead of spawning their own processes.
 #[derive(Clone)]
 pub struct SharedVisualizer {
     inner: Arc<VisualizerInner>,
@@ -588,17 +580,14 @@ impl SharedVisualizer {
         self.inner.shared.bands
     }
 
-    /// Starts the sampler if needed and marks it active.
     pub fn start(&self) {
         self.inner.start();
     }
 
-    /// Stops and reaps the sampler thread and its child process.
     pub fn stop(&self) {
         self.inner.stop();
     }
 
-    /// Pauses/resumes sampling without tearing down the shared handle.
     pub fn set_active(&self, active: bool) {
         if active {
             self.inner.start();
@@ -610,8 +599,6 @@ impl SharedVisualizer {
         }
     }
 
-    /// Pauses/resumes sampling for one consumer bit without tearing down
-    /// the shared stream while another consumer is still active.
     pub fn set_consumer_active(&self, consumer: u8, active: bool) {
         let prev = if active {
             self.inner
@@ -665,9 +652,6 @@ impl SharedVisualizer {
 
 static GLOBAL_VISUALIZER: OnceLock<SharedVisualizer> = OnceLock::new();
 
-/// Single process-wide visualiser handle. Call `start()` (or
-/// `set_active(true)`) once when playback starts and `set_active(false)`
-/// when nothing is playing.
 pub fn shared_visualizer() -> SharedVisualizer {
     GLOBAL_VISUALIZER
         .get_or_init(|| SharedVisualizer::new(VISUALIZER_DEFAULT_BANDS))

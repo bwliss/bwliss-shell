@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Startup loading overlay rendering, black-start GPU capture and teardown.
+//! Startup loading overlay rendering, black-start GPU capture and.
 
 use glint::render::{
     RectMask, RevealBlurConfig, RevealFrame, RevealLayerFrame, RevealLayerSpec, RevealWallFrame,
@@ -17,8 +17,6 @@ fn color_eq(a: Rgba, b: Rgba) -> bool {
         && (a[3] - b[3]).abs() < 0.004
 }
 
-/// Extracts every non-shadow, non-arc rect and shape filled with `glass_fill`
-/// into an opaque white silhouette mask matching the exact glass regions.
 fn glass_mask_from_scene(scene: &Scene, glass_fill: Rgba) -> Scene {
     let mut mask = Scene::new([0.0; 4]);
     let white = [1.0, 1.0, 1.0, 1.0];
@@ -38,9 +36,6 @@ fn glass_mask_from_scene(scene: &Scene, glass_fill: Rgba) -> Scene {
     mask
 }
 
-/// Filters running windows to the active workspace and primary monitor,
-/// intentionally keeping windows moved partially or fully out of bounds,
-/// sorted bottom-to-top by compositor z-order (falling back to tiled < floating < focused).
 pub(super) fn select_reveal_windows(
     clients: &[bwliss_shell::kit::KitClient],
     active_tags: &[u32],
@@ -480,9 +475,6 @@ impl App {
         let has_reveal = overlay.reveal.is_some();
         let mut frame = state.frame_at(now_ms, &self.look);
 
-        // If this overlay was opened by a lockscreen unlock, first present its
-        // opaque sharp wallpaper frame and only THEN release the session lock
-        // so the compositor never flashes the naked desktop underneath.
         let pending_unlock = self
             .loading
             .as_ref()
@@ -542,9 +534,6 @@ impl App {
             return;
         }
 
-        // Onboarding runs explicitly AFTER the loading exit fade and strictly
-        // BEFORE the 3D multi-plane desktop reveal (or immediately when reopened
-        // from Settings → About).
         let ob_active_now = self
             .loading
             .as_ref()
@@ -605,9 +594,6 @@ impl App {
             }
         }
 
-        // Once the exit fade settles on black, start window exports, wait
-        // briefly on black until they finish, bake the GPU reveal, and stamp
-        // bake start afterward so decode/export time never eats into playback.
         if frame.done && black_presented && !has_reveal {
             if self.motion.reduced {
                 self.destroy_loading_surface();
@@ -692,8 +678,7 @@ impl App {
                 };
                 crate::loading::reveal_fade_at(start.elapsed().as_secs_f32() + extra, &self.look)
             });
-        // Unmap immediately once the reveal fade completes so no extra
-        // fullscreen transparent frame is presented into the compositor.
+
         if fade_done {
             self.destroy_loading_surface();
             return;
@@ -887,10 +872,9 @@ mod tests {
         ];
         let ordered = select_reveal_windows(&clients, &[1], "DP-1");
         let ids: Vec<u64> = ordered.into_iter().map(|c| c.id).collect();
-        // Workspace 2 (id 2) and minimized (id 3) excluded; offscreen (1, 4) kept in z-order.
+
         assert_eq!(ids, vec![5, 1, 4]);
 
-        // Fallback when KitWM does not report z_order: tiled < floating < focused.
         let fallback_clients = vec![
             win(10, vec![1], false, true, true, 0, 0, None),
             win(11, vec![1], false, false, false, -400, 0, None),

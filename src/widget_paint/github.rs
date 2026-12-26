@@ -3,10 +3,6 @@
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// GitHub
-// ---------------------------------------------------------------------------
-
 pub fn paint_github(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -25,7 +21,7 @@ pub fn paint_github(
     } else {
         None
     };
-    // Lucid: the asking face shows while editing, even with a stored user.
+
     if let Some(typed) = editing {
         canvas.widget_target(WidgetAction::GithubEditUser, 0.0, 0.0, canvas.w, canvas.h);
         paint_github_asking_edit(
@@ -48,7 +44,6 @@ pub fn paint_github(
         _ => None,
     };
 
-    // Shared head: icon + username left, totals right.
     let head_x = canvas.u(16.0);
     let head_y = canvas.u(14.0);
     let head_h = canvas.u(22.0);
@@ -111,7 +106,7 @@ pub fn paint_github(
         head_h,
     );
     if !total_text.is_empty() {
-        // Lucid head total: labelMedium with tabular figures.
+
         canvas.tabular_text_at(
             head_x + head_w,
             head_cy,
@@ -125,7 +120,7 @@ pub fn paint_github(
     }
 
     let Some(report) = report else {
-        // Lucid loading face is centred text only (no spinner).
+
         let problem = match &ctx.data.github {
             GithubStatus::Error(err) => err.message(user),
             _ => "Asking GitHub…".to_string(),
@@ -168,8 +163,7 @@ pub fn paint_github_asking_edit(
     cursor: usize,
     anchor: usize,
 ) {
-    // Same card as paint_github_asking, plus selection band and caret
-    // aligned to the shared edit state.
+
     let width = (canvas.w - canvas.u(40.0)).max(1.0);
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
@@ -392,7 +386,6 @@ pub fn paint_github_year(
     let cell_radius = (cell * 0.28).max(2.0);
     let days = &report.days;
 
-    // Footer is drawn from the same anchor whether or not there are cells.
     let hovered_day = match hover_action {
         Some(WidgetAction::GithubDay { year, month, day }) => report
             .days
@@ -414,7 +407,7 @@ pub fn paint_github_year(
             plural(report.longest, "day", "days")
         )
     };
-    // Lucid year footer: bodySmall with tabular figures.
+
     canvas.tabular_text_at(
         canvas.w * 0.5,
         canvas.h - canvas.u(12.0) - foot_lh * 0.5,
@@ -435,7 +428,7 @@ pub fn paint_github_year(
     }
     let first =
         DateTime::new(days[0].year, days[0].month, days[0].day, 0, 0, 0).unwrap_or_default();
-    let lead = (first.weekday() + 1) % 7; // GitHub columns start on Sunday
+    let lead = (first.weekday() + 1) % 7;
     let total_slots = lead as usize + days.len();
     let columns = total_slots.div_ceil(7);
     let fits = ((area_w + gap) / (cell + gap)).floor().max(1.0) as usize;
@@ -564,7 +557,7 @@ pub fn paint_github_streak(
     let x = canvas.u(16.0);
     let top = canvas.u(46.0);
     let big = canvas.u(42.0);
-    // Lucid streak headline: displayMedium with tabular figures.
+
     canvas.tabular_text_at(
         x,
         top + line_height(big) * 0.5,
@@ -607,7 +600,7 @@ pub fn paint_github_streak(
             TextAnchor::End,
             Some(canvas.u(80.0)),
         );
-        // Lucid streak side values: labelLarge with tabular figures.
+
         canvas.tabular_text_at(
             right,
             cy,
@@ -619,7 +612,7 @@ pub fn paint_github_streak(
             None,
         );
     }
-    // Last days that fit along the bottom edge.
+
     let cell = canvas.u(12.0);
     let gap = canvas.u(4.0);
     let bottom_y = canvas.h - canvas.u(14.0) - cell;
@@ -638,6 +631,6 @@ pub fn paint_github_streak(
             canvas.u(3.0),
             github_level_color(day.level, style),
         );
-        // Lucid streak cells are click-only (profile), no hover day state.
+
     }
 }

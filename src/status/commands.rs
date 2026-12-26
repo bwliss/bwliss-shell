@@ -70,7 +70,6 @@ pub fn wait_with_timeout(child: &mut Child, deadline: Instant) -> bool {
     }
 }
 
-/// Closed audio targets accepted by the control centre's `wpctl` helpers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioTarget {
     Sink,
@@ -93,7 +92,6 @@ impl AudioTarget {
     }
 }
 
-/// Allowlisted `wpctl` audio mutation; no caller-provided text reaches argv.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioCommand {
     SetVolume { target: AudioTarget, percent: u8 },
@@ -124,7 +122,6 @@ impl AudioCommand {
     }
 }
 
-/// Allowlisted radio power toggle (`nmcli radio wifi`, `bluetoothctl power`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadioCommand {
     Wifi(bool),
@@ -149,8 +146,6 @@ impl RadioCommand {
     }
 }
 
-/// Session power actions reachable from the control centre's quick links.
-/// Only these fixed program/argument pairs can be spawned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemPowerAction {
     Lock,
@@ -191,19 +186,16 @@ impl SystemPowerAction {
     }
 }
 
-/// Applies an allowlisted `wpctl` volume/mute change without blocking the UI.
 pub fn send_audio_command(command: AudioCommand) -> bool {
     let args = command.args();
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     spawn_detached(command.program(), &refs)
 }
 
-/// Applies an allowlisted Wi-Fi or Bluetooth radio toggle.
 pub fn send_radio_command(command: RadioCommand) -> bool {
     spawn_detached(command.program(), command.args())
 }
 
-/// Runs an allowlisted session power action.
 pub fn send_system_power_action(action: SystemPowerAction) -> bool {
     spawn_detached(action.program(), action.args())
 }

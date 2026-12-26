@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Lock screen state, PAM authentication worker and scene builder modelled on
-//! Lucid's `Lockscreen.qml` and `lucidlock/*`.
-//!
-//! Oriented at `ext-session-lock-v1`: the Wayland layer owns the lock surface
-//! and feeds keys/pointers into [`LockscreenState`], drives [`PamAuth`] with
-//! the request returned from [`LockscreenState::take_auth_request`], and
-//! paints [`build_lockscreen_ui`] on every output. Passwords never appear in
-//! logs, `Debug` output, command arguments or [`AuthResult`] messages.
+//! Lock screen state, PAM authentication worker and scene builder.
 
 use std::fmt;
 use std::io::Write;
@@ -33,7 +26,7 @@ pub const LOCK_EXIT_MS: f32 = 720.0;
 pub const LOCK_ENTER_MS: f32 = 900.0;
 pub const GLANCE_BACK_MS: f32 = 25_000.0;
 pub const POWER_RECANT_MS: u64 = 3_000;
-/// Lock screen power actions, matching `Lockscreen.qml::powerActions`.
+
 pub const LOCK_POWER_ACTIONS: [SessionAction; 5] = [
     SessionAction::Suspend,
     SessionAction::Hibernate,
@@ -58,15 +51,12 @@ pub use state::*;
 pub use glint::auth_field::{
     bead_dot_diameter, bead_pick, bead_slot_width, revealed_slot_layout, revealed_slot_width,
 };
-/// The shared password input widget now lives in libglint
-/// (`glint::auth_field`); re-exported here so lockscreen/polkit call
-/// sites keep their paths. KitWM's fallback lock uses the same state.
+
 pub use glint::auth_field::{
     draw_auth_field, draw_glyph, draw_password_beads_for, elide_to_width, AuthFieldColors,
     AuthFieldMetrics, AuthFieldSpec, AuthFieldSubmit, LockField,
 };
 
-/// Scales for [`AuthFieldMetrics`] from the shell look.
 pub fn auth_field_metrics(look: &LookConfig) -> AuthFieldMetrics {
     AuthFieldMetrics {
         dp_scale: look.ui_scale,
@@ -115,7 +105,7 @@ mod tests {
         assert_eq!(glyph("clear", false), "wb_sunny");
         assert_eq!(glyph("clear", true), "bedtime");
         assert_eq!(glyph("partly", false), "partly_cloudy_day");
-        // Lucid partly-night is moon+cloud, not the clear-sky moon.
+
         assert_eq!(glyph("partly", true), "partly_cloudy_night");
         assert_eq!(glyph("rain", true), "rainy");
         assert_eq!(glyph("cloud", false), "cloud");
@@ -172,7 +162,7 @@ mod tests {
         assert_eq!(p.minute, "00");
         assert_eq!(p.time, "12:00");
         assert_eq!(p.meridiem, "AM");
-        // 13:05 UTC -> 1:05 PM.
+
         let p = clock_parts(13 * 3600 + 5 * 60, 0, false);
         assert_eq!(p.hour, "1");
         assert_eq!(p.minute, "05");
@@ -183,7 +173,7 @@ mod tests {
         assert_eq!(p.greeting, "Good morning");
         assert_eq!(clock_parts(20 * 3600, 0, true).greeting, "Good evening");
         assert_eq!(clock_parts(23 * 3600, 0, true).greeting, "Good night");
-        // Offset shifts the date across midnight: 1970-01-01 23:30 UTC +1h -> Jan 2.
+
         let p = clock_parts(23 * 3600 + 30 * 60, 3600, true);
         assert_eq!(p.date, "Friday, 2 January");
         assert_eq!(p.time, "00:30");
@@ -206,7 +196,7 @@ mod tests {
         assert_eq!(field.cursor, 1);
         assert!(field.insert_char('X'));
         assert_eq!(field.text(), "aXb");
-        // Shift selection left and replace.
+
         assert!(field.move_left(true));
         assert_eq!(field.selection(), Some((1, 2)));
         assert_eq!(field.selected_text(), "X");
@@ -214,23 +204,23 @@ mod tests {
         assert_eq!(field.text(), "aYb");
         assert_eq!(field.cursor, 2);
         assert_eq!(field.selection(), None);
-        // Home/End, delete.
+
         assert!(field.move_home(false));
         assert!(field.delete());
         assert_eq!(field.text(), "Yb");
         assert!(field.move_end(false));
         assert!(!field.delete());
-        // Select all + backspace.
+
         field.select_all();
         assert_eq!(field.selection(), Some((0, 2)));
         assert!(field.backspace());
         assert_eq!(field.text(), "");
-        // Bounded length.
+
         for _ in 0..(MAX_PASSWORD_CHARS + 10) {
             field.insert_char('x');
         }
         assert_eq!(field.char_count(), MAX_PASSWORD_CHARS);
-        // Debug never leaks text.
+
         let debug = format!("{field:?}");
         assert!(!debug.contains("xxxx"));
         assert!(debug.contains("chars"));
@@ -265,13 +255,13 @@ mod tests {
             LockAction::Changed
         );
         assert_eq!(state.field.text(), "se");
-        // Escape clears text and reveal.
+
         state.field.reveal = true;
         assert_eq!(state.handle_key(LockKey::Escape, 50), LockAction::Changed);
         assert_eq!(state.field.text(), "");
         assert!(!state.field.reveal);
         assert_eq!(state.handle_key(LockKey::Escape, 60), LockAction::None);
-        // Enter on empty does nothing; after typing it starts checking.
+
         assert_eq!(state.handle_key(LockKey::Enter, 70), LockAction::None);
         state.handle_key(LockKey::Char('p'), 80);
         assert_eq!(state.handle_key(LockKey::Enter, 90), LockAction::Submit);
@@ -281,11 +271,11 @@ mod tests {
         assert_eq!(req.username, "miles");
         assert_eq!(req.password(), "p");
         assert!(state.take_auth_request().is_none());
-        // Input is ignored while PAM is busy.
+
         assert!(!state.accepts_input(100));
         assert_eq!(state.handle_key(LockKey::Char('x'), 100), LockAction::None);
         assert_eq!(state.field.text(), "p");
-        // Escape still clears.
+
         assert_eq!(state.handle_key(LockKey::Escape, 110), LockAction::Changed);
         assert_eq!(state.field.text(), "");
     }
@@ -316,7 +306,7 @@ mod tests {
         assert_eq!(state.status_text(0), "Incorrect password");
         state.fail("Account locked", 400);
         assert_eq!(state.status_text(0), "Account locked");
-        // Lockout takes precedence and ticks out.
+
         state.set_lockout(600, 1_000);
         assert!(state.locked_out(1_000));
         assert!(!state.accepts_input(1_000));
@@ -330,7 +320,7 @@ mod tests {
         assert_eq!(state.phase, LockPhase::Idle);
         assert!(state.accepts_input(601_000));
         assert_eq!(state.status_text(601_000), "");
-        // Errors.
+
         state.error("", 602_000);
         assert_eq!(
             state.status_text(602_000),
@@ -353,7 +343,7 @@ mod tests {
         assert_eq!(state.phase, LockPhase::Failed);
         assert_eq!(state.attempts, 1);
         assert_eq!(state.field.text(), "");
-        // Shake offset moves left then right then settles to 0.
+
         let first = state.shake_offset(125, &lk);
         assert!(first < 0.0, "expected negative first swing, got {first}");
         let mid_total: f32 = [45.0, 90.0, 90.0, 90.0, 60.0]
@@ -363,7 +353,7 @@ mod tests {
         let later = state.shake_offset(100 + lk.ms(45.0) as u64 + (lk.ms(90.0) * 0.75) as u64, &lk);
         assert!(later > 0.0, "expected positive swing, got {later}");
         assert_eq!(state.shake_offset(100 + mid_total as u64 + 5, &lk), 0.0);
-        // Typing engages and clears failed phase.
+
         state.focused = false;
         assert_eq!(
             state.handle_key(LockKey::Char('y'), 600),
@@ -386,21 +376,21 @@ mod tests {
         assert_eq!(state.status_text(100), "Welcome back");
         assert_eq!(state.status_kind(100), LockStatusKind::Good);
         assert!(!state.accepts_input(100));
-        // Grace beat.
+
         let grace = lk.ms(GRACE_OUT_MS) as u64;
         state.tick(100 + grace - 1, &lk);
         assert!(!state.leaving);
         let tick = state.tick(100 + grace, &lk);
         assert!(state.leaving);
         assert!(tick.changed && !tick.released);
-        // Exit animation completes and releases.
+
         let exit = lk.ms(LOCK_EXIT_MS) as u64;
         let tick = state.tick(100 + grace + exit, &lk);
         assert!(tick.released);
         assert!(!state.locked);
         assert!(!state.leaving);
         assert_eq!(state.phase, LockPhase::Idle);
-        // External unlock while locked plays exit without granting.
+
         let mut state = LockscreenState::new(LockUser::from_username("miles"));
         state.lock(0);
         state.request_unlock(50);
@@ -408,10 +398,10 @@ mod tests {
         assert_eq!(state.phase, LockPhase::Idle);
         let tick = state.tick(50 + exit, &lk);
         assert!(tick.released);
-        // Request unlock twice / when unlocked never strands leaving.
+
         state.request_unlock(100_000);
         assert!(!state.leaving);
-        // Lock again works and resets auth.
+
         state.lock(200_000);
         assert!(state.locked && !state.leaving);
         assert_eq!(state.attempts, 0);
@@ -434,7 +424,7 @@ mod tests {
         assert_eq!(state.status_text(20 + timeout), "The check timed out");
         assert!(state.field.is_empty());
         assert!(state.accepts_input(20 + timeout));
-        // Late worker results are ignored once the state left Checking.
+
         state.apply_auth_result(AuthResult::Success, 20 + timeout + 10);
         assert_eq!(state.phase, LockPhase::Error);
     }
@@ -450,12 +440,12 @@ mod tests {
         assert!(state.focused);
         assert!(state.tick(100 + idle, &lk).changed);
         assert!(!state.focused);
-        // Busy/Prompting keeps focus.
+
         state.engage(200);
         state.phase = LockPhase::Checking;
         state.tick(200 + idle + 10, &lk);
         assert!(state.focused);
-        // Power bar arm + recant.
+
         state.phase = LockPhase::Idle;
         assert_eq!(
             state.click(LockscreenTarget::Power(SessionAction::Shutdown), 1_000),
@@ -466,7 +456,7 @@ mod tests {
         assert_eq!(state.power_pending, Some(SessionAction::Shutdown));
         state.tick(1_000 + POWER_RECANT_MS, &lk);
         assert_eq!(state.power_pending, None);
-        // Confirm flow for shutdown; suspend now arms the pill too.
+
         state.click(LockscreenTarget::Power(SessionAction::Shutdown), 2_000);
         assert_eq!(
             state.click(LockscreenTarget::PowerConfirm, 2_100),
@@ -481,7 +471,7 @@ mod tests {
             state.click(LockscreenTarget::PowerConfirm, 2_300),
             LockAction::Power(SessionAction::Suspend)
         );
-        // Cancel.
+
         state.click(LockscreenTarget::Power(SessionAction::Reboot), 2_300);
         assert_eq!(
             state.click(LockscreenTarget::PowerCancel, 2_400),
@@ -507,21 +497,21 @@ mod tests {
         assert_eq!(done_id, id);
         assert!(matches!(result, AuthResult::Failed(_)));
         assert!(!auth.is_busy());
-        // Success case.
+
         let id2 = auth
             .submit(AuthRequest::new("login", "miles", "correct horse"))
             .unwrap();
         let (_, result) = auth.wait(Duration::from_secs(5)).unwrap();
         assert_eq!(result, AuthResult::Success);
         assert!(id2 > id);
-        // Abort discards replies.
+
         let id3 = auth
             .submit(AuthRequest::new("login", "miles", "wrong"))
             .unwrap();
         auth.abort();
         assert!(!auth.is_busy());
         assert!(auth.request_id().is_none());
-        // A new request still works after abort.
+
         let id4 = auth
             .submit(AuthRequest::new("login", "miles", "correct horse"))
             .unwrap();
@@ -555,7 +545,7 @@ mod tests {
             AuthResult::Failed(msg) => assert_eq!(msg.chars().count(), 200),
             other => panic!("expected failed, got {other:?}"),
         }
-        // Clear reporting when no helper is available.
+
         let mut missing = MissingBackend;
         match missing.authenticate(&AuthRequest::new("login", "miles", "x")) {
             AuthResult::Error(msg) => assert!(msg.contains("No PAM backend available")),
@@ -594,7 +584,7 @@ mod tests {
         assert!(ui.layout.weather_rect.is_some());
         assert!(ui.layout.chips_rect.is_some());
         assert!(ui.hits.len() > 5);
-        // Field click engages; submit hit starts auth.
+
         let auth = ui.layout.auth.unwrap();
         assert_eq!(
             ui.hit_test(auth.pill.cx(), auth.pill.cy()),
@@ -604,15 +594,15 @@ mod tests {
             ui.hit_test(auth.submit.cx(), auth.submit.cy()),
             Some(LockscreenTarget::Submit)
         );
-        // Backdrop click disengages.
+
         assert_eq!(ui.hit_test(5.0, 5.0), Some(LockscreenTarget::Backdrop));
-        // Media buttons.
+
         let prev = ui.layout.media_buttons[0].unwrap();
         assert_eq!(
             ui.hit_test(prev.cx(), prev.cy()),
             Some(LockscreenTarget::MediaPrevious)
         );
-        // Power buttons visible.
+
         let power = &ui.layout.power_buttons;
         assert_eq!(power.len(), 5);
         let suspend_rect = power[0].1;
@@ -620,7 +610,7 @@ mod tests {
             ui.hit_test(suspend_rect.cx(), suspend_rect.cy()),
             Some(LockscreenTarget::Power(SessionAction::Suspend))
         );
-        // Typing fills the field and shows the eye; eye toggles reveal.
+
         for ch in "secret".chars() {
             state.handle_key(LockKey::Char(ch), 200);
         }
@@ -641,15 +631,14 @@ mod tests {
             LockAction::Submit
         );
         assert!(state.busy());
-        // Busy scene draws a spinner and hides the eye.
+
         let ui = build_lockscreen_ui(&state, &theme, &lk, 1920.0, 1080.0, now);
         assert!(ui.layout.auth.unwrap().eye.is_none());
-        // Failed state shows error status and shakes the pill.
+
         state.apply_auth_result(AuthResult::Failed(String::new()), 1_000);
         let ui = build_lockscreen_ui(&state, &theme, &lk, 1920.0, 1080.0, now);
         assert!(ui.scene.texts.iter().any(|t| t.text.contains("tries left")));
 
-        // Compact / narrow layout keeps field usable.
         let mut compact_state = locked_state();
         compact_state.weather = None;
         let ui = build_lockscreen_ui(&compact_state, &theme, &lk, 820.0, 600.0, now);
@@ -660,7 +649,7 @@ mod tests {
             ui.hit_test(auth.submit.cx(), auth.submit.cy()),
             Some(LockscreenTarget::Submit)
         );
-        // Very small output still produces sane geometry.
+
         let ui = build_lockscreen_ui(&compact_state, &theme, &lk, 640.0, 480.0, now);
         assert!(ui.layout.auth.is_some());
         assert!(ui.layout.pad > 0.0);
@@ -678,8 +667,6 @@ mod tests {
         assert!(ui.scene.texts.iter().any(|t| t.text == "Locked"));
         assert_eq!(ui.hit_test(5.0, 5.0), Some(LockscreenTarget::Backdrop));
 
-        // Primary pending power confirmation shows the Confirm? pill hit
-        // (no cancel button; clicking away recants).
         let mut state = locked_state();
         state.click(LockscreenTarget::Power(SessionAction::Reboot), 500);
         let ui = build_lockscreen_ui(&state, &theme, &lk, 1920.0, 1080.0, 2_000);
@@ -702,7 +689,6 @@ mod tests {
         let first = normal.buttons[0].1;
         let last = normal.buttons[normal.buttons.len() - 1].1;
 
-        // Sleep (leftmost): pill anchored at its left edge, grows right.
         let mut sleepy = locked_state();
         sleepy.click(LockscreenTarget::Power(SessionAction::Suspend), 1_000);
         let mid = draw_power_bar(&sleepy, &theme, &lk, 100.0, 700.0, 1_190);
@@ -714,7 +700,6 @@ mod tests {
             pill.w
         );
 
-        // Shutdown (rightmost): pill anchored at its right edge, grows left.
         let mut doomed = locked_state();
         doomed.click(LockscreenTarget::Power(SessionAction::Shutdown), 1_000);
         let mid = draw_power_bar(&doomed, &theme, &lk, 100.0, 700.0, 1_190);
@@ -728,7 +713,7 @@ mod tests {
             "pill growing: {}",
             pill.w
         );
-        // Settled pill fits just the label.
+
         let done = draw_power_bar(&doomed, &theme, &lk, 100.0, 700.0, 5_000);
         let pill = done.confirm.expect("settled pill");
         assert!(
@@ -807,7 +792,7 @@ mod tests {
         assert!(f_mid.enter_t > 0.0 && f_mid.enter_t < 1.0);
         assert!(f_mid.shade > 0.0);
         assert!(f_mid.reveal(0.0) > 0.0);
-        // Cards reveal later than weather.
+
         assert!(f_mid.reveal(0.0) >= f_mid.reveal(0.42));
         assert!(f_mid.blur_radius > 0.0);
         let f_end = state.frame_at(5_000, &lk);
@@ -815,8 +800,7 @@ mod tests {
         assert_eq!(f_end.enter, 1.0);
         assert_eq!(f_end.out, 1.0);
         assert_eq!(f_end.stage_alpha, 1.0);
-        // Focus raises blur and scales backdrop slightly, ramping over
-        // 520ms instead of popping.
+
         state.engage(5_100);
         let ff = state.frame_at(5_200, &lk);
         assert!(
@@ -827,7 +811,7 @@ mod tests {
         assert!(ff.blur_radius > f_end.blur_radius);
         let settled = state.frame_at(5_100 + lk.ms(520.0) as u64 + 1, &lk);
         assert_eq!(settled.focus_k, 1.0);
-        // Disengage ramps back down.
+
         state.disengage(6_000);
         let mid = state.frame_at(6_100, &lk);
         assert!(
@@ -839,11 +823,11 @@ mod tests {
             state.frame_at(6_000 + lk.ms(520.0) as u64 + 1, &lk).focus_k,
             0.0
         );
-        // Wrong-password shake offset is non-zero during animation and zero after.
+
         state.fail("nope", 6_000);
         assert!(state.shake_offset(6_010, &lk) < 0.0);
         assert_eq!(state.shake_offset(6_500, &lk), 0.0);
-        // Request unlock drives exit fade.
+
         state.request_unlock(7_000);
         let fx = state.frame_at(7_050, &lk);
         assert!(fx.exit_u > 0.0 && fx.out < 1.0);
@@ -886,11 +870,10 @@ mod tests {
             .beads
             .iter()
             .all(|b| b.born_ms == 1_000 && b.lag_ms == 0));
-        // Shapes dealt without immediate repeats.
+
         let shapes: Vec<_> = field.beads.iter().map(|b| b.shape).collect();
         assert!(shapes.windows(2).all(|w| w[0] != w[1]));
 
-        // Backspace: last bead dies in place, others stay live.
         field.backspace();
         field.sync_beads(2_000);
         let dying: Vec<_> = field
@@ -908,7 +891,6 @@ mod tests {
             2
         );
 
-        // Mid-string insert deals one bead at the cursor.
         field.move_home(false);
         field.insert_char('X');
         field.sync_beads(3_000);
@@ -923,7 +905,6 @@ mod tests {
         );
         assert_eq!(field.beads[0].born_ms, 3_000);
 
-        // Paste staggers by 24ms per char, capped at the 13th.
         let mut paste = LockField::default();
         paste.insert_text("0123456789abcd");
         paste.sync_beads(5_000);
@@ -933,7 +914,6 @@ mod tests {
         assert_eq!(lags[12], 288);
         assert_eq!(lags[13], 288);
 
-        // Clear-all marks every bead dying with the hold flag.
         paste.clear();
         paste.sync_beads(6_000);
         assert!(
@@ -946,7 +926,6 @@ mod tests {
         );
         assert!(paste.beads.iter().take(14).all(|b| b.hold));
 
-        // Dying beads prune after the death window.
         paste.sync_beads(6_000 + 901);
         assert!(paste.beads.iter().all(|b| b.dying_since.is_none()));
     }
@@ -958,7 +937,7 @@ mod tests {
         field.sync_beads(1_000);
         field.move_home(false);
         field.move_right(true);
-        field.move_right(true); // selection (0,2)
+        field.move_right(true);
         field.sync_beads(2_000);
         let lk = look();
         let sel = field.selection();
@@ -975,7 +954,7 @@ mod tests {
         };
         assert_eq!(at(0, 2_000), 0.0);
         assert!(at(0, 2_100) > 0.3);
-        assert!(at(1, 2_100) < at(0, 2_100)); // delayed by one bead
+        assert!(at(1, 2_100) < at(0, 2_100));
         assert_eq!(at(2, 2_100), 0.0);
         assert!((at(1, 2_000 + lk.ms(560.0) as u64 + 22) - 1.0).abs() < 1e-6);
     }
@@ -1095,8 +1074,7 @@ mod tests {
                 assert!((m.total_h - expected).abs() < 1e-3);
             }
         }
-        // Hour and minute glyph boxes sit in adjacent 0.82*unit slots:
-        // their line-box tops differ by exactly one slot height.
+
         let state = locked_state();
         let ui = build_lockscreen_ui(
             &state,
@@ -1134,7 +1112,7 @@ mod tests {
         assert_eq!(field.cursor, 0);
         assert!(field.move_word_right(false));
         assert_eq!(field.cursor, 5);
-        // Shift word selection extends the anchor.
+
         field.cursor = 0;
         field.selection_anchor = None;
         assert!(field.move_word_right(true));
@@ -1142,7 +1120,7 @@ mod tests {
         assert_eq!(field.selected_text(), "alpha");
         assert!(field.delete_word_right());
         assert_eq!(field.text(), " beta gamma");
-        // Ctrl+Backspace removes a word and its preceding whitespace.
+
         field.clear();
         field.insert_text("alpha beta gamma");
         assert!(field.delete_word_left());
@@ -1167,7 +1145,7 @@ mod tests {
         assert!(state.focused);
         assert!(state.caret_visible);
         assert_eq!(state.field.caret_blink.epoch_ms(), 100);
-        // Still solid at 100ms, hidden at 600ms, visible again after a full second.
+
         let early = state.tick(200, &lk);
         assert!(state.caret_visible);
         assert!(!early.changed);
@@ -1175,7 +1153,7 @@ mod tests {
         assert!(!state.caret_visible);
         let _shown = state.tick(1_200, &lk);
         assert!(state.caret_visible);
-        // Cursor movement resets the blink to solid immediately.
+
         state.tick(1_700, &lk);
         assert!(!state.caret_visible);
         assert_eq!(

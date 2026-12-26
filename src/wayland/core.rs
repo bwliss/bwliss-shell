@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Main event-loop tick and command/page dispatch, plus spawned-process lifecycle.
+//! Main event-loop tick and command/page dispatch, plus.
 
 use super::*;
 
@@ -15,8 +15,7 @@ impl App {
         self.ensure_atomical_reader(now);
         self.poll_atomical_activity();
         self.poll_theme_and_preferences();
-        // After polling so a freshly recorded corner target (or a
-        // just-applied other look change) is reflected this same tick.
+
         self.tick_corner_scale(dt);
         self.poll_wallpaper();
         self.poll_status();
@@ -106,7 +105,7 @@ impl App {
                 None,
             ),
         };
-        // Keep the rail responsive without stepping its labels and icons.
+
         let rail_duration = self.look.ms(300.0) / 1000.0;
         let page = self.page;
         let logo_color = self.prefs.logo_color;
@@ -228,8 +227,7 @@ impl App {
                     };
                     self.dirty_settings = true;
                 }
-                // Rail wheel scrolling eases toward its pixel target the
-                // same way (Lucid `navFlick`); drags set both directly.
+
                 if let Some(rail_target) = settings.rail_scroll {
                     if (settings.rail_scroll_current - rail_target).abs() > 0.05 {
                         let next = crate::render::paint::smooth_scroll_step(
@@ -247,7 +245,7 @@ impl App {
                         settings.rail_scroll_current = rail_target;
                     }
                 }
-                // An armed action or page-reset button stands down after 10s.
+
                 if settings
                     .armed_action
                     .is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(10))
@@ -386,9 +384,7 @@ impl App {
                 self.dirty_settings = true;
             }
         }
-        // While the rail, keybinds drawer, composer, or pane scroll move under
-        // a stationary pointer, re-hit-test hover and sync cursor shape so a
-        // scrolled-away input never leaves a stale `|` I-beam behind.
+
         let pane_scrolling = self.settings.as_ref().is_some_and(|settings| {
             (settings.scroll - settings.scroll_target).abs() > 0.25
         });
@@ -425,9 +421,7 @@ impl App {
         if self.motion.advance_launcher(dt) && self.launcher.is_some() {
             self.dirty_launcher = true;
         }
-        // While tab pills slide/expand under a stationary pointer, re-hit
-        // hover at the animation's current geometry (Lucid's MouseAreas
-        // track their moving items). A press in flight keeps its hit.
+
         if self.motion.launcher.tab_animating() && self.launcher_is_visible() {
             let pos = self
                 .launcher
@@ -524,7 +518,7 @@ impl App {
                 dock.hide_from = dock.hide_progress;
                 dock.hide_to = target;
                 dock.hide_elapsed = 0.0;
-                // Snappy reveal (190ms emphasized decel), smooth retract (240ms emphasized accel).
+
                 dock.hide_duration = if want_hidden { 0.24 } else { 0.19 };
             }
             if (dock.hide_progress - dock.hide_to).abs() > 0.001 {
@@ -678,18 +672,12 @@ impl App {
         self.tick_clock_dialog(dt);
         self.poll_osd_locks(now);
         self.tick_osd(now, dt);
-        // Present the OSD before the heavier surface renders below:
-        // during a drag the thumb must not wait behind bar/widget
-        // renders queued in the same tick. The end-of-tick render_osd
-        // remains as the retry for Deferred acquires and for OSDs
-        // shown or advanced after this point.
+
         if self.dirty_osd {
             self.render_osd();
         }
         self.tick_screenshot_icon_fills(dt);
 
-        // Settled-track snapshot for track-change transitions (outgoing
-        // state), captured before the dialog borrow below.
         let incoming_snapshot = if self.media_dialog.is_some() {
             self.track_snapshot_now(now)
         } else {
@@ -762,8 +750,7 @@ impl App {
                 dialog.marquee_start = now;
                 dialog.last_position_ms = None;
                 dialog.seek_glide = false;
-                // Animate out of the settled outgoing track (cover, text,
-                // palette, progress) into the new song/player.
+
                 if let Some(outgoing) = dialog.track_snapshot.take() {
                     dialog
                         .anim
@@ -813,8 +800,7 @@ impl App {
             if dialog.anim.advance(dt) {
                 self.dirty_media_dialog = true;
             }
-            // Once settled (no transition running), the current track
-            // becomes the next transition's outgoing snapshot.
+
             if !dialog.anim.track_transition_active() {
                 dialog.track_snapshot = incoming_snapshot.clone();
             }
@@ -880,13 +866,7 @@ impl App {
                 .is_some_and(|overlay| overlay.onboarding.is_some());
             if self.bar_presented_once && !onboarding_active {
                 let now_ms = unix_millis_now();
-                // Dismiss only once the startup prefetch is fully
-                // drained (app discovery, wallpaper candidates +
-                // thumbnails, clipboard history/thumbs, Wi-Fi +
-                // Bluetooth lists), so first-open surfaces never pay
-                // lazy-load costs. The 8s cap is a safety valve so a
-                // wedged worker (hung nmcli/cliphist/external thumb
-                // tool) cannot trap the loading screen forever.
+
                 let prefetch_done = self.launcher_apps.is_none()
                     && self.launcher_wallpapers_rx.is_none()
                     && self.launcher_clipboard_rx.is_none()
@@ -1115,8 +1095,7 @@ impl App {
             Command::NotificationsToggle => self.toggle_notifications_center(),
             Command::NotificationsOpen => self.open_notifications_center(),
             Command::NotificationsClose => {
-                // Like Lucid's `notifs close`: only the shade closes;
-                // visible popups are left alone.
+
                 if self.notifications_open {
                     self.close_notifications_center();
                 }
@@ -1148,8 +1127,7 @@ impl App {
     }
 
     pub(super) fn step_page(&mut self, direction: i32) {
-        // Cycle only the pages the rail lists (hidden Users/Search are
-        // reached from the account card / search field, not stepped to).
+
         let pages = &crate::render::paint::NAV_PAGES;
         let index = pages
             .iter()
@@ -1159,10 +1137,6 @@ impl App {
         self.change_page(next);
     }
 
-    /// Drains the status worker without blocking. Only displayed status or
-    /// media changes dirty the bar, and transitions are logged when the
-    /// coarse availability/media summary changes (not on volume/percentage
-    /// steps).
     pub(super) fn poll_status(&mut self) {
         let now = Instant::now();
         if now.saturating_duration_since(self.brightness_checked) >= BRIGHTNESS_POLL_INTERVAL {
@@ -1230,10 +1204,7 @@ impl App {
                 osd_trigger = Some(model);
             }
         }
-        // Bluetooth/Wi-Fi event OSDs (Lucid ToastEvents-style settling).
-        // Evaluate the tracker every tick: settled announcements must mature
-        // on their own, without waiting for another status snapshot to
-        // happen along (the worker only sends changed snapshots).
+
         self.osd_tracker.toast_bluetooth = self
             .prefs
             .extra
@@ -1260,11 +1231,7 @@ impl App {
                 self.show_osd(model);
             }
         } else {
-            // Connection events outrank audio/brightness triggers from the
-            // same snapshot. Connecting Bluetooth headphones also switches
-            // PipeWire's default sink, which can flip the volume readout;
-            // the connection OSD must win instead of being overridden by
-            // that incidental volume change.
+
             for model in events {
                 self.show_osd(model);
             }
@@ -1355,9 +1322,7 @@ impl App {
         } else {
             argv.to_vec()
         };
-        // Detach launched applications into a transient user scope/service so
-        // restarting bwliss-shell (or stopping it under KillMode=process) never
-        // takes the user's browsers/editors/terminals down with it.
+
         if Self::user_systemd_manager_available() {
             static APP_LAUNCH_SERIAL: AtomicU64 = AtomicU64::new(0);
             let serial = APP_LAUNCH_SERIAL.fetch_add(1, Ordering::Relaxed);
@@ -1408,8 +1373,7 @@ impl App {
             match cmd.spawn() {
                 Ok(child) => return Ok(child),
                 Err(_) => {
-                    // Fall through to a direct spawn when systemd-run cannot
-                    // be started at all.
+
                 }
             }
         }
@@ -1428,7 +1392,7 @@ impl App {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .or_else(|| {
-                // /run/user/<uid> fallback using /proc/self/status Uid.
+
                 let status = fs::read_to_string("/proc/self/status").ok()?;
                 let uid = status
                     .lines()

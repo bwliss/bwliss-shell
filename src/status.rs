@@ -1,16 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Native live status polling for Bwliss.
-//!
-//! Additive media/parity APIs for wayland integration:
-//! - `lyrics` module: LRC/enhanced-LRC parser, embedded/sidecar loader and
-//!   `LyricsState` sync cursor.
-//! - `MediaWheelAccumulator` + `wheel_volume_step`/`wheel_seek_step` +
-//!   `WheelCommand`/`send_wheel_command`: smooth wheel volume/seek.
-//! - `collect_players`/`PlayerSwitcher`/`select_active_player`,
-//!   `StatusService::select_player`, `query_mpris_queue`/`QueueModel`: player
-//!   switcher and MPRIS queue listing.
-//! - `visualizer::shared_visualizer()`: one shared cava → parec fallback
-//!   sampler publishing smoothed `Arc<VisualizerFrame>` snapshots.
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -41,12 +30,10 @@ pub use types::*;
 #[allow(unused_imports)]
 pub use wheel::*;
 
-/// Collects one snapshot from the real system commands.
 pub fn collect_status(runner: &dyn CommandRunner) -> SystemStatus {
     collect_status_with_battery_root(runner, Path::new(POWER_SUPPLY_ROOT))
 }
 
-/// Same as [`collect_status`] with an injected sysfs root for tests.
 pub fn collect_status_with_battery_root(
     runner: &dyn CommandRunner,
     battery_root: &Path,
@@ -59,9 +46,7 @@ fn collect_status_inner(
     battery_root: &Path,
     pinned_player: Option<&str>,
 ) -> SystemStatus {
-    // Query each subsystem concurrently: bluetoothctl/nmcli can take a second
-    // or more when cold or under load, and a serial poll used to bunch every
-    // timeout together and make radio state lag by several seconds.
+
     let (audio, mic, wifi_enabled, network, bluetooth, media) = thread::scope(|scope| {
         let audio = scope.spawn(|| {
             runner
@@ -193,7 +178,6 @@ pub use systematics::media::{
 #[allow(unused_imports)]
 pub use systematics::media::{parse_queue_output, QueueEntry, QueueModel};
 
-/// Owns a worker thread that polls system status without blocking the UI.
 pub struct StatusService {
     rx: Mutex<Receiver<SystemStatus>>,
     requests: mpsc::SyncSender<StatusRequest>,
@@ -239,8 +223,6 @@ impl WatcherKind {
     }
 }
 
-/// Supervised long-running wakeup process that restarts after unexpected exits
-/// with bounded backoff and is always terminated and reaped on drop.
 struct Watcher {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -378,18 +360,15 @@ fn read_watcher_output(kind: WatcherKind, stdout: impl Read, tx: SyncSender<Stat
 }
 
 impl StatusService {
-    /// Builds a service backed by real system commands at the default interval.
+
     pub fn from_env() -> Self {
         let mut service = Self::start(DEFAULT_POLL_INTERVAL, Arc::new(ProcessRunner));
-        // Use follow only as a wakeup. The regular query remains authoritative
-        // when several players compete or metadata contains line breaks.
+
         service.player_watcher = Some(Watcher::spawn(
             WatcherKind::PlayerFollow,
             service.requests.clone(),
         ));
-        // Wake immediately on PulseAudio/PipeWire sink/source/server events so
-        // volume/mute changes pop the OSD right away instead of waiting for the
-        // 2s fallback poll.
+
         service.audio_watcher = Some(Watcher::spawn(
             WatcherKind::AudioSubscribe,
             service.requests.clone(),
@@ -417,9 +396,6 @@ impl StatusService {
             && self.requests.try_send(StatusRequest::Seek(seconds)).is_ok()
     }
 
-    /// Requests an immediate full system poll, e.g. right after a Wi-Fi or
-    /// Bluetooth radio/connection command so the UI catches up before the
-    /// optimistic override window closes.
     pub fn refresh_system(&self) -> bool {
         self.requests.try_send(StatusRequest::RefreshSystem).is_ok()
     }
@@ -428,8 +404,6 @@ impl StatusService {
         self.requests.try_send(StatusRequest::Raise).is_ok()
     }
 
-    /// Pins the active player instance used by subsequent metadata polls
-    /// (`None` returns to playerctl's default active player).
     pub fn select_player(&self, instance: Option<&str>) -> bool {
         let value = match instance {
             None => None,
@@ -443,7 +417,6 @@ impl StatusService {
             .is_ok()
     }
 
-    /// Returns the next queued snapshot without waiting.
     pub fn try_next_snapshot(&self) -> Option<SystemStatus> {
         self.rx
             .lock()
@@ -1508,7 +1481,7 @@ mod tests {
 
     #[test]
     fn lyrics_resolution_parses_muse_cache_and_lrclib() {
-        // Muse per-video cache: BetterLyrics lines with word parts.
+
         let muse = r#"{"results":{"BetterLyrics":{"lines":[
             {"start":8.434,"end":12.564,"text":"hung all my clothes","parts":[
                 {"start":8.434,"end":8.799,"text":"hung","space_after":true},
@@ -1528,14 +1501,12 @@ mod tests {
         assert!(parse_muse_cache("{}").is_none());
         assert!(parse_muse_cache("not json").is_none());
 
-        // Track-id -> cache path (sanitized video id only).
         let path = muse_cache_path("/com/pocoguy/Muse/track/Man0LrVY4Wg").expect("cache path");
         assert!(path.ends_with("muse/lyrics/Man0LrVY4Wg.json"), "{path:?}");
         assert!(muse_cache_path("/track/..").is_none());
         assert!(muse_cache_path("/track/a/b.json").is_none());
         assert!(muse_cache_path("").is_none());
 
-        // LRCLIB reply: synced preferred, plain fallback, instrumental ok.
         let synced = parse_lrclib_response(
             br#"{"instrumental":false,"plainLyrics":"plain line","syncedLyrics":"[00:01.50]synced line\n[00:03.00]next\n"}"#,
         )
@@ -1557,7 +1528,6 @@ mod tests {
         assert!(parse_lrclib_response(br#"{"instrumental":false}"#).is_none());
         assert!(parse_lrclib_response(b"nope").is_none());
 
-        // Query URL encoding + file URL decoding.
         let query = LyricsQuery {
             title: "A B/C".to_owned(),
             artist: "X & Y".to_owned(),
@@ -1580,8 +1550,7 @@ mod tests {
 
     #[test]
     fn lyric_line_words_layout_tokens_without_timings_and_progress() {
-        // No enhanced timestamps: layout tokens only, zero-width at the
-        // line start. No invented word timings are spread over the line.
+
         let line = LyricLine {
             start_ms: 1_000,
             end_ms: 3_000,

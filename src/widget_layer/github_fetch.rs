@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! GitHub contribution fetch service and bounded HTML/cache parser.
+
 use super::*;
 
-// ---------------------------------------------------------------------------
-// GitHub live fetch (curl helper + cached fallback, no new dependencies)
-// ---------------------------------------------------------------------------
-
-/// GitHub username rule from Lucid's `github-contributions.py`: 1..39 ASCII
-/// alphanumerics/hyphens, starting and ending alphanumeric, single hyphens.
 pub fn valid_github_user(user: &str) -> bool {
     let user = user.trim();
     let len = user.len();
@@ -129,9 +124,6 @@ fn parse_iso_date_tuple(date: &str) -> Option<(i32, u8, u8)> {
     Some((year, month, day))
 }
 
-/// Pure parser for github.com's public contributions HTML, matching the fields
-/// Lucid's `github-contributions.py` extracts. `today` is used for the current
-/// streak grace (today with no contribution yet does not break the streak).
 pub fn parse_github_contributions_html(
     page: &str,
     user: &str,
@@ -149,7 +141,6 @@ pub fn parse_github_contributions_html(
         return GithubStatus::Error(GithubError::NotFound);
     }
 
-    // Tooltips carry the per-day counts keyed by cell id.
     let mut counts = std::collections::HashMap::<String, u32>::new();
     let mut cursor = 0usize;
     while let Some(rel) = page[cursor..].find("<tool-tip") {
@@ -260,13 +251,11 @@ pub fn parse_github_contributions_html(
     })
 }
 
-/// Convenience wrapper using the local civil date for streak calculations.
 pub fn parse_github_contributions(page: &str, user: &str) -> GithubStatus {
     let today = bwliss_shell::widgets::now_local();
     parse_github_contributions_html(page, user, (today.year, today.month, today.day))
 }
 
-/// The JSON answer shape Lucid's cache and `GithubStatus::from_answer` share.
 pub fn github_report_answer_json(report: &GithubReport, stale: bool) -> String {
     let days: Vec<serde_json::Value> = report
         .days
@@ -294,8 +283,6 @@ fn mark_cached_stale(user: &str) -> Option<GithubStatus> {
     Some(GithubStatus::Ready(report))
 }
 
-/// Best-effort, bounded and atomic cache write matching Lucid's
-/// `~/.cache/lucid/github-<user>.json` location.
 pub fn save_github_cache(report: &GithubReport) -> bool {
     let Some(path) = cached_github_path(&report.user) else {
         return false;
@@ -343,9 +330,6 @@ fn run_curl(args: &[&str]) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Blocking fetch used only on the background worker thread. If `curl` is
-/// missing or the network fails, the last cached report is returned stale, or
-/// `Offline` when no cache exists. Never panics.
 pub fn fetch_github_blocking(user: &str) -> GithubStatus {
     let user = user.trim();
     if !valid_github_user(user) {
@@ -379,8 +363,6 @@ pub struct GithubUpdate {
     pub status: GithubStatus,
 }
 
-/// One-request-at-a-time GitHub fetch service; bounded by a single worker
-/// thread and one pending username.
 pub struct GithubFetcher {
     tx: mpsc::Sender<GithubUpdate>,
     rx: Receiver<GithubUpdate>,
@@ -442,7 +424,6 @@ impl GithubFetcher {
         true
     }
 
-    /// Requests a fetch now. Returns true if work started or was queued.
     pub fn request(&mut self, user: &str) -> bool {
         let user = user.trim();
         if !valid_github_user(user) {
@@ -463,7 +444,6 @@ impl GithubFetcher {
         self.start(user.to_string())
     }
 
-    /// Requests only when the user changed or the 30 minute refresh expired.
     pub fn ensure_recent(&mut self, user: &str) -> bool {
         let user = user.trim();
         if !valid_github_user(user) {

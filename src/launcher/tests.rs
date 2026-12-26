@@ -842,7 +842,7 @@ fn desktop_actions_parse_and_appear_nested_and_standalone() {
             terminal: false,
         })
     );
-    // Hidden apps also drop their desktop actions from search.
+
     launcher.set_hidden_apps_csv("zen");
     launcher.set_query("");
     launcher.insert_text("zen");
@@ -915,7 +915,7 @@ fn window_search_ranks_open_windows_and_windows_mode_filters() {
     hidden.apply_index(AppIndex::from_entries(vec![firefox]));
     hidden.set_windows(vec![LauncherWindow::new("20", "Secret", "firefox")]);
     hidden.set_query("firefox");
-    // Hidden apps still match through their open windows.
+
     assert_eq!(
         hidden.selected_action(),
         Some(LauncherAction::FocusWindow("20".to_owned()))
@@ -1023,7 +1023,7 @@ fn mixed_height_scroll_window_keeps_selection_visible() {
     let top = moved.row_tops[moved_selected] - moved.offset;
     assert!(top >= -0.001);
     assert!(top + moved.row_heights[moved_selected] <= 110.0 + 0.001);
-    // Mixed heights exist because headers are shorter than two-line rows.
+
     assert!(moved
         .row_heights
         .iter()
@@ -1095,7 +1095,6 @@ fn wallpaper_picker_config_parses_extra_prefs() {
     assert!(!config.bento_prev);
     assert_eq!(config.bento_hero_share(), 0.34);
 
-    // Unknown values fall back to Lucid's defaults.
     let mut bogus = Preferences::default();
     bogus.extra.insert(
         "wallpaperPickerStyle".to_owned(),
@@ -1104,7 +1103,6 @@ fn wallpaper_picker_config_parses_extra_prefs() {
     let config = WallpaperPickerConfig::from_preferences(&bogus);
     assert_eq!(config.style, "strip");
 
-    // Applying the preferences reaches the launcher options live.
     let mut launcher = Launcher::new();
     launcher.apply_preferences(&LookConfig::default(), &prefs);
     assert_eq!(launcher.options.wallpaper_picker.style, "bento");
@@ -1120,7 +1118,7 @@ fn wallpaper_picker_steps_clamp_and_tiles_stay_in_column() {
     );
     launcher.set_mode(LauncherMode::Wallpapers);
     assert_eq!(launcher.selectable_indices().len(), 6);
-    // No wrap at the ends.
+
     assert!(!launcher.step_selection_clamped(-1));
     assert!(launcher.step_selection_clamped(1));
     for _ in 0..10 {
@@ -1132,11 +1130,10 @@ fn wallpaper_picker_steps_clamp_and_tiles_stay_in_column() {
     );
     assert!(!launcher.step_selection_clamped(1));
 
-    // Tiles grid (2 rows): vertical steps stay in the column.
     launcher.options.wallpaper_picker.style = "tiles".to_owned();
     launcher.options.wallpaper_picker.tiles_rows = 2;
     assert!(launcher.select_result_index(5));
-    assert!(!launcher.step_selection_vertical(1)); // row 1 -> would leave column
+    assert!(!launcher.step_selection_vertical(1));
     assert!(launcher.select_result_index(4));
     assert!(launcher.step_selection_vertical(1));
     assert_eq!(
@@ -1151,7 +1148,7 @@ fn query_edit_preserves_caret_and_shared_editing_operations() {
     let mut launcher = Launcher::new();
     launcher.insert_text("firefox");
     assert_eq!(launcher.query_edit().cursor(), launcher.query.len());
-    // Ctrl+A selects all, typing replaces it and recomputes results.
+
     let mut edit = launcher.query_edit();
     let out = edit.apply_key(&TextInputKey::Insert("a".into()), false, true);
     assert!(out.handled);
@@ -1162,12 +1159,12 @@ fn query_edit_preserves_caret_and_shared_editing_operations() {
     assert_eq!(launcher.query, "term");
     assert_eq!(launcher.query_edit().cursor(), 4);
     assert!(!launcher.query_edit().has_selection());
-    // Cursor-only moves return false and keep the query/results intact.
+
     let mut edit = launcher.query_edit();
     edit.set_cursor(0, false);
     assert!(!launcher.store_query_edit(edit));
     assert_eq!(launcher.query_edit().cursor(), 0);
-    // Mode/reset helpers keep cursor at the end/start respectively.
+
     launcher.set_mode(LauncherMode::Clipboard);
     assert_eq!(launcher.query_edit().cursor(), launcher.query.len());
     launcher.set_mode(LauncherMode::Apps);

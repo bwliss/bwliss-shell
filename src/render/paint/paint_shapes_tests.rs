@@ -6,10 +6,10 @@ use super::*;
 #[test]
 fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
     let mut model = SettingsModel::new("adapter".to_owned());
-    // Scene glass follows the model's (snapped, locked-level) look.
+
     let palette =
         Palette::from_theme_with_glass(&ThemePalette::default(), model.pref_look.glass_alpha);
-    // Appearance page owns the logo chips; General owns the wallpaper picker.
+
     model.page = SettingsPage::Appearance;
     let layout = settings_layout(model.width, model.height, model.page);
     let scene = settings_scene(&model);
@@ -74,7 +74,6 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
             && rect.fill == with_alpha(palette.on_primary, STATE_FOCUS)
     }));
 
-    // Appearance page header/nav use the shared type roles and accent ink.
     model.keyboard_focus = false;
     model.page = SettingsPage::Appearance;
     let appearance_scene = settings_scene(&model);

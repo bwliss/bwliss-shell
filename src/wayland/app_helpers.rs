@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Free helpers for commands, dock, clock, notifications and surfaces.
+//! Free helpers for commands, dock, clock, notifications and.
 
 use super::*;
 
@@ -109,7 +109,7 @@ pub fn bar_status_from(status: &SystemStatus) -> BarStatus {
         audio,
         audio_percent,
         mic_percent: status.mic.as_ref().map(|mic| mic.volume_percent),
-        // A capture volume of 0 counts as muted (Lucid shows mic_off).
+
         mic_muted: status
             .mic
             .as_ref()
@@ -128,8 +128,6 @@ pub fn bar_media_from(status: &SystemStatus) -> Option<BarMedia> {
     })
 }
 
-/// Player renames only affect the visible pill when both title and artist are
-/// empty, so those snapshots do not dirty the bar.
 pub fn media_display_changed(left: Option<&BarMedia>, right: Option<&BarMedia>) -> bool {
     match (left, right) {
         (None, None) => false,
@@ -145,9 +143,6 @@ pub fn media_display_changed(left: Option<&BarMedia>, right: Option<&BarMedia>) 
     }
 }
 
-/// Coarse transition summary for logs: ignores volume steps, battery percent
-/// steps and player-name churn, but captures availability, mute/charge state
-/// and the visible media track/state.
 pub fn status_log_key(status: &SystemStatus) -> String {
     let network = match status.network.as_ref() {
         Some(network) if network.connected => "network=connected",
@@ -264,8 +259,6 @@ pub fn weekday_short(weekday: u32) -> &'static str {
     }
 }
 
-/// Formats `date "+%H %M %S %Y %m %d %u"` tokens into the legacy bar strings
-/// and the full-style clock face for the active look.
 pub fn format_clock_fields(tokens: &str, look: &LookConfig) -> Option<(String, String, BarClock)> {
     let parts: Vec<&str> = tokens.split_whitespace().collect();
     if parts.len() < 7 {
@@ -358,11 +351,6 @@ pub fn run_date(format: &str) -> Option<String> {
     }
 }
 
-/// Resolve the small circular app avatar (app icon -> desktop entry -> app
-/// name). Rich `image-data` / `image-path` payloads are deliberately not
-/// resolved here or anywhere else on the card: Lucid has no thumbnail slot,
-/// and showing the same picture large duplicated the avatar. Without an app
-/// icon the card keeps its tonal initial avatar fallback.
 pub fn resolve_notification_icon(
     icons: &mut IconCache,
     notification: &bwliss_shell::notify::Notification,
@@ -416,25 +404,10 @@ pub fn collect_tray_menu_icon_names(entries: &[TrayMenuEntry], out: &mut Vec<Str
     }
 }
 
-/// Lucid tooltip durations (`Theme.durShort` enter / `durQuick`
-/// exit, motion-scaled) for the libglint `TooltipTracker`.
 pub fn tooltip_timing(look: &LookConfig) -> (f32, f32) {
     (look.ms(180.0), look.ms(120.0))
 }
 
-/// Panel enter/exit motion, mirroring the notification shade surface
-/// (`notify_ui/motion.rs`): entry morphs over `bar_ms(320)` on the
-/// emphasized-deceleration curve `(0.05, 0.7, 0.1, 1)` while content
-/// fades in only after a `bar_ms(150)` delay over `bar_ms(220)`
-/// cubic-out, with a linear-decay `dp(26)` blur over `bar_ms(240)`.
-/// Exit is the emphasized-acceleration reverse `(0.3, 0, 0.8, 0.15)`
-/// over `bar_ms(220)` with `(1-e)^1.4` content fade and `dp(26)`
-/// blur-in. Panels scale about the anchor pill's bottom-centre
-/// instead of morphing rects, but timings/easing/fade/blur match.
-/// A close begun mid-entry takes the exit branch immediately (the
-/// same interruption the notification shade allows), and `done`
-/// only fires once the exit timeline has fully elapsed so the
-/// caller can destroy the surface after the last exit frame.
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 pub fn panel_transition_params(
@@ -504,10 +477,6 @@ pub fn panel_transition_params(
     )
 }
 
-/// Whether panel input is settled: false while closing and during
-/// the entry morph (matching the notification surface's
-/// `input_settled` gate), true once the entry timeline completes.
-/// Reduced motion settles immediately unless closing.
 pub fn panel_pointer_settled(
     shown: Instant,
     closing: Option<Instant>,
@@ -525,13 +494,6 @@ pub fn panel_pointer_settled(
     now.saturating_duration_since(shown).as_secs_f32() * 1000.0 >= total_ms
 }
 
-/// Panel enter/exit transform with the panel face rect itself
-/// morphs at full alpha on entry (as in the notification shade,
-/// where the pill face grows immediately while content fades in
-/// after the delay) instead of fading with the delayed content.
-/// On exit the face fades with the content so the shrink ends
-/// invisible rather than snapping out at partial scale. Falls back
-/// to the whole-scene transform when no rect matches `face`.
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 pub fn panel_transition_faced_content(
@@ -588,12 +550,6 @@ pub fn panel_transition_faced_content(
     (frame, blur, true, false)
 }
 
-/// Control-centre-style panel rect morph (see
-/// `control_centre_morph`): the panel rect itself grows/shrinks
-/// between the anchor pill and its settled rect (right edge pinned,
-/// radius morphing), content stays unscaled and fades in behind a
-/// delay, exit is the emphasized-accel reverse. This is the shared
-/// enter/exit motion for tray, media dialog and clock dialog panels.
 pub(crate) fn popup_morph_origin(
     anchor: Option<Rect>,
     panel: Rect,
@@ -701,12 +657,7 @@ pub fn panel_rect_morph(
         };
     }
     let linear = fraction(elapsed_ms, duration_ms);
-    // Entry may overshoot slightly (y2 > 1) so the panel springs past
-    // its settled size and settles back — the dynamic feel; exit
-    // clamps. Callers whose visible shape is clipped to the settled
-    // panel (media dialog) disable overshoot: the rect would
-    // saturate at the settled size mid-flight, freeze there, then
-    // pop its border in when the animation ends.
+
     let p = if closing.is_some() {
         (1.0 - crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15)).clamp(0.0, 1.0)
     } else if overshoot {
@@ -756,10 +707,6 @@ pub fn panel_rect_morph(
     }
 }
 
-/// Applies [`panel_rect_morph`] to a scene whose panel face rect is
-/// `face`: the face is redrawn at the morphing rect/full alpha, the
-/// remaining content rides unscaled at `content_alpha`, clipped to
-/// the morphing rect. Returns `(frame, blur_radius, animating, done)`.
 #[allow(clippy::too_many_arguments)]
 pub fn panel_rect_morph_content(
     scene: Scene,
@@ -1073,8 +1020,7 @@ mod tests {
         let shown = Instant::now();
         let at = |ms: f32| shown + Duration::from_millis(ms.max(0.0) as u64);
         let params = |now| panel_transition_params(None, shown, None, now, &look, false);
-        // Entry: scale starts at 0.92, content held at zero opacity
-        // through the 150ms delay, then cubic-out fade.
+
         let (_, scale, _, opacity, blur, animating, done) = params(at(0.0));
         assert!(animating && !done);
         assert!((scale - 0.92).abs() < 1e-4);
@@ -1089,8 +1035,7 @@ mod tests {
             (opacity - 0.875).abs() < 0.02,
             "cubic-out midpoint: {opacity}"
         );
-        // The fade (150+220) outlasts the 320ms morph: still
-        // animating at 340ms, settled once both have elapsed.
+
         let (_, scale, dy, opacity, blur, animating, _) = params(at(look.bar_ms(340.0)));
         assert!(animating && opacity > 0.99 && opacity <= 1.0);
         assert!((scale - 1.0).abs() < 1e-4 && dy.abs() < 1e-4 && blur.abs() < 0.1);
@@ -1114,9 +1059,7 @@ mod tests {
         let closed = shown + Duration::from_millis(5);
         let at = |ms: f32| closed + Duration::from_millis(ms.max(0.0) as u64);
         let params = |now| panel_transition_params(None, shown, Some(closed), now, &look, false);
-        // Exit starts from the settled panel even when the entry was
-        // interrupted immediately, and is not done until the full
-        // bar_ms(220) exit timeline has elapsed.
+
         let (_, scale, _, opacity, blur, animating, done) = params(at(0.0));
         assert!(animating && !done);
         assert!((scale - 1.0).abs() < 1e-4 && (opacity - 1.0).abs() < 1e-4 && blur.abs() < 1e-4);
@@ -1137,7 +1080,7 @@ mod tests {
             &look,
             false
         ));
-        // Reduced motion: no entry animation, close is done at once.
+
         let (_, scale, _, opacity, _, animating, done) =
             panel_transition_params(None, shown, None, at(0.0), &look, true);
         assert!(!animating && !done && scale == 1.0 && opacity == 1.0);
@@ -1177,8 +1120,7 @@ mod tests {
             [1.0; 4],
             crate::render::FontFamily::Sans,
         );
-        // Entry at t=0: face is already visible at 0.92 scale with its
-        // full fill alpha, while the delayed content is still zero.
+
         let (frame, _, animating, done) = panel_transition_faced_content(
             settled.clone(),
             face,
@@ -1193,8 +1135,7 @@ mod tests {
         assert!((frame.rects[0].w - face.w * 0.92).abs() < 0.01);
         assert!((frame.rects[0].fill[3] - 0.9).abs() < 1e-4);
         assert_eq!(frame.texts.first().map_or(0.0, |t| t.color[3]), 0.0);
-        // On exit the face fades together with the content so the
-        // shrink ends invisible instead of snapping out.
+
         let closed = shown;
         let mid = closed + Duration::from_millis(look.bar_ms(165.0) as u64);
         let (frame, _, animating, done) = panel_transition_faced_content(
@@ -1223,8 +1164,7 @@ mod tests {
         let avatar = resolve_notification_icon(&mut icons, &notification)
             .expect("app icon still resolves for the avatar");
         assert_eq!(avatar.key.path, app_icon);
-        // The rich image-path is never resolved for the card: the avatar
-        // above is the only picture a notification card shows.
+
         assert_ne!(avatar.key.path, large);
 
         let _ = fs::remove_dir_all(Path::new(&app_icon).parent().unwrap());
@@ -1245,8 +1185,7 @@ mod tests {
             data: vec![255, 0, 0, 255],
         });
         let mut icons = empty_cache();
-        // The card must not duplicate inline image-data as a circular avatar;
-        // an empty icon lookup keeps the tonal initial fallback.
+
         assert!(resolve_notification_icon(&mut icons, &notification).is_none());
     }
 }

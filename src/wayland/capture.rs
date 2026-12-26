@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Screenshot capture: overlay surface, countdown card, launch bounce, recording, pins and OCR.
+//! Screenshot capture: overlay surface, countdown card, launch.
 
 use super::*;
 
@@ -118,8 +118,7 @@ impl App {
         layer.set_size(0, 0);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-        // Seed the known output scale so even the first presented frame is
-        // rendered at full buffer resolution on scaled outputs.
+
         let scale = self.screen_scale();
         layer
             .wl_surface()
@@ -282,7 +281,7 @@ impl App {
     }
 
     pub(super) fn shot_card_timeout(&self) -> Duration {
-        // (see below)
+
         let secs = self
             .prefs
             .extra
@@ -742,11 +741,6 @@ impl App {
         self.icons.load(icon, 256)
     }
 
-    /// Supersampled render scale for the launch-bounce overlay:
-    /// never below 2x, so the hopping icon is rasterized at twice
-    /// the logical size and downsampled by the compositor instead
-    /// of being upscaled from a 1x buffer (the pixelated/jaggy
-    /// look during the jump). Native output scale wins when higher.
     pub(super) fn set_launch_bounce_scale(&mut self, scale: f64) {
         let effective = scale.max(2.0);
         if let Some(state) = self.launch_bounce.as_mut() {
@@ -802,7 +796,7 @@ impl App {
             };
             (Some(stop), Some(rx), Some(handle))
         };
-        // Overlay surface (click-through, above everything like Lucid's).
+
         let wl_surface = self.compositor_state.create_surface(&self.qh);
         self.track_fractional_surface(&wl_surface);
         let layer = self._layer_shell.create_layer_surface(
@@ -816,7 +810,7 @@ impl App {
         layer.set_size(0, 0);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        // Supersample from the first frame (see set_launch_bounce_scale).
+
         layer.wl_surface().set_buffer_scale(2);
         if let Ok(region) = Region::new(&self.compositor_state) {
             layer
@@ -933,18 +927,12 @@ impl App {
                         .app_id
                         .as_deref()
                         .is_some_and(|app_id| bounce_client_matches(&tokens, app_id));
-                    // Already-open case: the matching window was the
-                    // focused one at baseline and still is (re-clicking
-                    // its dock icon) — the old new/focused-change test
-                    // never fired and the icon hopped for the full 5s
-                    // hold even though the window was already open.
+
                     let already_open =
                         matching && client.focused && Some(client.id) == baseline_focused;
                     let matched_launch = matching
                         && (new_window || (client.focused && Some(client.id) != baseline_focused));
-                    // Token-mismatch backstop: after a grace period,
-                    // any freshly focused new window ends the bounce
-                    // instead of hopping until the 5s hold expires.
+
                     let grace_launch =
                         elapsed >= Duration::from_millis(1500) && new_window && client.focused;
                     already_open || matched_launch || grace_launch
@@ -1035,8 +1023,7 @@ impl App {
                         .clamp(0.0, 1.0)
                 })
                 .unwrap_or(1.0);
-            // Lucid Behaviors: opacity/scale ease OutCubic over fadeMs to
-            // 0 / 0.78 from the frozen hop pose.
+
             let eased = 1.0 - (1.0 - fade_t).powi(3);
             ((1.0 - eased).max(0.0), 1.0 - 0.22 * eased)
         };
@@ -2021,9 +2008,7 @@ impl App {
                             let picked = surface.state.pick_colour_at(&image, x, y, mods.shift);
                             if let Some(sample) = picked {
                                 picked_colour = Some(sample.rgb);
-                                // Always dismiss the colour picker overlay on click when
-                                // not holding Shift to accumulate a palette (or always when
-                                // picking into a colour editor).
+
                                 close_colour_overlay =
                                     !mods.shift || self.pending_colour_pick.is_some();
                             } else {
@@ -2138,8 +2123,7 @@ impl App {
                 self.dirty_screenshot = false;
                 return;
             };
-            // Swift cubic ease-out flip (180ms, zero overshoot) when the
-            // toolbar moves between bottom and top to dodge the selection.
+
             let vh = surface.state.viewport_height.max(1.0);
             let bar_h = self.look.dp(52.0);
             let dock_band = if self.look.dock.enabled {
@@ -2209,9 +2193,7 @@ impl App {
                 self.dirty_screenshot = false;
                 return;
             };
-            // The frozen frame is drawn from the target's full-resolution
-            // backdrop texture (full-screen, or centred in the markup
-            // preview), never through the icon atlas.
+
             self.renderer
                 .set_backdrop_placement(target, Some((placement.rect, placement.radius)));
             self.renderer.render(target, &scene)

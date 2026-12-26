@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Unit tests for the shared paint pipeline and the original Lucid widget faces.
-//! Extracted from `widget_paint.rs` to keep both files within the size budget.
+//! Unit tests for the shared paint pipeline and the original Lucid.
 
 use super::*;
 use crate::theme::ThemePalette;
@@ -172,8 +171,7 @@ pub(super) fn rects(
                 *fill,
                 None,
             )),
-            // Tile fills paint as polygons (blob top, tile-cropped
-            // bottom corners); report their bounding box as a rect.
+
             DrawItem::Polygon { points, fill, .. } if !points.is_empty() => {
                 let x0 = points.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
                 let y0 = points.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
@@ -319,12 +317,11 @@ fn live_board_paints_all_seven_in_z_order_and_backgrounds() {
     let order: Vec<&str> = lists.iter().map(|l| l.uid.as_str()).collect();
     assert_eq!(order, ["w14", "w18", "w15", "w4", "w3", "w9", "w11"]);
 
-    // Bare widgets draw no card container.
     for uid in ["w14", "w9"] {
         let list = lists.iter().find(|l| l.uid == uid).unwrap();
         assert!(list.bare);
         let r = rects(list);
-        // The first rect must not be a card-sized background.
+
         assert!(!r.iter().any(|(x, y, w, h, ..)| {
             (*x - list.bounds.x).abs() < 0.01
                 && (*y - list.bounds.y).abs() < 0.01
@@ -332,7 +329,7 @@ fn live_board_paints_all_seven_in_z_order_and_backgrounds() {
                 && (*h - list.bounds.h).abs() < 0.01
         }));
     }
-    // Glass widgets begin with their rounded card.
+
     for uid in ["w3", "w4", "w15", "w18"] {
         let list = lists.iter().find(|l| l.uid == uid).unwrap();
         assert!(!list.bare);
@@ -356,9 +353,7 @@ fn live_board_paints_all_seven_in_z_order_and_backgrounds() {
             other => panic!("first item for {uid} was {other:?}"),
         }
     }
-    // Clock defaults to the primary tonal container: Lucid rebuilds it
-    // from the primary-container seed (tone 30 here, the ramp floor),
-    // it is not the raw matugen role.
+
     let clock = lists.iter().find(|l| l.uid == "w18").unwrap();
     match &clock.items[0] {
         DrawItem::Rect { fill, .. } => {
@@ -372,7 +367,7 @@ fn live_board_paints_all_seven_in_z_order_and_backgrounds() {
         }
         _ => unreachable!(),
     }
-    // Calendar uses the surface container.
+
     let calendar = lists.iter().find(|l| l.uid == "w3").unwrap();
     match &calendar.items[0] {
         DrawItem::Rect { fill, .. } => {
@@ -380,7 +375,7 @@ fn live_board_paints_all_seven_in_z_order_and_backgrounds() {
         }
         _ => unreachable!(),
     }
-    // Idle visualiser fades out entirely (idleFade defaults true).
+
     let vis = lists.iter().find(|l| l.uid == "w11").unwrap();
     assert!(!vis.visible);
     assert!(vis.items.is_empty());
@@ -401,7 +396,7 @@ fn surface_alpha_and_corner_scale_reach_commands() {
     ctx.corner_scale = 0.5;
     let lists = paint_board(&board, &ctx);
     let cal = lists.iter().find(|l| l.uid == "w3").unwrap();
-    assert_eq!(cal.radius, 12.0); // round(28 * .85 * .5)
+    assert_eq!(cal.radius, 12.0);
     match &cal.items[0] {
         DrawItem::Rect { fill, radii, .. } => {
             assert_eq!(*fill, rgba(theme.surface_container, 0.5));
@@ -428,7 +423,7 @@ fn glance_line_matches_live_screenshot_content_and_shadow() {
     assert_eq!(anchor, TextAnchor::Start);
     assert!(x >= 20.0 + 4.0 && x < 20.0 + 10.0);
     assert!(y > 79.0 && y < 100.0);
-    // Shadow copy is painted before the main text.
+
     let occurrences = only_texts(&list)
         .iter()
         .filter(|(text, ..)| *text == "Friday, 18 Dec")
@@ -440,15 +435,11 @@ fn glance_line_matches_live_screenshot_content_and_shadow() {
         .copied()
         .unwrap();
     assert_eq!(shadow_color, [0.0, 0.0, 0.0, 0.45]);
-    // Lucid ShadowText with a non-Flex family (live Allo Variable)
-    // renders at Qt Normal: authored 560/480 must not be quantized
-    // up to 600/500 the way LText text is.
+
     assert_eq!(text_weights(&list, "Friday, 18 Dec"), vec![400, 400]);
     assert_eq!(text_weights(&list, "10°"), vec![400, 400]);
     assert_eq!(text_weights(&list, "Sunset 3:52 PM"), vec![400, 400]);
-    // ShadowText origin is flagged so the scene layer keeps the
-    // sans family (see widget_layer), and the shadow copy sits at
-    // Lucid's raw (0.5, 1.5) offset from the main text.
+
     assert!(matches!(
         main_text(&list, "10°"),
         DrawItem::Text {
@@ -483,7 +474,7 @@ fn glance_line_matches_live_screenshot_content_and_shadow() {
     let icon_list = icons(&list);
     assert!(icon_list.iter().any(|(name, ..)| *name == "clear_day"));
     assert!(icon_list.iter().any(|(name, ..)| *name == "wb_twilight"));
-    // The weather context pill is translucent white on the wallpaper.
+
     let r = rects(&list);
     assert!(r.iter().any(|(_, _, w, _, _, fill, _)| {
         (*w - 22.0).abs() < 0.6 && *fill == [1.0, 1.0, 1.0, 0.2]
@@ -506,19 +497,16 @@ fn glance_prefers_playing_media_and_hides_row_without_context() {
     assert!(!has_text_containing(&list, "Sunset"));
     assert!(icons(&list).iter().any(|(name, ..)| *name == "music_note"));
 
-    // With no weather, media, battery or rain the second line disappears and
-    // only the date remains.
     let mut bare = WidgetData::at(now());
     bare.weather = None;
     let list = paint_one(&board(), &bare, &theme, "w14");
     let texts = only_texts(&list);
-    // date has shadow + main = 2 text commands
+
     assert_eq!(texts.len(), 2);
     assert!(texts.iter().all(|(text, ..)| *text == "Friday, 18 Dec"));
     assert!(icons(&list).is_empty());
     assert_eq!(rects(&list).len(), 0);
 
-    // Low battery fallback.
     bare.battery = Some(BatteryInfo {
         percent: 12,
         charging: false,
@@ -532,8 +520,7 @@ fn glance_prefers_playing_media_and_hides_row_without_context() {
 
 #[test]
 fn tonal_and_surface_derivations_match_capture_palette() {
-    // The paired-capture palette (matugen from the mountain wallpaper)
-    // with the capture preferences: surfaceTint 0.35, punch 1.
+
     let mut theme = ThemePalette::default();
     theme.primary = [0xbb, 0xc8, 0xd2];
     theme.primary_container = [0x6a, 0x76, 0x7f];
@@ -546,7 +533,6 @@ fn tonal_and_surface_derivations_match_capture_palette() {
     theme.on_surface = [0xf6, 0xf4, 0xf5];
     theme.on_surface_variant = [0xc7, 0xc6, 0xc7];
 
-    // Hue-walked families land on the sampled tile icon colours.
     let near = |got: [u8; 3], want: [u8; 3]| {
         got.iter()
             .zip(want)
@@ -557,8 +543,7 @@ fn tonal_and_surface_derivations_match_capture_palette() {
         "secondary {:?}",
         lucid_secondary(&theme)
     );
-    // Within a few counts of the sampled icon colour: the f32 HSL
-    // round-trips here round through 8-bit channels, Qt's do not.
+
     let tertiary = lucid_tertiary(&theme, false);
     assert!(
         [172, 199, 255]
@@ -573,7 +558,6 @@ fn tonal_and_surface_derivations_match_capture_palette() {
     ctx.surface_tint = 0.35;
     let lists = paint_board(&board(), &ctx);
 
-    // Stack clock: hour in the container ink #c9e6ff, minute primary.
     let clock = lists.iter().find(|l| l.uid == "w18").unwrap();
     let (_, _, hour_color, ..) = text_main(clock, "3");
     let hour_rgb = [
@@ -589,9 +573,6 @@ fn tonal_and_surface_derivations_match_capture_palette() {
         "clock hour {hour_rgb:?}"
     );
 
-    // Media shape with no player: the blob is the tinted surface
-    // container (sampled #262d32) and the fallback note is subtextDim
-    // (sampled #85a1b8), not neutral greys.
     let media = lists.iter().find(|l| l.uid == "w9").unwrap();
     let blob = polygons(media)
         .iter()
@@ -639,8 +620,7 @@ fn glance_shadow_text_snaps_weights_for_flex_family() {
         .into_iter()
         .find(|l| l.uid == "w14")
         .unwrap();
-    // Theme.axes: wght snapped to the nearest 25 (560 -> 550,
-    // 480 -> 475), for both the shadow copy and the main text.
+
     assert_eq!(text_weights(&list, "Friday, 18 Dec"), vec![550, 550]);
     assert_eq!(text_weights(&list, "10°"), vec![550, 550]);
     assert_eq!(text_weights(&list, "Sunset 3:52 PM"), vec![475, 475]);
@@ -658,11 +638,10 @@ fn calendar_month_draws_header_weekdays_grid_and_today_pentagon() {
     let list = paint_one(&board(), &data, &theme, "w3");
     let (_, hdr_size, hdr_color, ..) = text_main(&list, "December");
     assert_eq!(hdr_color, rgba(theme.primary, 1.0));
-    assert_eq!(hdr_size, 14.0); // dp(16)=14
+    assert_eq!(hdr_size, 14.0);
     let (_, _, year_color, ..) = text_main(&list, "2026");
     assert_eq!(year_color, rgba(theme.on_surface_variant, 1.0));
 
-    // All weekday initials exist.
     let texts = only_texts(&list);
     assert_eq!(
         texts
@@ -672,7 +651,7 @@ fn calendar_month_draws_header_weekdays_grid_and_today_pentagon() {
             >= 7,
         true
     );
-    // Every day 1..=31 appears exactly once as a day label.
+
     for day in 1..=31 {
         let label = day.to_string();
         assert!(
@@ -680,13 +659,12 @@ fn calendar_month_draws_header_weekdays_grid_and_today_pentagon() {
             "missing day {day}"
         );
     }
-    // Today 18 is on the accent pentagon and uses the on-accent ink.
+
     let cells = month_cells(2026, 12, now(), true, &data.agenda_marks);
     let index18 = cells.iter().position(|c| c.today).unwrap();
     let row = (index18 / 7) as f32;
     let (_, _, today_color, anchor, tx, ty) = text_main(&list, "18");
-    // On-accent ink is Lucid's fgOnFill (containerFill tone 20), not the
-    // raw on_primary role.
+
     assert_eq!(
         today_color,
         rgba(
@@ -703,7 +681,7 @@ fn calendar_month_draws_header_weekdays_grid_and_today_pentagon() {
         polys[0].0.len()
     );
     assert_eq!(polys[0].1, rgba(theme.primary, 1.0));
-    // The numbered day sits inside the pentagon.
+
     let (px_sum, py_sum): (f32, f32) = polys[0]
         .0
         .iter()
@@ -713,13 +691,13 @@ fn calendar_month_draws_header_weekdays_grid_and_today_pentagon() {
     assert!((pcx - tx).abs() < 1.0);
     assert!((pcy - (ty + line_height(11.0) * 0.5)).abs() < 2.0);
     let _ = row;
-    // Weekend header letters use the accent (Saturday/Sunday).
+
     let weekend_accent = texts
         .iter()
         .filter(|(_, _, color, ..)| *color == rgba(theme.primary, 1.0))
         .count();
     assert!(weekend_accent >= 2);
-    // Mark dot for Dec 20 is present (small circle in accent).
+
     assert!(rects(&list).iter().any(|(_, _, w, h, radii, fill, _)| {
         (*w - *h).abs() < 0.01
             && *radii == [w * 0.5; 4]
@@ -728,7 +706,6 @@ fn calendar_month_draws_header_weekdays_grid_and_today_pentagon() {
     }));
     assert_within_bounds(&list, 0.6);
 
-    // showMonthName=false removes the header and grows the grid cell.
     let mut inst = board().instance("w3").unwrap().clone();
     inst.opts.show_month_name = false;
     let board2 = WidgetBoard {
@@ -742,7 +719,7 @@ fn calendar_month_draws_header_weekdays_grid_and_today_pentagon() {
     let size_without = text_main(&list2, "18").1;
     assert_eq!(size_with, size_without);
     let (_, _, _, _, _, y_without) = text_main(&list2, "18");
-    // Without the header the width-limited grid grows and re-centres.
+
     assert_ne!(y_without, ty);
 }
 
@@ -793,7 +770,7 @@ fn calendar_variants_week_today_agenda_paint() {
     for list in &lists {
         assert_within_bounds(list, 0.6);
     }
-    // Empty agenda shows the empty state.
+
     data.agenda_events.clear();
     let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
     let lists = paint_board(&b, &ctx);
@@ -810,8 +787,7 @@ fn clock_stack_formats_hours_minutes_dates_and_seconds() {
     let (_, min_size, min_color, min_anchor, min_x, _) = text_main(&list, "09");
     assert_eq!(hour_size, min_size);
     assert!(hour_size > 60.0 && hour_size < 80.0);
-    // Hour ink is the tonal container ink (tone 90 here), minute the
-    // primary itself: Lucid's stack pairing, not the raw roles.
+
     assert_eq!(
         hour_color,
         rgba(
@@ -825,11 +801,11 @@ fn clock_stack_formats_hours_minutes_dates_and_seconds() {
     assert_eq!(hour_x, min_x);
     assert!((hour_x - (291.0 + 187.0 * 0.5)).abs() < 0.6);
     assert!(hour_y > 229.0);
-    // Minute is below hour by ~0.82 unit.
+
     let min_y = text_main(&list, "09").5;
     assert!(min_y > hour_y + 30.0);
     assert!(has_text_containing(&list, "Fri 18 Dec"));
-    // Primary tonal container.
+
     match &list.items[0] {
         DrawItem::Rect { fill, .. } => assert_eq!(
             *fill,
@@ -842,27 +818,26 @@ fn clock_stack_formats_hours_minutes_dates_and_seconds() {
     }
     assert_within_bounds(&list, 0.6);
 
-    // Auto follows the world 24h preference.
     data.use_24h = true;
     let list24 = paint_one(&board(), &data, &theme, "w18");
     assert!(has_text_containing(&list24, "15"));
-    // hourMode overrides world setting.
+
     let mut b = board();
     b.instances[6].opts.hour_mode = HourMode::Twelve;
     data.use_24h = true;
     let forced12 = paint_one(&b, &data, &theme, "w18");
     assert!(has_text_containing(&forced12, "3"));
-    // Seconds and hidden date.
+
     b.instances[6].opts.seconds = true;
     b.instances[6].opts.show_date = false;
     let secs = paint_one(&b, &data, &theme, "w18");
     assert!(has_text_containing(&secs, "3") && has_text_containing(&secs, "09"));
     let texts = only_texts(&secs);
     let minutes = texts.iter().filter(|(t, ..)| *t == "09").count();
-    // only minute digits should exist when date is hidden
+
     assert_eq!(minutes, 1);
     assert!(!has_text_containing(&secs, "Fri"));
-    // Surface tone changes card fill.
+
     b.instances[6].opts.tone = Tone::Surface;
     let surf = paint_one(&b, &data, &theme, "w18");
     match &surf.items[0] {
@@ -884,9 +859,6 @@ fn clock_other_variants_match_lucid_faces() {
         paint_widget(&inst, &b, &ctx)
     };
 
-    // digital/shape/minimal/oval/poster carry a time text; analog and
-    // dial are hands-only in Lucid (analog's date window shows the
-    // day number instead), world carries three city times.
     for variant in ["digital", "shape", "minimal", "oval", "poster"] {
         let list = paint(variant);
         assert!(list.visible, "{variant}");
@@ -897,22 +869,20 @@ fn clock_other_variants_match_lucid_faces() {
                 || has_text_containing(&list, "09"),
             "variant {variant} missing time"
         );
-        // Poster lays out by ink (tight bounds + baseline in QML),
-        // so its 1.32 line box can legitimately extend past the
-        // card while the figures themselves stay inside.
+
         if variant != "poster" {
             assert_within_bounds(&list, 1.0);
         }
     }
 
     let analog = paint("analog");
-    // Date window stands in for the 3 tick: day number, tabular.
+
     assert!(has_text_containing(&analog, "18"), "analog date window");
     assert!(
         !has_text_containing(&analog, "3:09"),
         "analog must not draw digital time"
     );
-    // Cookie face + two hands + centre dot + 11 ticks (3 suppressed).
+
     assert!(
         polygons(&analog).len() >= 3,
         "analog face/hands: {:?}",
@@ -931,7 +901,7 @@ fn clock_other_variants_match_lucid_faces() {
         !has_text_containing(&dial, "3:09"),
         "dial must not draw digital time"
     );
-    // Cookie face + two hand polygons.
+
     assert!(
         polygons(&dial).len() >= 3,
         "dial face/hands: {:?}",
@@ -939,12 +909,11 @@ fn clock_other_variants_match_lucid_faces() {
     );
     assert_within_bounds(&dial, 1.0);
 
-    // World (eu): London/Paris/Moscow rows, first row accented.
     let world = paint("world");
     for city in ["London", "Paris", "Moscow"] {
         assert!(has_text_containing(&world, city), "world missing {city}");
     }
-    // Three time texts at the row ends.
+
     let times: Vec<_> = only_texts(&world)
         .into_iter()
         .filter(|(t, ..)| t.contains(':'))
@@ -952,7 +921,6 @@ fn clock_other_variants_match_lucid_faces() {
     assert_eq!(times.len(), 3, "world times: {times:?}");
     assert_within_bounds(&world, 1.0);
 
-    // Shape clock honours the shape option.
     let mut shape_inst = b.instance("w18").unwrap().clone();
     shape_inst.variant = "shape".to_string();
     shape_inst.opts.shape = "pentagon".to_string();
@@ -960,7 +928,6 @@ fn clock_other_variants_match_lucid_faces() {
     let shape_list = paint_widget(&shape_inst, &b, &ctx);
     assert!(!polygons(&shape_list).is_empty(), "shape face polygon");
 
-    // Stack figures are tabular with the Lucid -0.03em tracking.
     let stack = paint("stack");
     for figure in ["3", "09"] {
         let item = stack
@@ -1003,7 +970,6 @@ fn system_tiles_layout_metrics_and_spanning_disk() {
     let names: Vec<&str> = ic.iter().map(|(n, ..)| *n).collect();
     assert_eq!(names, ["memory", "memory_alt", "hard_drive"]);
 
-    // Find the tile backgrounds (alpha 0.14) and rising fills (alpha 0.22).
     let r = rects(&list);
     let tiles: Vec<_> = r
         .iter()
@@ -1015,8 +981,7 @@ fn system_tiles_layout_metrics_and_spanning_disk() {
         .collect();
     assert_eq!(tiles.len(), 3);
     assert_eq!(fills.len(), 3);
-    // Body is 238 x 187 at (240, 517); margin 9, gap 5.
-    // Tile 0: (249,526) 107.5 x 82; tile 1 x=361.5; tile 2 spans 220.
+
     assert!((tiles[0].0 - 249.0).abs() < 0.6);
     assert!((tiles[0].1 - 526.0).abs() < 0.6);
     assert!((tiles[0].2 - 107.5).abs() < 0.6);
@@ -1025,14 +990,13 @@ fn system_tiles_layout_metrics_and_spanning_disk() {
     assert!((tiles[2].0 - 249.0).abs() < 0.6);
     assert!((tiles[2].2 - 220.0).abs() < 0.6);
     assert!((tiles[2].1 - 613.0).abs() < 0.6);
-    // Disk is the odd last metric, so it spans the full row.
+
     assert!(tiles[2].2 > tiles[0].2 * 1.9);
-    // Fill heights mirror readings: 0.34, 0.62, 0.48 of 82.
+
     assert!((fills[0].3 - 82.0 * 0.34).abs() < 0.05);
     assert!((fills[1].3 - 82.0 * 0.62).abs() < 0.05);
     assert!((fills[2].3 - 82.0 * 0.48).abs() < 0.05);
-    // CPU tint = primary; RAM/Disk = the hue-walked secondary/tertiary
-    // families (surface tone), not the raw matugen roles.
+
     assert_eq!(fills[0].5, with_alpha(rgba(theme.primary, 1.0), 0.22));
     assert_eq!(
         fills[1].5,
@@ -1044,7 +1008,6 @@ fn system_tiles_layout_metrics_and_spanning_disk() {
     );
     assert_within_bounds(&list, 0.6);
 
-    // Enabling temp + gpu gives five tiles with two full rows + spanning GPU.
     let mut b = board();
     let inst = b.instances[1].clone();
     b.instances[1].opts.show_temp = true;
@@ -1061,7 +1024,7 @@ fn system_tiles_layout_metrics_and_spanning_disk() {
         .filter(|(_, _, _, _, _, fill, _)| (fill[3] - 0.14).abs() < 1e-3)
         .collect();
     assert_eq!(tiles5.len(), 5);
-    // 5 metrics: cols=2 rows=3, tile height (169 - 2*5)/3 = 53; GPU spans.
+
     assert!((tiles5[4].2 - 220.0).abs() < 0.6);
     assert!((tiles5[0].3 - 53.0).abs() < 0.6);
     let _ = inst;
@@ -1081,13 +1044,12 @@ fn system_tints_go_critical_and_tonal_tone_uses_accent() {
         .collect();
     assert_eq!(fills[0].5, with_alpha(rgba(theme.error, 1.0), 0.22));
     assert_eq!(fills[2].5, with_alpha(rgba(theme.error, 1.0), 0.22));
-    // RAM remains secondary below critical.
+
     assert_eq!(
         fills[1].5,
         with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22)
     );
 
-    // On a tonal card RAM uses inkAccent instead of raw secondary.
     let mut b = board();
     b.instances[1].opts.tone = Tone::Secondary;
     let list = paint_one(&b, &data, &theme, "w4");
@@ -1099,9 +1061,9 @@ fn system_tints_go_critical_and_tonal_tone_uses_accent() {
         fills[1].5,
         with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22)
     );
-    // Critical readings still go red even on a tonal card.
+
     assert_eq!(fills[0].5, with_alpha(rgba(theme.error, 1.0), 0.22));
-    // A non-critical CPU uses the tone accent (secondary here).
+
     let mut calm = data.clone();
     calm.system.cpu = 0.34;
     let list = paint_one(&b, &calm, &theme, "w4");
@@ -1114,7 +1076,6 @@ fn system_tints_go_critical_and_tonal_tone_uses_accent() {
         with_alpha(rgba(lucid_secondary(&theme), 1.0), 0.22)
     );
 
-    // Temperature thresholds: >70 warning, >85 error; negative hidden.
     let mut b = board();
     b.instances[1].opts.show_temp = true;
     let mut d = data.clone();
@@ -1125,7 +1086,7 @@ fn system_tints_go_critical_and_tonal_tone_uses_accent() {
         .into_iter()
         .filter(|(_, _, _, _, _, fill, _)| (fill[3] - 0.22).abs() < 1e-3)
         .collect();
-    // >70 is Lucid's warning amber, not the tertiary family.
+
     assert_eq!(
         fills[3].5,
         with_alpha(rgba(lucid_warning(&theme, false), 1.0), 0.22)
@@ -1188,13 +1149,13 @@ fn media_shape_renders_blob_text_progress_and_transport() {
     });
     let list = paint_one(&board(), &data, &theme, "w9");
     assert!(list.bare);
-    // Blob polygon with a rounded-rect fallback.
+
     let polys = polygons(&list);
     assert_eq!(polys.len(), 3);
     assert!(polys[0].0.len() > 64);
     let blob_rect = blob_fallback(&list);
     assert!(blob_rect.0 >= 20.0);
-    // Missing artwork keeps the surface container fallback and music note.
+
     assert_eq!(blob_rect.4, rgba(theme.surface_container, 1.0));
     let ic = icons(&list);
     assert!(ic.iter().any(|(name, ..)| *name == "music_note"));
@@ -1202,7 +1163,6 @@ fn media_shape_renders_blob_text_progress_and_transport() {
     assert!(ic.iter().any(|(name, ..)| *name == "skip_previous"));
     assert!(ic.iter().any(|(name, ..)| *name == "skip_next"));
 
-    // Shadowed white title and softer white artist.
     let (_, title_size, title_color, ..) = text_main(&list, "yes, and?");
     assert_eq!(title_color, WHITE);
     assert!(title_size > 11.0 && title_size < 16.0);
@@ -1217,8 +1177,6 @@ fn media_shape_renders_blob_text_progress_and_transport() {
         2
     );
 
-    // Progress: flowing wavy active strip, gap, then the 3dp rail and its
-    // end stop dot. At 25% the active split is a quarter of the column.
     let r = rects(&list);
     let track = r
         .iter()
@@ -1252,20 +1210,19 @@ fn media_shape_renders_blob_text_progress_and_transport() {
         split,
         col_w
     );
-    // The rail starts after the Luxe gap and never underlaps the wave.
+
     assert!(track.0 > end.0 + 2.0);
     assert!(fill[..fill.len() / 2]
         .iter()
         .any(|point| (point.1 - first.1).abs() > 0.5));
     assert_within_bounds(&list, 0.6);
 
-    // Paused swaps the transport glyph to play_arrow and rounds the button.
     data.media.as_mut().unwrap().playing = false;
     let paused = paint_one(&board(), &data, &theme, "w9");
     assert!(icons(&paused)
         .iter()
         .any(|(name, ..)| *name == "play_arrow"));
-    // Art source emits an Image command clipped to the track's shape.
+
     data.media.as_mut().unwrap().art_source = Some("/tmp/cover.png".to_string());
     let with_art = paint_one(&board(), &data, &theme, "w9");
     let expected_shape = media_track_shape_for(data.media.as_ref());
@@ -1274,11 +1231,11 @@ fn media_shape_renders_blob_text_progress_and_transport() {
         item,
         DrawItem::Image { source, shape, .. } if source == "/tmp/cover.png" && shape.as_deref() == Some(expected_shape.id())
     )));
-    // No fallback music note is layered over real artwork.
+
     assert!(!icons(&with_art)
         .iter()
         .any(|(name, ..)| *name == "music_note"));
-    // Empty media has a polite empty state and no progress.
+
     let empty = paint_one(&board(), &WidgetData::at(now()), &theme, "w9");
     assert!(only_texts(&empty)
         .iter()
@@ -1379,7 +1336,6 @@ fn media_animation_blends_shape_play_and_wave_phase() {
     let end_list = paint_at(end);
     let other_phase = paint_at(mid_b);
 
-    // Cover polygon visibly eases between the two track shapes.
     let start_blob = polygons(&start_list)[0].0.clone();
     let mid_blob = polygons(&mid_list)[0].0.clone();
     let end_blob = polygons(&end_list)[0].0.clone();
@@ -1387,7 +1343,6 @@ fn media_animation_blends_shape_play_and_wave_phase() {
     assert_ne!(mid_blob, end_blob);
     assert!(polygons(&mid_list).len() == 3);
 
-    // Mid-morph artwork carries both endpoint shapes and progress.
     assert!(mid_list.items.iter().any(|item| matches!(
         item,
         DrawItem::MorphImage { source, shape_from, shape_to, morph, .. }
@@ -1396,15 +1351,13 @@ fn media_animation_blends_shape_play_and_wave_phase() {
                 && shape_to == "pentagon"
                 && (*morph - 0.5).abs() < 1e-6
     )));
-    // Play control morphs from circle to square with the same curve.
+
     let start_play = polygons(&start_list)[1].0.clone();
     let mid_play = polygons(&mid_list)[1].0.clone();
     let end_play = polygons(&end_list)[1].0.clone();
     assert_ne!(mid_play, start_play);
     assert_ne!(mid_play, end_play);
 
-    // Flowing wave advances with animation time and progress picks up the
-    // interpolated live position.
     let mid_wave = polygons(&mid_list)[2].0.clone();
     let other_wave = polygons(&other_phase)[2].0.clone();
     assert_ne!(mid_wave, other_wave);
@@ -1426,11 +1379,11 @@ fn media_options_effect_and_art_tint() {
         ..MediaInfo::default()
     });
     let list = paint_one(&board(), &data, &theme, "w9");
-    // With an accent + artTint, blob fallback is no longer the surface role.
+
     let blob = blob_fallback(&list);
     assert_ne!(blob.4, rgba(theme.surface_container, 1.0));
     assert!(blob.4[3] > 0.99);
-    // Long title is truncated with an ellipsis and respects max width.
+
     let title_entry = only_texts(&list)
         .into_iter()
         .rev()
@@ -1440,14 +1393,12 @@ fn media_options_effect_and_art_tint() {
     assert!(title.ends_with('…'));
     assert!(max_w.unwrap() < 120.0);
 
-    // artTint=false restores surface fallback.
     let mut b = board();
     b.instances[2].opts.art_tint = false;
     let plain = paint_one(&b, &data, &theme, "w9");
     let blob = blob_fallback(&plain);
     assert_eq!(blob.4, rgba(theme.surface_container, 1.0));
 
-    // showProgress=false removes track and fill.
     b.instances[2].opts.show_progress = false;
     let no_bar = paint_one(&b, &data, &theme, "w9");
     assert!(!rects(&no_bar)
@@ -1460,17 +1411,16 @@ fn media_options_effect_and_art_tint() {
 fn github_year_empty_error_loading_and_ready_grid() {
     let theme = custom_theme();
     let board = board();
-    // Default Loading.
+
     let data = WidgetData::at(now());
     let list = paint_one(&board, &data, &theme, "w15");
     assert!(has_text_containing(&list, "buwryme"));
     assert!(has_text_containing(&list, "Asking GitHub…"));
     assert!(icons(&list).iter().any(|(name, ..)| *name == "code"));
-    // Only card + header/status rects (no grid cells).
+
     let head_icon = icons(&list)[0];
     assert_eq!(head_icon.0, "code");
 
-    // Error states.
     let mut err = data.clone();
     err.github = GithubStatus::Error(crate::widgets::GithubError::NotFound);
     let list = paint_one(&board, &err, &theme, "w15");
@@ -1479,7 +1429,6 @@ fn github_year_empty_error_loading_and_ready_grid() {
     let list = paint_one(&board, &err, &theme, "w15");
     assert!(has_text_containing(&list, "Can't reach GitHub right now"));
 
-    // Mismatched report user is treated as loading.
     let mut wrong = data.clone();
     wrong.github = GithubStatus::Ready(sample_report(30, 2));
     wrong.github = match wrong.github {
@@ -1492,7 +1441,6 @@ fn github_year_empty_error_loading_and_ready_grid() {
     let list = paint_one(&board, &wrong, &theme, "w15");
     assert!(has_text_containing(&list, "Asking GitHub…"));
 
-    // Ready: 371 days with months and footer.
     let mut ready = data.clone();
     let report = sample_report(371, 4);
     ready.github = GithubStatus::Ready(report.clone());
@@ -1500,7 +1448,7 @@ fn github_year_empty_error_loading_and_ready_grid() {
     assert!(has_text_containing(&list, "42 contributions"));
     assert!(has_text_containing(&list, "3 days in a row · best 11"));
     assert!(has_text_containing(&list, "Dec"));
-    // Grid cells: level 0 fill alpha .08 except last day level 4.
+
     let r = rects(&list);
     let cells: Vec<_> = r
         .iter()
@@ -1519,17 +1467,15 @@ fn github_year_empty_error_loading_and_ready_grid() {
     assert!(cells
         .iter()
         .any(|entry| entry.5 == with_alpha(rgba(theme.on_surface, 1.0), 0.08)));
-    // Month labels and cells all stay inside the card.
+
     assert_within_bounds(&list, 0.8);
 
-    // months=false hides month names.
     let mut b = board.clone();
     b.instances[5].opts.months = false;
     let no_months = paint_one(&b, &ready, &theme, "w15");
     assert!(!has_text_containing(&no_months, "Dec"));
     assert!(has_text_containing(&no_months, "42 contributions"));
 
-    // stale report notes offline in the header.
     let mut stale = ready.clone();
     if let GithubStatus::Ready(r) = &mut stale.github {
         r.stale = true;
@@ -1537,7 +1483,6 @@ fn github_year_empty_error_loading_and_ready_grid() {
     let list = paint_one(&board, &stale, &theme, "w15");
     assert!(has_text_containing(&list, "42 contributions · offline"));
 
-    // Empty user asks for a username instead of a graph.
     let mut b = board.clone();
     b.instances[5].opts.user.clear();
     let asking = paint_one(&b, &ready, &theme, "w15");
@@ -1545,7 +1490,6 @@ fn github_year_empty_error_loading_and_ready_grid() {
     assert!(has_text_containing(&asking, "octocat"));
     assert!(!has_text_containing(&asking, "42 contributions"));
 
-    // Streak variant.
     b.instances[5].opts.user = "buwryme".to_string();
     b.instances[5].variant = "streak".to_string();
     let streak = paint_one(&b, &ready, &theme, "w15");
@@ -1571,18 +1515,17 @@ fn visualiser_active_bars_gradient_flip_and_rounding() {
     );
     let r = rects(&list);
     assert_eq!(r.len(), 107);
-    // Bars occupy the full width and sit on the bottom edge (987+88).
+
     assert!(r[0].0 >= 0.0 && r[0].0 < 20.0);
     assert!(r[106].0 + r[106].2 <= 1920.01);
     assert!((r[0].1 + r[0].3 - 1075.0).abs() < 0.01);
-    // First bar is full height, last is minimum height clamp.
+
     assert!((r[0].3 - 88.0).abs() < 0.01);
     assert!(r[106].3 < 5.0 && r[106].3 >= 2.0);
-    // Wide density gives ~107 bars, slot 17.94, gap 8.61, span ~9.3.
+
     assert!(r[0].2 > 8.0 && r[0].2 < 11.0);
-    assert!(r[0].4[0] > 2.0); // rounded tips
-                              // Gradient endpoints are pinned to the accent's tone (Lucid
-                              // atTone pin): first ≈ primary, last = tertiary at the accent tone.
+    assert!(r[0].4[0] > 2.0);
+
     let to_u8 = |c: [f32; 4]| {
         [
             (c[0] * 255.0).round() as u8,
@@ -1605,31 +1548,30 @@ fn visualiser_active_bars_gradient_flip_and_rounding() {
         assert!((*got - want).abs() < 0.03, "last {got} vs {want}");
     }
     assert_ne!(r[0].5, r[106].5);
-    // Middle bar fill height = 0.5 * 88 = 44.
+
     assert!((r[53].3 - 44.0).abs() < 0.01);
     assert_within_bounds(&list, 0.6);
 
-    // flip hangs bars from top.
     let mut b = board();
     b.instances[3].opts.flip = true;
     let flipped = paint_one(&b, &data, &theme, "w11");
     let rf = rects(&flipped);
     assert!((rf[0].1 - 987.0).abs() < 0.01);
-    // rounded=false gives square tips.
+
     b.instances[3].opts.flip = false;
     b.instances[3].opts.rounded = false;
     let square = paint_one(&b, &data, &theme, "w11");
     assert!(rects(&square)
         .iter()
         .all(|(_, _, _, _, radii, _, _)| *radii == [0.0; 4]));
-    // mono is white; accent is the primary role.
+
     b.instances[3].opts.tint = VisualiserTint::Mono;
     let mono = paint_one(&b, &data, &theme, "w11");
     assert_eq!(rects(&mono)[0].5, with_alpha(WHITE, 0.92));
     b.instances[3].opts.tint = VisualiserTint::Accent;
     let accent = paint_one(&b, &data, &theme, "w11");
     assert_eq!(rects(&accent)[0].5, rgba(theme.primary, 1.0));
-    // mirror centers bars vertically.
+
     b.instances[3].variant = "mirror".to_string();
     let mirror = paint_one(&b, &data, &theme, "w11");
     let rm = rects(&mirror);
@@ -1642,10 +1584,10 @@ fn visualiser_active_bars_gradient_flip_and_rounding() {
 fn visualiser_idle_options_density_and_wave() {
     let theme = ThemePalette::default();
     let mut data = live_data();
-    // Idle + idleFade=true -> invisible.
+
     let hidden = paint_one(&board(), &data, &theme, "w11");
     assert!(!hidden.visible && hidden.items.is_empty());
-    // Idle + idleFade=false -> minimum bars still visible.
+
     let mut b = board();
     b.instances[3].opts.idle_fade = false;
     let idle = paint_one(&b, &data, &theme, "w11");
@@ -1653,27 +1595,25 @@ fn visualiser_idle_options_density_and_wave() {
     let r = rects(&idle);
     assert_eq!(r.len(), 107);
     assert!(r.iter().all(|(_, _, _, h, _, _, _)| *h >= 2.0 && *h < 6.0));
-    // fresh shows even when inactive.
+
     data.visualiser.fresh = true;
     let fresh = paint_one(&board(), &data, &theme, "w11");
     assert!(fresh.visible && rects(&fresh).len() == 107);
 
-    // Fine density maxes at 320 bands and folds differently.
     b.instances[3].opts.idle_fade = false;
     b.instances[3].opts.density = crate::widgets::Density::Fine;
     data.visualiser.fresh = false;
     data.visualiser.levels = vec![0.8; 16];
     let fine = paint_one(&b, &data, &theme, "w11");
     assert_eq!(rects(&fine).len(), 320);
-    // Every folded level is 0.8, so bars are 70.4px high.
+
     assert!((rects(&fine)[0].3 - 88.0 * 0.8).abs() < 0.01);
 
-    // Wave variant yields area polygon + stroke polyline.
     b.instances[3].opts.density = crate::widgets::Density::Normal;
     b.instances[3].variant = "wave".to_string();
     data.visualiser.levels = vec![0.2, 0.9, 0.4, 0.7];
     let wave = paint_one(&b, &data, &theme, "w11");
-    // Wave fill is 16 gradient slices (Lucid horizontal gradient stops).
+
     assert_eq!(polygons(&wave).len(), 16);
     assert!(polygons(&wave).iter().all(|(pts, _)| pts.len() == 4));
     assert!(wave
@@ -1682,7 +1622,6 @@ fn visualiser_idle_options_density_and_wave() {
         .any(|item| matches!(item, DrawItem::Polyline { points, .. } if points.len() == 213)));
     assert_within_bounds(&wave, 4.0);
 
-    // frost lowers alpha compared with unfrosted.
     b.instances[3].variant = "bars".to_string();
     b.instances[3].opts.frost = false;
     let unfrost = paint_one(&b, &data, &theme, "w11");
@@ -1696,21 +1635,21 @@ fn zoom_scales_geometry_and_text_sizes_from_top_left() {
     let theme = ThemePalette::default();
     let data = live_data();
     let mut b = board();
-    let mut inst = b.instances[0].clone(); // calendar
+    let mut inst = b.instances[0].clone();
     inst.uid = "z".to_string();
     inst.zoom = 1.5;
     inst.wx = 100.0;
     inst.wy = 100.0;
     b.instances = vec![inst];
     let list = paint_one(&b, &data, &theme, "z");
-    // 255 * 1.5 = 382.5 -> 383; 260 * 1.5 = 390
+
     assert_eq!(
         (list.bounds.x, list.bounds.y, list.bounds.w, list.bounds.h),
         (100.0, 100.0, 383.0, 390.0)
     );
     assert_eq!(list.radius, 36.0);
     let (_, size, ..) = text_main(&list, "December");
-    assert_eq!(size, 21.0); // dp(16)=14 then *1.5
+    assert_eq!(size, 21.0);
     let polys = polygons(&list);
     let (x, y) = polys[0].0[0];
     assert!(x > 100.0 && x < 100.0 + 383.0);
@@ -1727,17 +1666,17 @@ fn screen_filter_and_board_bounds_clamping() {
     let mut secondary = primary.clone();
     secondary.uid = "sec".to_string();
     secondary.screen_name = "HDMI-A-1".to_string();
-    secondary.wx = 1700.0; // should clamp to 1920-391=1529 on 1920
+    secondary.wx = 1700.0;
     let mut off = primary.clone();
     off.uid = "off".to_string();
     off.screen_name = "DP-2".to_string();
     b.instances = vec![primary, secondary, off];
-    // Primary screen includes only the empty screenName entry.
+
     let ctx = PaintContext::new(&theme, &data, 1920.0, 1080.0);
     let lists = paint_board(&b, &ctx);
     let ids: Vec<&str> = lists.iter().map(|l| l.uid.as_str()).collect();
     assert_eq!(ids, ["w14"]);
-    // Named screen includes only its own bucket.
+
     let mut named = PaintContext::new(&theme, &data, 1920.0, 1080.0);
     named.screen_name = "HDMI-A-1";
     named.primary_screen = false;
@@ -1745,7 +1684,7 @@ fn screen_filter_and_board_bounds_clamping() {
     assert_eq!(lists.len(), 1);
     assert_eq!(lists[0].uid, "sec");
     assert_eq!(lists[0].bounds.x, 1529.0);
-    // A non-primary screen does not inherit primary-screen widgets.
+
     let mut other = PaintContext::new(&theme, &data, 1920.0, 1080.0);
     other.screen_name = "DP-2";
     other.primary_screen = false;
@@ -1788,7 +1727,7 @@ fn missing_data_and_unknown_variants_are_safe() {
             }
         }
     }
-    // A weird variant string forced into the instance still paints via fallbacks.
+
     let mut weird = b.instance("w3").unwrap().clone();
     weird.variant = "mystery".to_string();
     let list = paint_widget(&weird, &b, &ctx);
@@ -1801,7 +1740,7 @@ fn missing_data_and_unknown_variants_are_safe() {
     weird_sys.variant = "bars".to_string();
     let list = paint_widget(&weird_sys, &b, &ctx);
     assert!(!list.items.is_empty());
-    // All timestamps/palettes monochrome (zero-saturation) still produce opaque ink.
+
     let mut mono = custom_theme();
     mono.primary = [255, 255, 255];
     mono.on_primary = [0, 0, 0];
@@ -1869,7 +1808,7 @@ fn widget_targets_cover_actions_tiles_days_and_profile() {
         metrics,
         vec![SystemMetric::Cpu, SystemMetric::Ram, SystemMetric::Disk]
     );
-    // Tile targets match the painted tile grid (inside the card bounds).
+
     let card = system.bounds;
     for target in system
         .widget_targets
@@ -1910,7 +1849,7 @@ fn widget_targets_cover_actions_tiles_days_and_profile() {
         .calendar_targets
         .iter()
         .any(|t| t.action == CalendarAction::Card));
-    // A smaller output still produces valid pointer regions inside bounds.
+
     let small_ctx = PaintContext::new(&theme, &data, 1280.0, 800.0);
     let small = paint_board(&b, &small_ctx);
     for list in &small {
@@ -2001,9 +1940,7 @@ fn edit_overlay_draws_selection_grips_and_snap_guides() {
     assert_eq!(guides.uid, "__edit_guides");
     assert_eq!(guides.items.len(), 2);
     let clock = lists.iter().find(|l| l.uid == "w18").unwrap();
-    // Lucid chrome: the marquee selection overlay is a 2px accent
-    // border over a faint accent fill; the edit outline itself is a
-    // quiet 1px clear-filled line on every card while immersive.
+
     assert!(clock.items.iter().any(|item| matches!(
         item,
         DrawItem::Rect {
@@ -2289,11 +2226,6 @@ fn tone_of(color: Rgba) -> f32 {
     ])
 }
 
-/// Paints an oval clock and returns (face fill, band fill, band size, time ink)
-/// in draw order: the round face must come before the accent band rect,
-/// and the time text after it (Lucid ClockWidget.qml oval stack). The
-/// face is a pill rect, not a polygon: the scene composites shapes
-/// after rects, so a polygon face would paint over the band.
 fn oval_parts(
     theme: &ThemePalette,
     bw: f32,
@@ -2384,8 +2316,7 @@ fn oval_light_theme_band_visible_and_text_contrasts() {
         tone_of(band),
         tone_of(face)
     );
-    // Lucid fgOnFill is tone 98 in light schemes (Theme.qml): pale ink on
-    // the tone-40 primary band, never the dark tone-20 ink.
+
     assert!(
         tone_of(ink) > 80.0,
         "light theme on-fill ink must be pale, got tone {}",
@@ -2400,9 +2331,7 @@ fn oval_light_theme_band_visible_and_text_contrasts() {
 
 #[test]
 fn oval_collapsed_palette_band_and_text_recover() {
-    // Primary dragged to the face's own tone (deep punch / dark primary):
-    // the band must be pushed off the face tone and the ink flipped to
-    // the pale on-fill, instead of a dark ink on a dark band.
+
     let mut theme = oval_theme(true);
     theme.primary = lucid_at_tone(theme.primary, 30.0);
     theme.primary_container = lucid_at_tone(theme.primary_container, 60.0);
@@ -2429,8 +2358,7 @@ fn oval_band_geometry_holds_across_scales_and_states() {
                 let (face, band, (band_w, band_h, band_r), ink) =
                     oval_parts(&theme, bw, bh, seconds, Tone::Auto);
                 let d = bw.min(bh);
-                // Screen-space band tracks the body pill: 84% x 38% of d,
-                // fully rounded (radius = half the band height).
+
                 assert!(
                     (band_w / band_h - 0.84 / 0.38).abs() < 0.12,
                     "band must keep the 84x38 pill aspect at {bw}x{bh}, got {band_w}x{band_h}"
@@ -2455,7 +2383,7 @@ fn oval_band_geometry_holds_across_scales_and_states() {
                 );
             }
         }
-        // Secondary/tertiary tones take the same care as primary.
+
         for tone in [Tone::Secondary, Tone::Tertiary] {
             let (face, band, _, ink) = oval_parts(&theme, 220.0, 220.0, true, tone);
             assert!(
@@ -2473,10 +2401,7 @@ fn oval_band_geometry_holds_across_scales_and_states() {
 
 #[test]
 fn progress_bars_are_static_under_hover_and_time() {
-        // Regression: hovering the Progress bars widget used to flow
-        // the waves (phase from the frame clock), so pointer motion
-        // visibly crawled across the card. The bars are pinned at
-        // phase 0: hovered/late-frame paints equal the resting paint.
+
         let config = r#"{"instances":[{"uid":"wp","type":"progress","variant":"bars","wx":0,"wy":0,"bw":320,"bh":240,"zOrder":1,"opts":{"span":"day","tone":"auto"}}]}"#;
         let b = WidgetBoard::parse(config.as_bytes()).unwrap();
         let data = live_data();

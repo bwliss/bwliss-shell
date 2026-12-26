@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Scene painting helpers for the media dialog.
-
 use super::*;
 use crate::render::icon_vcenter;
 
@@ -26,8 +24,6 @@ fn volume_glyph_for(volume: f64) -> &'static str {
     }
 }
 
-/// Draws an icon button with continuous Material Symbols FILL, press corner
-/// morph, icon press scale, content-tinted StateLayer and `Jelly` spring.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_icon_button_animated(
     scene: &mut Scene,
@@ -94,8 +90,6 @@ pub fn draw_icon_button_animated(
     (box_rect, radius)
 }
 
-/// Draws an icon button with a continuous Material Symbols FILL value
-/// (`0.0` outlined, `1.0` filled, or a tweened in-between).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_icon_button(
     scene: &mut Scene,
@@ -145,7 +139,7 @@ fn draw_marquee_or_capped(
 ) {
     if segment > 0.0 && max_w > 4.0 && !text.is_empty() {
         let wrapped = offset.rem_euclid(segment);
-        // Lucid `Marquee`: 7 slices * 2dp = 14dp soft ramp at each edge.
+
         let edge = look.dp(14.0).min(max_w * 0.25).max(2.0);
         let loop_text = format!("{text}     \u{2022}     ");
         for k in 0..2 {
@@ -258,10 +252,6 @@ fn paint_volume_slider(
     );
 }
 
-/// Paints the in-flight press ripple for `hit` clipped to this button's
-/// rect/radius (Lucid `StateLayer`): grows from the press point recorded
-/// relative to the parent rect, so it tracks the button through play-pill
-/// morphs and page slides instead of floating as an overlay.
 fn paint_ripple(
     scene: &mut Scene,
     extras: &MediaDialogExtras,
@@ -280,8 +270,6 @@ fn paint_ripple(
     glint::widgets::press_ripple(scene, rect, [rad; 4], *local, grow, fade, 0.12, tint);
 }
 
-// Cache the shaped artwork; the renderer rotates this texture on the GPU.
-// The phase parameter is also exercised by the raster-mask tests.
 thread_local! {
     static VINYL_FRAMES: std::cell::RefCell<Vec<(bwliss_shell::icons::IconKey, usize, Arc<IconAsset>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -388,8 +376,7 @@ pub fn paint_cover(
             }
         }
     }
-    // Track-change crossfade: the outgoing cover shrinks/fades beneath the
-    // incoming one settling in. `t` is already eased by the dialog tween.
+
     let transition = model.track_transition.as_ref();
     let inset_cover = |frac: f32| -> Rect {
         let dx = layout.cover.w * frac * 0.5;
@@ -401,10 +388,7 @@ pub fn paint_cover(
             h: (layout.cover.h - dy * 2.0).max(1.0),
         }
     };
-    // Fit-width scaling for non-hero tiles: scale the art so its width
-    // matches the tile (never stretch). Shorter art letterboxes centred;
-    // taller art cover-crops vertically. Hero (Cover) and Vinyl keep
-    // their fill/rotate behaviour.
+
     let fit_width_rect = |rect: Rect, aw: f32, ah: f32| -> (Rect, bool) {
         if aw <= 0.0 || ah <= 0.0 || rect.w <= 0.0 {
             return (rect, false);
@@ -581,12 +565,11 @@ pub fn paint_cover(
     } else {
         hover_t
     };
-    // No hover scrim mid-crossfade: it would tint the incoming cover only.
+
     let hover_t = if transition.is_some() { 0.0 } else { hover_t };
     if hover_t > 0.01 && model.media.is_some() {
         if model.panel_style == MediaPanelStyle::Vinyl {
-            // Images render after scene shapes; use an image for the button face
-            // so it remains above the record artwork.
+
             let color = theme.primary;
             let size = 64u32;
             let mut pixels = vec![0u8; (size * size * 4) as usize];
@@ -629,8 +612,7 @@ pub fn paint_cover(
             return;
         }
         if has_art {
-            // `scene.rects` draw before `scene.images`, so darken the art in-shader
-            // so the hover scrim stays visible behind the white action glyph.
+
             scene.tint_last_image([0.0, 0.0, 0.0, 1.0], 0.42 * hover_t, false);
         } else {
             scene.round_rect(
@@ -692,9 +674,6 @@ pub fn paint_progress(
     let time_size = look.fs(11.5).max(9.5);
     let time_color = rgba(theme.on_surface_variant, 0.92);
 
-    // Track-change travel: position, length and fraction blend from the
-    // outgoing track's last painted values into the new track's, so the
-    // bar glides instead of snapping to the new song's start.
     let (eff_position, eff_length, eff_fraction) = match &model.track_transition {
         Some(tr) => {
             let cur_fraction = if length > 0 {
@@ -720,8 +699,7 @@ pub fn paint_progress(
         let seek_anim = extras.anim.as_ref().filter(|anim| anim.seek_progress_ready);
         let progress = eff_fraction
             .unwrap_or_else(|| seek_anim.map_or(raw_progress, |anim| anim.seek_progress));
-        // Glide the displayed timestamp in lockstep with the waveform handle
-        // whenever a seek/restart tween is running.
+
         let disp_position = if model.track_transition.is_some() {
             eff_position
         } else if seek_anim.is_some_and(|anim| anim.is_seeking()) {
@@ -746,8 +724,6 @@ pub fn paint_progress(
         let handle_w = look.dp(4.0 + 1.5 * wave_hover_t + 0.5 * wave_drag_t);
         let handle_h = look.dp(model.handle_h + 5.0 * wave_hover_t + 2.5 * wave_drag_t);
 
-        // Soft hover halo behind the entire waveform row so hovering feels
-        // tactile and hints that the waveform is interactive (scrub / dbl-click EQ).
         if wave_hover_t > 0.01 {
             let pad_x = look.dp(6.0);
             let pad_y = look.dp(8.0);
@@ -783,7 +759,6 @@ pub fn paint_progress(
         let handle_x = handle_cx - handle_w * 0.5;
         let handle_y = track.cy() - handle_h * 0.5;
 
-        // Analytic Gaussian bloom behind the active handle on hover/drag.
         if wave_hover_t > 0.01 || wave_drag_t > 0.01 {
             let glow_alpha = (0.28 * wave_hover_t + 0.42 * wave_drag_t).clamp(0.0, 0.85);
             let glow_sigma = look.dp(5.0 + 5.0 * wave_drag_t).max(2.0);
@@ -809,7 +784,7 @@ pub fn paint_progress(
                 stop: Some((look.dp(4.0), 0.55)),
             }),
         );
-        // Repaint the handle pill with the hover/drag white blend for crisp bloom.
+
         if wave_drag_t > 0.01 {
             scene.round_rect(
                 handle_x,
@@ -821,7 +796,6 @@ pub fn paint_progress(
             );
         }
 
-        // Hover preview timestamp pill above the cursor.
         if wave_hover_t > 0.04 {
             let hover_x = extras.wave_hover_x.unwrap_or(handle_cx);
             let hover_frac =
@@ -946,10 +920,7 @@ pub fn paint_dialog_panel(
     look: &LookConfig,
     fill_alpha_scale: f32,
 ) {
-    // Glass panel. The dialog lives on a transparent overlay, so the glass
-    // alpha exposes the desktop behind it the same way notification cards do.
-    // In backdrop style the dimmed cover IS the panel background: no
-    // extra glass fill on top (double-darkening a surface another added).
+
     let panel_fill = rgba(
         theme.surface_container,
         glass_alpha(look) * fill_alpha_scale.clamp(0.0, 1.0),
@@ -972,17 +943,6 @@ pub fn paint_dialog_panel(
     );
 }
 
-/// Backdrop-style underlay content (Lucid `backdropPanel`): the cover
-/// alone across the whole panel. Returned *unblurred*; the caller wraps
-/// it with [`Scene::blurred_clipped`] (masked to the panel shape so
-/// the blur cannot halo outside) and rides the panel enter/exit
-/// transform so it never pops out during animation.
-///
-/// The accent tint, vignette and content-aware dim live in
-/// [`media_dialog_backdrop_overlay_scene`] as a SEPARATE layer above
-/// this one: the renderer batches rects below images within a scene,
-/// so rects in this scene would be buried under the cover image and
-/// never seen.
 pub fn media_dialog_backdrop_scene(
     model: &MediaDialogModel,
     theme: &ThemePalette,
@@ -1001,9 +961,6 @@ pub fn media_dialog_backdrop_scene(
     Some(bg)
 }
 
-/// Backdrop overlay: ~35% accent tint, wide anchor vignette, then the
-/// content-aware dim scrim — painted as its own layer above the
-/// blurred cover (see [`media_dialog_backdrop_scene`]).
 pub fn media_dialog_backdrop_overlay_scene(
     model: &MediaDialogModel,
     theme: &ThemePalette,
@@ -1017,9 +974,7 @@ pub fn media_dialog_backdrop_overlay_scene(
     let layout = media_dialog_layout(model, look);
     let p = layout.panel;
     let mut bg = Scene::new([0.0; 4]);
-    // Light accent tint + vignette + dim stack (Lucid runs a single
-    // ~0.6 scrim; the full-strength stack crushed covers to near-black
-    // once the layering actually applied).
+
     bg.round_rect(p.x, p.y, p.w, p.h, layout.radius, rgba(theme.primary, 0.18));
     let anchor = theme.tooltip_anchor_color();
     let reach = look.dp(260.0).max(1.0);
@@ -1034,18 +989,13 @@ pub fn media_dialog_backdrop_overlay_scene(
     if let Some(item) = bg.rects.last_mut() {
         item.mask = crate::render::RectMask::EdgeVignette(reach);
     }
-    // Content-aware dim pass over tint + vignette keeps text legible
-    // no matter how bright or vivid the blurred cover underneath is.
-    // Scaled down from the shared curve: the media backdrop reads at
-    // panel opacity, unlike the full-strength lockscreen scrim.
+
     let tone = glint::backdrop::ImageTone::from_asset(art);
     let dim = tone.dim_color(theme.surface);
     bg.round_rect(p.x, p.y, p.w, p.h, layout.radius, color_alpha(dim, 0.82));
     Some(bg)
 }
 
-/// The backdrop as a render layer: content blurred and clipped to
-/// the panel's rounded shape (no halo outside the panel).
 pub fn media_dialog_backdrop_layer(
     model: &MediaDialogModel,
     theme: &ThemePalette,
@@ -1055,9 +1005,6 @@ pub fn media_dialog_backdrop_layer(
     Some(media_dialog_backdrop_wrap(content, model, look))
 }
 
-/// Wraps (possibly enter/exit-transformed) backdrop content as the
-/// clipped-blur layer for `model`'s panel, optionally applying a matching
-/// enter/exit transform `(origin, scale, dy)` to the clip rect.
 pub fn media_dialog_backdrop_wrap_transformed(
     content: Scene,
     model: &MediaDialogModel,
@@ -1088,8 +1035,6 @@ pub fn media_dialog_backdrop_wrap_transformed(
     )
 }
 
-/// Wraps (possibly enter/exit-transformed) backdrop content as the
-/// clipped-blur layer for `model`'s panel.
 pub fn media_dialog_backdrop_wrap(
     content: Scene,
     model: &MediaDialogModel,
@@ -1107,8 +1052,7 @@ pub fn paint_page_header(
     extras: &MediaDialogExtras,
 ) {
     let back = back_button_rect(layout, look);
-    // Animated back button (hover/press state layers like every other
-    // dialog icon button; previously hardcoded unhovered).
+
     let (hover_t, press_t, radius_t, icon_scale, jelly) = match extras.anim.as_ref() {
         Some(anim) => (
             anim.back.hover_t,
@@ -1162,7 +1106,6 @@ pub fn paint_page_header(
     );
 }
 
-/// Paints the complete media dialog into a transparent full-output scene.
 pub fn media_dialog_scene(
     model: &MediaDialogModel,
     theme: &ThemePalette,
@@ -1171,9 +1114,6 @@ pub fn media_dialog_scene(
     media_dialog_scene_with_extras(model, theme, look, &MediaDialogExtras::default())
 }
 
-/// Scene builder hook for additive dialog pages (lyrics, queue/player switcher,
-/// visualiser overlay and wheel feedback). Existing callers can keep using
-/// [`media_dialog_scene`].
 pub fn media_dialog_scene_with_extras(
     model: &MediaDialogModel,
     theme: &ThemePalette,
@@ -1207,9 +1147,6 @@ pub fn media_dialog_page_scene(
     }
 }
 
-/// Paints a horizontal page slide under a fixed panel, matching Lucid's
-/// side-by-side Mpris pages. Returns `(panel, Some(content))` while sliding;
-/// the content scene carries the panel clip for layered rendering.
 pub fn media_dialog_scene_with_slide(
     model: &MediaDialogModel,
     theme: &ThemePalette,
@@ -1239,9 +1176,7 @@ pub fn media_dialog_scene_with_slide(
         },
     );
     let mut content = Scene::new([0.0; 4]);
-    // The slide view supplies the panel-width page stride and visible page
-    // offsets; the layered content scene is clipped 1px inside the panel
-    // border so pages never paint over the panel stroke.
+
     slides.paint_into(
         &mut content,
         layout.panel,
@@ -1264,10 +1199,6 @@ pub fn media_dialog_scene_with_slide(
     (panel, Some(content))
 }
 
-/// Header text block (title, artist, player chip) at a horizontal offset
-/// and overall alpha. Used for the incoming track live and, during a
-/// track-change transition, for the outgoing snapshot sliding/fading out
-/// (`interactive == false`: no marquee, hover or ripple chrome).
 #[allow(clippy::too_many_arguments)]
 fn draw_track_header(
     scene: &mut Scene,
@@ -1357,8 +1288,7 @@ fn draw_track_header(
                 h: chip.h,
             };
             if model.panel_style.hero() {
-                // Scene shapes are drawn below images, so the chip needs an
-                // image face to stay visible on top of the artwork.
+
                 let a = 224u8;
                 let c = theme.surface;
                 let pixel = vec![
@@ -1457,8 +1387,7 @@ pub fn media_dialog_player_scene(
     let controls = &extras.controls;
     let (title, artist, player) =
         display_fields_for(model.media.as_ref(), controls.identity.as_deref());
-    // Track-change: outgoing header slides left/fades while the incoming
-    // one settles in from the right (14dp of travel over the tween).
+
     let slide = look.dp(14.0);
     match &model.track_transition {
         Some(tr) => {
@@ -1703,7 +1632,6 @@ pub fn media_dialog_player_scene(
 
     paint_progress(&mut scene, &layout, model, theme, look, extras);
 
-    // Transport: shuffle (outer left), previous / play-pause / next (center), repeat (outer right).
     let accent_ink = rgba(theme.primary, 1.0);
     let muted_ink = color_alpha(rgba(theme.on_surface_variant, 1.0), 0.62);
     let enabled_ink = rgba(theme.on_surface, 1.0);
@@ -1944,8 +1872,7 @@ pub fn media_dialog_player_scene(
         .is_some_and(|media| media.status == PlaybackState::Playing);
     let play_glyph = if playing { "pause" } else { "play_arrow" };
     let glyph_size = (layout.play.h * 0.5 * scale).max(16.0);
-    // Track-change: when play state flipped with the track, crossfade the
-    // glyphs instead of swapping mid-bounce.
+
     if let Some(tr) = &model.track_transition {
         if tr.from.playing != playing {
             let old_glyph = if tr.from.playing {
@@ -2014,8 +1941,7 @@ pub fn media_dialog_player_scene(
             }
         }
     }
-    // Lucid viz strip: centered dotted line at rest, rounded bars with sound,
-    // plus a smooth hover highlight hinting that double-click opens the EQ.
+
     if let Some(strip) = layout.viz_strip.filter(|_| look.bar.audio_meters) {
         let viz_h = extras.viz_hover_t.clamp(0.0, 1.0);
         if viz_h > 0.01 {
@@ -2366,8 +2292,6 @@ fn paint_media_word(
     }
 }
 
-/// Monotone cubic Hermite interpolation (Fritsch–Carlson): produces silky
-/// C¹ curves through every band node with zero overshoot on flat plateaus.
 fn monotone_cubic_samples(points: &[(f32, f32)], steps_per_seg: usize) -> Vec<(f32, f32)> {
     let n = points.len();
     if n < 2 {
@@ -2522,7 +2446,6 @@ pub fn media_dialog_equalizer_scene(
     let intro = extras.eq_intro_t.clamp(0.0, 1.0);
     let eff_accent = lerp_color(rgba(theme.on_surface_variant, 0.72), accent, enabled_t);
 
-    // Material 3 Expressive bottom sheet container (top corners 28dp).
     let sheet = eq_layout.sheet;
     let top_r = look.rad(28.0).min(layout.radius.max(20.0));
     let bot_r = layout.radius;
@@ -2539,7 +2462,6 @@ pub fn media_dialog_equalizer_scene(
         );
     }
 
-    // Centered M3 drag handle pill.
     let dh = eq_layout.drag_handle;
     scene.round_rect(
         dh.x,
@@ -2550,7 +2472,6 @@ pub fn media_dialog_equalizer_scene(
         rgba(theme.on_surface_variant, 0.42),
     );
 
-    // Header: "← Go back" breadcrumb on left + status dot + tune + reset + M3 Expressive switch.
     let bb = eq_layout.back_btn;
     let bb_hover = extras.hover_extra == Some(MediaDialogExtraAction::Back);
     let bb_press = extras.pressed_extra == Some(MediaDialogExtraAction::Back);
@@ -2595,7 +2516,6 @@ pub fn media_dialog_equalizer_scene(
         FontFamily::Sans,
     );
 
-    // Header utility icon buttons: open full EasyEffects UI & Reset to Flat.
     for (rect, icon, action) in [
         (
             eq_layout.open_ee_btn,
@@ -2627,8 +2547,6 @@ pub fn media_dialog_equalizer_scene(
         );
     }
 
-    // Compact M3 Expressive Switch — thumb stays strictly inside the track
-    // with a soft state-layer halo on hover instead of bulging past the edge.
     let sw = eq_layout.power_switch;
     let sw_hover = extras.hover_extra == Some(MediaDialogExtraAction::EqToggleEnabled);
     let sw_press = extras.pressed_extra == Some(MediaDialogExtraAction::EqToggleEnabled);
@@ -2694,7 +2612,6 @@ pub fn media_dialog_equalizer_scene(
         TextAnchor::Center,
     );
 
-    // Main EQ curve & faders M3 tonal card.
     let card = eq_layout.curve_card;
     let card_r = look.rad(22.0);
     scene.outlined_round_rect(
@@ -2708,7 +2625,6 @@ pub fn media_dialog_equalizer_scene(
         rgba(theme.outline_variant, 0.28),
     );
 
-    // Horizontal dB gridlines (+12, +6, 0, -6, -12) with emphasized 0 dB center.
     let grid_left = eq_layout.fader_area.x - look.dp(2.0);
     let grid_right = eq_layout.fader_area.right() + look.dp(2.0);
     let zero_y = eq_y_for_db(eq_layout.fader_area, 0.0);
@@ -2735,9 +2651,6 @@ pub fn media_dialog_equalizer_scene(
         );
     }
 
-    // Smooth monotone cubic Hermite response curve (zero overshoot, high
-    // tessellation + concentric Gaussian-feathered AA ribbon stack for crisp,
-    // stair-step-free diagonals).
     let mut nodes: Vec<(f32, f32)> = Vec::with_capacity(status::equalizer::EQ_BANDS + 2);
     let first_y = eq_y_for_db(eq_layout.fader_area, extras.eq_display_bands[0] * intro);
     nodes.push((grid_left, first_y));
@@ -2797,9 +2710,6 @@ pub fn media_dialog_equalizer_scene(
         }
     }
 
-    // 10 Material 3 Expressive vertical sliders: thick capsule track, center-zero
-    // active fill with clean handle gap, horizontal rounded-bar handle that grows,
-    // blooms, and eases cleanly from accent to bright white when dragging.
     let lbl_size = look.fs(9.5).max(8.5);
     let mut readout: Option<(f32, f32, String, f32)> = None;
     for i in 0..status::equalizer::EQ_BANDS {
@@ -2818,7 +2728,6 @@ pub fn media_dialog_equalizer_scene(
         let tx = tr.cx() - tw * 0.5;
         let track_r = tw * 0.5;
 
-        // Inactive track split cleanly above and below the handle gap.
         let top_end = (thumb_y - handle_h * 0.5 - gap).min(tr.bottom());
         if top_end - tr.y > 2.0 {
             scene.round_rect(
@@ -2842,7 +2751,6 @@ pub fn media_dialog_equalizer_scene(
             );
         }
 
-        // Active capsule growing from 0 dB centerline (stops neatly at the handle gap).
         let fill_top = thumb_y.min(tr_zero);
         let fill_bot = thumb_y.max(tr_zero);
         let (active_top, active_bot) = if thumb_y < tr_zero {
@@ -2879,7 +2787,6 @@ pub fn media_dialog_equalizer_scene(
             );
         }
 
-        // M3 Expressive horizontal pill handle with Gaussian glow & white-on-drag bloom.
         let hx = tr.cx() - handle_w * 0.5;
         let hy = thumb_y - handle_h * 0.5;
         let hr = handle_h * 0.5;
@@ -2901,7 +2808,6 @@ pub fn media_dialog_equalizer_scene(
         );
         scene.round_rect(hx, hy, handle_w, handle_h, hr, handle_col);
 
-        // Frequency label underneath.
         let lbl_col = lerp_color(
             rgba(theme.on_surface_variant, 0.82),
             lerp_color(accent, white, drag_t * 0.75),
@@ -2931,7 +2837,6 @@ pub fn media_dialog_equalizer_scene(
         }
     }
 
-    // Floating dB pill above the active/dragged band.
     if let Some((rx, ry_bot, text, alpha)) = readout {
         let p_size = look.fs(10.0).max(8.5);
         let p_h = look.dp(18.0).max(line_height(p_size) + look.dp(3.0));
@@ -2963,7 +2868,6 @@ pub fn media_dialog_equalizer_scene(
         }
     }
 
-    // 2×4 M3 Expressive Preset Pills grid (matching Serpantinum).
     let chip_size = look.fs(11.0).max(9.5);
     let active_preset = extras.eq.matched_preset_name();
     for (i, preset) in status::equalizer::BUILTIN_PRESETS.iter().enumerate() {
@@ -3012,7 +2916,6 @@ pub fn media_dialog_equalizer_scene(
         );
     }
 
-    // M3 Expressive Preamp horizontal slider with vertical pill handle & gap.
     let pr = eq_layout.preamp_row;
     let pt = eq_layout.preamp_track;
     let p_hover = extras.eq_preamp_hover_t.clamp(0.0, 1.0);
@@ -3267,8 +3170,7 @@ pub fn media_dialog_lyrics_scene(
                 .max()
                 .is_some_and(|end| pos < end.saturating_add(650));
         let active = (line.current || still_singing) && state.current_interlude.is_none();
-        // No enhanced word timestamps: no karaoke sweep — the whole
-        // current line simply reads bright until the next one.
+
         let timed = status::line_has_word_timings(entry);
         let sub_timed = status::line_has_bg_word_timings(entry);
         let unsung_color = rgba(theme.on_surface, 0.34);
@@ -3665,9 +3567,7 @@ mod backdrop_tests {
 
     #[test]
     fn backdrop_dim_is_strong_over_white_dominant_cover() {
-        // SOPHIE-like cover: mostly white, saturated pink subject. The
-        // content dim must land near the cap or white text washes out
-        // (media overlay scales the shared curve by 0.82).
+
         let mut pixels = Vec::new();
         for y in 0..32 {
             for x in 0..32 {
@@ -3716,7 +3616,7 @@ mod backdrop_tests {
             IconAsset::from_premultiplied_rgba(2, 1, vec![255, 255, 255, 255, 128, 0, 0, 128])
                 .unwrap();
         let tone = glint::backdrop::ImageTone::from_asset(&art);
-        // Bright-pass (p85) of [white=1.0, linear red=0.2126] is white.
+
         assert!(
             (tone.luminance - 1.0).abs() < 0.02,
             "lum {}",

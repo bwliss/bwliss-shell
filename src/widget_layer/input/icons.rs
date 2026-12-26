@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Desktop icons on the widget surface: scanning, wallpaper
-//! lightness, selection, activation, context-menu keys and the
-//! permanent-delete confirmation. Painting lives in
-//! `widget_layer::icons` (sheet-side); the model/grid/luma math lives
-//! in `bwliss_shell::desktop_icons`. Routing hooks call in at the
-//! points where Lucid stacks icons under widgets but over the bare
-//! desktop.
+//! Desktop icons on the widget surface: scanning, wallpaper.
 
 use super::*;
 use bwliss_shell::desktop_icons::{
@@ -13,41 +7,33 @@ use bwliss_shell::desktop_icons::{
     scan_icons, scan_stamp, DesktopIconItem, IconKind, PlacedIcon,
 };
 
-/// One icon (or the whole selection) being dragged: tile origins at
-/// press time plus the grab offset inside the pressed tile. Live
-/// placement is origin + pointer delta until the drop snaps it to a
-/// grid cell and persists the fraction.
 #[derive(Clone, Debug)]
 pub struct IconDrag {
     pub keys: Vec<String>,
     pub press: (f32, f32),
-    /// `(key, origin_x, origin_y)` per dragged tile.
+
     pub origins: Vec<(String, f32, f32)>,
-    /// Pointer delta clamped to keep the group on screen.
+
     pub delta: (f32, f32),
     pub started: bool,
-    /// When the drag passed the slop (lift easing reads it).
+
     pub started_at: Option<Instant>,
-    /// Last pointer position (the drop hint chip anchors here).
+
     pub pointer: (f32, f32),
-    /// Valid drop target tile under the pointer, if any.
+
     pub target: Option<String>,
 }
 
-/// What releasing over a tile would do (Lucid `targetAt`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum IconDropKind {
-    /// Over the Trash: dragged files move to the Trash.
+
     Trash,
-    /// Over a folder (or Home): dragged files move inside it.
+
     Folder(PathBuf),
-    /// Over an app launcher: dragged files open with it.
+
     App(PathBuf),
 }
 
-/// The drop kind for a tile, when it can take a drop at all: the
-/// Trash, folders (a folder icon or Home), and app launchers.
-/// A tile being dragged never targets itself.
 pub fn drop_kind_for(item: &DesktopIconItem, dragged: &[String]) -> Option<IconDropKind> {
     if dragged.iter().any(|k| k == &item.key) {
         return None;
@@ -66,13 +52,9 @@ pub fn drop_kind_for(item: &DesktopIconItem, dragged: &[String]) -> Option<IconD
     }
 }
 
-/// Lively per-icon state (Lucid `DesktopIcon`): the wake wave that
-/// pops a tile in from 0.6, and eased selection/hover approaches so
-/// the well and label pill glide instead of snapping.
 #[derive(Clone, Copy, Debug)]
 pub struct IconAnim {
-    /// Seconds since the tile (re)appeared; negative while its wave
-    /// delay is still running.
+
     pub appear_elapsed: f32,
     pub select: f32,
     pub hover: f32,
@@ -88,7 +70,6 @@ impl Default for IconAnim {
     }
 }
 
-/// Live preview shown while a cross-app drag hovers the desktop.
 #[derive(Clone, Debug)]
 pub struct IconDropPreview {
     pub x: f32,
@@ -97,8 +78,6 @@ pub struct IconDropPreview {
     pub appear: f32,
 }
 
-/// A tile gliding to its auto-arranged grid slot: the offset from the
-/// destination at capture time, plus its stagger delay and progress.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IconMove {
     pub dx: f32,
@@ -108,9 +87,6 @@ pub struct IconMove {
     pub progress: f32,
 }
 
-/// An icon on its way out: the item snapshot as it was, its tile
-/// rect, where it flies to (the Trash centre) or `None` for a plain
-/// fade, and how long it has been going.
 #[derive(Clone, Debug)]
 pub struct IconLeaving {
     pub item: DesktopIconItem,
@@ -119,15 +95,15 @@ pub struct IconLeaving {
     pub w: f32,
     pub h: f32,
     pub target: Option<(f32, f32)>,
-    /// Tile that gulps when this one lands (Trash, a folder, ...).
+
     pub gulp_key: Option<String>,
     pub elapsed: f32,
-    /// 0..1 along the exit, set by `advance_icon_anims` (paint reads it).
+
     pub progress: f32,
 }
 
 impl IconLeaving {
-    /// Fly into the Trash (Lucid 420ms) or fade where it stood (220ms).
+
     pub fn duration_ms(&self) -> f32 {
         if self.target.is_some() {
             420.0
@@ -137,8 +113,6 @@ impl IconLeaving {
     }
 }
 
-/// Where dragged positions persist: `$BWLISS_CONFIG_DIR/desktop-icons.json`,
-/// else `$XDG_CONFIG_HOME/bwliss/desktop-icons.json`.
 fn icon_positions_path() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("BWLISS_CONFIG_DIR") {
         let dir = PathBuf::from(dir);
@@ -160,15 +134,12 @@ fn icon_positions_path() -> Option<PathBuf> {
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// What a confirmed desktop-icon dialog will do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum IconConfirmAction {
     DeleteForever(Vec<PathBuf>),
     EmptyTrash,
 }
 
-/// Permanent-delete confirmation state (Lucid `DeskDialog`): blocks
-/// the desktop until answered; Cancel is the safe default.
 #[derive(Clone, Debug)]
 pub struct IconConfirm {
     pub title: String,
@@ -193,10 +164,7 @@ fn icon_dirs() -> (PathBuf, PathBuf) {
 }
 
 impl WidgetInput {
-    /// Rescans the desktop when its stamp changed and keeps the
-    /// wallpaper lightness grid current (measured on a thread).
-    /// Cheap when nothing changed: one stamp walk per call, gated by
-    /// the caller's poll cadence plus paint/press entry points.
+
     pub fn refresh_icons(&mut self, screen_w: f32, screen_h: f32) -> bool {
         let mut changed = false;
         let (home, data) = icon_dirs();
@@ -207,7 +175,7 @@ impl WidgetInput {
             let scanned = scan_icons(&home, &data);
             let all_keys: Vec<String> = scanned.iter().map(|item| item.key.clone()).collect();
             self.ensure_icon_positions();
-            // Dragged positions survive a special being toggled off.
+
             self.icon_positions.retain(|key, _| all_keys.contains(key));
             self.icons = scanned
                 .into_iter()
@@ -226,7 +194,7 @@ impl WidgetInput {
                 }
             }
         }
-        // Poll a finished luma measurement.
+
         if let Some(rx) = &self.icon_luma_rx {
             match rx.try_recv() {
                 Ok((key, grid)) => {
@@ -241,7 +209,7 @@ impl WidgetInput {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        // Kick off a measurement for the current wallpaper/size.
+
         let want_key = match &self.icon_wallpaper {
             Some(path) if screen_w > 0.0 && screen_h > 0.0 => {
                 Some(luma_cache_key(path, screen_w, screen_h))
@@ -271,14 +239,10 @@ impl WidgetInput {
         changed
     }
 
-    /// Forces the next [`WidgetInput::refresh_icons`] to rescan (used
-    /// after trash/delete actions run in the glue).
     pub fn invalidate_icons(&mut self) {
         self.icon_stamp = 0;
     }
 
-    /// Drops every dragged position (desktop menu "Arrange Icons"):
-    /// icons glide back to the auto-arrange grid.
     pub fn reset_icon_positions(&mut self, board: &WidgetBoard, w: f32, h: f32, primary: &str) {
         self.ensure_icon_positions();
         let before = self.icon_placements(board, w, h, primary, true);
@@ -344,9 +308,6 @@ impl WidgetInput {
         }
     }
 
-    /// Starts a tile's exit: it flies to `target` (the Trash centre)
-    /// shrinking and fading, or just fades where it stood. No-op
-    /// when animation is off — the next scan simply drops it.
     pub fn begin_icon_leaving(
         &mut self,
         item: DesktopIconItem,
@@ -374,9 +335,6 @@ impl WidgetInput {
         });
     }
 
-    /// Places freshly dropped files on the desktop: saves each one's
-    /// drop-screen position, rescans, and glides the new tiles from
-    /// the pointer to their landing cells.
     pub fn accept_dropped_paths(
         &mut self,
         board: &WidgetBoard,
@@ -437,26 +395,22 @@ impl WidgetInput {
         self.icon_selected.clear();
     }
 
-    /// A tile's gulp pulse (something landed in it, or it was emptied).
     pub fn begin_icon_gulp(&mut self, key: &str) {
         if self.icon_animate() {
             self.icon_gulps.insert(key.to_owned(), 0.0);
         }
     }
 
-    /// The Trash gulp pulse (an icon landed in it, or it was emptied).
     pub fn begin_trash_gulp(&mut self) {
         self.begin_icon_gulp("::trash");
     }
 
-    /// Steps the lively icon state (appear wave, selection/hover
-    /// easing, exits, the gulp). True while anything is still moving.
     pub fn advance_icon_anims(&mut self, dt: f32, look: &LookConfig, reduced: bool) -> bool {
         let dt = dt.max(0.0);
         let animate = self.icon_animate() && !reduced;
         let secs_per_ms = spatial_duration_secs(look, 1000.0, reduced) / 1000.0;
         let mut moving = false;
-        // Exits.
+
         let mut i = 0;
         while i < self.icon_leaving.len() {
             let dur = (self.icon_leaving[i].duration_ms() * secs_per_ms).max(1e-4);
@@ -473,7 +427,7 @@ impl WidgetInput {
             }
         }
         moving |= !self.icon_leaving.is_empty();
-        // Arrange glides, staggered by target order.
+
         if !self.icon_moves.is_empty() {
             if !animate {
                 self.icon_moves.clear();
@@ -509,7 +463,7 @@ impl WidgetInput {
                 moving = true;
             }
         }
-        // Gulp pulses, per receiving tile.
+
         let gulp_dur = (500.0 * secs_per_ms).max(1e-4);
         let gulp_keys: Vec<String> = self.icon_gulps.keys().cloned().collect();
         for key in gulp_keys {
@@ -526,7 +480,7 @@ impl WidgetInput {
                 moving = true;
             }
         }
-        // Per-tile easing.
+
         let keys: Vec<String> = self.icon_anims.keys().cloned().collect();
         for key in keys {
             let selected = self.icon_selected.contains(&key);
@@ -559,9 +513,6 @@ impl WidgetInput {
         moving
     }
 
-    /// Snapshots the given paths' tiles for their exit animation,
-    /// flying into the `target_key` tile's centre (and gulping it on
-    /// arrival), or fading in place when `target_key` is `None`.
     pub fn capture_paths_leaving(
         &mut self,
         board: &WidgetBoard,
@@ -605,8 +556,6 @@ impl WidgetInput {
         }
     }
 
-    /// Snapshots one special's tile for its stow fade (used when the
-    /// Home/Trash toggle turns it off).
     pub fn capture_special_leaving(
         &mut self,
         board: &WidgetBoard,
@@ -628,7 +577,6 @@ impl WidgetInput {
         self.begin_icon_leaving(item, tile.x, tile.y, tile.w, tile.h, None, None);
     }
 
-    /// Selects every visible desktop icon (desktop menu "Select All").
     pub fn select_all_icons(&mut self) {
         self.icon_selected = self.icons.iter().map(|item| item.key.clone()).collect();
     }
@@ -637,8 +585,6 @@ impl WidgetInput {
         self.icons.iter().find(|item| item.key == key)
     }
 
-    /// Widget rectangles the icon grid steps around on this screen,
-    /// padded like Lucid's `collectWidgets` gap.
     pub fn icon_blocked_rects(
         &self,
         board: &WidgetBoard,
@@ -674,9 +620,6 @@ impl WidgetInput {
         }
     }
 
-    /// Current tile placements for `board`'s screen: dragged
-    /// positions honoured, and tiles in an active drag drawn at
-    /// their live (unsnapped) spot, last.
     pub fn icon_placements(
         &mut self,
         board: &WidgetBoard,
@@ -701,8 +644,7 @@ impl WidgetInput {
             &blocked,
             &self.icon_positions,
         );
-        // Seed the wake wave for tiles that just appeared (Lucid:
-        // pop from 0.6, delayed by column+row from the corner).
+
         for (index, tile) in placed.iter().enumerate() {
             if !self.icon_anims.contains_key(&tile.key) {
                 let delay = if self.icon_animate() {
@@ -719,8 +661,7 @@ impl WidgetInput {
                 );
             }
         }
-        // Glide tiles from their captured spots to the grid. Offsets
-        // are applied to placement so painting and hits agree.
+
         for tile in &mut placed {
             let Some(mv) = self.icon_moves.get(&tile.key) else {
                 continue;
@@ -729,9 +670,7 @@ impl WidgetInput {
             tile.x += mv.dx * remaining;
             tile.y += mv.dy * remaining;
         }
-        // During a drag the tiles stay at their origins here (the
-        // painter ghosts them and draws the live copies on top), so
-        // hit-testing under the pointer always sees rest geometry.
+
         placed
     }
 
@@ -761,10 +700,6 @@ impl WidgetInput {
         }
     }
 
-    /// Left press on an icon: select, remember the press for the
-    /// release (double-click detection) and arm a drag candidate —
-    /// a selected icon carries the whole selection, any other icon
-    /// carries just itself. True when consumed.
     pub fn icon_press(
         &mut self,
         board: &WidgetBoard,
@@ -775,9 +710,7 @@ impl WidgetInput {
         primary: &str,
         additive: bool,
     ) -> bool {
-        // No rescan here: paint and the tick poll keep `icons` fresh,
-        // and a press-time filesystem walk would stall input (and
-        // make unit tests depend on the developer's real Desktop).
+
         let placements = self.icon_placements(board, w, h, primary, true);
         let Some(tile) = placements.iter().find(|t| t.contains(x, y)).cloned() else {
             return false;
@@ -791,9 +724,7 @@ impl WidgetInput {
             self.icon_pressed = None;
             return true;
         }
-        // Pressing an icon that is already part of a multi-selection must
-        // keep that selection intact so the whole group can be dragged.
-        // A plain click without a drag collapses it on release.
+
         let was_selected = self.icon_selected.contains(&key);
         if !was_selected {
             self.icon_select(&key, false);
@@ -828,8 +759,6 @@ impl WidgetInput {
         true
     }
 
-    /// The drop target tile under a pointer point, if the pointer is
-    /// over a tile that takes a drop and is not itself being dragged.
     pub fn icon_drop_target_at(
         &mut self,
         board: &WidgetBoard,
@@ -840,8 +769,7 @@ impl WidgetInput {
         primary: &str,
         dragged: &[String],
     ) -> Option<String> {
-        // Only real files can be dropped onto something; a drag of
-        // specials (Home/Trash) just rearranges.
+
         let has_files = self
             .icons
             .iter()
@@ -854,10 +782,6 @@ impl WidgetInput {
         drop_kind_for(item, dragged).map(|_| key)
     }
 
-    /// Pointer motion over a press-armed icon drag: past a 6px slop
-    /// the tile(s) follow the pointer 1:1 (clamped on screen) and the
-    /// drop target under the pointer is tracked for the painter.
-    /// True when consumed.
     pub fn icon_drag_motion(
         &mut self,
         board: &WidgetBoard,
@@ -881,7 +805,7 @@ impl WidgetInput {
             drag.started = true;
             drag.started_at = Some(Instant::now());
         }
-        // Keep the whole group inside the screen.
+
         let m = bwliss_shell::desktop_icons::tile_metrics(scale);
         let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
         let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
@@ -895,7 +819,7 @@ impl WidgetInput {
         dy = dy.clamp(-min_y, (h - max_y).max(-min_y));
         drag.delta = (dx, dy);
         let keys = drag.keys.clone();
-        // (mut borrow ends here; target lookup needs &mut self)
+
         let target = self.icon_drop_target_at(board, x, y, w, h, primary, &keys);
         if let Some(drag) = self.icon_drag.as_mut() {
             drag.target = target;
@@ -903,8 +827,6 @@ impl WidgetInput {
         true
     }
 
-    /// The chip beside the pointer during a drag: `(glyph, text)` for
-    /// what letting go would do (Lucid `dropHint`).
     pub fn drop_hint(&self) -> Option<(&'static str, String)> {
         let drag = self.icon_drag.as_ref().filter(|d| d.started)?;
         let files = drag
@@ -943,9 +865,6 @@ impl WidgetInput {
         }
     }
 
-    /// Left release after an icon press: a finished drag snaps to
-    /// the nearest cell and persists; otherwise a second click on
-    /// the same icon within 450ms opens it. True when consumed.
     pub fn icon_release(
         &mut self,
         board: &WidgetBoard,
@@ -960,8 +879,7 @@ impl WidgetInput {
             if drag.started {
                 self.icon_pressed = None;
                 self.icon_click = None;
-                // Dropping onto a target acts on the dragged files;
-                // anything else just rearranges the tiles.
+
                 let file_paths: Vec<PathBuf> = drag
                     .keys
                     .iter()
@@ -989,7 +907,7 @@ impl WidgetInput {
                     (Some(IconDropKind::Folder(dest)), Some(dest_key))
                         if !file_paths.is_empty() =>
                     {
-                        // Refuse dropping a folder into itself.
+
                         let movable: Vec<PathBuf> = file_paths
                             .iter()
                             .filter(|p| !dest.starts_with(p))
@@ -1029,8 +947,7 @@ impl WidgetInput {
             return false;
         };
         if self.icon_at(board, x, y, w, h, primary).as_deref() == Some(key.as_str()) {
-            // A click (not a drag) on one tile of a multi-selection collapses
-            // the selection to that tile.
+
             if self.icon_selected.len() > 1 {
                 self.icon_selected.clear();
                 self.icon_selected.insert(key.clone());
@@ -1049,8 +966,6 @@ impl WidgetInput {
         true
     }
 
-    /// Hover tracking for icon tiles (motion routing calls this when
-    /// nothing more specific owns the pointer).
     pub fn icon_hover_at(
         &mut self,
         board: &WidgetBoard,
@@ -1063,8 +978,6 @@ impl WidgetInput {
         let hit = self.icon_at(board, x, y, w, h, primary);
         self.icon_hover = hit;
     }
-
-    // ---- confirmation dialog -------------------------------------------
 
     pub fn open_icon_confirm(&mut self, action: IconConfirmAction) {
         let (title, body, confirm_label) = match &action {
@@ -1132,8 +1045,6 @@ impl WidgetInput {
             && y < layout.card.y + layout.card.h
     }
 
-    /// Press on the modal: records button state inside the card;
-    /// anywhere consumes (the desktop behind is blocked).
     pub fn icon_confirm_press(&mut self, x: f32, y: f32) -> bool {
         let Some(confirm) = self.icon_confirm.as_mut() else {
             return false;
@@ -1156,8 +1067,6 @@ impl WidgetInput {
         true
     }
 
-    /// Release on the modal: confirm fires its action, cancel just
-    /// closes. True when consumed.
     pub fn icon_confirm_release(&mut self, x: f32, y: f32, result: &mut RouteResult) -> bool {
         let Some(mut confirm) = self.icon_confirm.take() else {
             return false;
@@ -1196,11 +1105,6 @@ impl WidgetInput {
         true
     }
 
-    // ---- keyboard --------------------------------------------------------
-
-    /// Desktop keys for icons: Delete trashes (recoverable),
-    /// Shift+Delete confirms permanent deletion, Enter opens,
-    /// Ctrl+A selects all icons. True when consumed.
     pub fn route_icon_key(
         &mut self,
         key: DesktopKey,
@@ -1338,8 +1242,6 @@ mod tests {
         assert!((drag.delta.0 - 40.0).abs() < 1e-3);
         assert!((drag.delta.1 - 24.0).abs() < 1e-3);
 
-        // A plain click on one of the selected tiles drops the group down
-        // to that tile instead of leaving the whole group selected.
         let mut input = WidgetInput::default();
         input.icon_positions_loaded = true;
         input.icons = vec![
@@ -1360,8 +1262,6 @@ mod tests {
         assert_eq!(input.icon_selected.len(), 1);
         assert!(input.icon_selected.contains("a.txt"));
 
-        // A second click on the same tile still opens it (the drag
-        // candidate must not swallow the click on release).
         assert!(input.icon_press(&board, ax, ay, w, h, "DP-1", false));
         let mut open_result = RouteResult::default();
         assert!(input.icon_release(&board, ax, ay, w, h, "DP-1", &mut open_result));
@@ -1402,7 +1302,7 @@ mod tests {
                 "/home/u/Desktop/editor.desktop"
             )))
         );
-        // Plain files and dragged tiles themselves take no drop.
+
         let plain = item("b.txt", IconKind::File, "/home/u/Desktop/b.txt", false);
         assert_eq!(drop_kind_for(&plain, &dragged), None);
         let self_tile = item("a.txt", IconKind::File, "/home/u/Desktop/a.txt", true);

@@ -1,27 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Control Centre animation state.
-//!
-//! Slider motion mirrors Lucid's `lucidui/Slider.qml`:
-//! - hover/press grows the track (38→40dp), handle length (50→54dp) and the
-//!   handle thickness (4→6dp hover, 2dp pressed) along Material curves,
-//! - external value changes tween along `curveStandard` (350ms) while a drag
-//!   follows the pointer immediately,
-//! - the drag bubble fades/scales in and out with the same timings.
-//!
-//! View changes are a pure horizontal slide over 320ms (bar motion scaled)
-//! with Lucid's emphasized-deceleration curve; there is no scaling/jelly.
 
 use super::*;
 use crate::render::paint::cubic_bezier_ease;
 
-/// Material curves used by the Control Centre, matching `Theme.qml`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CcCurve {
-    /// Default QML `NumberAnimation` curve.
+
     Linear,
-    /// Lucid `Theme.curveStandard = [0.2, 0, 0, 1]`.
+
     Standard,
-    /// Lucid `Theme.curveFastSpatial = [0.42, 1.67, 0.21, 0.9]` (overshoot).
+
     FastSpatial,
 }
 
@@ -36,12 +25,11 @@ impl CcCurve {
     }
 }
 
-/// A scalar tween that evaluates its easing curve from elapsed progress.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CcScalar {
     pub from: f32,
     pub to: f32,
-    /// Linear elapsed fraction `0..=1`.
+
     pub t: f32,
     pub dur: f32,
     pub curve: CcCurve,
@@ -78,8 +66,6 @@ impl CcScalar {
         self.dur = 0.0;
     }
 
-    /// Heads toward `target` over `dur` seconds, continuing smoothly from the
-    /// currently displayed value (including mid-curve overshoot).
     pub fn retarget(&mut self, target: f32, dur: f32) -> bool {
         if self.t >= 1.0 && (self.to - target).abs() <= 1e-4 {
             self.to = target;
@@ -117,20 +103,19 @@ impl CcScalar {
     }
 }
 
-/// Lucid `Slider.qml` state for one slider.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CcSliderAnim {
-    /// Focused value `0..=100`.
+
     pub value: CcScalar,
-    /// Hot growth `0..=1` (hover or drag), fast spatial 120ms.
+
     pub grow: CcScalar,
-    /// Hover state-layer opacity weight `0..=1`, 150ms linear.
+
     pub state: CcScalar,
-    /// Handle thickness in dp: 4 rest, 6 hover, 2 pressed (150ms linear).
+
     pub width: CcScalar,
-    /// Drag bubble opacity `0..=1` (150ms linear).
+
     pub bubble_opacity: CcScalar,
-    /// Drag bubble scale 0.6→1 (350ms fast spatial).
+
     pub bubble_scale: CcScalar,
 }
 
@@ -242,7 +227,6 @@ fn slider_state(model: &ControlCentreModel, slider: ControlCentreSlider) -> (f32
     )
 }
 
-/// Slider targets that are painted outside the two main sliders.
 fn extra_slider_ids(model: &ControlCentreModel) -> Vec<ControlCentreSlider> {
     let mut ids = Vec::new();
     if model
@@ -267,71 +251,66 @@ fn extra_slider_ids(model: &ControlCentreModel) -> Vec<ControlCentreSlider> {
     ids
 }
 
-/// Persistent animation state for Control Centre sliders, toggle tiles,
-/// and the PanelStudio spring-animated Bento canvas.
 #[derive(Clone, Debug)]
 pub struct ControlCentreAnim {
     pub sliders: [CcSliderAnim; 2],
-    /// Animated state for mic/stream/warmth sliders, keyed by slider id.
+
     pub extras: Vec<(ControlCentreSlider, CcSliderAnim)>,
-    /// Checked blend `0..=1` for Wifi, Bluetooth, Dnd, Mic, Sound.
+
     pub tiles: [f32; 5],
-    /// Expressive spring toggle state for every tile by key (wifi, bluetooth, dnd, custom...).
+
     pub tile_toggles: Vec<(String, CcScalar)>,
-    /// View currently painted (target view while the slide settles).
+
     pub view_shown: ControlCentreView,
-    /// View the current slide is coming from.
+
     pub view_from: ControlCentreView,
-    /// Linear `0..=1` progress of the subview slide; paint applies the curve.
+
     pub view_progress: f32,
-    /// Flowing phase for the media wave seek (radians, wraps at 2π).
+
     pub wave_phase: f32,
-    /// Eased wave amplitude in dp (`0.0` paused → `3.5` playing).
+
     pub wave_amp: f32,
-    /// Loading-indicator phase in shape steps (650ms per step).
+
     pub loading_t: f32,
-    /// 0..=1 blend for the subview header switch (Wifi/BT/NightLight).
+
     pub subview_switch: f32,
-    /// In-flight press ripple: (target, candidate index into
-    /// `ripple_rect_candidates`, press point local to the parent rect,
-    /// tween). Baked into paint at the parent element every frame.
+
     pub ripple: Option<(
         ControlCentreTarget,
         usize,
         (f32, f32),
         glint::widgets::RippleTween,
     )>,
-    /// Per-profile selection blend 0..1 for the segmented power control
-    /// (drives corner-radius + fill morphs between segments).
+
     pub power_sel: Vec<(PowerProfile, f32)>,
-    /// Press-morph blend `0..=1` for media widget `[previous, play, next]`.
+
     pub media_btn_press: [f32; 3],
-    /// Scale factor for media widget `[previous, play, next]`.
+
     pub media_btn_scale: [f32; 3],
     media_btn_press_vel: [f32; 3],
     media_btn_scale_vel: [f32; 3],
-    /// Hover/drag grow blend `0..=1` for the media widget progress slider.
+
     pub media_seek_hot: f32,
-    /// Live seek fraction while the user is dragging the control centre media slider.
+
     pub media_scrub: Option<f32>,
-    /// Entrance progress `0..=1` for the Wi-Fi password prompt card.
+
     pub password_reveal: CcScalar,
-    /// Spring-driven press morph `0..=1` for the currently pressed Wi-Fi/BT row.
+
     pub network_row_press: CcScalar,
-    /// Per-block spatial & elevation springs for the PanelStudio Bento canvas.
+
     pub studio_board: glint::bento::BentoSpringBoard,
-    /// Animated `0..=1` visibility for each widget's hover `×` / `edit` badges in edit mode.
+
     pub studio_hover_badges: Vec<(ControlCentreBlockKind, f32)>,
-    /// Animated `0..=1` opacity/scale for the dimmed destination ghost preview while dragging.
+
     pub studio_ghost_alpha: f32,
-    /// Smoothly gliding destination ghost preview rect `[x, y, w, h]`.
+
     pub studio_ghost_rect: Option<[f32; 4]>,
-    /// Smooth `0..=1` fade/scale for the Studio popover (`+ Add widgets` / `Widget properties`).
+
     pub studio_context_alpha: f32,
-    /// Animated `0..=1` hover & press widening for the Tiles list scrollbar.
+
     pub studio_scrollbar_hover_t: f32,
     pub studio_scrollbar_press_t: f32,
-    /// Whether the most recent `advance()` frame still had active motion.
+
     pub last_active: bool,
 }
 
@@ -416,7 +395,6 @@ impl ControlCentreAnim {
         }
     }
 
-    /// Clamped `0.0..=1.0` fill/ink blend for any tile key.
     pub fn tile_blend(&self, key: &str, checked: bool) -> f32 {
         self.tile_toggles
             .iter()
@@ -424,7 +402,6 @@ impl ControlCentreAnim {
             .map_or(if checked { 1.0 } else { 0.0 }, |(_, s)| s.value().clamp(0.0, 1.0))
     }
 
-    /// Spring-overshoot blend for corner morphs on any tile key.
     pub fn tile_radius_t(&self, key: &str, checked: bool) -> f32 {
         self.tile_toggles
             .iter()
@@ -432,7 +409,6 @@ impl ControlCentreAnim {
             .map_or(if checked { 1.0 } else { 0.0 }, |(_, s)| s.value().clamp(-0.12, 1.15))
     }
 
-    /// Subtle icon scale pop pulse (`0.0..=1.0`) peaking mid-toggle.
     pub fn tile_pop(&self, key: &str) -> f32 {
         self.tile_toggles
             .iter()
@@ -441,7 +417,6 @@ impl ControlCentreAnim {
             .map_or(0.0, |(_, s)| (s.t.clamp(0.0, 1.0) * PI).sin())
     }
 
-    /// Hover badge fade/scale factor (`0.0..=1.0`) for a widget block in edit mode.
     pub fn studio_hover_badge(&self, kind: ControlCentreBlockKind) -> f32 {
         self.studio_hover_badges
             .iter()
@@ -449,7 +424,6 @@ impl ControlCentreAnim {
             .map_or(0.0, |(_, v)| v.clamp(0.0, 1.0))
     }
 
-    /// Selection blend for a power profile (1 = current target).
     pub fn power_sel_for(&self, profile: PowerProfile, selected: bool) -> f32 {
         self.power_sel
             .iter()
@@ -458,8 +432,6 @@ impl ControlCentreAnim {
             .clamp(0.0, 1.0)
     }
 
-    /// Starts (or restarts) a press ripple for `target` candidate `index`
-    /// at `local` (press point relative to the parent rect).
     pub fn start_ripple(
         &mut self,
         target: ControlCentreTarget,
@@ -483,7 +455,6 @@ impl ControlCentreAnim {
         self.view_progress
     }
 
-    /// Slide progress on Lucid's emphasized-deceleration curve.
     pub fn view_eased(&self) -> f32 {
         crate::render::paint::cubic_bezier_ease(self.view_progress, 0.05, 0.7, 0.1, 1.0)
     }
@@ -523,8 +494,6 @@ impl ControlCentreAnim {
             && self.studio_ghost_alpha <= 0.001
     }
 
-    /// Synchronizes and steps the PanelStudio Bento spring board against the
-    /// latest layout targets.
     pub fn advance_studio_board(
         &mut self,
         model: &ControlCentreModel,
@@ -562,8 +531,6 @@ impl ControlCentreAnim {
         }
     }
 
-    /// Animated state for any slider; falls back to a snapshot when the
-    /// slider was not alive yet (e.g. the outgoing side of a fast switch).
     pub fn slider(&self, model: &ControlCentreModel, slider: ControlCentreSlider) -> CcSliderAnim {
         if let Some(kind) = slider.as_kind() {
             return self.sliders[Self::slider_index(kind)];
@@ -600,8 +567,7 @@ impl ControlCentreAnim {
         let tile_dur = (look.ms(240.0) / 1000.0).max(0.0);
         let view_dur = (look.bar_ms(320.0) / 1000.0).max(0.01);
         if self.view_shown != model.view {
-            // A quick Back reverses at the current pixel position. Invert
-            // the easing curve only on a reversal, never per frame.
+
             let mut progress = 0.0;
             if model.view == self.view_from && self.view_progress < 1.0 {
                 let target = 1.0 - self.view_eased();
@@ -774,9 +740,7 @@ impl ControlCentreAnim {
             let hovered = model.hover_target == Some(ControlCentreTarget::Main(hit))
                 || model.hover == Some(hit);
             let press_target = if pressed { 1.0 } else { 0.0 };
-            // Size-based press dip: smaller prev/next buttons dip slightly
-            // more (0.87) than the larger play button (0.91) so all three
-            // feel equally weighted under spring rebound.
+
             let dip = if i == 1 { 0.91 } else { 0.87 };
             let scale_target = if pressed {
                 dip
@@ -824,8 +788,7 @@ impl ControlCentreAnim {
             self.media_btn_press[i] = self.media_btn_press[i].clamp(0.0, 1.2);
             self.media_btn_scale[i] = self.media_btn_scale[i].clamp(0.75, 1.2);
         }
-        // Press-ripple tween advances with the frame clock; paint reads
-        // the same tween inside the parent element's current rect.
+
         let mut ripple_finished = false;
         if let Some((_, _, _, tween)) = &mut self.ripple {
             active |= tween.advance(dt);
@@ -868,7 +831,6 @@ impl ControlCentreAnim {
             self.studio_hover_badges
                 .retain(|(k, v)| *v > 0.001 || hovered_block == Some(*k));
 
-            // Smooth destination ghost preview tracking the dragged widget's drop slot.
             let target_ghost = model
                 .studio_drag
                 .as_ref()

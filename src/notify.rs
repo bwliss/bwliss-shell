@@ -14,16 +14,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use zbus::zvariant::{OwnedValue, Value};
 
-/// Default maximum number of notifications retained in history.
 pub const DEFAULT_HISTORY_LIMIT: usize = 50;
-/// Default maximum number of notifications visible as popups at once.
+
 pub const DEFAULT_MAX_VISIBLE_POPUPS: usize = 3;
-/// Default timeout (ms) used when a client passes `expire_timeout = -1`.
+
 pub const DEFAULT_TIMEOUT_MS: u32 = 5_000;
-/// Upper bound for an explicit positive notification timeout (24 hours).
+
 pub const MAX_TIMEOUT_MS: u32 = 24 * 60 * 60 * 1_000;
 
-/// Lucid `Prefs.qml` defaults for the notification preferences Bwliss reads.
 pub const DEFAULT_TOAST_TIMEOUT_SECS: u32 = 5;
 pub const DEFAULT_TOAST_MAX_VISIBLE: usize = 3;
 pub const DEFAULT_TOAST_BODY_LINES: usize = 4;
@@ -32,7 +30,6 @@ pub const DEFAULT_NOTIF_SHOW_ICONS: bool = true;
 pub const DEFAULT_NOTIF_TIMESTAMPS: bool = true;
 pub const DEFAULT_NOTIF_PROGRESS: bool = true;
 
-/// Bounds matching Lucid's Configure System controls for notification settings.
 pub const TOAST_MAX_VISIBLE_MIN: usize = 1;
 pub const TOAST_MAX_VISIBLE_MAX: usize = 6;
 pub const TOAST_TIMEOUT_MIN_SECS: u32 = 1;
@@ -42,7 +39,6 @@ pub const TOAST_BODY_LINES_MAX: usize = 10;
 pub const NOTIF_MAX_HISTORY_MIN: usize = 10;
 pub const NOTIF_MAX_HISTORY_MAX: usize = 200;
 
-/// Canonical Lucid preference keys for the notification settings Bwliss owns.
 pub const KEY_TOAST_ENABLED: &str = "toastEnabled";
 pub const KEY_TOAST_MAX_VISIBLE: &str = "toastMaxVisible";
 pub const KEY_TOAST_TIMEOUT: &str = "toastTimeout";
@@ -99,7 +95,7 @@ pub const NOTIFICATION_PREF_KEYS: [&str; 26] = [
 ];
 
 const LUCID_PREFS_MAX_BYTES: usize = 1024 * 1024;
-// O_NONBLOCK keeps a FIFO from blocking open(2) in the read-only loader.
+
 const O_NONBLOCK: i32 = 0o4000;
 
 mod daemon;
@@ -110,34 +106,32 @@ pub use daemon::*;
 pub use model::*;
 pub use prefs::*;
 
-/// Maximum number of characters kept from the application name.
 pub const MAX_APP_NAME_LEN: usize = 128;
-/// Maximum number of characters kept from the summary.
+
 pub const MAX_SUMMARY_LEN: usize = 512;
-/// Maximum number of characters kept from the body.
+
 pub const MAX_BODY_LEN: usize = 4096;
-/// Maximum number of characters kept from the application icon string.
+
 pub const MAX_APP_ICON_LEN: usize = 512;
-/// Maximum number of character pairs kept from the actions list.
+
 pub const MAX_ACTIONS: usize = 16;
-/// Maximum number of characters kept from an action key.
+
 pub const MAX_ACTION_KEY_LEN: usize = 64;
-/// Maximum number of characters kept from an action label.
+
 pub const MAX_ACTION_LABEL_LEN: usize = 128;
-/// Maximum number of characters kept from a hint string (category, desktop-entry).
+
 pub const MAX_HINT_STRING_LEN: usize = 128;
-/// Maximum number of characters kept from `image-path`.
+
 pub const MAX_IMAGE_PATH_LEN: usize = 1024;
-/// Largest accepted image width or height.
+
 pub const MAX_IMAGE_DIMENSION: u32 = 1024;
-/// Largest accepted decoded image byte payload (8 MiB).
+
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
-/// D-Bus service name owned by [`NotificationService::spawn`].
 pub const NOTIFICATIONS_BUS_NAME: &str = "org.freedesktop.Notifications";
-/// Object path exported by the notifications interface.
+
 pub const NOTIFICATIONS_OBJECT_PATH: &str = "/org/freedesktop/Notifications";
-/// Interface name exported by the notifications interface.
+
 pub const NOTIFICATIONS_INTERFACE: &str = "org.freedesktop.Notifications";
 
 #[cfg(test)]
@@ -285,7 +279,7 @@ mod tests {
         assert!(!store.is_active(outcome.id));
         assert!(store.active_popups().is_empty());
         assert_eq!(store.history().len(), 1);
-        // Duplicate and unknown closes are no-ops.
+
         assert!(!store.close(outcome.id, NotificationCloseReason::CLOSED_BY_CALL, 12));
         assert_eq!(
             store.close_reason(outcome.id),
@@ -379,8 +373,7 @@ mod tests {
             store.tick(1100),
             vec![(expiring.id, NotificationCloseReason::EXPIRED)]
         );
-        // Expiry only pops the popup: the entry stays active in history and
-        // unread, and the expiry marker makes the event one-shot.
+
         assert!(store.is_active(expiring.id));
         assert!(store.is_expired(expiring.id));
         assert_eq!(store.expired_at(expiring.id), Some(1100));
@@ -417,7 +410,7 @@ mod tests {
             store.tick(1_250),
             vec![(expiring.id, NotificationCloseReason::EXPIRED)]
         );
-        // Repeated ticks must not re-emit or drop the expired item.
+
         assert!(store.tick(1_251).is_empty());
         assert!(store.tick(99_999).is_empty());
         let snapshot = store.snapshot();
@@ -427,8 +420,6 @@ mod tests {
         assert_eq!(snapshot.popups.len(), 1);
         assert_eq!(snapshot.popups[0].id, sticky.id);
 
-        // Dismissing the expired history card removes it from the shade and
-        // unread count, and records the dismissal reason instead of expiry.
         assert!(store.close(expiring.id, NotificationCloseReason::DISMISSED, 2_000));
         let snapshot = store.snapshot();
         assert_eq!(snapshot.history.len(), 1);
@@ -450,17 +441,16 @@ mod tests {
         assert!(store.tick(10_500).is_empty());
 
         store.set_popup_expiry_paused(true, 10_500);
-        // Idempotent pause must not recompute the frozen remaining time.
+
         store.set_popup_expiry_paused(true, 18_000);
         assert_eq!(store.get(first.id).unwrap().timestamp_ms, 10_000);
         assert!(store.tick(60_000).is_empty());
-        // A notification arriving while paused gets its full timeout back.
+
         let second = store.notify(input("app", "second", "body", 1_000), 11_000);
         store.set_popup_expiry_paused(false, 20_000);
         assert_eq!(store.get(first.id).unwrap().timestamp_ms, 10_000);
         assert_eq!(store.get(second.id).unwrap().timestamp_ms, 11_000);
 
-        // First had 500ms left at pause; second restarts from full 1000ms.
         assert!(store.tick(20_499).is_empty());
         assert_eq!(
             store.tick(20_500),
@@ -487,7 +477,7 @@ mod tests {
             store.tick(100),
             vec![(expiring.id, NotificationCloseReason::EXPIRED)]
         );
-        // Expiry drops only the popup: the shade card keeps working actions.
+
         assert!(store.invoke_action(expiring.id, "default"));
         assert!(store.close(expiring.id, NotificationCloseReason::DISMISSED, 200));
         assert!(!store.invoke_action(expiring.id, "default"));
@@ -497,7 +487,7 @@ mod tests {
     fn repeated_pause_cycles_preserve_remaining_time() {
         let mut store = NotificationStore::new();
         let note = store.notify(input("app", "paused twice", "body", 1_000), 0);
-        // Run 300ms, pause 5s, run 300ms, pause again: 400ms must remain.
+
         store.set_popup_expiry_paused(true, 300);
         store.set_popup_expiry_paused(false, 5_300);
         assert!(store.tick(5_599).is_empty());
@@ -509,7 +499,7 @@ mod tests {
             store.tick(100_400),
             vec![(note.id, NotificationCloseReason::EXPIRED)]
         );
-        // Arrival age never moved through either pause.
+
         assert_eq!(store.get(note.id).unwrap().timestamp_ms, 0);
     }
 
@@ -544,7 +534,7 @@ mod tests {
         assert_eq!(ids, vec![7, 6, 5, 4, 3]);
         let popup_ids: Vec<u32> = store.active_popups().iter().map(|n| n.id).collect();
         assert_eq!(popup_ids, vec![5, 6, 7]);
-        // Evicted notifications are no longer active/known.
+
         assert!(!store.is_active(1));
         assert!(!store.is_active(2));
     }
@@ -629,7 +619,6 @@ mod tests {
         store.mark_seen();
         assert_eq!(store.unread_count(), 0);
 
-        // Replacing marks the entry unread again.
         let mut replacement = input("app", "b2", "body", 0);
         replacement.replaces_id = b.id;
         store.notify(replacement, 3);
@@ -655,12 +644,10 @@ mod tests {
         let c = store.notify(input("app", "c", "body", 0), 3);
         assert_eq!(c.id, 2);
 
-        // Force a collision with an existing id: allocator must skip it.
         store.next_id = 1;
         let d = store.notify(input("app", "d", "body", 0), 4);
         assert_eq!(d.id, 3);
 
-        // Zero is never allocated even if internal cursor is corrupted.
         store.next_id = 0;
         let e = store.notify(input("app", "e", "body", 0), 5);
         assert_ne!(e.id, 0);
@@ -706,7 +693,6 @@ mod tests {
         assert_eq!(img.data, data);
         assert!(img.is_valid());
 
-        // Legacy image_data spelling and wrong hint types.
         let map = hint_map(vec![
             ("urgency", OwnedValue::from(9u8)),
             ("category", OwnedValue::from(3u32)),
@@ -722,7 +708,6 @@ mod tests {
         assert!(!hints.resident);
         assert!(hints.image.is_some());
 
-        // A string where a byte is required must not parse either.
         let bad_urgency = hint_map(vec![("urgency", owned_str("high"))]);
         assert_eq!(hints_from_dbus(&bad_urgency).urgency, None);
     }
@@ -730,7 +715,7 @@ mod tests {
     #[test]
     fn image_data_rejects_invalid_or_oversized_payloads() {
         let valid = || vec![0u8; 4];
-        // Non-structure and wrong arity.
+
         assert!(parse_image_data_value(&Value::from(42u32)).is_none());
         let short = StructureBuilder::new()
             .add_field(1i32)
@@ -738,11 +723,10 @@ mod tests {
             .build()
             .unwrap();
         assert!(parse_image_data_value(&Value::from(short)).is_none());
-        // Too large dimensions (even though bytes are small via bad stride,
-        // dimension bound must reject first).
+
         let big_dim = owned_image_structure(1025, 1, 1025 * 4, false, 8, 4, vec![0u8; 1025 * 4]);
         assert!(parse_image_data_value(&big_dim).is_none());
-        // Invalid samples/channels.
+
         assert!(
             parse_image_data_value(&owned_image_structure(1, 1, 4, false, 16, 4, valid()))
                 .is_none()
@@ -753,7 +737,7 @@ mod tests {
         assert!(
             parse_image_data_value(&owned_image_structure(1, 1, 4, false, 8, 5, valid())).is_none()
         );
-        // Stride smaller than width * channels, and mismatched data length.
+
         assert!(
             parse_image_data_value(&owned_image_structure(2, 1, 4, false, 8, 4, vec![0u8; 4]))
                 .is_none()
@@ -762,14 +746,10 @@ mod tests {
             parse_image_data_value(&owned_image_structure(1, 1, 4, false, 8, 4, vec![0u8; 3]))
                 .is_none()
         );
-        // Byte budget exceeded (1024 * 1024 * 4 channels > 8 MiB would be
-        // rejected by dimension/stride budget; use dimensions within bounds
-        // with a stride*height product beyond 8 MiB via 1024x1024x8+ bytes).
-        // 1024x1024 with 8-bit 4 channels needs ~4 MiB, so exceeding 8 MiB
-        // requires an inflated stride.
-        let excessive_stride: usize = 1024 * 4 + 4097; // * 1024 > 8 MiB
+
+        let excessive_stride: usize = 1024 * 4 + 4097;
         assert!(excessive_stride * 1024 > MAX_IMAGE_BYTES);
-        // The budget check rejects before any large payload is considered.
+
         assert!(parse_image_data_value(&owned_image_structure(
             1024,
             1024,
@@ -985,8 +965,6 @@ mod pref_tests {
         let bool_value = hint_map(vec![("value", OwnedValue::from(true))]);
         assert_eq!(hints_from_dbus(&bool_value).progress, None);
 
-        // Standard `value` wins over the legacy KDE spelling regardless of
-        // map iteration order.
         let both = hint_map(vec![
             ("value", OwnedValue::from(70u8)),
             ("x-kde-value", OwnedValue::from(20i32)),
@@ -1030,7 +1008,7 @@ mod pref_tests {
             date.contains('/'),
             "week-old label falls back to short date: {date}"
         );
-        // Timestamps in the future clamp to now.
+
         assert_eq!(relative_age_label(10_000, 0), "now");
     }
 

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Window-centered modal dialogs for Settings: reset confirmation and the
-//! interactive system-wide timezone picker.
+//! Window-centered modal dialogs for Settings: reset confirmation.
 
 use super::*;
 use crate::clock_dialog;
@@ -377,7 +376,6 @@ impl App {
         let caret_visible = self.caret_blink.visible();
         let mut keep_animating = false;
 
-        // 1. Reset confirmation modal (matches Files / Launcher ConfirmDialog).
         let mut drop_reset = false;
         if let Some(modal) = self
             .settings
@@ -460,7 +458,6 @@ impl App {
             }
         }
 
-        // 2. Interactive timezone picker modal (OpenWith scale+alpha rhythm).
         let mut drop_tz = false;
         if let Some(picker) = self.settings.as_mut().and_then(|s| s.tz_picker.as_mut()) {
             let dt = glint::modal::modal_dt(
@@ -519,7 +516,6 @@ impl App {
                     outline,
                 );
 
-                // Title + active zone subtitle badge
                 let pad = 22.0;
                 card_scene.text(
                     layout.card.x + pad,
@@ -557,7 +553,6 @@ impl App {
                     TextAnchor::Center,
                 );
 
-                // Close button
                 if picker.hover == Some(TzHit::Close) {
                     card_scene.round_rect(
                         layout.close.x,
@@ -579,7 +574,6 @@ impl App {
                     TextAnchor::Center,
                 );
 
-                // Search bar with full caret, selection, and keyboard editing
                 card_scene.outlined_round_rect(
                     layout.search.x,
                     layout.search.y,
@@ -626,7 +620,6 @@ impl App {
                     &field_colors,
                 );
 
-                // Automatic button
                 let auto_active = picker.current == "auto";
                 let auto_hot = picker.hover == Some(TzHit::Auto);
                 card_scene.round_rect(
@@ -654,7 +647,6 @@ impl App {
                     TextAnchor::Center,
                 );
 
-                // Visible zone grid tiles
                 let unix_now = crate::widget_layer::unix_now_secs();
                 for (zone, rect) in &layout.rows {
                     if rect.y < layout.list.y - 2.0 || rect.bottom() > layout.list.bottom() + 2.0 {
@@ -786,7 +778,6 @@ impl App {
     ) -> bool {
         let (x, y) = (position.0 as f32, position.1 as f32);
 
-        // 1. Reset confirm modal eats all pointer input while open.
         if self
             .settings
             .as_ref()
@@ -856,7 +847,6 @@ impl App {
             return true;
         }
 
-        // 2. Timezone picker modal eats all pointer input while open.
         let dims = self
             .settings
             .as_ref()

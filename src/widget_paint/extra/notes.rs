@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Notes widget kind (extracted from `extra.rs`).
+//! Painting for the Notes widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Notes
-// ---------------------------------------------------------------------------
 
 fn paint_notes_lined_header(canvas: &mut Canvas, style: &Style, inst: &WidgetInstance) {
     let pad = canvas.u(20.0);
@@ -76,7 +72,6 @@ fn note_footer(canvas: &mut Canvas, style: &Style, inst: &WidgetInstance, ctx: &
     }
 }
 
-/// One wrapped display line of a Notes body with its original byte span.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteTextLine {
     pub text: String,
@@ -84,9 +79,6 @@ pub struct NoteTextLine {
     pub end_byte: usize,
 }
 
-/// Lay out a Notes body into wrapped lines while preserving each line's
-/// byte range in the source text (used by both painting and pointer caret
-/// placement so selection highlights and clicks agree).
 pub fn note_text_lines(text: &str, size: f32, weight: u16, max_width: f32) -> Vec<NoteTextLine> {
     if max_width <= 0.0 || size <= 0.0 {
         return vec![NoteTextLine {
@@ -201,8 +193,7 @@ pub fn paint_notes(
     let pad = canvas.u(20.0);
     let headline = inst.variant == "headline";
     let lined = inst.variant == "lined";
-    // Inline editor hit area (Lucid TextEdit scroller): click focuses,
-    // click-drag still moves the card via the frame grab.
+
     let edit_top = if lined { canvas.u(48.0) } else { pad };
     canvas.widget_target(
         WidgetAction::NotesEdit,
@@ -226,9 +217,7 @@ pub fn paint_notes(
         paint_notes_lined_header(canvas, style, inst);
     }
     if raw_text.trim().is_empty() {
-        // Lucid placeholders: headline centred ("One line, big"),
-        // lined/sticky top-left in ink at 36% (no edited footer there:
-        // the footer is lined-only and the note is empty anyway).
+
         if headline {
             canvas.text_at(
                 canvas.w * 0.5,
@@ -268,8 +257,7 @@ pub fn paint_notes(
         return;
     }
     if headline {
-        // Lucid fit: step down from 64dp by 2 until the wrapped text
-        // fits both the scroller width and height; draw centred.
+
         let avail_w = canvas.w - pad * 2.0;
         let avail_h = canvas.h - pad * 2.0;
         let mut size = canvas.u(64.0);
@@ -354,8 +342,7 @@ pub fn paint_notes(
     let lines = note_text_lines(raw_text, size, weight, avail_w);
     let lh = line_height(size);
     if lined {
-        // Rules under every line of the viewport (and content beyond
-        // it), clipped to the scroller's bottom margin (30dp).
+
         let scroller_h = (canvas.h - top - canvas.u(30.0)).max(0.0);
         let content_h = lh * lines.len().max(1) as f32;
         let rule_count = (scroller_h.max(content_h) / lh).ceil() as usize;
@@ -423,7 +410,7 @@ pub fn paint_notes(
             );
         }
     }
-    // Untouched variants show no footer in Lucid (lined only).
+
     if lined {
         note_footer(canvas, style, inst, ctx);
     }
@@ -445,7 +432,7 @@ mod tests {
             &text[lines[1].start_byte..lines[1].end_byte],
             "Call Ana today"
         );
-        // Narrow width wraps words while keeping exact source spans.
+
         let wrapped = note_text_lines("alpha beta gamma", 14.0, 420, 80.0);
         assert!(wrapped.len() >= 2);
         for line in &wrapped {
@@ -454,11 +441,11 @@ mod tests {
                 line.text
             );
         }
-        // Selection span computation stays within a single wrapped line.
+
         let sel = (6, 10);
         let band = note_line_selection_band(&wrapped[0], sel, 0.0, 14.0, 420, 80.0);
         assert!(band.is_some());
-        // A multi-line selection produces one highlight band per covered line.
+
         let text = "alpha beta\ngamma delta";
         let lines = note_text_lines(text, 14.0, 420, 500.0);
         let sel = (text.find("beta").unwrap(), text.find("delta").unwrap() + 5);

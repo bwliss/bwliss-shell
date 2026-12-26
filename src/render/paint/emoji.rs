@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Scene builder, spring tab transitions, and hit testing for the Emoji & GIF picker.
+//! Scene builder, spring tab transitions, and hit testing for the.
 
 use super::*;
 use crate::render::icon_vcenter;
@@ -33,7 +33,7 @@ fn white_pixel_asset() -> Arc<IconAsset> {
 }
 
 fn kaomoji_heart_asset() -> Arc<IconAsset> {
-    // Pixel-perfect `<3` bitmap extracted from GNF.ttf (11x7 native grid, 2x baked rows -> 23x14).
+
     const ROWS: &[&str] = &[
         "...............######..",
         "...............######..",
@@ -114,9 +114,6 @@ pub enum EmojiHit {
     Scrollbar,
 }
 
-/// Spring-driven tab/rail indicator and page transition state matching
-/// Configure System's `SettingsMotion` (`MotionRole::FastSpatial` /
-/// `DefaultSpatial` / `FastEffects`).
 #[derive(Clone, Debug)]
 pub struct EmojiMotion {
     pub tab_x: Spring,
@@ -631,7 +628,6 @@ pub fn emoji_picker_layout(model: &EmojiPickerModel) -> EmojiPickerLayout {
     let inner_x = panel.x + EMOJI_PAD;
     let inner_w = pw - EMOJI_PAD * 2.0;
 
-    // Dock sits at the bottom of the panel.
     let tab_track = Rect {
         x: inner_x,
         y: panel.bottom() - EMOJI_PAD - TAB_TRACK_H,
@@ -656,7 +652,6 @@ pub fn emoji_picker_layout(model: &EmojiPickerModel) -> EmojiPickerLayout {
         ));
     }
 
-    // Search bar + close button sit at the top.
     let search_h = 38.0;
     let search_y = panel.y + EMOJI_PAD;
     let close_size = search_h;
@@ -704,7 +699,6 @@ pub fn emoji_picker_layout(model: &EmojiPickerModel) -> EmojiPickerLayout {
 
     let caption_y = rail_y + rail_h + 10.0;
 
-    // Show the preview footer only for Emoji/Kaomoji or when a GIF card is active.
     let show_footer = match &model.gif {
         Some(gif) => gif.lane != GifLane::Browse && !gif.entries.is_empty(),
         None => true,
@@ -1068,7 +1062,6 @@ pub fn emoji_picker_scene(
     let radius = SHAPE_XL.min(panel.h * 0.12);
     let frame = glint::modal::ModalFrame::new(model.open_progress);
 
-    // Subtle modal scrim keeps focus on the floating picker over bright desktops.
     scene.rect(
         0.0,
         0.0,
@@ -1106,7 +1099,6 @@ pub fn emoji_picker_scene(
         with_alpha(palette.outline_variant, 0.5),
     );
 
-    // Full-width segmented tab bar: icon stacked above label.
     let track = layout.tab_track;
     s.round_rect(
         track.x,
@@ -1182,7 +1174,6 @@ pub fn emoji_picker_scene(
         );
     }
 
-    // Search bar pill + close button aligned on the same row.
     let sb = layout.search_bar;
     s.outlined_round_rect(
         sb.x,
@@ -1278,7 +1269,6 @@ pub fn emoji_picker_scene(
         TextAnchor::Center,
     );
 
-    // Build page body into a sub-scene so tab/lane switches glide/crossfade.
     let mut body = Scene::default();
     if let Some(gif) = &model.gif {
         paint_gif_tab(&mut body, model, gif, &layout, &palette);
@@ -1358,7 +1348,7 @@ fn paint_emoji_or_kaomoji_tab(
     layout: &EmojiPickerLayout,
     palette: &Palette,
 ) {
-    // Sliding category indicator.
+
     if !model.searching {
         let active_cx = layout
             .rail_items
@@ -1595,7 +1585,7 @@ fn paint_gif_tab(
     layout: &EmojiPickerLayout,
     palette: &Palette,
 ) {
-    // Sub-nav chips (Back + Browse / Trending / Favourites / Recents / Local).
+
     if let Some(back) = layout.gif_back {
         let hovered = model.hover == Some(EmojiHit::GifBack);
         if hovered {
@@ -1661,7 +1651,6 @@ fn paint_gif_tab(
         );
     }
 
-    // Dimmed attribution shown only when GIFs tab is active.
     let attr = format!("Powered by {}", gif.provider.label());
     let attr_w = full_text_width(&attr, 10.0, 0.0);
     let last_chip_right = layout
@@ -1831,7 +1820,6 @@ fn paint_gif_tab(
         return;
     }
 
-    // Loading shimmer skeleton masonry wall.
     if gif.loading && gif.entries.is_empty() {
         let col_w = ((layout.grid.w - GIF_GAP) * 0.5).floor();
         let pulse = 0.5 + 0.5 * (gif.shimmer_phase * 4.2).sin();
@@ -1867,7 +1855,6 @@ fn paint_gif_tab(
         return;
     }
 
-    // Error state with Retry button.
     if let Some(err) = &gif.error {
         if gif.entries.is_empty() {
             scene.text_anchored(
@@ -1920,7 +1907,6 @@ fn paint_gif_tab(
         }
     }
 
-    // Empty state for Favourites, Recents, Local, Search, Trending.
     if gif.entries.is_empty() {
         let (icon, msg) = match gif.lane {
             GifLane::Favourites => (
@@ -1968,7 +1954,6 @@ fn paint_gif_tab(
         return;
     }
 
-    // 2-column masonry waterfall of GIF cards, clipped strictly to layout.grid.
     for card in &layout.gif_cards {
         let reveal = gif_card_reveal(gif.results_elapsed, card.index);
         if reveal <= 0.005 {
@@ -2004,7 +1989,6 @@ fn paint_gif_tab(
             .as_deref()
             .is_some_and(|k| k == entry.key());
 
-        // Selection/hover border sits behind/around image (rects draw before images in libglint).
         if selected || hovered || copied {
             let border = if copied {
                 with_alpha(palette.primary, reveal)
@@ -2062,8 +2046,6 @@ fn paint_gif_tab(
             );
         }
 
-        // Star badge: morphs fluidly from rounded outlined white star to filled accent star,
-        // with animated hover highlight and squircle + size spring on click.
         let fav_t = gif
             .fav_progress
             .get(card.index)
@@ -2148,7 +2130,6 @@ fn paint_gif_tab(
             scene.icon_fill(fav_t);
         }
 
-        // Title overlay caption on hover/selection with soft scrim pill for readability.
         if (hovered || selected) && !clipped_bottom {
             let title = fit_inline_text(&entry.title, rect.w - 34.0, 10.5);
             let pill_w = (full_text_width(&title, 10.5, 0.0).ceil() + 24.0).min(rect.w - 10.0);
@@ -2565,7 +2546,7 @@ mod tests {
             emoji_picker_hit(&model, dot2.cx(), dot2.cy()),
             EmojiHit::SkinTone(2)
         );
-        // Three full-width tabs: Emoji, Kaomoji, GIFs.
+
         let emoji_r = layout.tab_rect(EmojiTab::Emoji);
         let kaomoji_r = layout.tab_rect(EmojiTab::Kaomoji);
         let gifs_r = layout.tab_rect(EmojiTab::Gifs);
@@ -2921,7 +2902,6 @@ mod tests {
         let look = LookConfig::default();
         let palette = Palette::from_theme_with_glass(&theme, look.glass_alpha);
 
-        // No static highlight or caption on first result when not hovered or kb-selected.
         let idle = EmojiPickerModel {
             width: 640.0,
             height: 700.0,
@@ -2972,7 +2952,7 @@ mod tests {
             open_progress: 1.0,
         };
         let sc = emoji_picker_scene(&idle, &theme, &look);
-        // Star icon on card carries continuous icon_fill = 0.5 (not wiped to 0.0).
+
         let card_star = sc
             .texts
             .iter()
@@ -2983,13 +2963,12 @@ mod tests {
             (star.color[0] - (1.0 + palette.primary[0]) * 0.5).abs() < 1e-3,
             "star color should lerp from white to primary"
         );
-        // No overlay caption pill for unhovered, unselected first card.
+
         assert!(
             !sc.texts.iter().any(|t| t.text == "Test GIF" && t.size == 10.5),
             "first result must not show static hover caption"
         );
 
-        // Staggered reveal increases over time and later cards trail earlier cards.
         let r0 = gif_card_reveal(0.10, 0);
         let r3 = gif_card_reveal(0.10, 3);
         assert!(r0 > r3);

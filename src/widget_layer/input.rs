@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Desktop media gestures, widget hit regions, smooth hover states and Lucid
-//! edit-mode input glue.
+//! Desktop media gestures, widget hit regions, smooth hover states.
+
 #![allow(dead_code)]
 
 use super::desktop::{
@@ -25,8 +25,6 @@ use std::path::PathBuf;
 type Target = (String, MediaTarget);
 type WidgetTargetEntry = (String, WidgetTarget);
 
-/// Result of one pointer release: the media button (if any) and the generic
-/// widget action (if any) both fire from the same press/release pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WidgetRelease {
     pub media: Option<MediaControl>,
@@ -34,8 +32,6 @@ pub struct WidgetRelease {
     pub uid: Option<String>,
 }
 
-/// A left/right press that may become a card drag (Lucid's drag area and
-/// right-drag menu area share one threshold dance).
 #[derive(Clone, Debug)]
 pub struct PressDrag {
     pub uid: String,
@@ -44,7 +40,7 @@ pub struct PressDrag {
     pub via_right: bool,
     pub started: bool,
     pub resize: bool,
-    /// Board position/size at press, for moved detection and undo.
+
     pub home_wx: f32,
     pub home_wy: f32,
     pub home_bw: f32,
@@ -53,7 +49,6 @@ pub struct PressDrag {
     pub raised_changed: bool,
 }
 
-/// Keyboard input for the desktop layer, mapped by the wayland glue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DesktopKey {
     Escape,
@@ -90,8 +85,6 @@ pub enum DesktopKey {
     Other,
 }
 
-/// Which inline text field `text_edit` currently holds (Lucid `editUid`
-/// fields: GitHub username, Notes body, Todo adder).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextFieldKind {
     #[default]
@@ -115,46 +108,45 @@ pub struct WidgetInput {
     hover_progress: f32,
     hover_target: f32,
     edit: WidgetEditState,
-    // Desktop sheets and immersive chrome (Lucid WidgetMenu/Panel/Menu).
+
     pub menu: Option<MenuState>,
     pub panel: PanelState,
     pub desktop_menu: DesktopMenuState,
     pub marquee: Option<MarqueeState>,
     pub press_drag: Option<PressDrag>,
     pub shade: Reveal,
-    /// Photo frame click-through state `(uid, index)` (session only).
+
     pub photo_next: std::collections::HashMap<String, usize>,
-    /// Live inline field edit `(uid, buffer)`; `text_kind` says which field.
+
     pub text_edit: Option<(String, String)>,
     pub text_kind: TextFieldKind,
-    /// Shared edit caret/anchor byte indices into the active inline buffer.
+
     pub text_edit_cursor: usize,
     pub text_edit_anchor: usize,
     pub text_edit_history: glint::text_input::TextEditHistory,
-    /// Clipboard snapshot supplied by the Wayland glue before routing Ctrl+V.
+
     pub clipboard: String,
     text_press: bool,
-    /// Active pointer drag selection for the inline field / panel search.
+
     pub text_drag: bool,
     pub panel_search_drag: bool,
     pub spot_uid: Option<String>,
     spot_timer: f32,
-    /// Placed-row hover owns the current spot (refreshed while hovered).
+
     spot_row: Option<String>,
-    /// Delayed desktop-menu action `(id, authored ms left)`.
+
     pending_desktop: Option<(String, f32)>,
     pub pending_desktop_ready: std::collections::VecDeque<String>,
-    /// Interface scale for sheet geometry (`LookConfig.ui_scale`).
+
     pub ui_scale: f32,
-    /// Reserved strips `[left, top, right, bottom]` from the last sync.
+
     pub reserved: [f32; 4],
     pub bar_bottom: bool,
     pub top_clear: f32,
     pub bottom_clear: f32,
-    /// Panel behaviour switches, synced from preferences by the glue:
-    /// `[widgetsSnap, widgetsPinAll, widgetsHideFullscreen]`.
+
     pub behaviors: [bool; 3],
-    /// Full-screen desktop field grabs empty-desktop presses.
+
     pub desktop_field: bool,
     pub surface_undo_at: Option<std::time::Instant>,
     pub surface_changed: bool,
@@ -162,55 +154,48 @@ pub struct WidgetInput {
     pub toolbar_hover: Option<ToolbarTool>,
     pub badge_hover: Option<String>,
     badge_pressed: Option<String>,
-    /// Per-control springs for smooth switch thumbs and sliding button-group pills.
+
     pub control_springs: std::collections::HashMap<String, glint::motion::Spring>,
-    // ---- Desktop icons (Lucid `DesktopIcons`) --------------------------
-    /// Scanned desktop contents (Home, Trash, Desktop folder), refreshed
-    /// by [`WidgetInput::refresh_icons`] when the scan stamp changes.
+
     pub icons: Vec<bwliss_shell::desktop_icons::DesktopIconItem>,
     pub icons_hidden: bool,
-    /// Hide the Home / Trash specials (preferences, synced by the glue;
-    /// negative flags so the derived default shows everything).
+
     pub icon_hide_home: bool,
     pub icon_hide_trash: bool,
-    /// Animation off (preference or reduced motion); default is on.
+
     pub icon_animate_off: bool,
-    /// Per-icon lively state: appearance wave, selection/hover easing.
+
     pub icon_anims: std::collections::HashMap<String, icons::IconAnim>,
-    /// Cross-app drag preview hovering the desktop.
+
     pub icon_drop_preview: Option<icons::IconDropPreview>,
-    /// Icons gliding to their auto-arranged grid slots.
+
     pub icon_moves: std::collections::HashMap<String, icons::IconMove>,
-    /// Icons on their way out (flying into the Trash, fading away).
+
     pub icon_leaving: Vec<icons::IconLeaving>,
-    /// Per-tile "gulp" pulses (key -> seconds in), after receiving an
-    /// icon / being emptied.
+
     pub icon_gulps: std::collections::HashMap<String, f32>,
     pub icon_selected: std::collections::BTreeSet<String>,
     pub icon_hover: Option<String>,
     pub icon_pressed: Option<String>,
-    /// Dragged tile top-lefts as screen fractions, persisted by the
-    /// glue-side file in `icons` (loaded lazily on first placement).
+
     pub icon_positions: bwliss_shell::desktop_icons::IconPositions,
     pub icon_positions_loaded: bool,
-    /// In-flight icon drag (candidate until it passes the slop).
+
     pub icon_drag: Option<icons::IconDrag>,
-    /// Icon whose context menu is open (rows built by the glue).
+
     pub icon_menu_key: Option<String>,
-    /// Last icon press `(key, instant)` for double-click detection.
+
     pub icon_click: Option<(String, std::time::Instant)>,
-    /// Measured wallpaper lightness grid for label ink (see
-    /// `bwliss_shell::desktop_icons::luma_at`); `None` until measured.
+
     pub icon_luma: Option<bwliss_shell::desktop_icons::LumaGrid>,
     pub icon_luma_key: String,
     icon_luma_rx:
         Option<std::sync::mpsc::Receiver<(String, Option<bwliss_shell::desktop_icons::LumaGrid>)>>,
     icon_stamp: u64,
     icon_poll: f32,
-    /// Current wallpaper path, set by the glue each frame; measured
-    /// for label lightness when it changes.
+
     pub icon_wallpaper: Option<std::path::PathBuf>,
-    /// Pending permanent-delete confirmation (desktop icons).
+
     pub icon_confirm: Option<icons::IconConfirm>,
 }
 
@@ -221,7 +206,6 @@ struct Transition {
     elapsed: f32,
 }
 
-// Responsibility modules for the WidgetInput impl (methods stay inherent).
 mod edit;
 pub(super) mod icons;
 mod menus;
@@ -376,11 +360,9 @@ mod tests {
         );
         assert!(input.take_widget_action().is_none());
 
-        // Releasing off the target cancels the action.
         input.press(20., 20.);
         assert_eq!(input.release_widget(150., 150.).is_some(), false);
 
-        // Right-click context target and secondary release.
         assert_eq!(
             input.context_target(110., 110.),
             Some((
@@ -396,7 +378,6 @@ mod tests {
         assert!(input.secondary_release(110., 110.).is_some());
         assert!(input.secondary_release(110., 110.).is_none());
 
-        // Media controls layered over the card win the press.
         list.targets.push(MediaTarget {
             action: MediaControl::Toggle,
             bounds: WidgetBounds {
@@ -541,7 +522,6 @@ mod tests {
         let (cx, cy) = (bounds.cx(), bounds.cy());
         let screens = desk_screens();
 
-        // Drag: press, move, release — card follows, click suppressed.
         let pressed = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
         assert!(pressed.consumed);
         assert!(input.press_drag.is_some());
@@ -569,9 +549,8 @@ mod tests {
         assert_eq!((inst.wx, inst.wy), (220.0, 180.0));
         assert!(input.take_widget_action().is_none());
 
-        // Click without travel: release falls through to the action.
         let (cx2, cy2) = center_of(&board, &clock);
-        // Targets still describe the pre-drag rect; refresh them.
+
         let layout = board
             .layouts(1920.0, 1080.0, 1.0)
             .into_iter()
@@ -632,19 +611,17 @@ mod tests {
         let screens = desk_screens();
         let (cx, cy) = center_of(&board, &clock);
 
-        // Still right press toggles the sheet at the press point.
         let _ = input.press_right(&mut board, cx, cy, 1920.0, 1080.0, "DP-1");
         assert!(input.press_drag.as_ref().is_some_and(|drag| drag.via_right));
         let opened = input.release_right(&mut board, cx, cy);
         assert!(opened.consumed);
         assert_eq!(input.menu_uid(), Some(clock.as_str()));
-        // Let the sheet finish its open animation (height settles at 1.0).
+
         let look = LookConfig::from_parts(Default::default(), 0.0);
         for _ in 0..40 {
             input.advance(0.016, &look, false);
         }
 
-        // Variant face: stack -> analog, sheet stays open.
         let layout = input
             .menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1")
             .unwrap();
@@ -677,7 +654,6 @@ mod tests {
         assert_eq!(board.instance(&clock).unwrap().variant, "analog");
         assert!(input.menu.is_some());
 
-        // Tone swatch: primary.
         let layout = input
             .menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1")
             .unwrap();
@@ -708,7 +684,6 @@ mod tests {
         );
         assert_eq!(board.instance(&clock).unwrap().opts.tone, Tone::Primary);
 
-        // Bool option: seconds on for analog.
         let layout = input
             .menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1")
             .unwrap();
@@ -739,7 +714,6 @@ mod tests {
         );
         assert!(board.instance(&clock).unwrap().opts.seconds);
 
-        // Duplicate spawns a fresh card and closes the sheet.
         let layout = input
             .menu_layout_for(&board, 1920.0, 1080.0, &screens, "DP-1")
             .unwrap();
@@ -767,7 +741,6 @@ mod tests {
         assert_eq!(board.instances.len(), count_before + 1);
         assert!(!input.menu.as_ref().is_some_and(|menu| menu.open));
 
-        // Reopen and remove the original.
         let (cx, cy) = center_of(&board, &clock);
         let _ = input.press_right(&mut board, cx, cy, 1920.0, 1080.0, "DP-1");
         let _ = input.release_right(&mut board, cx, cy);
@@ -862,7 +835,6 @@ mod tests {
         assert!(input.panel_up() && input.edit_active());
         assert!(input.panel.search_focus);
 
-        // Click-add a digital clock from the gallery.
         let layout =
             super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         let tile = layout
@@ -895,7 +867,6 @@ mod tests {
         assert_eq!(board.instances.len(), before + 1);
         assert!(input.spot_uid.is_some());
 
-        // Drag-carry a media card out and drop it at the pointer.
         input.panel.category = Some(WidgetKind::Media);
         let layout =
             super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
@@ -946,7 +917,6 @@ mod tests {
             .iter()
             .any(|inst| inst.kind == WidgetKind::Media));
 
-        // Behaviour toggle flips locally and asks the glue to persist.
         let _ = input.press_left(
             &mut board,
             layout.done_btn.x + 4.0,
@@ -957,7 +927,7 @@ mod tests {
             "DP-1",
             false,
         );
-        // (Done would close; reopen to test the switch instead.)
+
         let _ = input.open_panel(&mut board, 1920.0, 1080.0, "DP-1");
         input.panel.tab = PanelTab::Placed;
         let layout =
@@ -1130,7 +1100,7 @@ mod tests {
         );
         assert!(consumed);
         assert!(!input.menu.as_ref().is_some_and(|menu| menu.open));
-        // Let the sheet finish fading so the next Escape reaches the panel.
+
         let look = LookConfig::from_parts(Default::default(), 0.0);
         for _ in 0..20 {
             input.advance(0.016, &look, false);
@@ -1394,7 +1364,7 @@ mod tests {
             &screens,
             "DP-1",
         );
-        // Reopen and choose again before the fade delay elapses.
+
         input.open_desktop_menu((1700.0, 900.0), rows());
         let _ = input.route_key(
             &mut board,
@@ -1439,18 +1409,18 @@ mod tests {
         let (mut board, clock, vis) = desk_board();
         let mut input = WidgetInput::default();
         let screens = desk_screens();
-        // Marquee both cards.
+
         let _ = input.press_left(
             &mut board, 50.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", false,
         );
         let _ = input.route_motion(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
         let _ = input.release_left(&mut board, 1100.0, 350.0, 1920.0, 1080.0, &screens, "DP-1");
         assert_eq!(input.edit_state().selection.len(), 2);
-        // Right press on bare desktop lets the selection go.
+
         let route = input.press_right(&mut board, 1700.0, 900.0, 1920.0, 1080.0, "DP-1");
         assert_eq!(route.desktop_menu_at, Some((1700.0, 900.0)));
         assert!(input.edit_state().selection.is_empty());
-        // Additive marquee replaces too (press clears first).
+
         let _ = input.press_left(
             &mut board, 50.0, 50.0, 1920.0, 1080.0, &screens, "DP-1", false,
         );
@@ -1484,16 +1454,15 @@ mod tests {
             super::super::desktop::panel_layout(&input.panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         let max_scroll = (layout.content_h - layout.panes.h).max(0.0);
         assert!(max_scroll > 0.0);
-        // Wheels move the target; the offset eases toward it per tick
-        // (snapped immediately under reduced motion).
+
         assert_eq!(input.panel.scroll_target, max_scroll);
         input.advance(0.016, &look, true);
         assert_eq!(input.panel.scroll, max_scroll);
-        // Extra wheels stay clamped (no runaway past the content end).
+
         let _ = input.route_wheel(&board, px, py, 1920.0, 1080.0, &screens, "DP-1", -1.0, 0.0);
         input.advance(0.016, &look, true);
         assert_eq!(input.panel.scroll, max_scroll);
-        // Tab away and back: each pane keeps its own scroll.
+
         let add_scroll = input.panel.scroll;
         let _ = input.route_key(
             &mut board,
@@ -1539,7 +1508,6 @@ mod tests {
             board.instance(&clock).unwrap().wy,
         );
 
-        // Wiggle inside the slop: card stays, release is a click.
         let _ = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
         let _ = input.route_motion(
             &mut board,
@@ -1573,7 +1541,6 @@ mod tests {
             Some((clock.clone(), WidgetAction::Clock))
         );
 
-        // Drag out and back to the press point: the tap stays suppressed.
         let _ = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
         let _ = input.route_motion(
             &mut board,
@@ -1601,7 +1568,7 @@ mod tests {
         );
         input.enable_edit_mode(&board, 1920.0, 1080.0);
         let (cx, cy) = center_of(&board, &clock);
-        // Move the card (records an undo step), then open its sheet.
+
         let _ = input.press_left(&mut board, cx, cy, 1920.0, 1080.0, &screens, "DP-1", false);
         let _ = input.route_motion(
             &mut board,
@@ -1625,7 +1592,7 @@ mod tests {
         let _ = input.press_right(&mut board, cx, cy, 1920.0, 1080.0, "DP-1");
         let _ = input.release_right(&mut board, cx, cy);
         assert_eq!(input.menu_uid(), Some(clock.as_str()));
-        // Ctrl+Z reaches the edit underneath the open sheet.
+
         let (consumed, route) = input.route_key(
             &mut board,
             DesktopKey::CtrlZ,
@@ -1642,7 +1609,7 @@ mod tests {
             ),
             home
         );
-        // A fading sheet takes no input: the press starts a card drag.
+
         let (cx, cy) = center_of(&board, &clock);
         let _ = input.press_right(&mut board, cx, cy, 1920.0, 1080.0, "DP-1");
         let _ = input.release_right(&mut board, cx, cy);
@@ -1684,7 +1651,7 @@ mod tests {
             board.instance(&clock).unwrap().wx,
             board.instance(&clock).unwrap().wy,
         );
-        // What the glue does on Done (minus closing the panel).
+
         assert!(input.disable_edit_mode(&mut board));
         assert!(input.panel_up());
         let (consumed, route) = input.route_key(
@@ -1741,7 +1708,7 @@ mod tests {
             );
         }
         assert_eq!(input.panel.query, "sticky memo");
-        // Ctrl+F selects all: the next letter replaces, Backspace clears.
+
         let _ = input.route_key(
             &mut board,
             DesktopKey::CtrlF,
@@ -1776,7 +1743,7 @@ mod tests {
             "DP-1",
         );
         assert_eq!(input.panel.query, "");
-        // Enter puts out the first match.
+
         let _ = input.route_key(
             &mut board,
             DesktopKey::Char('c'),
@@ -1828,7 +1795,7 @@ mod tests {
             "DP-1",
         );
         assert_eq!(input.spot_uid.as_deref(), Some(clock.as_str()));
-        // Stationary hover keeps the spot lit across frames.
+
         for _ in 0..10 {
             input.advance(0.2, &look, false);
         }
@@ -1896,7 +1863,7 @@ mod tests {
     #[test]
     fn github_field_validator_empty_enter_and_discard_fallthrough() {
         let screens = desk_screens();
-        // Validator: only letters, digits and hyphens survive, 39 max.
+
         {
             let mut board = WidgetBoard::default();
             let (mut input, gh, bounds) = github_field(&mut board);
@@ -1931,7 +1898,7 @@ mod tests {
             );
             assert_eq!(board.instance(&gh).unwrap().opts.user, "abcde-f");
         }
-        // Empty Enter keeps the old name.
+
         {
             let mut board = WidgetBoard::default();
             let (mut input, gh, bounds) = github_field(&mut board);
@@ -1975,7 +1942,7 @@ mod tests {
             assert!(!route.board_changed);
             assert_eq!(board.instance(&gh).unwrap().opts.user, "octocat");
         }
-        // Clicking away discards the draft and the press continues.
+
         {
             let mut board = WidgetBoard::default();
             let (mut input, gh, bounds) = github_field(&mut board);
@@ -2062,7 +2029,7 @@ mod tests {
         let key = |input: &mut WidgetInput, board: &mut WidgetBoard, k: DesktopKey| {
             input.route_key(&mut *board, k, 1920.0, 1080.0, &screens, "DP-1")
         };
-        // Down walks Lock, Close, first variant face.
+
         let _ = key(&mut input, &mut board, DesktopKey::Down);
         assert_eq!(input.menu.as_ref().unwrap().hover, Some(MenuHit::Lock));
         let _ = key(&mut input, &mut board, DesktopKey::Down);
@@ -2072,12 +2039,12 @@ mod tests {
             input.menu.as_ref().unwrap().hover,
             Some(MenuHit::Variant("digital".to_string()))
         );
-        // End/Home jump to the last/first targets without activating.
+
         let _ = key(&mut input, &mut board, DesktopKey::End);
         assert_eq!(input.menu.as_ref().unwrap().hover, Some(MenuHit::Remove));
         let _ = key(&mut input, &mut board, DesktopKey::Home);
         assert_eq!(input.menu.as_ref().unwrap().hover, Some(MenuHit::Lock));
-        // Back to the variant face (Lock -> Close -> digital) and activate.
+
         let _ = key(&mut input, &mut board, DesktopKey::Down);
         let _ = key(&mut input, &mut board, DesktopKey::Down);
         let (consumed, route) = key(&mut input, &mut board, DesktopKey::Enter);
@@ -2150,7 +2117,7 @@ mod tests {
         );
         assert!(!input.text_editing());
         assert_eq!(board.instance(&notes).unwrap().opts.note_text, "oldabc \nd");
-        // Click-away keeps the text and the press still lands (marquee).
+
         let _ = input.press_left(
             &mut board,
             bounds.cx(),
@@ -2239,11 +2206,10 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[1].text, "second task");
         assert!(!items[1].done);
-        // Enter keeps the adder open with an empty draft.
+
         assert!(input.text_editing());
         type_text(&mut input, &mut board, "third");
-        // A press on the card itself keeps the draft session (Lucid blur
-        // only happens off-card); the press still starts a drag candidate.
+
         let _ = input.press_left(
             &mut board,
             card.cx(),
@@ -2255,7 +2221,7 @@ mod tests {
             false,
         );
         assert!(input.text_editing());
-        // Escape clears the draft and ends editing.
+
         let _ = input.route_key(
             &mut board,
             DesktopKey::Escape,
@@ -2421,7 +2387,7 @@ mod tests {
         }
         assert_eq!(input.panel.query, "alpha beta");
         assert_eq!(input.panel_query_edit().cursor(), input.panel.query.len());
-        // Ctrl+A selects all; Ctrl+C copies selection without changing text.
+
         let _ = input.route_key(
             &mut board,
             DesktopKey::CtrlA,
@@ -2440,7 +2406,7 @@ mod tests {
             "DP-1",
         );
         assert_eq!(route.clipboard_copy.as_deref(), Some("alpha beta"));
-        // Ctrl+V replaces the selection with clipboard text (lowercased).
+
         input.clipboard = "One Two".to_owned();
         let _ = input.route_key(
             &mut board,
@@ -2469,7 +2435,7 @@ mod tests {
             "DP-1",
         );
         assert_eq!(input.panel.query, "one two");
-        // Word navigation, selection and deletion.
+
         let _ = input.route_key(
             &mut board,
             DesktopKey::CtrlA,
@@ -2613,7 +2579,7 @@ mod tests {
             "DP-1",
         );
         assert_eq!(input.inline_text_edit().unwrap().text(), "new-user");
-        // Inline navigation and selection.
+
         let _ = input.route_key(
             &mut board,
             DesktopKey::Home,
@@ -2648,7 +2614,7 @@ mod tests {
             "DP-1",
         );
         assert_eq!(input.inline_text_edit().unwrap().text(), "ew-user");
-        // Uncommitted GitHub text stays in the live edit until Enter.
+
         let _ = input.route_key(
             &mut board,
             DesktopKey::Enter,

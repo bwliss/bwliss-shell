@@ -1,23 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The World clock page painter for the clock dialog: saved-zone cards plus
-//! a searchable, expandable chooser grid over the timezone catalog
-//! (`timezones.rs` — IANA online cache merged with system tzdata).
-
 use super::*;
 use crate::render::icon_vcenter;
 
-/// True when a chooser element's box intersects the dialog viewport at all.
-/// Partial intersections are kept and cropped by the caller's clipped scene
-/// layer, so controls slide through the edge instead of popping in or out.
 fn overlaps(r: Rect, vp: Rect) -> bool {
     r.right() > vp.x && r.bottom() > vp.y && r.x < vp.right() && r.y < vp.bottom()
 }
-
-/// Truncates `text` with an ellipsis so its approximate painted width
-/// (`chars * fs * 0.62`, conservative for semibold display text) fits
-/// `max_w`. Long zone names (`America/Argentina/Buenos_Aires`) must never
-/// run under the dial or past the card edge.
 
 fn fit_paint_text(text: &str, max_w: f32, fs: f32) -> String {
     let char_w = fs * 0.62;
@@ -25,7 +13,7 @@ fn fit_paint_text(text: &str, max_w: f32, fs: f32) -> String {
         return text.to_owned();
     }
     let mut out = String::new();
-    let mut width = char_w; // the ellipsis
+    let mut width = char_w;
     for ch in text.chars() {
         if width + char_w > max_w {
             break;
@@ -37,25 +25,18 @@ fn fit_paint_text(text: &str, max_w: f32, fs: f32) -> String {
     out
 }
 
-/// One analog hand as a true capsule outline (Lucid `Hand`: a
-/// radius-half-width rect from `thickness/2` behind the centre to the
-/// tip, so both ends are fully round). The perimeter is one smooth
-/// sampled outline — straight sides joined by semicircular caps — rather
-/// than a sharp-cornered quad with separate cap discs, which read as
-/// angular bars at miniature sizes. `angle` is radians clockwise from
-/// 12 o'clock.
 fn draw_hand(scene: &mut Scene, cx: f32, cy: f32, angle: f32, len: f32, thick: f32, color: Rgba) {
     let dir = (angle.sin(), -angle.cos());
     let perp = (-dir.1, dir.0);
     let half = thick * 0.5;
     let base = (cx - dir.0 * half, cy - dir.1 * half);
     let tip = (cx + dir.0 * len, cy + dir.1 * len);
-    // Perimeter: left side, tip semicircle, right side, base semicircle.
+
     let mut pts: Vec<(f32, f32)> = Vec::with_capacity(24);
     pts.push((base.0 - perp.0 * half, base.1 - perp.1 * half));
     pts.push((tip.0 - perp.0 * half, tip.1 - perp.1 * half));
     const CAP_STEPS: usize = 16;
-    // Tip semicircle: from -perp around the front (+dir) to +perp.
+
     for i in 1..CAP_STEPS {
         let phi = angle - std::f32::consts::FRAC_PI_2
             + (i as f32 / CAP_STEPS as f32) * std::f32::consts::PI;
@@ -63,7 +44,7 @@ fn draw_hand(scene: &mut Scene, cx: f32, cy: f32, angle: f32, len: f32, thick: f
     }
     pts.push((tip.0 + perp.0 * half, tip.1 + perp.1 * half));
     pts.push((base.0 + perp.0 * half, base.1 + perp.1 * half));
-    // Base semicircle: from +perp around the tail (-dir) back to -perp.
+
     for i in 1..CAP_STEPS {
         let phi = angle
             + std::f32::consts::FRAC_PI_2
@@ -110,14 +91,10 @@ fn saved_card(
     state: &ClockDialogState,
     push_hits: bool,
 ) {
-    // Moderate corner at card height: the previous 28dp radius made text
-    // crowd the curves; insets below (20dp sides, 18dp top, 30dp bottom
-    // text line) keep every glyph clear of the arc.
+
     let card_r = look.rad(20.0);
     let card_glass = look.glass_alpha.clamp(0.84, 0.94);
-    // City is the LAST segment (Lucid `cityOf`, e.g.
-    // `America/Argentina/Buenos_Aires` → "Buenos Aires"); region is the
-    // first. Splitting on the first slash showed "Argentina/Bu…" instead.
+
     let region = tz.split('/').next().unwrap_or("UTC");
     let city = tz.rsplit('/').next().unwrap_or(tz);
     let city_pretty = city.replace('_', " ");
@@ -132,13 +109,7 @@ fn saved_card(
     let ink = rgba(ink_rgb, 1.0);
     scene.round_rect(card.x, card.y, card.w, card.h, card_r, bg);
     let inset_x = look.dp(20.0);
-    // Mini analog dial, top-right, following Lucid's small-face
-    // `AnalogClock`: a softly scalloped cookie12 face in a restrained
-    // tonal step of the card colour (no outlined disc), clean light
-    // hour/minute hands at Lucid proportions (hour 0.25d × 0.075d,
-    // minute 0.36d × 0.05d, both in the foreground ink), and a small
-    // centre dot. The second hand stays as a slim muted ink hand so the
-    // shared 260ms OutBack glide remains visible without colour noise.
+
     let cs = look.dp(52.0);
     let dial_x = card.right() - look.dp(16.0) - cs;
     let dial_y = card.y + look.dp(14.0);
@@ -166,9 +137,6 @@ fn saved_card(
         FontFamily::Sans,
     );
 
-    // Tonal step toward the ink so the scalloped face reads against the
-    // card without an outline (Lucid dial = container tone stepped from
-    // the row ground).
     let dial_rgb = [
         (bg_rgb[0] as f32 + (ink_rgb[0] as f32 - bg_rgb[0] as f32) * 0.22).round() as u8,
         (bg_rgb[1] as f32 + (ink_rgb[1] as f32 - bg_rgb[1] as f32) * 0.22).round() as u8,
@@ -184,15 +152,11 @@ fn saved_card(
     );
     if let Some(zt) = zt {
         let h_ang = (((zt.hour % 12) as f32 + zt.minute as f32 / 60.0) / 12.0) * TAU;
-        // Minute hand advances smoothly with the eased second hand instead
-        // of stepping once per minute/second (Lucid minuteDeg includes
-        // the seconds fraction).
+
         let m_ang = (f32::from(zt.minute) * 6.0 + state.second_angle_deg() / 60.0).to_radians();
         draw_hand(scene, mcx, mcy, h_ang, cs * 0.25, cs * 0.075, ink);
         draw_hand(scene, mcx, mcy, m_ang, cs * 0.36, cs * 0.05, ink);
-        // Slim muted second hand with a short counterweight tail; its
-        // 260ms OutBack glide comes from the shared animation state, so
-        // every mini dial ticks in unison without snapping.
+
         let s_ang = state.second_angle_deg().to_radians();
         let sec_thick = (cs * 0.024).max(look.dp(1.0));
         let sec_color = with_alpha(ink, 0.45);
@@ -233,8 +197,7 @@ fn saved_card(
         }
         _ => ("–:––".to_owned(), "Looking it up…".to_owned()),
     };
-    // Dominant digital time lower-left (Google Clock world-card hierarchy),
-    // offset line beneath it, both clear of the bottom corner arc.
+
     scene.text(
         card.x + inset_x,
         card.bottom() - look.dp(60.0),
@@ -253,8 +216,7 @@ fn saved_card(
         with_alpha(ink, 0.78),
         FontFamily::Sans,
     );
-    // Comfortably sized remove target, inset from both edges so neither the
-    // glyph nor its hover circle touches the corner curve.
+
     let rm_size = look.dp(32.0);
     let rm_r = Rect {
         x: card.right() - look.dp(12.0) - rm_size,
@@ -263,8 +225,7 @@ fn saved_card(
         h: rm_size,
     };
     let rm_hit = ClockHit::WorldRemove(tz.to_owned());
-    // `push_hits` is false while the chooser sheet covers this card: the
-    // glyph still paints (under the sheet) but must not hover or click.
+
     if push_hits {
         state_overlay(scene, rm_r, look.dp(16.0), theme, &rm_hit, state);
     }
@@ -304,21 +265,9 @@ pub fn paint_world(
     let ink = rgba(theme.on_surface, 1.0);
     let sub_ink = with_alpha(ink, 0.68);
 
-    // The chooser is a sheet that slides up from the foot of the viewport
-    // (`world_slide()` is already eased by the state tick). The saved layer —
-    // "Add a city" header + saved cards — paints *underneath* for the whole
-    // transition, and the chooser paints a panel-coloured sheet from its
-    // top edge to the viewport foot, so saved clocks are progressively
-    // wiped over (never popped in/out) and the gaps between chooser chips
-    // show a stable background instead of whatever the sheet covers.
-    // Inputs: saved-layer hits only where the sheet has not reached yet;
-    // chooser hits only once the sheet has fully settled open. Everything
-    // paints into the caller's viewport-clipped layer, so partially slid
-    // elements are cropped by the scissor, never culled.
     let slide = state.world_slide().clamp(0.0, 1.0);
     let chooser_visible = state.world_searching && (state.world_open || slide > 0.001);
-    // The sheet is page 1 of the vertical slide view: its offset is
-    // `(1 - position) * viewport.h`, i.e. down one viewport when closed.
+
     let chooser_vp = Rect {
         y: vp.y + state.world_sheet.offset(1, vp.h),
         ..vp
@@ -328,20 +277,13 @@ pub fn paint_world(
     let saved_visible = slide < 0.999;
     let uncovered = |r: Rect| !chooser_visible || r.bottom() <= chooser_vp.y;
 
-    // ---- header row: add/search affordance ----
     let header_h = look.dp(40.0);
-    // Chooser content insets from the sheet edges (the close pill,
-    // grid, pager chevrons and footer all sat flush against them).
+
     let edge_pad = look.dp(18.0);
     let top_pad = look.dp(12.0);
     let content_y = chooser_vp.y + top_pad + header_h + gap;
     let saved_y = vp.y + header_h + gap;
 
-    // ---- saved layer (underneath the chooser sheet) ----
-    // Painted into a separate under-layer scene when the sheet is present:
-    // within one scene the renderer batches rects/shapes/texts separately,
-    // so saved texts/dials would draw over the sheet. As its own layer
-    // (composited below the chooser layer) the sheet truly covers them.
     if saved_visible {
         let saved_scene: &mut Scene = match under {
             Some(u) => u,
@@ -456,15 +398,7 @@ pub fn paint_world(
     }
 
     if chooser_visible {
-        // Sliding sheet background: a full viewport-height panel-tone sheet
-        // whose top edge travels with the chooser content. The part below
-        // the viewport foot is cropped by the layer clip, so the visible
-        // background wipes over the saved layer on the way in and retreats
-        // with the content on the way out — it never stays static behind
-        // the chips. Opaque on purpose: a translucent sheet lets the saved
-        // cards ghost through behind the chips mid-slide. Rounded top
-        // corners make the wipe edge read as a rising card passing over
-        // the saved header (e.g. the "Add a city" pill), not a hard cut.
+
         let sheet_r = look.rad(20.0);
         scene.round_rect_radii(
             vp.x,
@@ -474,8 +408,7 @@ pub fn paint_world(
             [sheet_r, sheet_r, 0.0, 0.0],
             rgba(theme.surface_container, 1.0),
         );
-        // X sits at the left edge; the search field fills the rest. Both are
-        // the same 40dp pill height so the header row stays optically level.
+
         let close_w = look.dp(40.0);
         let header_gap = look.dp(8.0);
         let close_r = Rect {
@@ -562,11 +495,7 @@ pub fn paint_world(
     }
 
     if chooser_visible {
-        // ---- all matching zones: a 3×4 page of the circular gallery ----
-        // Pages paint at the continuous position (`world_pager.position()`):
-        // settled it is exactly the target page; mid-drag or mid-settle the
-        // floor and ceil pages slide through the viewport together and are
-        // cropped by the layer clip, so paging never jumps or pops.
+
         let all = state.world_results(usize::MAX);
         let total = all.len();
         let pages = state.world_page_count().max(1);
@@ -579,10 +508,7 @@ pub fn paint_world(
         let footer_h = look.dp(18.0);
         let footer_gap = look.dp(8.0);
         let bottom_pad = edge_pad;
-        // Fill the viewport height instead of leaving a dead band under the
-        // footer: four rows + footer sit in one balanced block, with chip
-        // height clamped so short viewports stay compact and tall ones do
-        // not stretch the cards out of proportion.
+
         let grid_avail =
             (chooser_vp.h - top_pad - header_h - gap - footer_gap - footer_h - bottom_pad).max(0.0);
         let min_chip_h = (text_block_h + look.dp(16.0)).max(look.dp(56.0));
@@ -591,9 +517,7 @@ pub fn paint_world(
         let grid_h = 4.0 * chip_h + 3.0 * chip_gap;
         let grid_bottom = content_y + grid_h;
         let footer_cy = grid_bottom + footer_gap + footer_h * 0.5;
-        // Chevron space is reserved, not overlaid: the grid insets by the
-        // nav button plus margin on both sides, so chips never slide under
-        // the pager arrows at rest.
+
         let nav_size = look.dp(32.0);
         let nav_reserve = nav_size + look.dp(8.0);
         let grid_cw =
@@ -627,8 +551,7 @@ pub fn paint_world(
                 );
             }
         }
-        // A background hit keeps clicks in empty grid space from closing the
-        // dialog and gives the paging drag a surface.
+
         let grid_r = Rect {
             x: grid_x0,
             y: content_y,
@@ -642,8 +565,7 @@ pub fn paint_world(
             if p >= pages {
                 continue;
             }
-            // Full viewport width (not the inset grid width) so chips
-            // track the dragging finger 1:1 mid-page-turn.
+
             let page_off = state.world_pager.offset(p, vp.w);
             let start = p * ClockDialogState::WORLD_PAGE_SIZE;
             let page_results = &all[start..(start + ClockDialogState::WORLD_PAGE_SIZE).min(total)];
@@ -656,8 +578,7 @@ pub fn paint_world(
                     w: grid_cw,
                     h: chip_h,
                 };
-                // Keep partial intersections: the clipped layer crops them, so
-                // chips slide through the edge instead of popping.
+
                 if !overlaps(chip, vp) {
                     continue;
                 }
@@ -710,17 +631,13 @@ pub fn paint_world(
                     FontFamily::Icons,
                     TextAnchor::Center,
                 );
-                // Only the target page accepts hits (the neighbouring page
-                // sliding in is visual only); a tap still lands because the
-                // target page's chips follow the finger during a drag.
+
                 if interactive && p == page {
                     hits.push((chip, hit));
                 }
             }
         }
 
-        // Chevron arrows in the reserved edge space, vertically centred on
-        // the four-row grid and dimmed when out of pages.
         let nav_y = content_y + (grid_h - nav_size) * 0.5;
         for (hit, x, enabled, icon) in [
             (
@@ -772,10 +689,6 @@ pub fn paint_world(
             }
         }
 
-        // No dot row: the catalog runs to dozens of pages, far past
-        // any bounded dot strip. The page label sits on a centred footer row
-        // under the grid, with the query match count end-aligned to the
-        // viewport edge (never past it).
         let page_label = format!("Page {} of {}", page + 1, pages);
         let page_r = Rect {
             x: chooser_vp.x + edge_pad,
@@ -794,7 +707,7 @@ pub fn paint_world(
                 FontFamily::Sans,
                 TextAnchor::Center,
             );
-            // The footer carries the match count only for a real query.
+
             if !state.world_query.trim().is_empty() {
                 let footer_label = if total == 1 {
                     "1 match".to_owned()

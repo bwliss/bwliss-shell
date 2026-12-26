@@ -51,7 +51,6 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (y, m as u32, d as u32)
 }
 
-/// Formats local clock data from a Unix timestamp and UTC offset.
 pub fn clock_parts(now_secs: i64, utc_offset_secs: i32, clock_24h: bool) -> ClockParts {
     let local = now_secs.saturating_add(i64::from(utc_offset_secs));
     let days = local.div_euclid(86_400);
@@ -100,10 +99,6 @@ pub fn format_utc_date(now_secs: i64) -> String {
     clock_parts(now_secs, 0, true).date
 }
 
-// ---------------------------------------------------------------------------
-// PAM authentication helper (no C ABI linking; external helper only)
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuthResult {
     Success,
@@ -111,8 +106,6 @@ pub enum AuthResult {
     Error(String),
 }
 
-/// Authentication request. `Debug` redacts the password; the secret is kept
-/// private and only exposed via [`AuthRequest::password`] for the worker.
 pub struct AuthRequest {
     pub service: String,
     pub username: String,
@@ -167,7 +160,6 @@ impl PartialEq for AuthRequest {
 
 impl Eq for AuthRequest {}
 
-/// Pluggable backend. Implementations must not log or persist the password.
 pub trait AuthBackend: Send {
     fn authenticate(&mut self, request: &AuthRequest) -> AuthResult;
 }
@@ -189,10 +181,6 @@ impl PamHelperKind {
     }
 }
 
-/// An external PAM conversation helper. Preferred: `pamtester <service>
-/// <user> authenticate` with the password on stdin. Fallback:
-/// `kcheckpass -c <user>`. `$BWLISS_PAM_HELPER <service> <user>` (password on
-/// stdin) overrides detection for custom deployments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PamHelper {
     pub kind: PamHelperKind,
@@ -276,8 +264,6 @@ impl PamHelper {
         command
     }
 
-    /// Runs the helper with the password on stdin (never in argv) and maps the
-    /// exit status to an [`AuthResult`]. Output is bounded before parsing.
     fn authenticate(&self, request: &AuthRequest) -> AuthResult {
         let mut command = self.command_for(request);
         command
@@ -296,7 +282,7 @@ impl PamHelper {
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(request.password().as_bytes());
             let _ = stdin.write_all(b"\n");
-            // Dropping stdin closes the pipe so the helper sees EOF.
+
         }
         let output = match child.wait_with_output() {
             Ok(output) => output,
@@ -309,17 +295,10 @@ impl PamHelper {
     }
 }
 
-/// Direct libpam backend via libsystematics (shared with KitWM's
-/// emergency lock): talks to PAM in-process, so unlocking never depends
-/// on an external `pamtester`/`kcheckpass` binary existing on the distro
-/// (Arch ships neither in its official repositories).
 pub struct LibPamBackend {
     pub service: String,
 }
 
-/// Runs one PAM authentication for `service`. Authentication failures map
-/// to [`AuthResult::Failed`] with an empty message (the lockscreen adds
-/// its tries-left copy); every other failure is an [`AuthResult::Error`].
 pub fn libpam_authenticate(service: &str, username: &str, password: &str) -> AuthResult {
     match systematics::pam::authenticate(service, username, password) {
         systematics::pam::PamOutcome::Success => AuthResult::Success,
@@ -334,10 +313,6 @@ impl AuthBackend for LibPamBackend {
     }
 }
 
-/// Maps a helper's output/exit code to an [`AuthResult`]. Exit code 0 is
-/// success; 1 is a failed attempt with the helper's last line as copy; other
-/// codes are treated as an unavailable/broken helper. Output is truncated to
-/// 200 characters and stripped of control characters.
 pub fn parse_helper_result(stdout: &[u8], stderr: &[u8], exit_code: Option<i32>) -> AuthResult {
     if exit_code == Some(0) {
         return AuthResult::Success;
@@ -382,8 +357,6 @@ impl AuthBackend for MissingBackend {
     }
 }
 
-/// First executable named `name` on `$PATH` (the hardcoded prefixes in
-/// [`PamHelper::detect_with_service`] miss `~/.local/bin` installs).
 fn find_on_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
@@ -400,9 +373,6 @@ pub struct PamReply {
     pub result: AuthResult,
 }
 
-/// Background authentication worker. At most one request runs at a time; a
-/// bounded channel carries the result back. `abort` invalidates the in-flight
-/// reply (the helper thread is left to finish and its result is discarded).
 pub struct PamAuth {
     pub backend: Arc<Mutex<Box<dyn AuthBackend>>>,
     pub tx: Sender<PamReply>,
@@ -433,22 +403,16 @@ impl PamAuth {
         }
     }
 
-    /// Worker using direct libpam for `service`.
     pub fn detected() -> Self {
         Self::detected_with_service(PAM_SERVICE_DEFAULT)
     }
 
-    /// Worker for an explicit PAM service name. Direct libpam is the
-    /// primary backend (no external helper needed); the helper chain is
-    /// kept only for exotic deployments via
-    /// [`Self::detected_with_helper_fallback`].
     pub fn detected_with_service(service: &str) -> Self {
         Self::new(Box::new(LibPamBackend {
             service: service.to_owned(),
         }))
     }
 
-    /// Worker using the first available external PAM helper.
     pub fn detected_with_helper_fallback() -> Self {
         match PamHelper::detect() {
             Some(helper) => Self::new(Box::new(CommandBackend { helper })),
@@ -468,9 +432,6 @@ impl PamAuth {
         self.in_flight
     }
 
-    /// Starts an authentication request. Returns `None` if one is already in
-    /// flight. The password is moved into the worker thread and dropped when
-    /// `authenticate` returns.
     pub fn submit(&mut self, request: AuthRequest) -> Option<u64> {
         if self.in_flight.is_some() {
             return None;
@@ -496,7 +457,6 @@ impl PamAuth {
         Some(id)
     }
 
-    /// Invalidates the current request; any late reply is ignored.
     pub fn abort(&mut self) {
         self.in_flight = None;
         self.immediate = None;
@@ -517,7 +477,6 @@ impl PamAuth {
         }
     }
 
-    /// Non-blocking poll used by the Wayland event loop.
     pub fn poll(&mut self) -> Option<(u64, AuthResult)> {
         loop {
             if let Some(reply) = self.immediate.take() {
@@ -537,7 +496,6 @@ impl PamAuth {
         }
     }
 
-    /// Blocking wait with timeout (handy for tests and synchronous callers).
     pub fn wait(&mut self, timeout: Duration) -> Option<(u64, AuthResult)> {
         if let Some(done) = self.poll() {
             return Some(done);

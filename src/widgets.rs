@@ -50,10 +50,9 @@ pub const MAX_LAID_SCALE: f32 = 2.0;
 pub const MIN_POS: f32 = -10000.0;
 pub const MAX_POS: f32 = 10000.0;
 
-/// The reference canvas Lucid presets and saved widget boards are laid out on.
 pub const LAYOUT_REF_W: f32 = 1920.0;
 pub const LAYOUT_REF_H: f32 = 1080.0;
-/// Lucid's widget-layer mask has twenty slots per output.
+
 pub const MAX_WIDGETS: usize = 20;
 pub const EDIT_MIN_ZOOM: f32 = 0.75;
 pub const EDIT_MAX_ZOOM: f32 = 1.75;
@@ -141,7 +140,7 @@ mod tests {
             (20.0, 483.0, 201.0, 255.0)
         );
         assert!(media.bare);
-        // The visualiser is hand-resizable, so laidScale does not shrink its stored box.
+
         let visualiser = by_id("w11");
         assert_eq!(
             (visualiser.x, visualiser.y, visualiser.w, visualiser.h),
@@ -163,7 +162,7 @@ mod tests {
             (clock.x, clock.y, clock.w, clock.h),
             (291.0, 229.0, 187.0, 201.0)
         );
-        // zOrder ordering for painting: 126,128,131,133,135,138,139.
+
         let order: Vec<&str> = layouts.iter().map(|l| l.uid.as_str()).collect();
         assert_eq!(order, ["w14", "w18", "w15", "w4", "w3", "w9", "w11"]);
     }
@@ -176,11 +175,11 @@ mod tests {
         inst.wy = -400.0;
         inst.zoom = 1.25;
         let layout = board.layout_of(&inst, 1920.0, 1080.0, 1.0);
-        // 255 * 1.25 = 318.75 -> 319; 260 * 1.25 = 325
+
         assert_eq!((layout.w, layout.h), (319.0, 325.0));
         assert_eq!(layout.x, 1920.0 - 319.0);
         assert_eq!(layout.y, 0.0);
-        // A card wider than the screen pins to the top-left rather than going negative.
+
         inst.wx = 50.0;
         inst.wy = 50.0;
         inst.zoom = 4.0;
@@ -204,7 +203,7 @@ mod tests {
         }"#;
         let board = WidgetBoard::parse(json.as_bytes()).unwrap();
         assert_eq!(board.laid_scale, MAX_LAID_SCALE);
-        // duplicate uid skipped, empty uid skipped, unknown skipped, null skipped
+
         let ids: Vec<&str> = board.instances.iter().map(|i| i.uid.as_str()).collect();
         assert_eq!(ids, ["a", "b", "c", "d"]);
         let clock = board.instance("a").unwrap();
@@ -253,15 +252,14 @@ mod tests {
 
     #[test]
     fn weather_kinds_match_lucid_kindfor_bands() {
-        // Day/night variants for the clear and partly bands.
+
         assert_eq!(weather_kind(0).icon_name(false), "wb_sunny");
         assert_eq!(weather_kind(0).icon_name(true), "bedtime");
         for code in 1..=3 {
             assert_eq!(weather_kind(code).icon_name(false), "partly_cloudy_day");
             assert_eq!(weather_kind(code).icon_name(true), "partly_cloudy_night");
         }
-        // Sequential Lucid thresholds, including codes the old WMO
-        // ranges left to the cloud fallback.
+
         assert_eq!(weather_kind(4).icon_name(false), "foggy");
         assert_eq!(weather_kind(45).icon_name(false), "foggy");
         assert_eq!(weather_kind(48).icon_name(false), "foggy");
@@ -281,11 +279,11 @@ mod tests {
     #[test]
     fn date_math_known_dates() {
         let dec18 = DateTime::new(2026, 12, 18, 15, 9, 0).unwrap();
-        assert_eq!(dec18.weekday(), 4); // Friday, Monday = 0
+        assert_eq!(dec18.weekday(), 4);
         assert_eq!(dec18.weekday_name(), "Friday");
         assert_eq!(dec18.month_name(), "December");
         assert_eq!(dec18.short_weekday_name(), "Fri");
-        // 2026-12-18T15:09:00Z round trip
+
         let unix = dec18.naive_unix_seconds();
         assert_eq!(DateTime::from_unix(unix, 0), dec18);
         assert_eq!(
@@ -314,7 +312,7 @@ mod tests {
         }];
         let cells = month_cells(2026, 12, today, true, &marks);
         assert_eq!(cells.len(), 42);
-        // Monday-first: Nov 30 leads, Dec 1 is index 1, Dec 18 is index 18.
+
         assert_eq!((cells[0].month, cells[0].day), (11, 30));
         assert!(cells[0].other_month);
         assert_eq!((cells[1].month, cells[1].day), (12, 1));
@@ -322,7 +320,7 @@ mod tests {
         assert!(cells[18].today && !cells[18].other_month);
         assert!(cells[20].marked);
         assert_eq!(cells.iter().filter(|c| c.today).count(), 1);
-        // Sunday-first starts on Nov 29.
+
         let sunday = month_cells(2026, 12, today, false, &[]);
         assert_eq!((sunday[0].month, sunday[0].day), (11, 29));
         assert_eq!(sunday.iter().position(|c| c.today).unwrap(), 19);
@@ -353,7 +351,7 @@ mod tests {
         data.weather = Some(WeatherInfo::parse_cache(LIVE_WEATHER.as_bytes()).unwrap());
         data.use_24h = false;
         assert_eq!(data.glance_context().unwrap().1, "Sunset 3:52 PM");
-        // Playing media wins over sunset.
+
         data.media = Some(MediaInfo {
             title: "yes, and?".to_string(),
             artist: "Ariana Grande".to_string(),
@@ -364,10 +362,10 @@ mod tests {
             data.glance_context().unwrap(),
             ("music_note", "yes, and? · Ariana Grande".to_string())
         );
-        // Paused media falls through to sunset.
+
         data.media.as_mut().unwrap().playing = false;
         assert_eq!(data.glance_context().unwrap().1, "Sunset 3:52 PM");
-        // Low battery wins over weather.
+
         data.battery = Some(BatteryInfo {
             percent: 15,
             charging: false,
@@ -382,7 +380,7 @@ mod tests {
         data.battery.as_mut().unwrap().charging = true;
         data.battery.as_mut().unwrap().state = BatteryState::Charging;
         assert_eq!(data.glance_context().unwrap().1, "Sunset 3:52 PM");
-        // Upcoming event wins over everything.
+
         data.agenda_next = Some(AgendaEvent {
             title: "Team call".to_string(),
             when: DateTime::new(2026, 12, 18, 15, 34, 0).unwrap(),
@@ -392,7 +390,7 @@ mod tests {
             data.glance_context().unwrap(),
             ("event", "Team call · in 25 min".to_string())
         );
-        // Rain after sunset when sunset has passed.
+
         data.agenda_next = None;
         data.battery = None;
         data.use_24h = true;
@@ -415,7 +413,7 @@ mod tests {
         assert_eq!(report.days.len(), 3);
         assert_eq!(report.days[1].month, 12);
         assert_eq!(report.days[2].level, 4);
-        // User mismatch keeps the previous answer hidden behind Loading.
+
         assert_eq!(
             GithubStatus::from_answer(answer.as_bytes(), "someone"),
             GithubStatus::Loading
@@ -440,7 +438,7 @@ mod tests {
             GithubError::NotFound.message("buwryme"),
             "No GitHub user called buwryme"
         );
-        // Missing level is derived from count.
+
         let derived =
             GithubReport::parse_answer(br#"{"ok":true,"user":"u","days":[["2026-01-01",7]]}"#)
                 .unwrap();
@@ -514,7 +512,7 @@ mod tests {
     #[test]
     fn layouts_scale_to_small_and_large_outputs_without_overlap() {
         let board = live_board();
-        // 1280x800 previously clamped GitHub (y 748) up under Media (y 483..738).
+
         for (sw, sh) in [
             (1280.0_f32, 800.0_f32),
             (1024.0, 768.0),
@@ -604,7 +602,7 @@ mod tests {
         assert_eq!(uid, "w1");
         assert_eq!(board.instance(&uid).unwrap().variant, "digital");
         assert_eq!(board.instance(&uid).unwrap().bw, 280.0);
-        // Invalid variant falls back to the kind default.
+
         let vis = board
             .add_widget(WidgetKind::Visualiser, "bogus", 0.0, 800.0, "HDMI-A-1")
             .unwrap();
@@ -639,7 +637,7 @@ mod tests {
         assert!(z > board.instance(&vis).unwrap().z_order);
         assert!(board.remove_widget(&vis));
         assert!(board.instance(&vis).is_none());
-        // Capacity is Lucid's 20 cards.
+
         while board.instances.len() < MAX_WIDGETS {
             assert!(board
                 .add_widget(WidgetKind::Glance, "line", 0.0, 0.0, "")
@@ -653,21 +651,21 @@ mod tests {
     #[test]
     fn snapping_matches_lucid_candidates_and_gap() {
         let other = (400.0, 300.0, 200.0, 100.0);
-        // Left edge snaps to the other card's right edge + 16px gap.
+
         let s = snap_widget_position(1920.0, 1080.0, 100.0, 80.0, 617.0, 500.0, &[other], true);
         assert!((s.x - 616.0).abs() < 1e-3);
         assert_eq!(s.guide_x, None);
-        // Right edge aligns with other card's right edge and shows a guide.
+
         let s = snap_widget_position(1920.0, 1080.0, 100.0, 80.0, 497.0, 500.0, &[other], true);
         assert!((s.x - 500.0).abs() < 1e-3);
         assert_eq!(s.guide_x, Some(600.0));
-        // Screen margin and centre candidates.
+
         let s = snap_widget_position(1920.0, 1080.0, 100.0, 80.0, 23.0, 495.0, &[], true);
         assert_eq!(s.x, 20.0);
         assert_eq!(s.guide_x, Some(20.0));
         assert!((s.y - 500.0).abs() < 1e-3);
         assert_eq!(s.guide_y, Some(540.0));
-        // Clamps to the board even with snapping disabled.
+
         let off = snap_widget_position(800.0, 600.0, 100.0, 80.0, -50.0, 900.0, &[], false);
         assert_eq!((off.x, off.y), (0.0, 520.0));
         assert_eq!((off.guide_x, off.guide_y), (None, None));
@@ -702,7 +700,6 @@ mod tests {
         assert!(edit.pointer_release(&board));
         assert!(edit.guide_x.is_none());
 
-        // Bottom-right grip resize on the selected visualiser.
         let hit = edit.begin_pointer(&mut board, 600.0, 260.0, 1920.0, 1080.0, 1.0);
         assert_eq!(
             hit,
@@ -717,14 +714,12 @@ mod tests {
         assert_eq!((v.wx, v.wy), (200.0, 160.0));
         edit.pointer_release(&board);
 
-        // Locked cards ignore drags.
         assert!(board.set_pinned("c", true));
         let locked = edit.begin_pointer(&mut board, 720.0, 120.0, 1920.0, 1080.0, 1.0);
         assert!(matches!(locked, EditHit::Widget { locked: true, .. }));
         assert!(!edit.is_dragging());
         assert_eq!(board.instance("c").unwrap().wx, 700.0);
 
-        // Add/remove/configure and revert restore the entry snapshot.
         let d = edit
             .add_widget(&mut board, WidgetKind::Glance, "line", 40.0, 40.0, "")
             .unwrap();
@@ -736,7 +731,6 @@ mod tests {
         assert_eq!(board.instances.len(), 2);
         assert_eq!(board.instance("v").unwrap().bw, 400.0);
 
-        // Save/load through a temp path, then exit clears transient state.
         let seq = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -877,7 +871,7 @@ mod tests {
         assert!(photo.kind.bare_variant("shape"));
 
         let text = board.to_json_string().unwrap();
-        // Unknown instance and unknown clock opt survive verbatim.
+
         assert!(text.contains("hologram"), "unknown instance preserved");
         assert!(text.contains("futureBrandKey"), "unknown opt preserved");
         assert!(text.contains("Buy milk"), "note text preserved");
@@ -888,7 +882,7 @@ mod tests {
         assert_eq!(again.saved, board.saved);
         assert_eq!(again.last, board.last);
         assert_eq!(again.preset, "mine");
-        // Todo serialises back to Lucid's string format exactly.
+
         let todo2 = again.instance("t1").unwrap();
         assert_eq!(
             todo_items_to_opt(&todo2.opts.todo_items),
@@ -898,7 +892,7 @@ mod tests {
 
     #[test]
     fn progress_and_sun_math() {
-        // Friday 18 Dec 2026, 15:00.
+
         let now = DateTime::new(2026, 12, 18, 15, 0, 0).unwrap();
         assert!((progress_fraction(now, ProgressSpan::Day, true) - 0.625).abs() < 1e-6);
         assert!((progress_fraction(now, ProgressSpan::Week, true) - (4.625 / 7.0)).abs() < 1e-6);
@@ -908,12 +902,11 @@ mod tests {
         assert_eq!((doy, total), (351, 365));
         let year_frac = progress_fraction(now, ProgressSpan::Year, true);
         assert!((year_frac - (351.625 / 365.0)).abs() < 1e-6, "{year_frac}");
-        // Bounds at span edges.
+
         let midnight = DateTime::new(2026, 1, 1, 0, 0, 0).unwrap();
         assert_eq!(progress_fraction(midnight, ProgressSpan::Day, true), 0.0);
         assert!((progress_fraction(midnight, ProgressSpan::Year, true)).abs() < 1e-6);
 
-        // Sun: rise 08:01, set 15:52.
         let morning = sun_position(9 * 60, 481, 952, 482);
         assert!(morning.up && !morning.next_is_sunset || morning.next_is_sunset);
         assert!(morning.next_is_sunset);
@@ -968,7 +961,7 @@ mod tests {
         assert_eq!(format_stopwatch_ms(83_450), "1:23.45");
 
         assert_eq!(format_network_rate(1_468_006.0, false), "1.4 MB/s");
-        assert_eq!(format_network_rate(1_468_006.0, true), "12 Mb/s"); // Lucid rounds at >=10
+        assert_eq!(format_network_rate(1_468_006.0, true), "12 Mb/s");
         assert_eq!(format_network_rate(512.0, false), "512 B/s");
         assert_eq!(format_network_rate(0.0, false), "0 B/s");
 
@@ -1022,7 +1015,7 @@ mod tests {
         assert_eq!(w.days[0].pop, 70);
         assert_eq!(w.days[0].max_f, 70);
         assert_eq!(w.hours.len(), 2);
-        assert_eq!(w.hours[1].temp_f, 63); // derived from C
+        assert_eq!(w.hours[1].temp_f, 63);
         assert!(!w.hours[1].is_day);
         assert_eq!(w.sampled_hours().len(), 1);
         assert_eq!(w.feels_text(false), "64°");
@@ -1060,7 +1053,7 @@ mod tests {
         };
         g1.last_played = 200;
         let recent = games_ordered(&[g1.clone(), g2.clone()], false);
-        assert_eq!(recent[0].name, "alpha"); // tie: name order
+        assert_eq!(recent[0].name, "alpha");
         let named = games_ordered(&[g1, g2], true);
         assert_eq!(named[0].name, "alpha");
         assert_eq!(named[1].name, "Beta");
@@ -1072,7 +1065,6 @@ mod tests {
         assert_eq!(photo_pick(5, 900 * 7, 15), 2);
         assert_eq!(photo_date_label(0), "");
 
-        // scan_photos filters by extension and sorts by mtime.
         let seq = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -1148,7 +1140,7 @@ mod tests {
         assert!(board.set_option(&batt, "warnLow", "false"));
         assert!(!board.instance(&batt).unwrap().opts.warn_low);
         assert!(!board.set_option(&batt, "nonsenseKey", "1"));
-        // Variant cycling walks every catalogue face.
+
         let mut seen = Vec::new();
         for _ in 0..4 {
             assert!(board.cycle_variant(&batt));
@@ -1178,12 +1170,12 @@ mod tests {
     #[test]
     fn resize_grips_are_edge_strips_like_lucid() {
         use ResizeHandle::*;
-        // Card at (100,100) 400x200, grip 12.
+
         assert!(Right.hit(498.0, 200.0, 100.0, 100.0, 400.0, 200.0, 12.0));
         assert!(Top.hit(300.0, 104.0, 100.0, 100.0, 400.0, 200.0, 12.0));
         assert!(BottomRight.hit(498.0, 298.0, 100.0, 100.0, 400.0, 200.0, 12.0));
         assert!(BottomLeft.hit(104.0, 298.0, 100.0, 100.0, 400.0, 200.0, 12.0));
-        // Centre belongs to no grip; mid-edge strips stop at the corners.
+
         assert!(!Right.hit(300.0, 200.0, 100.0, 100.0, 400.0, 200.0, 12.0));
         assert!(!Top.hit(104.0, 104.0, 100.0, 100.0, 400.0, 200.0, 12.0));
         assert!(!Right.hit(498.0, 104.0, 100.0, 100.0, 400.0, 200.0, 12.0));
@@ -1202,7 +1194,7 @@ mod tests {
         edit.enter(&board, 1920.0, 1080.0);
         assert!(edit.apply_marquee(&board, (50.0, 50.0, 1200.0, 400.0), 1920.0, 1080.0, 1.0));
         assert!(edit.is_selected(&a) && edit.is_selected(&b));
-        // Locked cards never join the set.
+
         board.set_pinned(&b, true);
         edit.apply_marquee(&board, (50.0, 50.0, 1200.0, 400.0), 1920.0, 1080.0, 1.0);
         assert!(!edit.is_selected(&b));
@@ -1237,7 +1229,7 @@ mod tests {
             board.instance(&a).unwrap().wx,
             before.instance(&a).unwrap().wx
         );
-        // Revert still restores the entry snapshot and clears the stack.
+
         board.set_position(&a, 999.0, 999.0);
         assert!(edit.revert(&mut board));
         assert!(!edit.can_undo());
@@ -1254,7 +1246,7 @@ mod tests {
             .add_widget(WidgetKind::Clock, "stack", 28.0, 28.0, "")
             .unwrap();
         let (x, y) = free_spot(&board, 187.0, 201.0, 1920.0, 1080.0, 0.0, 0.0, None);
-        // First card occupies the corner; the spot must clear it by 18px.
+
         assert!(x >= 28.0 + 187.0 + 18.0 - 24.0, "x={x}");
         let _ = y;
         let (ax, ay) = free_spot(

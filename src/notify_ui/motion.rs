@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Notification center transition based on the shared bar panel geometry.
+//! Notification center transition based on the shared bar panel.
 
 use std::time::Instant;
 
@@ -19,8 +19,7 @@ pub struct ShadeMotion {
 }
 
 impl ShadeMotion {
-    /// A retained sample lets closing during entry, or reopening during exit,
-    /// start at the geometry and opacity that were actually presented.
+
     pub fn frame(
         &mut self,
         scene: &Scene,

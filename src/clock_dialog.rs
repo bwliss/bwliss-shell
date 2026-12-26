@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Native Lucid-style Clock dialog (`Today`, `Calendar`, `Timer`, `Stopwatch`, `World`).
+//! Native Lucid-style Clock dialog (`Today`, `Calendar`, `Timer`.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::fs;
@@ -44,26 +44,21 @@ const TIMER_PRESETS: &[(u64, &str)] = &[
     (1500, "25 min"),
     (3600, "1 h"),
 ];
-// World-clock zones and offsets come from the timezone catalog in
-// `timezones.rs` (IANA online cache + system tzdata), never a short
-// hardcoded list.
 
 pub struct ClockUi {
     pub scene: Scene,
     pub sliding_content: Option<Scene>,
-    /// Saved-layer scene composited *below* `sliding_content` (World
-    /// chooser transitions only; see `paint_world`).
+
     pub under_content: Option<Scene>,
     #[allow(dead_code)]
     pub panel: Rect,
-    /// Page viewport the tab/chooser layers are clipped to.
+
     pub vp: Rect,
     hits: Vec<(Rect, ClockHit)>,
 }
 
 impl ClockUi {
-    /// Topmost hit entry (rect + hit) at a point, for press-ripple capture
-    /// (the rect is the parent element's painted bounds at press time).
+
     pub fn hit_entry(&self, x: f32, y: f32) -> Option<(Rect, ClockHit)> {
         self.hits
             .iter()
@@ -98,9 +93,7 @@ fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
 }
 
 fn weather_icon_and_label(code: u16, is_day: bool) -> (&'static str, &'static str) {
-    // Bands follow Lucid `WeatherSource.kindFor` thresholds (see
-    // `widgets::weather_kind`); only the badge glyph names and labels
-    // are local to this dialog.
+
     match code {
         0 => (if is_day { "sunny" } else { "clear_night" }, "Clear"),
         1..=3 => (
@@ -179,11 +172,6 @@ fn state_overlay(
     paint_ripple(scene, r, rad, theme, hit, state);
 }
 
-/// Paints the in-flight press ripple for `hit` clipped to this element's
-/// exact rect/radius (Lucid `StateLayer`, mirroring Configure System):
-/// the wave grows from the press point recorded relative to the parent
-/// rect, so it tracks the parent through chooser slides, paging drags,
-/// settles and the dialog entrance transform — never an overlay orphan.
 fn paint_ripple(
     scene: &mut Scene,
     r: Rect,
@@ -250,7 +238,7 @@ pub fn build_clock_dialog(
         h: panel_h.round(),
     };
     let radius = look.rad(28.0).min(panel.h * 0.5);
-    // Match the control centre panel opacity exactly (shared glass level).
+
     let glass = if look.glass_alpha.is_finite() {
         look.glass_alpha.clamp(0.0, 1.0)
     } else {
@@ -285,7 +273,6 @@ pub fn build_clock_dialog(
         rgba(theme.outline_variant, 0.5),
     );
 
-    // Inline M3 tab bar.
     let tabs_x = panel.x + pad;
     let tabs_y = panel.y + look.dp(10.0);
     let tabs_w = panel.w - pad * 2.0;
@@ -306,8 +293,7 @@ pub fn build_clock_dialog(
         };
         let hit = ClockHit::Tab(tab);
         state_overlay(&mut scene, rect, look.rad(12.0), theme, &hit, state);
-        // Ink follows the same source/destination blend as the icon
-        // fill, so pass-through tabs never flash accent mid-switch.
+
         let fill = state.tab_icon_fill(idx);
         let ink = mix_rgba(
             rgba(theme.on_surface_variant, 1.0),
@@ -360,12 +346,7 @@ pub fn build_clock_dialog(
         h: (panel.bottom() - pad - (tabs_y + tabs_h + tab_gap)).max(120.0),
     };
     let sliding = state.tab_slides.is_animating();
-    // The World chooser slides through the bottom of the viewport. Paint it
-    // into the clipped page layer (never the base scene) so partially
-    // intersecting controls are cropped by the scissor, not culled. The
-    // saved layer goes into a separate under-layer (same clip) composited
-    // below the chooser layer, so the sliding sheet truly covers it —
-    // within one scene, batched texts/shapes would draw over the sheet.
+
     let world_chooser_visible =
         state.world_searching && (state.world_open || state.world_slide() > 0.001);
     let clipped = sliding || world_chooser_visible;
@@ -446,13 +427,7 @@ pub fn clock_entrance_frame(
     look: &LookConfig,
     reduced: bool,
 ) -> (Scene, bool, bool) {
-    // Control-centre rect morph (matching `panel_transition` in the
-    // shell): the panel rect grows/shrinks between the anchor pill and
-    // its settled rect (right edge pinned, radius morphing) while the
-    // unscaled content fades in behind a delay and is clipped to the
-    // morphing rect; 220ms emphasized-accel exit. The scene clip is
-    // intersected with the morph rect so clipped page layers never
-    // spill outside the animated panel.
+
     if reduced {
         return (scene, false, closing_at.is_some());
     }
@@ -645,7 +620,6 @@ mod tests {
                 .unwrap_or(-1.0)
         };
 
-        // Settled on Today: exact 1/0 outlines for the five tab icons.
         state.tab_indicator_pos = 0.0;
         assert_eq!(fill_for(&state, ClockTab::Today), 1.0);
         assert_eq!(fill_for(&state, ClockTab::Calendar), 0.0);
@@ -653,15 +627,12 @@ mod tests {
         assert_eq!(fill_for(&state, ClockTab::Stopwatch), 0.0);
         assert_eq!(fill_for(&state, ClockTab::World), 0.0);
 
-        // Mid-slide between Today and Calendar both icons are half filled.
         state.set_tab(ClockTab::Calendar, false);
         state.tab_indicator_pos = 0.5;
         assert!((fill_for(&state, ClockTab::Today) - 0.5).abs() < 1e-4);
         assert!((fill_for(&state, ClockTab::Calendar) - 0.5).abs() < 1e-4);
         assert_eq!(fill_for(&state, ClockTab::Timer), 0.0);
 
-        // Today -> Timer: the pass-through Calendar tab stays unfilled
-        // even while the indicator travels over it.
         let mut state = ClockDialogState::new(now, "Europe/London");
         state.set_tab(ClockTab::Timer, false);
         state.tab_indicator_pos = 1.0;
@@ -673,7 +644,6 @@ mod tests {
         assert!((fill_for(&state, ClockTab::Timer) - 0.54).abs() < 1e-4);
         assert_eq!(fill_for(&state, ClockTab::World), 0.0);
 
-        // Reduced-motion tab switches land on the exact target position.
         state.set_tab(ClockTab::World, true);
         assert_eq!(state.tab_indicator_pos, ClockTab::World.index() as f32);
         assert_eq!(fill_for(&state, ClockTab::World), 1.0);
@@ -694,7 +664,7 @@ mod tests {
         let look = LookConfig::default();
         let mut state = ClockDialogState::new(now, "Europe/London");
         if state.zone_catalog.len() <= 100 {
-            return; // no system tzdata on this machine
+            return;
         }
         assert!(state.zone_catalog.iter().any(|z| z == "Asia/Tokyo"));
         state.activate(ClockHit::WorldToggleSearch, now, true);
@@ -720,7 +690,7 @@ mod tests {
         if std::path::Path::new("/usr/share/zoneinfo/Asia/Tokyo").exists() {
             assert_eq!(state.zone_offset("Asia/Tokyo"), Some(540));
         }
-        // Duplicate adds are no-ops and keep the persisted CSV unchanged.
+
         assert!(state
             .activate(ClockHit::WorldAddZone("Asia/Tokyo".to_owned()), now, true)
             .is_none());
@@ -742,8 +712,6 @@ mod tests {
         state
     }
 
-    /// True when `expected` is painted as centre-anchored text whose
-    /// anchor point sits on the page viewport's horizontal centre.
     fn centred_page_label(ui: &ClockUi, expected: &str) -> bool {
         [
             Some(&ui.scene),
@@ -770,7 +738,7 @@ mod tests {
         };
         let mut state = world_state();
         assert_eq!(state.world_match_count(), 30);
-        assert_eq!(state.world_page_count(), 3); // 30 zones / 12 = 3 pages
+        assert_eq!(state.world_page_count(), 3);
         assert_eq!(state.world_page_results().len(), 12);
         assert!(state.world_next_page(true) && state.world_next_page(true));
         assert_eq!(state.world_pager.page(), 2);
@@ -783,20 +751,18 @@ mod tests {
         assert_eq!(state.world_pager.page(), 2);
         assert!(state.world_goto_page(0, true));
         assert_eq!(state.world_pager.page(), 0);
-        // Typing a new query returns to the first page.
+
         state.world_goto_page(2, true);
         let edit = glint::text_input::TextEdit::from_parts("Zone1".to_owned(), 5, 5);
         assert!(state.store_world_edit(edit));
         assert_eq!(state.world_pager.page(), 0);
-        // Opening the dialog resets paging and the slide.
+
         state.world_goto_page(1, true);
         state.reset_on_open(now);
         assert_eq!(state.world_pager.page(), 0);
         assert_eq!(state.world_slide(), 0.0);
         assert!(!state.world_open);
 
-        // The painted chooser exposes both chevrons and a centred
-        // page label (no dot row).
         state.set_tab(ClockTab::World, true);
         state.activate(ClockHit::WorldToggleSearch, now, true);
         let theme = ThemePalette::default();
@@ -838,7 +804,7 @@ mod tests {
 
         let edit = glint::text_input::TextEdit::from_parts("Zone1".to_owned(), 5, 5);
         assert!(state.store_world_edit(edit));
-        // Close (X / Escape route to the same hit) defers dismissal.
+
         state.activate(ClockHit::WorldCloseSearch, now, false);
         assert!(!state.world_open);
         assert!(
@@ -848,13 +814,12 @@ mod tests {
         assert_eq!(state.world_query, "Zone1");
         assert!(state.tick(0.05, now, &look, false));
         assert!(state.world_slide() > 0.0);
-        // Reduced motion snaps the slide home and clears the query.
+
         state.tick(0.05, now, &look, true);
         assert_eq!(state.world_slide(), 0.0);
         assert!(!state.world_searching && state.world_query.is_empty());
         assert_eq!(state.world_pager.page(), 0);
 
-        // Adding a zone also slides out, but persists the CSV immediately.
         state.activate(ClockHit::WorldToggleSearch, now, true);
         assert_eq!(state.world_slide(), 1.0);
         let saved = state.activate(ClockHit::WorldAddZone("Test/Zone00".to_owned()), now, false);
@@ -887,7 +852,7 @@ mod tests {
             "reduced release lands exactly"
         );
         assert_eq!(state.world_pager.drag_offset(), 0.0);
-        // Dragging right goes back; a short drag does not change pages.
+
         state.begin_world_drag(20.0, 600.0);
         state.update_world_drag(100.0, false);
         assert!(state.end_world_drag(48.0, 600.0, true));
@@ -896,7 +861,7 @@ mod tests {
         state.update_world_drag(90.0, false);
         assert!(!state.end_world_drag(48.0, 600.0, true));
         assert_eq!(state.world_pager.page(), 0);
-        // Reduced motion has no live follow, only the release snap.
+
         state.begin_world_drag(100.0, 600.0);
         state.update_world_drag(20.0, true);
         assert_eq!(state.world_pager.drag_offset(), 0.0);
@@ -923,8 +888,7 @@ mod tests {
         state.activate(ClockHit::WorldToggleSearch, now, true);
         state.world_goto_page(49, true);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
-        // The footer is just the centred page label: no dot row is
-        // painted or hit-tested no matter how many pages there are.
+
         assert!(
             centred_page_label(&ui, "Page 50 of 50"),
             "page label must be centred"
@@ -960,7 +924,7 @@ mod tests {
             state.world_sheet.seek(slide);
             let ui =
                 build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
-            // The chooser must live in a clipped layer, never the base scene.
+
             let layer = ui
                 .sliding_content
                 .as_ref()
@@ -969,8 +933,7 @@ mod tests {
             assert!(clip[2] > 0.0 && clip[3] > 0.0);
             let clip_bottom = clip[1] + clip[3];
             if slide < 1.0 && slide > 0.0 {
-                // A partially intersecting element survives painting (it is
-                // cropped by the layer clip rather than culled in the painter).
+
                 let partial = layer
                     .rects
                     .iter()
@@ -1026,8 +989,7 @@ mod tests {
     }
 
     fn layer_texts(ui: &ClockUi) -> Vec<String> {
-        // All layers composited for the frame: base, saved under-layer,
-        // chooser layer (closed frames have only the base scene).
+
         let mut out: Vec<String> = ui.scene.texts.iter().map(|t| t.text.clone()).collect();
         if let Some(under) = &ui.under_content {
             out.extend(under.texts.iter().map(|t| t.text.clone()));
@@ -1052,8 +1014,6 @@ mod tests {
         let look = LookConfig::default();
         let mut state = world_four_saved_state();
 
-        // Slide-in: saved clocks + "Add a city" header stay painted (under
-        // the sheet) from the first frame, never vanishing at toggle time.
         state.activate(ClockHit::WorldToggleSearch, now, false);
         assert!(state.world_open && state.world_searching);
         for slide in [0.0, 0.25, 0.5, 0.75] {
@@ -1076,11 +1036,7 @@ mod tests {
                 );
             }
             if slide == 0.5 {
-                // Saved cards live in the under-layer; the chooser sheet in
-                // the layer above it (composited base → under → chooser, so
-                // the sheet truly covers saved texts/dials — within one
-                // scene the renderer's kind-batching would draw saved
-                // texts over the sheet).
+
                 let under = ui
                     .under_content
                     .as_ref()
@@ -1107,8 +1063,7 @@ mod tests {
                     .iter()
                     .find(|r| (r.y - chooser_top).abs() < 0.01 && (r.x - ui.vp.x).abs() < 0.01)
                     .expect("chooser sheet rect");
-                // Full-height sheet travelling with the content; its lower
-                // part extends past the viewport foot and is clip-cropped.
+
                 assert!(
                     (sheet.h - ui.vp.h).abs() < 0.01,
                     "sheet must be full viewport height: {sheet:?}"
@@ -1119,7 +1074,7 @@ mod tests {
                 );
             }
         }
-        // Settled open: saved layer gone entirely.
+
         state.world_sheet.seek(1.0);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         let texts = layer_texts(&ui);
@@ -1130,8 +1085,6 @@ mod tests {
         assert!(!texts.iter().any(|t| t == "Add a city"));
         assert!(texts.iter().any(|t| t == "Zone00"));
 
-        // Slide-out: saved layer is revealed progressively underneath while
-        // the chooser is still visible.
         state.activate(ClockHit::WorldCloseSearch, now, false);
         assert!(!state.world_open && state.world_searching);
         for slide in [0.75, 0.5, 0.25] {
@@ -1148,7 +1101,7 @@ mod tests {
                 "chooser missing on slide-out {slide}"
             );
         }
-        // Fully closed: chooser gone, saved layer settled.
+
         state.tick(0.05, now, &look, true);
         assert!(!state.world_searching && state.world_slide() == 0.0);
         state.set_tab(ClockTab::World, true);
@@ -1204,8 +1157,7 @@ mod tests {
                 "chooser must not accept input mid-slide at {slide}"
             );
         }
-        // Saved remove hits: row 0 stays live while the sheet top is below
-        // it, row 1 (covered at slide 0.5) must not be clickable.
+
         state.world_sheet.seek(0.5);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         assert!(
@@ -1226,7 +1178,7 @@ mod tests {
                 .any(|(_, h)| matches!(h, ClockHit::WorldToggleSearch)),
             "uncovered Add button must stay live during slide-in"
         );
-        // Slide-out mid-way: still no chooser input.
+
         state.activate(ClockHit::WorldCloseSearch, now, false);
         state.world_sheet.seek(0.5);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
@@ -1235,7 +1187,7 @@ mod tests {
             0,
             "chooser must not accept input while sliding out"
         );
-        // Settled open: chips and chevrons live; saved hits gone.
+
         state.activate(ClockHit::WorldToggleSearch, now, true);
         assert_eq!(state.world_slide(), 1.0);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
@@ -1272,7 +1224,6 @@ mod tests {
         let page_w = ui.vp.w;
         assert!(page_w > 0.0);
 
-        // Mid-drag: current and next pages both paint, sliding together.
         state.begin_world_drag(500.0, page_w);
         state.update_world_drag(380.0, false);
         assert_eq!(state.world_pager.drag_offset(), -120.0);
@@ -1293,8 +1244,6 @@ mod tests {
             "page after next must not paint"
         );
 
-        // Release past threshold: target page flips but the painted
-        // position continues from the finger and settles smoothly.
         assert!(state.end_world_drag(48.0, page_w, false));
         assert_eq!(state.world_pager.page(), 1);
         assert!(
@@ -1315,7 +1264,6 @@ mod tests {
         assert_eq!(state.world_pager.position(), 1.0);
         assert!(!state.world_pager.is_animating());
 
-        // Short drag settles back to the same page without a page change.
         state.begin_world_drag(500.0, page_w);
         state.update_world_drag(530.0, false);
         assert!(!state.end_world_drag(48.0, page_w, false));
@@ -1330,7 +1278,6 @@ mod tests {
         }
         assert_eq!(state.world_pager.position(), 1.0);
 
-        // Chevron jumps settle too; reduced motion snaps exactly.
         assert!(state.world_next_page(false));
         assert_eq!(state.world_pager.position(), 1.0);
         assert!(state.world_pager.is_animating());
@@ -1364,8 +1311,6 @@ mod tests {
             .map(|(r, h)| (*r, h.clone()))
             .unwrap();
 
-        // Press on the chip: ripple baked into the chooser layer at the
-        // chip's own rect with the press point local to it.
         state.start_ripple(chip_hit.clone(), (10.0, 12.0), false, 1.0);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         let layer = ui.sliding_content.as_ref().unwrap();
@@ -1382,7 +1327,6 @@ mod tests {
             (ripple_rect.w - chip_rect.w).abs() < 0.1 && (ripple_rect.h - chip_rect.h).abs() < 0.1
         );
 
-        // Drag the gallery: the parent chip (and its ripple) move together.
         state.begin_world_drag(500.0, page_w);
         state.update_world_drag(380.0, false);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
@@ -1399,8 +1343,6 @@ mod tests {
             chip_rect.x - 120.0
         );
 
-        // Tween advances with tick in real time and clears when finished;
-        // reduced motion snaps it off immediately.
         assert!(state.ripple_active());
         state.tick(0.05, now, &look, false);
         assert!(state.ripple_active());
@@ -1463,7 +1405,7 @@ mod tests {
             last.right() <= next.x,
             "last chip must end left of the next chevron"
         );
-        // Chevrons are vertically centred on the four-row grid, not on one row.
+
         let chips: Vec<Rect> = ui
             .hits
             .iter()
@@ -1480,8 +1422,7 @@ mod tests {
             "chevron centre {} must match grid centre {grid_cy}",
             nav.cy()
         );
-        // Footer label sits under the grid (not floating at the bottom) and
-        // the query match count is end-anchored inside the viewport.
+
         let label = ui
             .sliding_content
             .as_ref()
@@ -1527,7 +1468,6 @@ mod tests {
         clipped.rect(300.0, 120.0, 688.0, 440.0, [1.0, 0.0, 0.0, 1.0]);
         let now = Instant::now();
 
-        // Opening mid-flight: clip survives, scaled toward the anchor.
         let (frame, animating, _) = clock_entrance_frame(
             clipped.clone(),
             Rect {
@@ -1556,7 +1496,6 @@ mod tests {
             "opening clip height morphs: {clip:?}"
         );
 
-        // Closing mid-flight: clip likewise preserved and transformed.
         let (frame, animating, _) = clock_entrance_frame(
             clipped.clone(),
             Rect {
@@ -1581,8 +1520,6 @@ mod tests {
             "closing clip scaled: {clip:?}"
         );
 
-        // The wayland combine step (base + clipped content, then entrance)
-        // must also end up clipped — this mirrors `render_clock_dialog`.
         let mut base = Scene::new([0.0; 4]);
         base.rect(280.0, 60.0, 720.0, 560.0, [0.0, 1.0, 0.0, 1.0]);
         let mut combined = base;
@@ -1609,7 +1546,6 @@ mod tests {
             "combined entrance frame must stay clipped"
         );
 
-        // Settled: the original scene and clip pass through untouched.
         let (frame, animating, _) = clock_entrance_frame(
             clipped.clone(),
             Rect {
@@ -1647,8 +1583,7 @@ mod tests {
         state.tick(0.0, now, &look, true);
         let ui = build_clock_dialog(&state, now, None, &theme, &look, 1280.0, 800.0, None, 54.0);
         assert!(!ui.scene.rects.is_empty());
-        // Every remove target is comfortably sized and inset from its card's
-        // bottom-right corner arc (no glyph touching the curved edge).
+
         let removes: Vec<&Rect> = ui
             .hits
             .iter()
@@ -1665,7 +1600,7 @@ mod tests {
                 "remove target too small: {rect:?}"
             );
         }
-        // Long city names paint truncated rather than overflowing the card.
+
         let texts: Vec<&str> = ui.scene.texts.iter().map(|t| t.text.as_str()).collect();
         assert!(
             texts.iter().any(|t| t.contains('…')),
@@ -1690,18 +1625,16 @@ mod tests {
         assert!(anim.advance(0.0, at(10), false));
         assert_eq!(anim.angle_deg(), 60.0);
         assert!(!anim.is_animating());
-        // Entering second 11 starts the transition from 60°.
+
         assert!(anim.advance(0.0, at(11), false));
         assert_eq!(anim.angle_deg(), 60.0);
         assert!(anim.is_animating());
-        // Halfway through (130ms) the OutBack hand is already past the
-        // midpoint and slightly overshot — an intermediate frame value,
-        // not a snapped step.
+
         assert!(anim.advance(0.13, at(11), false));
         let mid = anim.angle_deg();
         assert!(mid > 64.0 && mid < 68.0, "intermediate angle {mid}");
         assert!(anim.is_animating());
-        // At 260ms it lands exactly on the second and rests.
+
         assert!(anim.advance(0.13, at(11), false));
         assert!((anim.angle_deg() - 66.0).abs() < 0.01);
         assert!(!anim.is_animating());
@@ -1709,13 +1642,13 @@ mod tests {
             !anim.advance(0.5, at(11), false),
             "resting hand does not repaint"
         );
-        // Reduced motion snaps straight to the new second.
+
         let mut reduced = SecondHandAnim::new();
         reduced.advance(0.0, at(10), true);
         assert!(reduced.advance(0.0, at(11), true));
         assert_eq!(reduced.angle_deg(), 66.0);
         assert!(!reduced.is_animating());
-        // Minute wrap glides clockwise across 360 instead of jumping back.
+
         let mut wrap = SecondHandAnim::new();
         wrap.advance(
             0.0,
@@ -1838,12 +1771,12 @@ mod tests {
             texts.iter().all(|t| !t.contains("cached report")),
             "cached-report text must be gone"
         );
-        // Today's hi/lo rides on the condition label (Lucid ClockToday).
+
         assert!(
             texts.iter().any(|t| t.contains("3° / -1°")),
             "today hi/lo missing: {texts:?}"
         );
-        // Hourly strip starts at Now; daily strip shows the next five days.
+
         assert!(
             texts.iter().any(|t| *t == "Now"),
             "hourly Now label missing"
@@ -1866,13 +1799,13 @@ mod tests {
             title: "Standup".to_owned(),
             year: 2026,
             month: 12,
-            day: 14, // Monday
+            day: 14,
             hour: 9,
             minute: 30,
             repeat: "weekdays".to_owned(),
         };
-        assert!(r.occurs_on(2026, 12, 18)); // Friday
-        assert!(!r.occurs_on(2026, 12, 19)); // Saturday
-        assert!(!r.occurs_on(2026, 12, 13)); // prior Sunday
+        assert!(r.occurs_on(2026, 12, 18));
+        assert!(!r.occurs_on(2026, 12, 19));
+        assert!(!r.occurs_on(2026, 12, 13));
     }
 }

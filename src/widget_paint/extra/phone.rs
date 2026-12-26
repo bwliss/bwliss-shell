@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the KDE Connect / phone widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `KdeconnectWidget.qml`: a cookie9 mark and signal
-//! bars in the header, an unconditional 34dp battery ring, a tight
-//! square action group at the foot, a now-playing box with transport on
-//! remote, a one-row compact face, and a centred disconnected column.
+//! Painting for the KDE Connect / phone widget kind (extracted.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Phone (KDE Connect)
-// ---------------------------------------------------------------------------
 
 fn phone_actions(inst: &WidgetInstance) -> Vec<(&'static str, &'static str)> {
     let mut out = Vec::new();
@@ -26,14 +17,11 @@ fn phone_actions(inst: &WidgetInstance) -> Vec<(&'static str, &'static str)> {
     if inst.opts.show_browse && inst.variant != "compact" {
         out.push(("browse", "folder_open"));
     }
-    // Ping is always available in Lucid. (The swap-to-another-phone
-    // button needs a paired count the model does not carry yet.)
+
     out.push(("ping", "notifications_active"));
     out
 }
 
-/// Lucid Mark: the phone glyph inside a cookie9 shape (accent when
-/// connected, faint with phonelink_off otherwise).
 fn paint_phone_mark(
     canvas: &mut Canvas,
     style: &Style,
@@ -62,8 +50,6 @@ fn paint_phone_mark(
     canvas.icon_centered(glyph, cx, cy, d * 0.48, color, 1.0);
 }
 
-/// Lucid BatteryRing: 34dp, 3.5 stroke, bare percent (or "?") inside,
-/// error tint at 15% or below while not charging.
 fn paint_phone_battery_ring(
     canvas: &mut Canvas,
     style: &Style,
@@ -218,8 +204,7 @@ pub fn paint_kdeconnect(
     ctx: &PaintContext<'_>,
 ) {
     let phone = ctx.data.phone.as_ref();
-    // Nothing reachable (or nothing paired): centred disconnected face
-    // on every variant.
+
     if phone.is_none_or(|p| !p.connected) {
         paint_phone_disconnected(canvas, inst, style, phone);
         return;
@@ -227,7 +212,7 @@ pub fn paint_kdeconnect(
     let phone = phone.unwrap();
     let pad = canvas.u(16.0);
     if inst.variant == "compact" {
-        // Mark 44, name over pct/charging, tonal ring button at right.
+
         let mark_d = canvas.u(44.0);
         let mark_cx = canvas.u(14.0) + mark_d * 0.5;
         let cy = canvas.h * 0.5;
@@ -301,7 +286,7 @@ pub fn paint_kdeconnect(
         }
         return;
     }
-    // Shared header (card/remote): mark 46, name + bars/status, battery ring.
+
     let head_y = canvas.u(14.0);
     let head_h = canvas.u(48.0);
     let head_cy = head_y + head_h * 0.5;
@@ -336,7 +321,7 @@ pub fn paint_kdeconnect(
         TextAnchor::Start,
         Some((col_right - col_x).max(1.0)),
     );
-    // Status row: signal bars glyph (when the strength reports) + status.
+
     let status_y = top + line_height(name_size) + line_height(status_size) * 0.5;
     let mut status_x = col_x;
     if let Some(sig) = phone.signal_strength {
@@ -374,7 +359,7 @@ pub fn paint_kdeconnect(
         Some((col_right - status_x).max(1.0)),
     );
     if inst.variant == "remote" {
-        // Now-playing box under the header (14dp margins, top +12).
+
         let box_x = canvas.u(14.0);
         let box_y = head_y + head_h + canvas.u(12.0);
         let box_w = (canvas.w - box_x * 2.0).max(1.0);
@@ -397,7 +382,7 @@ pub fn paint_kdeconnect(
             style.accent,
             1.0,
         );
-        // Transport at the right: xs skip buttons around a 40dp play box.
+
         let play_d = canvas.u(40.0);
         let xs_d = canvas.u(30.0);
         let ctl_w = xs_d + play_d + xs_d;
@@ -503,7 +488,7 @@ pub fn paint_kdeconnect(
             xs_d,
             xs_d,
         );
-        // Action group at the foot of the remote item.
+
         let btn = canvas
             .u(52.0)
             .min(
@@ -514,7 +499,7 @@ pub fn paint_kdeconnect(
             .max(canvas.u(28.0));
         paint_phone_action_group_at(canvas, style, inst, canvas.h - canvas.u(14.0) - btn);
     } else {
-        // Card: action group anchored to the bottom (16dp margin).
+
         let btn = canvas
             .u(52.0)
             .min(
@@ -527,7 +512,6 @@ pub fn paint_kdeconnect(
     }
 }
 
-/// Action group with an explicit button size (Lucid binds it per face).
 fn paint_phone_action_group_at(
     canvas: &mut Canvas,
     style: &Style,

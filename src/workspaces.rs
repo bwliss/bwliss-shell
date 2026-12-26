@@ -11,14 +11,12 @@ use std::time::{Duration, Instant};
 
 use crate::kit::{Kit, MonitorWorkspaces, Workspace};
 
-/// How often the workspace worker polls `get all-tags`.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
-/// Upper bound for retry backoff after Kit IPC errors.
+
 pub const MAX_RETRY_INTERVAL: Duration = Duration::from_secs(2);
-/// Maximum workspace chips the bar can show at once (Lucid `workspacesShown`
-/// caps at ten by default, and the bar also grows for higher active ids).
+
 pub const MAX_VISIBLE_WORKSPACES: usize = 10;
-/// Timeout for the one-shot keyboard-layout queries on the Kit socket.
+
 const KEYBOARD_QUERY_TIMEOUT: Duration = Duration::from_millis(500);
 const KEYBOARD_MAX_RESPONSE: usize = 4096;
 
@@ -46,8 +44,7 @@ pub struct WorkspaceBar {
 }
 
 impl WorkspaceBar {
-    /// Only visible chips are material to the bar redraw; `hidden` is
-    /// diagnostic overflow state.
+
     pub fn visually_same(&self, other: &Self) -> bool {
         self.workspaces == other.workspaces
     }
@@ -61,12 +58,6 @@ pub struct WorkspaceSelection {
     pub multi_output: bool,
 }
 
-/// Select the tags for this single bar. Per-output bars are not implemented:
-/// render one output deterministically, preferring the first monitor in server
-/// order with a focused tag, then the first with tags, then the first monitor.
-/// Overflow keeps the first [`MAX_VISIBLE_WORKSPACES`] tags and replaces the
-/// last non-focused slots with any focused tags beyond the cap so the active
-/// tag stays visible. A standard ten-workspace Kit setup is shown in full.
 pub fn select_workspaces(monitors: &[MonitorWorkspaces]) -> WorkspaceSelection {
     let multi_output = monitors.len() > 1;
     let Some(selected) = monitors
@@ -142,7 +133,6 @@ enum WaitOutcome {
     Stop,
 }
 
-/// Owns the pinned Kit client plus the polling and view-dispatch workers.
 pub struct WorkspaceService {
     kit: Option<Kit>,
     updates: Receiver<WorkspaceUpdate>,
@@ -207,7 +197,6 @@ impl WorkspaceService {
         service
     }
 
-    /// Pauses or resumes legacy Unix-socket polling when shared memory is live.
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
     }
@@ -236,16 +225,12 @@ impl WorkspaceService {
         results
     }
 
-    /// Wakes the workspace worker so a completed view dispatch is reflected
-    /// without waiting for the fallback poll interval.
     pub fn request_refresh(&self) {
         if let Some(stop) = &self.stop {
             let _ = stop.send(WorkerSignal::Refresh);
         }
     }
 
-    /// Starts `Kit::view` on a per-request worker thread. Repeated clicks on an
-    /// id that is still pending are ignored rather than queued.
     pub fn dispatch_view(&mut self, id: u32) -> DispatchOutcome {
         let Some(kit) = self.kit.clone() else {
             return DispatchOutcome::Unavailable;
@@ -274,9 +259,6 @@ impl Drop for WorkspaceService {
     }
 }
 
-/// Normalizes the xkb layout name the way Lucid's bar does: the parenthesised
-/// short name when present, otherwise the name itself, upper-cased and capped
-/// at three characters.
 pub fn format_keyboard_layout_name(name: &str) -> Option<String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -295,7 +277,6 @@ pub fn format_keyboard_layout_name(name: &str) -> Option<String> {
     (!label.is_empty()).then_some(label)
 }
 
-/// Parses `{"layout":"..."}` from Kit's `get keyboardlayout` response.
 pub fn parse_keyboard_layout_response(response: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(response.trim()).ok()?;
     let layout = value.get("layout")?.as_str()?;
@@ -339,16 +320,12 @@ fn kit_request_line(kit_path: &std::path::Path, request: &str) -> Option<String>
     String::from_utf8(bytes[..newline].to_vec()).ok()
 }
 
-/// Queries the active xkb layout from the pinned Kit socket. Blocking up to
-/// [`KEYBOARD_QUERY_TIMEOUT`]; call from a worker thread.
 pub fn query_keyboard_layout() -> Option<String> {
     let kit = Kit::from_env().ok()?;
     let response = kit_request_line(kit.path(), "get keyboardlayout")?;
     parse_keyboard_layout_response(&response)
 }
 
-/// Asks Kit to switch to the next keyboard layout. Blocking up to the query
-/// timeout; call from a worker thread.
 pub fn switch_keyboard_layout() -> bool {
     let Ok(kit) = Kit::from_env() else {
         return false;
@@ -416,7 +393,6 @@ fn poll_loop(
     let mut watch_disabled = false;
     let mut initial_poll_error: Option<String> = None;
 
-    // Seed the bar with one `get all-tags` snapshot unless SHM already owns updates.
     if !paused.load(Ordering::Relaxed) {
         match kit.workspaces() {
             Ok(snapshot) => {
@@ -474,9 +450,7 @@ fn poll_loop(
                         }
                     };
                     if streamed || initialized {
-                        // A closed watch is not an unavailable compositor: keep
-                        // showing the last snapshot and fall back to polling so
-                        // updates still arrive on the next interval.
+
                         watch_disabled = true;
                     } else {
                         watch_failure = failure;
@@ -527,9 +501,6 @@ fn poll_loop(
             continue;
         }
 
-        // Watch failed before its first snapshot (or connected with no data yet
-        // after the startup poll failed). Report unavailability and retry with
-        // bounded backoff on the same pinned socket.
         if !initialized {
             let reason = watch_failure
                 .or_else(|| initial_poll_error.take())
@@ -553,8 +524,6 @@ fn poll_loop(
             continue;
         }
 
-        // Already had a snapshot and the watch failed before delivering one;
-        // silently switch to polling.
         watch_disabled = true;
     }
 }

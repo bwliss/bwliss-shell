@@ -3,13 +3,12 @@
 
 use super::*;
 
-/// Launch counts and recent application order, persisted by the frontend.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct LauncherUsage {
-    /// Lower-cased application id (or Lucid's lower-cased app name) -> launches.
+
     pub counts: HashMap<String, u32>,
-    /// Same keys, most recently launched first.
+
     pub recent: Vec<String>,
 }
 
@@ -22,8 +21,7 @@ impl LauncherUsage {
         if path.is_file() {
             return Self::load_from(&path);
         }
-        // A Lucid install keeps its counts beside the dock; honour them on the
-        // first run so frequent apps stay frequent after moving to Bwliss.
+
         if let Some(lucid) = lucid_usage_path() {
             if lucid.is_file() {
                 return Self::load_from(&lucid);
@@ -82,7 +80,7 @@ impl LauncherUsage {
     pub fn record(&mut self, entry: &DesktopEntry) {
         let key = entry_key(entry);
         let name_key = entry.name.to_ascii_lowercase();
-        // Fold a Lucid name-keyed count into the stable desktop-id key once.
+
         if key != name_key {
             if let Some(legacy) = self.counts.remove(&name_key) {
                 *self.counts.entry(key.clone()).or_default() += legacy;
@@ -100,8 +98,6 @@ impl LauncherUsage {
     }
 }
 
-/// Parse Lucid's comma-separated `launcherHiddenApps` list into normalized
-/// desktop-id bases.
 #[must_use]
 pub fn parse_hidden_apps_csv(raw: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -114,16 +110,12 @@ pub fn parse_hidden_apps_csv(raw: &str) -> Vec<String> {
     out
 }
 
-/// Desktop-entry base id (`org.example.App.desktop` -> `org.example.app`).
 #[must_use]
 pub fn normalize_desktop_base(id: &str) -> String {
     let lower = id.trim().to_ascii_lowercase();
     lower.strip_suffix(".desktop").unwrap_or(&lower).to_owned()
 }
 
-/// Read one key from Lucid's `lucidprefs/prefs.json` without modifying it.
-/// Returns `None` when HOME is unavailable, the file is absent/oversized, or
-/// the JSON is malformed.
 pub fn lucid_prefs_value(key: &str) -> Option<Value> {
     let home = std::env::var_os("HOME").filter(|value| !value.is_empty())?;
     let home = PathBuf::from(home);
@@ -367,10 +359,6 @@ pub fn load_clipboard_default() -> Result<Vec<ClipboardEntry>, String> {
     Ok(entries)
 }
 
-/// Decodes bounded thumbnails for image entries (`cliphist decode <id>`),
-/// so clipboard image rows can preview the picture in their badge instead
-/// of a generic glyph. Runs on the clipboard loader thread; capped in
-/// count and per-entry size so a history full of screenshots stays cheap.
 pub fn enrich_clipboard_thumbs(entries: &mut [ClipboardEntry]) {
     const MAX_THUMBS: usize = 24;
     const MAX_THUMB_DIM: u32 = 160;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Full bar layout engine: clock, system, tray, placement and hit testing.
+//! Full bar layout engine: clock, system, tray, placement and hit.
 
 use super::*;
 
@@ -14,7 +14,7 @@ pub enum ClockToken {
 }
 
 pub fn clock_tokens(look: &LookConfig) -> Vec<(ClockToken, f32, f32, f32)> {
-    // (token, font size, left padding, tracking)
+
     let stacked = look.bar.clock_style == "stacked";
     let main_size = look.bar_fs(if stacked { 12.0 } else { 13.5 });
     let small_size = look.bar_fs(12.0);
@@ -68,9 +68,6 @@ pub fn clock_date_visible(look: &LookConfig) -> bool {
     look.bar.clock_show_date
 }
 
-/// Advance past the weekday token, including the gap before the date.
-/// Uses the measured Display-face advance rather than `full_text_width`,
-/// whose estimate let the date start under the weekday's last glyph.
 pub fn clock_day_advance(look: &LookConfig, clock: &BarClock, size: f32) -> f32 {
     if clock.day.trim().is_empty() {
         return 0.0;
@@ -99,7 +96,7 @@ pub fn clock_weather_width(look: &LookConfig, weather: Option<&WeatherInfo>) -> 
         return None;
     }
     let weather = weather?;
-    // Mirrors the oversized draw in `paint_full_clock::draw_weather`.
+
     let icon = look.bar_dp(20.0) * 1.18;
     let gap = look.bar_dp(3.0);
     let size = look.bar_fs(13.5);
@@ -127,7 +124,7 @@ pub fn clock_row_width(look: &LookConfig, clock: &BarClock, weather: Option<&Wea
             w + weather_part
         }
         _ => {
-            // Accent face: date row, accent time chip, weather row.
+
             let date_part = if look.bar.clock_show_date {
                 date_w + row_gap
             } else {
@@ -139,7 +136,6 @@ pub fn clock_row_width(look: &LookConfig, clock: &BarClock, weather: Option<&Wea
     }
 }
 
-/// Builds the visible system-bar groups and places them relative to `x = 0`.
 pub fn system_layout_parts(
     look: &LookConfig,
     status: &BarStatus,
@@ -311,7 +307,7 @@ pub enum FullModuleKey {
 }
 
 impl FullModuleKey {
-    /// The `barLayout` id Lucid arranges this module by.
+
     pub fn id(self) -> &'static str {
         match self {
             FullModuleKey::Start => "start",
@@ -329,7 +325,6 @@ impl FullModuleKey {
     }
 }
 
-/// Which arranged zone a module sits in (`barZones`: left, centre, right).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarZone {
     Left,
@@ -337,10 +332,6 @@ pub enum BarZone {
     Right,
 }
 
-/// One present module's placed rect in bar-surface coordinates, with the
-/// join state Lucid's `placeGroup`/`joinedLeftOf`/`joinedRightOf` compute
-/// for it. `meet_left`/`meet_right` mark a notch module whose side curves
-/// into the screen edge (`barNotchEdge`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModulePlacement {
     pub key: FullModuleKey,
@@ -352,8 +343,6 @@ pub struct ModulePlacement {
     pub meet_right: bool,
 }
 
-/// A concave `BarFlare` sweep: `size` along the edge it meets, `depth` down
-/// the side (shallower than `size` makes a quarter ellipse on a short side).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BarFlareSpec {
     pub x: f32,
@@ -364,15 +353,12 @@ pub struct BarFlareSpec {
     pub owner: FullModuleKey,
 }
 
-/// A filled gap between an edge-meeting notch module and the screen side it
-/// curves into, across the side margin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BarBridgeSpec {
     pub rect: Rect,
     pub owner: FullModuleKey,
 }
 
-/// Collapsed tray pile geometry matching Lucid `SysTray.qml`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FullTrayMetrics {
     pub icons_mode: bool,
@@ -445,10 +431,6 @@ pub fn full_tray_metrics(look: &LookConfig, count: usize) -> FullTrayMetrics {
     }
 }
 
-/// A zone's switched-on modules in arranged order, each flagged present:
-/// a module with nothing to show right now (an idle media pill, an empty
-/// tray) keeps its slot at zero width so joins can carry across it, exactly
-/// as Lucid's `zoneKeys` keeps it until its pill has emptied.
 pub fn zone_module_list(
     look: &LookConfig,
     model: &BarModel,
@@ -489,10 +471,6 @@ pub fn full_zone_modules(look: &LookConfig, model: &BarModel, zone: &str) -> Vec
         .collect()
 }
 
-/// Lucid `bar.joinedAfter`: whether the module at `i` sits flush against the
-/// next module that has room. An emptied module between them carries the
-/// join only when every link across it is on; a switched-off link parts the
-/// group. Joins never count on the full bar (`barJoinedNow`).
 pub fn joined_after(
     look: &LookConfig,
     list: &[(FullModuleKey, bool)],
@@ -513,7 +491,6 @@ pub fn joined_after(
     false
 }
 
-/// Lucid `bar.joinedLeftOf`: the mirror of [`joined_after`] looking back.
 pub fn joined_left_of(
     look: &LookConfig,
     list: &[(FullModuleKey, bool)],
@@ -551,11 +528,6 @@ pub fn place_group(widths: &[f32], origin: f32, gap: f32) -> (Vec<f32>, f32) {
     (out, if any { end } else { origin })
 }
 
-/// Lucid `bar.placeGroup`: whole-pixel placement from `origin`, the spacing
-/// gap after each module scaled down on a narrow one, and no gap at all
-/// after a module joined to the next (`joined_after` already returns false
-/// on the full bar). The returned end is the group's extent (or `origin`
-/// when nothing has room).
 pub fn place_group_joined(
     look: &LookConfig,
     list: &[(FullModuleKey, bool)],
@@ -585,8 +557,6 @@ pub fn place_group_joined(
     (out, if any { end } else { origin })
 }
 
-/// Builds the Lucid full bar layout for the current model and animated
-/// workspace growth state.
 pub fn full_bar_layout(
     model: &BarModel,
     look: &LookConfig,
@@ -658,8 +628,7 @@ pub fn full_bar_layout_with_growth(
         None
     };
     let media_w = media_spec.as_ref().map_or(0.0, |spec| {
-        // Player-switch settling delta: the pill keeps the previous
-        // title width and eases (with slight overshoot) to the new one.
+
         (spec.module_w + media_delta).max(0.0)
     });
     let tray_metrics = if look.bar.show_tray && !model.tray.is_empty() {
@@ -732,9 +701,6 @@ pub fn full_bar_layout_with_growth(
         }
     };
 
-    // Zones place by the arranged lists, emptied modules included at zero
-    // width so joins carry across them. Every module lands wherever its
-    // zone puts it; the per-module rects are filled from the placements.
     let zone_widths = |zone: &str| -> (Vec<(FullModuleKey, bool)>, Vec<f32>) {
         let list = zone_module_list(look, model, zone);
         let widths = list
@@ -811,9 +777,6 @@ pub fn full_bar_layout_with_growth(
         &mut placements,
     );
 
-    // Notch dressing: side flares on every module, and — with `barNotchEdge` —
-    // a curve into the screen side for a module that reaches it, the side
-    // margin filled in and the facing bottom corner squared off.
     let mut notch_flares: Vec<BarFlareSpec> = Vec::new();
     let mut edge_fillets: Vec<BarFlareSpec> = Vec::new();
     let mut edge_bridges: Vec<BarBridgeSpec> = Vec::new();
@@ -1093,8 +1056,6 @@ pub fn full_bar_layout_with_growth(
     }
 }
 
-/// For hit testing / input routing: derives the current row-hover growth from
-/// the model's hover state.
 pub fn workspace_hover_grow(model: &BarModel, look: &LookConfig) -> (f32, Option<usize>) {
     let slot_count = full_workspace_slot_count(&model.workspaces, look);
     let focused = focused_slot(&model.workspaces, slot_count);
@@ -1113,10 +1074,6 @@ pub fn workspace_hover_grow(model: &BarModel, look: &LookConfig) -> (f32, Option
     }
 }
 
-/// How far an unjoined island module's surface grows sideways on hover
-/// (`BarPill.hoverGrow`): the `barHoverGrow` preference through `dp()`,
-/// capped at half the spacing so grown neighbours never reach each other.
-/// Notches and joined modules light up in place instead of growing.
 pub fn bar_hover_grow_px(look: &LookConfig) -> f32 {
     if look.bar.style != "island" || look.bar.hover_grow <= 0.0 {
         return 0.0;
@@ -1126,8 +1083,6 @@ pub fn bar_hover_grow_px(look: &LookConfig) -> f32 {
         .max(0.0)
 }
 
-/// A placement's hit rect: the island hover growth included, so the grown
-/// surface stays hoverable out to its painted edge.
 pub fn placement_hit_rect(placement: &ModulePlacement, look: &LookConfig) -> Rect {
     let grow = if placement.join_left || placement.join_right {
         0.0
@@ -1142,9 +1097,6 @@ pub fn placement_hit_rect(placement: &ModulePlacement, look: &LookConfig) -> Rec
     }
 }
 
-/// Hit testing for every bar style from the arranged placements: modules
-/// answer wherever `barLayout` put them, workspace cells and tray slots
-/// keep their finer targets inside their module.
 pub fn bar_hit_with_look(model: &BarModel, x: f32, y: f32, look: &LookConfig) -> Option<BarHit> {
     if !look.bar.enabled {
         return None;
@@ -1193,7 +1145,6 @@ pub fn bar_hit_with_look(model: &BarModel, x: f32, y: f32, look: &LookConfig) ->
     None
 }
 
-/// Input-region rectangles: each present module's hit area.
 #[allow(dead_code)]
 pub fn bar_input_rects_with_look(model: &BarModel, look: &LookConfig) -> Vec<Rect> {
     if !look.bar.enabled {
@@ -1208,7 +1159,6 @@ pub fn bar_input_rects_with_look(model: &BarModel, look: &LookConfig) -> Vec<Rec
         .collect()
 }
 
-/// Input rects using the animated workspace growth (matches what was painted).
 pub fn bar_input_rects_with_anim(model: &BarModel, look: &LookConfig, anim: &BarAnim) -> Vec<Rect> {
     if !look.bar.enabled {
         return Vec::new();

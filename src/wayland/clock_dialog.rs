@@ -43,8 +43,7 @@ impl App {
         self.close_launcher();
         self.destroy_screenshot_surface();
         self.clock_state.sync_zones(&self.look.clock_world_zones);
-        // Pomodoro lengths/auto-start come from prefs each open so
-        // settings changes apply without a shell restart.
+
         let pomo_focus_min = bwliss_shell::prefs_schema::current_number_with(
             &self.look,
             &self.prefs.extra,
@@ -240,16 +239,12 @@ impl App {
         let (scene, animating) = if animating {
             if let Some(content) = sliding_content.as_ref() {
                 let mut combined = base_scene;
-                // Saved under-layer first, then the chooser layer (entrance
-                // compositing is single-scene, so painter order between
-                // layers is only approximate for the 320ms entrance).
+
                 if let Some(under) = under_content.as_ref() {
                     combined.append_transformed(under, (0.0, 0.0), 1.0);
                 }
                 combined.append_transformed(content, (0.0, 0.0), 1.0);
-                // `append_transformed` drops the source clip; restore it so
-                // the entrance transform below carries a transformed
-                // viewport clip instead of letting the page layer spill.
+
                 combined.clip = content.clip;
                 let (combined, animating, _) = clock_entrance_frame(
                     combined,
@@ -272,14 +267,11 @@ impl App {
             self.destroy_clock_dialog();
             return;
         }
-        // Ripples are baked into the painted content (parent-bound), so no
-        // overlay pass here; `is_animating` keeps frames coming while the
-        // tween runs.
+
         let outcome = self.clock_dialog.as_mut().and_then(|surface| {
             surface.target.as_mut().map(|target| {
                 if let Some(content) = sliding_content.as_ref().filter(|_| !animating) {
-                    // Base panel, saved under-layer, chooser layer — painter
-                    // order across layers, each clipped to the viewport.
+
                     match under_content.as_ref() {
                         Some(under) => self
                             .renderer
@@ -328,8 +320,7 @@ impl App {
 
     pub(super) fn clock_dialog_key(&mut self, event: &KeyEvent) {
         if event.keysym == Keysym::Escape {
-            // Escape first slides the World chooser back down, as in Lucid;
-            // dismissal waits for the slide to finish.
+
             if self.clock_state.tab == ClockTab::World && self.clock_state.world_open {
                 self.clock_state.activate(
                     ClockHit::WorldCloseSearch,
@@ -340,7 +331,7 @@ impl App {
                 return;
             }
             if self.clock_state.tab == ClockTab::World && self.clock_state.world_searching {
-                // Already leaving: swallow Escape so the exit plays out.
+
                 self.dirty_clock_dialog = true;
                 return;
             }
@@ -462,8 +453,7 @@ impl App {
                         .map_or(0.0, |ui| ui.vp.w);
                     self.clock_state.begin_world_drag(x, page_w);
                 }
-                // Baked ripple: capture hit + local press point; paint
-                // draws it into the parent element every frame.
+
                 let entry = self
                     .clock_dialog
                     .as_ref()
@@ -483,8 +473,7 @@ impl App {
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 let pressed = self.clock_state.pressed.take();
-                // A moved paging drag suppresses the press/release click so
-                // dragging over a chip never adds that zone.
+
                 if self.clock_state.world_pager.drag_offset().abs() > self.look.dp(6.0) {
                     let page_w = self
                         .clock_dialog

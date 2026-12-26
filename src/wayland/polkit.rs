@@ -15,8 +15,6 @@ impl App {
         self.reset_polkit_caret_blink();
     }
 
-    /// Keeps the shared password-echo field in sync with the byte-indexed
-    /// text-edit state owned by the Wayland input path.
     fn sync_polkit_field(&mut self, now_ms: u64) {
         let text = self.polkit_typed.clone();
         let byte_at = |mut byte: usize| {
@@ -206,8 +204,6 @@ impl App {
         self.polkit_last_frame = None;
     }
 
-    /// Keep the Details fold tween's motion scale and reduced-motion flag in
-    /// sync with the live look/preferences.
     fn sync_polkit_details_motion(&mut self) {
         let scale = self.look.motion_scale;
         self.polkit_details_open.scale = if scale.is_finite() {
@@ -308,8 +304,7 @@ impl App {
             PolkitUiHit::ToggleDetails => {
                 self.sync_polkit_details_motion();
                 self.polkit_details_open.toggle();
-                // Measure the next frame from the toggle so idling before a
-                // toggle never turns into a large first-step jump.
+
                 self.polkit_last_frame = Some(Instant::now());
             }
             PolkitUiHit::KeyChar(ch) => {
@@ -454,8 +449,7 @@ impl App {
             width,
             height,
         );
-        // Success morph (icon slide + "Authenticated") runs inside the
-        // grant-hold window; keep repainting until it settles.
+
         let success_active = self.polkit_snapshot.granted
             && self
                 .polkit_snapshot

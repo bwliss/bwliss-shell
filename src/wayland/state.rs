@@ -12,7 +12,7 @@ pub struct BarState {
     pub configured: bool,
     pub hover: Option<BarHit>,
     pub pressed: Option<BarHit>,
-    /// Tray tooltip enter/exit tracker (libglint) + latest frame.
+
     pub tooltip: glint::widgets::TooltipTracker,
     pub tip_motion: Option<glint::widgets::TooltipMotion>,
     pub media_play_hover: bool,
@@ -34,7 +34,6 @@ pub struct BarState {
     pub enabled_spring: glint::motion::Spring,
 }
 
-/// Native `xdg_popup` carrying the open Configure System pick list.
 pub struct SettingsPopupSurface {
     pub popup: Popup,
     pub target: Option<SurfaceTarget>,
@@ -44,7 +43,7 @@ pub struct SettingsPopupSurface {
     pub dirty: bool,
     pub logical_w: u32,
     pub logical_h: u32,
-    /// Translation from popup-local coordinates to settings-window coords.
+
     pub origin: (f32, f32),
 }
 
@@ -58,8 +57,7 @@ pub struct SettingsState {
     pub configured: bool,
     pub hover: Option<SettingsHit>,
     pub pressed: Option<SettingsHit>,
-    /// Last pointer position in window coordinates, so hover can be
-    /// re-hit-tested while the rail folds under a stationary pointer.
+
     pub pointer_pos: Option<(f32, f32)>,
     pub scroll: f32,
     pub scroll_target: f32,
@@ -67,35 +65,33 @@ pub struct SettingsState {
     pub content_height: f32,
     pub hyprland_tab: bool,
     pub search_query: String,
-    /// Caret/anchor byte indices into `search_query` (shared text edit).
+
     pub search_cursor: usize,
     pub search_anchor: usize,
-    /// Persisted undo/redo stack for the search field.
+
     pub search_history: glint::text_input::TextEditHistory,
-    /// Persisted undo/redo stack for the open font-dropdown filter.
+
     pub font_filter_history: glint::text_input::TextEditHistory,
     pub search_focus: bool,
     pub sidebar_collapsed: bool,
-    /// Rail scroll target in pixels (`None` auto-centres the active page).
+
     pub rail_scroll: Option<f32>,
-    /// Animated rail scroll position in pixels, eased toward `rail_scroll`
-    /// (Lucid `navFlick` 170 ms OutCubic; exponential step here).
+
     pub rail_scroll_current: f32,
-    /// Open right-click text menu and the field it acts on.
+
     pub text_menu: Option<crate::render::paint::SettingsTextMenu>,
     pub text_menu_field: Option<SettingsTextField>,
-    /// Last text-field click (field + time) for double-click word select.
+
     pub last_field_click: Option<(SettingsTextField, Instant)>,
     pub presented_page: Option<SettingsPage>,
     pub font_dropdown: Option<FontDropdownState>,
     pub open_section: Option<usize>,
     pub expanded_sections: Vec<usize>,
-    /// Focused bar widget section open in breadcrumb full-view on `SettingsPage::Bar`.
+
     pub bar_widget: Option<usize>,
-    /// Horizontal slide transition between Bar overview (page 0) and a
-    /// focused bar module view (page 1).
+
     pub bar_widget_slides: glint::SlideView,
-    /// Saved Bar overview scroll offset restored when sliding back.
+
     pub bar_overview_scroll: f32,
     pub armed_reset: Option<Instant>,
     pub(super) reset_modal: Option<super::settings_modals::ResetModalState>,
@@ -105,20 +101,15 @@ pub struct SettingsState {
     pub(super) colour: Option<super::surface_edit::SettingsColour>,
     pub font_focus_key: Option<&'static str>,
     pub focused_control: Option<SettingsHit>,
-    /// Current and target list positions in fractional rows.
+
     pub font_scroll: Option<(f32, f32)>,
     pub font_pointer_navigation: bool,
     pub font_thumb_grab: Option<f32>,
-    /// Momentary action button armed for confirmation: first click arms
-    /// (key + time), second click runs. Cleared by any other activation,
-    /// page change, or the arm timeout in `tick`.
+
     pub armed_action: Option<(&'static str, Instant)>,
-    /// In-progress horizontal drag on the wallpaper picker strip.
+
     pub wallpaper_drag: Option<WallpaperStripDrag>,
-    /// In-progress drag on the wallpaper strip's bottom scrollbar:
-    /// pointer x at press and the scroll offset it started from, so
-    /// the thumb follows the pointer by delta (grab point preserved)
-    /// instead of re-centring under the pointer and jumping.
+
     pub wallpaper_sb_drag: Option<WallpaperScrollbarDrag>,
     pub keybinds: crate::render::paint::KeybindsUiModel,
     pub health_checks: Vec<bwliss_shell::health::HealthCheck>,
@@ -134,8 +125,6 @@ pub struct SettingsState {
     >,
 }
 
-/// Click-and-drag state for the wallpaper picker strip: a press that
-/// moves past the click threshold scrolls instead of applying a tile.
 #[derive(Clone, Copy, Debug)]
 pub struct WallpaperStripDrag {
     pub start_pos: f32,
@@ -143,25 +132,19 @@ pub struct WallpaperStripDrag {
     pub moved: bool,
 }
 
-/// Press origin for a wallpaper-strip scrollbar drag (see
-/// `SettingsState::wallpaper_sb_drag`).
 #[derive(Clone, Copy, Debug)]
 pub struct WallpaperScrollbarDrag {
     pub start_pos: f32,
     pub start_scroll: f32,
 }
 
-/// Input state for an open font dropdown. `families` is the snapshot taken
-/// when it opened (installed families plus the saved value); `highlighted`
-/// and `first_visible` index the filtered list.
-/// A text field that owns keyboard focus / caret / context menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTextField {
-    /// The rail's search field.
+
     RailSearch,
-    /// The Search page's large search field.
+
     SearchPage,
-    /// The font dropdown's filter field.
+
     FontFilter,
 }
 
@@ -169,7 +152,7 @@ pub struct FontDropdownState {
     pub key: &'static str,
     pub families: std::sync::Arc<Vec<String>>,
     pub filter: String,
-    /// Caret/anchor byte indices into `filter` (shared text edit).
+
     pub filter_cursor: usize,
     pub filter_anchor: usize,
     pub highlighted: usize,
@@ -197,8 +180,6 @@ impl FontDropdownState {
         self.first_visible = self.first_visible.min(total.saturating_sub(ROWS));
     }
 
-    /// After the filter changed, highlight the saved value when it still
-    /// matches (centred, like Lucid's picker opening), else the first match.
     pub fn refilter(&mut self, current: &str) {
         let matches = self.matches();
         self.highlighted =
@@ -210,10 +191,6 @@ impl FontDropdownState {
         self.ensure_highlight_visible(total);
     }
 
-    /// Scrollbar position: show the window starting at `first` (clamped to
-    /// the last window) and pull the highlight inside that window, so the
-    /// painted list — which keeps the highlight visible — shows the window
-    /// the scrollbar asked for instead of snapping back to the highlight.
     pub fn scroll_to_first(&mut self, first: usize, visible_rows: usize, total: usize) {
         if total == 0 {
             self.highlighted = 0;
@@ -247,8 +224,7 @@ pub struct LauncherSurface {
     pub configured: bool,
     pub hover: Option<LauncherHit>,
     pub pressed: Option<LauncherHit>,
-    /// Last pointer position in surface coordinates, for re-hit-testing
-    /// hover while tab pills slide under a stationary pointer.
+
     pub pointer_pos: Option<(f32, f32)>,
     pub dock_origin: Option<(Rect, f32)>,
     pub closing: bool,
@@ -336,21 +312,16 @@ pub struct DockMenuSurface {
     pub hover: Option<usize>,
     pub pressed: Option<usize>,
     pub anchor: (f32, f32),
-    /// Dock item key the menu is for (Lucid toggles a re-open on the same
-    /// app instead of restarting the enter tween).
+
     pub item_key: String,
-    /// Optional header: (app name, window-count subtitle).
+
     pub title: Option<(String, String)>,
-    /// Reversible enter/exit segment (Lucid `ContextMenu.qml`): the
-    /// `(alpha, scale)` the current segment started from, when it started,
-    /// how long it runs, and whether it targets the open state. A zero
-    /// duration means settled open.
+
     pub anim_from_alpha: f32,
     pub anim_from_scale: f32,
     pub anim_started_at: Instant,
     pub anim_duration: Duration,
-    /// True while the exit segment runs: input is disabled and the surface
-    /// is destroyed when the segment completes.
+
     pub closing: bool,
 }
 
@@ -359,9 +330,9 @@ pub struct DockMenuChoice {
     pub label: String,
     pub action: DockMenuAction,
     pub danger: bool,
-    /// Material Symbols glyph shown left of the label.
+
     pub icon: &'static str,
-    /// Draw a divider above this row (Lucid close-group separation).
+
     pub divider_before: bool,
 }
 
@@ -375,17 +346,14 @@ pub enum DockMenuAction {
     NewWindow(Vec<String>),
     CloseWindow(u64),
     CloseAll(Vec<u64>),
-    /// A `.desktop` action of the dock item's application, run through the
-    /// launcher's existing command runner (`sh -c` on the shell-quoted
-    /// command, terminal-wrapped when the action needs one).
+
     DesktopAction {
         name: String,
         command: String,
         terminal: bool,
     },
     OpenSettings,
-    /// Inline preference toggle (dock/bar menus): flips the named
-    /// boolean pref and reloads the look, without opening Settings.
+
     TogglePref(&'static str),
     OpenBarSettings,
 }
@@ -407,17 +375,13 @@ pub struct DockSurface {
     pub scale: f64,
     pub configured: bool,
     pub pointer: DockPointerState,
-    /// Hover tooltip tracker (libglint), latest frame, and last
-    /// hovered index (anchor during the exit tail).
+
     pub tooltip: glint::widgets::TooltipTracker,
     pub tip_motion: Option<glint::widgets::TooltipMotion>,
     pub tip_index: Option<usize>,
-    /// Current hovered dock entry (`(index, label)`) and when it became
-    /// hovered, for Lucid `DockItem.qml`'s 450 ms tooltip delay timer.
-    /// Cleared on leave, so a re-hover restarts the delay.
+
     pub tip_hover: Option<(usize, String, Instant)>,
-    /// Latest pointer x in surface coordinates; retained on leave so the
-    /// magnification energy fades out anchored to the last pointer spot.
+
     pub pointer_x: Option<f32>,
     pub input_rects: Option<Vec<[i32; 4]>>,
     pub revealed: bool,
@@ -434,8 +398,6 @@ pub struct DockSurface {
     pub drag_pin: Option<DockPinDrag>,
 }
 
-/// Persistent widget model/data state. A scene is rebuilt only while invalid;
-/// deferred GPU presents retry the cached scene.
 pub struct WidgetRuntime {
     pub board: WidgetBoard,
     pub data: WidgetData,
@@ -446,31 +408,22 @@ pub struct WidgetRuntime {
     pub scene: Scene,
     pub toolbar_scene: Scene,
     pub overlay_scene: Scene,
-    /// Widget panel pane content layer (hardware-scissored to the panes;
-    /// rendered between `overlay_scene` and `panel_top_scene`).
+
     pub panel_pages_scene: Scene,
-    /// Widget panel top layer: opaque footer band, scrollbar.
+
     pub panel_top_scene: Scene,
-    /// Popup menus (desktop menu, widget context menu) rendered on their
-    /// own Overlay surface so the compositor blurs the sheets behind them.
+
     pub popup_scene: Scene,
-    /// Desktop marquee box on its own never-blurred Overlay surface
-    /// (`bwliss-widgets-selection`, hardcoded in KitWM).
+
     pub selection_scene: Scene,
     pub surface_sheet_chrome: Scene,
     pub surface_sheet_body: Scene,
     pub surface_sheet_popup: Scene,
     pub scene_valid: bool,
-    /// Board is hidden this frame (widgets disabled or fullscreen-hidden).
+
     pub hidden: bool,
 }
 
-/// Full-width bottom strip carrying the dock audio visualiser. Lives in the
-/// Top layer band mapped *before* the dock surface, so the dock stacks
-/// directly above it and KitWM's layer glass frosts the bars behind the
-/// dock panel. Owns a desktop-visualiser sampler (cava) at the strip's
-/// demand band count; levels are retained across silence so the idle fade
-/// can dissolve the last frame instead of popping.
 pub struct DockVisualiserSurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -502,8 +455,6 @@ impl DockVisualiserSurface {
         }
     }
 
-    /// True while the strip needs frequent ticks (sound moving or the idle
-    /// fade still settling).
     pub fn animating(&self) -> bool {
         self.active || self.fade > 0.001
     }
@@ -514,8 +465,7 @@ pub struct WidgetSurface {
     pub lift_target: bool,
     pub keyboard_focused: bool,
     pub keyboard_mode: KeyboardInteractivity,
-    /// A 1px margin nudge is in flight to make the compositor issue a
-    /// configure (and re-evaluate keyboard focus) when this surface lifts.
+
     pub focus_nudge: bool,
     pub input_rects: Vec<[i32; 4]>,
     pub layer: LayerSurface,
@@ -526,8 +476,6 @@ pub struct WidgetSurface {
     pub configured: bool,
 }
 
-/// Full-output transparent overlay hosting notification popups and the shade.
-/// The surface exists only while popups are visible or the centre is open.
 pub struct NotificationSurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -561,14 +509,12 @@ pub struct NotificationSurface {
     pub popup_arrivals: HashMap<u32, Instant>,
     pub popup_leaving: Vec<PopupLeaving>,
     pub drag: Option<NotifyDrag>,
-    /// Inline reply pointer selection drag and double-click timing.
+
     pub reply_drag: bool,
     pub reply_last_click: Option<Instant>,
-    /// Last painted reply-input hit box, retained while the UI cache is
-    /// invalidated between drag motion events.
+
     pub reply_input_rect: Option<crate::notify_ui::HitBox>,
-    /// Latest pointer position in surface coordinates, retained even while
-    /// the entry animation is still ignoring pointer input.
+
     pub pointer_pos: Option<(f32, f32)>,
     pub presented_logged: bool,
 }
@@ -606,8 +552,6 @@ pub struct NotifyDrag {
     pub moved: bool,
 }
 
-/// Full-output transparent overlay hosting the tray panel or one slot menu.
-/// Created only while that overlay is open and dismissed on outside clicks.
 pub struct TraySurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -621,10 +565,6 @@ pub struct TraySurface {
     pub closing_at: Option<Instant>,
 }
 
-/// Full-output transparent modal overlay hosting the native media dialog.
-/// Exists only while the dialog is open. Input covers the whole output so a
-/// click outside the panel dismisses it, while Escape and transport keys stay
-/// with the exclusive layer surface.
 pub struct MediaDialogSurface {
     pub scrub: Option<f32>,
     pub wave_start: Instant,
@@ -645,7 +585,7 @@ pub struct MediaDialogSurface {
     pub position_base_ms: u64,
     pub position_base_at: Instant,
     pub page: MediaDialogPage,
-    /// Horizontal slide view for the dialog's player/lyrics/queue pages.
+
     pub page_slides: glint::SlideView,
     pub players: Vec<status::PlayerSummary>,
     pub active_player: Option<String>,
@@ -656,7 +596,7 @@ pub struct MediaDialogSurface {
     pub lyrics: Option<status::LyricsState>,
     pub lyrics_track_key: String,
     pub lyrics_scroll_lines: usize,
-    /// Fractional-notch remainder for touchpad line stepping.
+
     pub lyrics_wheel_accum: f32,
     pub lyrics_manual_px: Option<f32>,
     pub lyrics_scroll_at: Option<Instant>,
@@ -676,23 +616,22 @@ pub struct MediaDialogSurface {
     pub last_position_ms: Option<u64>,
     pub last_track_key: String,
     pub seek_glide: bool,
-    /// Brief optimistic guard after scrub/prev/seek so stale MPRIS polls
-    /// don't rubber-band the slider back before the player acknowledges it.
+
     pub seek_guard_until: Option<Instant>,
-    /// Pointer x while hovering the waveform slider (for hover preview pill).
+
     pub wave_hover_x: Option<f32>,
-    /// Hover highlight & double-click state for the cava visualiser strip.
+
     pub viz_hover: bool,
     pub viz_hover_t: f32,
     pub last_viz_click: Option<Instant>,
-    /// Per-line eased active weight `0..=1` for smooth lyrics dim-out.
+
     pub lyrics_line_active_t: std::collections::HashMap<usize, f32>,
-    /// Centered `OpenWith` popup opened when clicking the album cover.
+
     pub cover_open_with: Option<CoverOpenWithState>,
-    /// Equalizer bottom-sheet open flag and slide progress `0..=1`.
+
     pub eq_sheet_open: bool,
     pub eq_sheet_t: f32,
-    /// EasyEffects 10-band equalizer worker and live UI animation state.
+
     pub eq_display_bands: [f32; status::equalizer::EQ_BANDS],
     pub eq_display_preamp: f32,
     pub eq_band_hover_t: [f32; status::equalizer::EQ_BANDS],
@@ -705,12 +644,10 @@ pub struct MediaDialogSurface {
     pub eq_dragging_preamp: bool,
     pub last_eq_band_click: Option<(usize, Instant)>,
     pub marquee_start: Instant,
-    /// Last settled track's paint snapshot, frozen while a track-change
-    /// transition runs; the outgoing state a new transition starts from.
+
     pub track_snapshot: Option<TrackSnapshot>,
 }
 
-/// One entry in the centered `OpenWith` popup triggered by right-clicking the cover.
 #[derive(Clone)]
 pub enum CoverOpenWithTarget {
     LaunchDesktop {
@@ -740,9 +677,6 @@ pub struct CoverOpenWithState {
     pub closing: bool,
 }
 
-/// Full-output transparent modal overlay hosting the native control centre.
-/// Exists only while open: input covers the whole output so an outside click
-/// dismisses it, and Escape stays with the exclusive keyboard layer surface.
 pub struct ClockDialogSurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -755,7 +689,6 @@ pub struct ClockDialogSurface {
     pub ui: Option<ClockUi>,
 }
 
-/// Full-output modal overlay hosting the PolicyKit authentication card.
 pub struct PolkitSurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -784,9 +717,7 @@ pub struct ControlCentreSurface {
     pub mic_override: Option<TimedAudioOverride>,
     pub wifi_override: Option<(bool, Instant)>,
     pub bluetooth_override: Option<(bool, Instant)>,
-    /// When a pair/connect/disconnect command was dispatched; used to clear
-    /// stuck “Connecting…”/“Pairing…” row spinners if the adapter never
-    /// reports a matching state.
+
     pub bluetooth_action_at: Option<Instant>,
     pub brightness_override: Option<(u8, Instant)>,
     pub dnd_override: Option<(bool, Instant)>,
@@ -799,7 +730,7 @@ pub struct ControlCentreSurface {
     pub weather_checked: atomical::PeriodicTimer,
     pub anim: Option<ControlCentreAnim>,
     pub presented_logged: bool,
-    /// Caret blink phase and pointer selection drag for the Wi-Fi password field.
+
     pub caret_blink_at: Instant,
     pub caret_visible: bool,
     pub password_text_drag: bool,
@@ -807,8 +738,6 @@ pub struct ControlCentreSurface {
     pub tile_scrollbar_drag: bool,
 }
 
-/// Shared bookkeeping for full-output modal layer surfaces used by the
-/// session menu, workspace overview, window switcher and lock screen fallback.
 pub struct FullOverlaySurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -818,7 +747,6 @@ pub struct FullOverlaySurface {
     pub configured: bool,
 }
 
-/// Framed window metadata supplied by `kit_window_export_v1`.
 #[derive(Clone, Copy, Debug)]
 pub struct RevealWindowMeta {
     pub x: f32,
@@ -833,14 +761,12 @@ pub struct RevealWindowMeta {
     pub opaque: bool,
 }
 
-/// Identifies who requested a `kit_window_export_v1` framed capture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KitExportTarget {
     Reveal,
     Overview { client_id: u64 },
 }
 
-/// Cached framed capture of one window for the workspace overview.
 #[derive(Clone, Debug)]
 pub struct OverviewCapturedWindow {
     pub asset: std::sync::Arc<bwliss_shell::icons::IconAsset>,
@@ -848,14 +774,12 @@ pub struct OverviewCapturedWindow {
     pub updated_at: Instant,
 }
 
-/// Result returned by the background workspace-thumbnail compositor thread.
 pub struct OverviewCompositeResult {
     pub workspace: u32,
     pub gen: u64,
     pub image: Option<bwliss_shell::icons::IconAsset>,
 }
 
-/// Full-res captured window awaiting or ready for the startup 3D reveal.
 pub struct RevealCapturedWindow {
     pub client: bwliss_shell::kit::KitClient,
     pub toplevel_key: wayland_client::backend::ObjectId,
@@ -864,7 +788,6 @@ pub struct RevealCapturedWindow {
     pub done: bool,
 }
 
-/// Geometry retained per window during the reveal so transforms anchor properly.
 #[derive(Clone, Copy, Debug)]
 pub struct RevealWindowRect {
     pub x: f32,
@@ -873,8 +796,6 @@ pub struct RevealWindowRect {
     pub h: f32,
 }
 
-/// In-flight startup window captures routed from `kit_window_export_v1` or
-/// `hyprland_toplevel_export_v1`.
 pub struct RevealWindowCapture {
     pub started_at: Instant,
     pub windows: Vec<RevealCapturedWindow>,
@@ -883,27 +804,23 @@ pub struct RevealWindowCapture {
 pub struct LoadingOverlay {
     pub surface: FullOverlaySurface,
     pub state: crate::loading::LoadingState,
-    /// True once a pure-black frame has presented after the loading exit fade.
+
     pub black_presented: bool,
-    /// In-flight current-workspace window captures taken while black.
+
     pub reveal_capture: Option<RevealWindowCapture>,
-    /// Anchored logical rects for each captured window inside `reveal`, bottom-to-top.
+
     pub reveal_window_rects: Vec<RevealWindowRect>,
-    /// Compositor blur parameters captured alongside `reveal`.
+
     pub reveal_blur: glint::render::RevealBlurConfig,
-    /// Monotonic capture-finished stamp for sub-millisecond reveal pacing.
+
     pub bake_started_at: Option<Instant>,
-    /// GPU desktop-reveal textures captured after loading fades to black.
+
     pub reveal: Option<glint::render::DesktopReveal>,
-    /// Optional sharp wallpaper used as the seamless handoff frame when
-    /// unlocking from the lockscreen (skips the pure-black startup frame).
+
     pub reveal_from_wall: Option<std::sync::Arc<IconAsset>>,
-    /// When true, `render_loading` waits until this overlay has actually
-    /// presented its first opaque wallpaper frame before releasing
-    /// `self.protocol_lock` (prevents any abrupt flash of the desktop).
+
     pub pending_lock_unlock: bool,
-    /// Interactive M3 Expressive onboarding stage shown after loading exit
-    /// and strictly before the 3D desktop reveal.
+
     pub onboarding: Option<crate::onboarding::OnboardingState>,
     pub onboarding_done: bool,
 }
@@ -974,8 +891,6 @@ impl LockscreenSurface {
         }
     }
 
-    /// Cloned wl_surface handle (for viewport bookkeeping by the
-    /// caller, which owns the viewport maps).
     pub fn wl_surface_clone(&self) -> Option<wl_surface::WlSurface> {
         match self {
             Self::Layer(surface) => Some(surface.layer.wl_surface().clone()),
@@ -986,10 +901,6 @@ impl LockscreenSurface {
         }
     }
 
-    /// Applies a scale change to the target; returns the
-    /// `(wl_surface, logical size, scale)` the caller must feed to
-    /// its buffer-scale helper (viewport maps live on the App), or
-    /// `None` when the scale was already current.
     pub fn set_scale(
         &mut self,
         renderer: &Renderer,
@@ -1026,8 +937,6 @@ impl LockscreenSurface {
         }
     }
 
-    /// Resizes to `new_size`; returns the applied logical size so
-    /// the caller can refresh the viewport destination.
     pub fn resize(&mut self, renderer: &Renderer, new_size: (u32, u32)) -> (u32, u32) {
         match self {
             Self::Layer(surface) => {
@@ -1079,10 +988,7 @@ pub struct LockscreenOverlay {
     pub state: LockscreenState,
     pub pam: PamAuth,
     pub pressed: Option<LockscreenTarget>,
-    /// Decoded current wallpaper backing the lock backdrop (the session
-    /// lock hides every other surface, so the wallpaper must be painted
-    /// into the lock scene itself). Filled asynchronously by
-    /// `wallpaper_rx`; `wallpaper_path` guards re-decode per wallpaper.
+
     pub wallpaper_art: Option<Arc<IconAsset>>,
     pub wallpaper_path: Option<String>,
     pub wallpaper_rx: Option<std::sync::mpsc::Receiver<Option<Arc<IconAsset>>>>,
@@ -1095,8 +1001,6 @@ pub struct TimedAudioOverride {
     pub at: Instant,
 }
 
-/// Full-output transparent overlay hosting the volume/mic/brightness OSD.
-/// Created on trigger and destroyed once the enter/hold/exit timeline ends.
 pub struct OsdSurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -1131,7 +1035,6 @@ pub struct PendingScreenshot {
     pub mode: Option<screenshot::OverlayMode>,
 }
 
-/// Full-output transparent modal overlay for the native screenshot capture.
 pub struct LaunchBounceSurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -1149,9 +1052,7 @@ pub struct LaunchBounceState {
     pub started_at: Instant,
     pub bouncing: bool,
     pub fade_started_at: Option<Instant>,
-    /// Elapsed ms frozen at the moment the window appeared (Lucid's
-    /// frameTimer stops when bouncing ends, so the hop freezes in place
-    /// while opacity/scale ease out instead of hopping through the fade).
+
     pub frozen_elapsed_ms: Option<f32>,
     pub cursor: (f32, f32),
     pub cursor_known: bool,
@@ -1208,7 +1109,6 @@ pub struct ShotCardSurface {
     pub presented_logged: bool,
 }
 
-/// Full-output transparent overlay hosting persistent screenshot pins.
 pub struct PinSurface {
     pub layer: LayerSurface,
     pub target: Option<SurfaceTarget>,
@@ -1220,8 +1120,6 @@ pub struct PinSurface {
     pub presented_logged: bool,
 }
 
-/// Treats `now` as the end of the enter phase so interaction refreshes the
-/// 1.6 s hold without replaying the entrance animation.
 pub fn osd_hold_start(now: Instant, look: &LookConfig) -> Instant {
     let enter = OsdTiming::for_look(look).enter.clamp(0.0, 10.0);
     now.checked_sub(Duration::from_secs_f32(enter))
@@ -1235,8 +1133,6 @@ pub struct ClockState {
     pub last_fetch: atomical::PeriodicTimer,
 }
 
-/// Owns every persistent spring in the shell and keeps the visible palette
-/// interpolation for matugen theme changes.
 pub struct MotionState {
     pub bar: BarMotion,
     pub settings: SettingsMotion,
@@ -1426,7 +1322,6 @@ impl MotionState {
         self.dock.bounce(key)
     }
 
-    /// Starts the genie landing pulse on the dock item with `key`.
     pub fn pulse_dock(&mut self, key: &str) -> bool {
         if self.reduced {
             return false;
@@ -1504,12 +1399,7 @@ impl MotionState {
 }
 
 impl App {
-    /// Drops every wgpu presentation target before any Wayland surface proxy
-    /// or the connection goes away. `wgpu::Surface` holds raw `wl_surface`
-    /// handles and calls into libwayland during unconfigure/destroy; once a
-    /// compositor reset frees those proxies, dropping a target segfaults in
-    /// `wl_proxy_marshal_array_flags`. Explicit release also covers the
-    /// overlap between a target and its owning `LayerSurface`/`Window`.
+
     pub(super) fn release_gpu_surfaces(&mut self) {
         self.bar.target = None;
         if let Some(popup) = self.settings_popup.as_mut() {
@@ -1623,7 +1513,6 @@ mod font_dropdown_tests {
         assert_eq!(state.first_visible, 0);
         assert_eq!(state.highlighted, 5);
 
-        // A first past the last window clamps to that window.
         let mut state = dropdown(0, 0);
         state.scroll_to_first(99, 6, 20);
         assert_eq!(state.first_visible, 14);

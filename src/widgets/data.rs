@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Media, agenda, GitHub, visualiser, and aggregate widget data models.
+//! Media, agenda, GitHub, visualiser, and aggregate widget data.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Media, agenda, GitHub, visualiser data
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaInfo {
@@ -52,7 +48,7 @@ impl MediaInfo {
 pub struct AgendaEvent {
     pub title: String,
     pub when: DateTime,
-    /// Display label such as `15:30`; derived from `when` when empty.
+
     pub time_label: String,
 }
 
@@ -121,8 +117,7 @@ impl Default for GithubStatus {
 }
 
 impl GithubStatus {
-    /// Parses the JSON emitted by `github-contributions.py` and applies the
-    /// user-match rule from Lucid's GithubWidget.
+
     pub fn from_answer(bytes: &[u8], expected_user: &str) -> Self {
         if bytes.len() as u64 > MAX_GITHUB_BYTES {
             return Self::Error(GithubError::Parse);
@@ -260,13 +255,13 @@ pub struct BatteryInfo {
     pub percent: u8,
     pub charging: bool,
     pub state: BatteryState,
-    /// Minutes to empty (discharging) or full (charging), when reported.
+
     pub minutes_left: Option<u32>,
     pub rate_w: f32,
     pub health_percent: Option<f32>,
     pub capacity_wh: f32,
     pub present: bool,
-    /// Other batteries beside the computer's (devices variant).
+
     pub devices: Vec<BatteryDevice>,
 }
 
@@ -309,8 +304,6 @@ impl BatteryInfo {
         battery_time_text(self.minutes_left, self.charging)
     }
 
-    /// The `[(label, value)]` stat columns of Lucid's detail variant
-    /// (time, draw rate, capacity, health; at most three, STATE fallback).
     pub fn stats(&self, show_time: bool) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
         let time = self.time_text(show_time);
@@ -349,11 +342,11 @@ impl BatteryInfo {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualiserData {
-    /// Normalised 0..1 bands, bass first.
+
     pub levels: Vec<f32>,
-    /// False when CAVA reported no motion for long enough to fade.
+
     pub active: bool,
-    /// True briefly after a card is placed, so a silent visualiser still shows.
+
     pub fresh: bool,
 }
 
@@ -375,8 +368,6 @@ pub fn visualiser_bar_count(width: f32, density: Density) -> usize {
     want.clamp(VISUALISER_MIN_BANDS as i64, VISUALISER_MAX_BANDS as i64) as usize
 }
 
-/// Folds an arbitrary number of CAVA bands into `count` bands, taking the peak
-/// of each range, and folds missing levels to zero.
 pub fn fold_visualiser_levels(source: &[f32], count: usize) -> Vec<f32> {
     if count == 0 {
         return Vec::new();
@@ -426,16 +417,14 @@ pub struct WidgetData {
     pub agenda_marks: Vec<DateMark>,
     pub agenda_events: Vec<AgendaEvent>,
     pub agenda_next: Option<AgendaEvent>,
-    // --- kinds added for full Lucid parity (all default-empty) ---
+
     pub network: Option<NetworkInfo>,
     pub thermal: ThermalInfo,
     pub toggles: Vec<ToggleInfo>,
     pub phone: Option<PhoneInfo>,
     pub games: Vec<GameInfo>,
     pub games_found: bool,
-    /// Game id just asked to start (Lucid `launchingId`, ~6s); painters
-    /// show the play badge / "Starting…" while it is set. Set by the
-    /// launch path, not by painters.
+
     pub games_launching: Option<String>,
     pub shortcuts: Vec<ShortcutApp>,
     pub timer: TimerInfoData,
@@ -443,7 +432,7 @@ pub struct WidgetData {
     pub lyrics_synced: bool,
     pub photos: Vec<PhotoItem>,
     pub fetch: Option<FetchInfo>,
-    /// Unix milliseconds at paint time (stopwatch hundredths, note age).
+
     pub frame_ms: u64,
 }
 
@@ -494,13 +483,10 @@ impl WidgetData {
         self.now = DateTime::unix_now_utc();
     }
 
-    /// Updates `now` in the desktop's local timezone (used by live wiring).
     pub fn refresh_now_local(&mut self) {
         self.now = now_local();
     }
 
-    /// Applies external bar values (for example from a shared visualiser
-    /// stream) without coupling the model to the audio backend.
     pub fn apply_visualiser(&mut self, data: VisualiserData) -> bool {
         if self.visualiser == data {
             false
@@ -510,7 +496,6 @@ impl WidgetData {
         }
     }
 
-    /// Normalises and stores raw 0..1 levels; `active` also marks the bars live.
     pub fn set_visualiser_levels(&mut self, levels: &[f32], active: bool) -> bool {
         let clamped: Vec<f32> = levels
             .iter()
@@ -537,8 +522,6 @@ impl WidgetData {
         }
     }
 
-    /// What the second line of the Glance widget says, first match wins:
-    /// upcoming agenda event, playing media, low battery, sunrise/sunset, rain.
     pub fn glance_context(&self) -> Option<(&'static str, String)> {
         if let Some(event) = &self.agenda_next {
             let diff = event
@@ -566,7 +549,7 @@ impl WidgetData {
             }
         }
         if let Some(battery) = &self.battery {
-            // Lucid: only a present battery that is actually discharging.
+
             if battery.present
                 && battery.state == BatteryState::Discharging
                 && battery.percent <= 20

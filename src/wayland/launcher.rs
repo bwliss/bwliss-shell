@@ -4,10 +4,6 @@
 use super::*;
 use bwliss_shell::launcher::MAX_QUERY_CHARS;
 
-/// Decoded wallpaper thumbnails for the immersive picker, filled by
-/// background threads so opening the picker never blocks the UI thread on
-/// image decode. `WALL_THUMB_GEN` bumps as decodes land; the poll loop
-/// repaints when it moves.
 static WALL_THUMBS: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<PathBuf, Option<Arc<IconAsset>>>>,
 > = std::sync::OnceLock::new();
@@ -33,8 +29,7 @@ fn request_wallpaper_thumbs(paths: &[PathBuf]) {
     for path in paths {
         let should_spawn = {
             let cached = cache.lock().is_ok_and(|map| map.contains_key(path));
-            // Bound concurrent decodes; the model rebuild each frame (the
-            // poll loop repaints as decodes land) refills the queue.
+
             !cached
                 && pending
                     .lock()
@@ -199,8 +194,7 @@ impl App {
     }
 
     pub(super) fn spawn_launcher_clipboard(&mut self) {
-        // Startup prefetch may already be loading the history; don't
-        // duplicate the cliphist decode thread while it's in flight.
+
         if self.launcher_clipboard_rx.is_some() {
             return;
         }
@@ -466,7 +460,7 @@ impl App {
             let icon = icon_name
                 .as_deref()
                 .and_then(|name| self.icons.load(name, 96));
-            // Clipboard image entries preview their picture in the badge.
+
             let thumb = match &result.action {
                 Some(LauncherAction::ClipboardCopy { id, .. }) => self
                     .launcher_state
@@ -536,8 +530,7 @@ impl App {
             if items.is_empty() {
                 None
             } else {
-                // Order near-current slots first so visible cards land first,
-                // while still queueing the rest of the library in the background.
+
                 let mut ordered: Vec<PathBuf> = paths.clone();
                 if current < ordered.len() {
                     ordered.sort_by_key(|p| {
@@ -1066,7 +1059,7 @@ impl App {
 
     pub(super) fn launcher_clear_clipboard(&mut self) {
         self.close_confirm_clear_clipboard();
-        // Cancel any in-flight list poll so it cannot restore wiped items.
+
         self.launcher_clipboard_rx = None;
         self.launcher_clipboard_last_poll = Instant::now();
         self.launcher_state.set_clipboard(Ok(Vec::new()));
@@ -1310,8 +1303,6 @@ impl App {
         self.dirty_launcher = true;
     }
 
-    /// Applies a text-editing key to the launcher query through the shared
-    /// edit state + clipboard glue. Returns `(handled, text_changed)`.
     fn launcher_text_key(&mut self, event: &KeyEvent) -> (bool, bool) {
         use glint::text_input::TextInputKey;
         let Some(key) =
@@ -1391,8 +1382,7 @@ impl App {
             }
             Keysym::Up => {
                 if self.launcher_state.mode() == LauncherMode::Wallpapers {
-                    // The picker takes its configured arrow pair (Tiles
-                    // takes all four); the other pair stays in the field.
+
                     let config = &self.launcher_state.options.wallpaper_picker;
                     if config.is_tiles() {
                         self.launcher_state.step_selection_vertical(-1);
@@ -1520,9 +1510,6 @@ impl App {
         }
     }
 
-    /// Hit test at surface coordinates against the tabs as currently drawn
-    /// (expansion springs + entrance scale), with settled rects for every
-    /// other target.
     pub(super) fn launcher_hit_at(&self, model: &LauncherModel, x: f32, y: f32) -> LauncherHit {
         let offset = self
             .launcher
@@ -1857,9 +1844,7 @@ impl App {
                         }
                     }
                 }
-                // Lucid `StateLayer` ripples from the press point on tab
-                // buttons (never under reduced motion, which `snap` would
-                // clear on the next sync anyway).
+
                 if let LauncherHit::Mode(mode) = hit {
                     if !self.motion.reduced {
                         let layout = launcher_layout_for_model(&model, &self.look);
@@ -1940,9 +1925,7 @@ impl App {
                             LauncherHit::Outside => self.close_launcher(),
                             LauncherHit::Panel => {}
                             LauncherHit::Entry(result_index) => {
-                                // Picker cards: a click on a card that is not
-                                // current selects it; a click on the current
-                                // card applies its wallpaper.
+
                                 let picker_select = self.launcher_state.mode()
                                     == LauncherMode::Wallpapers
                                     && self.launcher_state.selected_result_index()
@@ -1982,14 +1965,7 @@ impl App {
                 ..
             } => {
                 if !matches!(hit, LauncherHit::Outside) {
-                    // Fractional notches, accumulated: one whole step
-                    // per notch, so mouse detents step once and
-                    // touchpad micro-events sum instead of each
-                    // moving a whole item. Horizontal mode prefers
-                    // sideways touchpad swipes when present (the
-                    // wheel has no horizontal axis, so vertical
-                    // remains the fallback); vertical mode follows
-                    // the up/down axis only.
+
                     let notches_v = glint::scroll::axis_notches(
                         vertical.absolute,
                         vertical.discrete,

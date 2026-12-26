@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Scene painting for Control Centre subviews, shared main-view blocks,
-//! PanelStudio and custom main layouts.
+//! Scene painting for Control Centre subviews, shared main-view.
 
 use bwliss_shell::design::{STATE_FOCUS, STATE_HOVER, STATE_PRESSED};
 use bwliss_shell::look::LookConfig;
@@ -66,10 +65,6 @@ fn focus_outline(
         );
     }
 }
-
-// ---------------------------------------------------------------------------
-// Subview painting
-// ---------------------------------------------------------------------------
 
 pub fn paint_subview(
     scene: &mut Scene,

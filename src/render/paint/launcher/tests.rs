@@ -95,7 +95,7 @@ fn scroll_view_and_overflow_layout_keep_selected_row_visible_and_hittable() {
     assert!(bars.offset > 0.0);
     assert!(bars.thumb_y >= 0.0);
     assert!(bars.thumb_y + bars.thumb_h <= bars.track_h + 0.001);
-    // Scrolling back to the top reverses cleanly.
+
     let top = launcher_scroll_view(&rows, &look, 130.0, Some(0), view.offset, 0);
     assert_eq!(top.offset, 0.0);
     assert_eq!(top.visible.first().map(|(index, _)| *index), Some(0));
@@ -147,7 +147,6 @@ fn scroll_view_and_overflow_layout_keep_selected_row_visible_and_hittable() {
     assert!(scene.rects.len() > 4);
     assert!(!scene.texts.is_empty());
 
-    // Everything fits cleanly without a scrollbar.
     let compact_rows = vec![
         row(0, "Header", "", None, true),
         row(1, "One", "", None, false),
@@ -208,7 +207,6 @@ fn morph_timing_reversal_and_reduced_motion_snap_correctly() {
     assert_eq!(motion.snapshot().morph, 0.0);
     assert_eq!(motion.snapshot().content, 0.0);
 
-    // Rapid close -> open reverses from the current morph position.
     let mut reverse = LauncherMotion::new();
     reverse.set_morph_timings(0.48, 0.19, 0.20);
     reverse.start_open();
@@ -234,7 +232,6 @@ fn morph_timing_reversal_and_reduced_motion_snap_correctly() {
     assert!((final_state.morph - 1.0).abs() < 1e-4);
     assert!((final_state.content - 1.0).abs() < 1e-4);
 
-    // Reduced motion: open snaps to the settled frame, close snaps gone.
     let mut reduced = LauncherMotion::new();
     reduced.set_morph_timings(0.48, 0.19, 0.20);
     reduced.start_open();
@@ -348,8 +345,7 @@ fn morph_bounds_radii_content_blur_and_origin_rects() {
         mid_scene.clip,
         Some([panel_mid.x, panel_mid.y, panel_mid.w, panel_mid.h])
     );
-    // Fading content goes through the blur foreground rather than painting
-    // opaque at full alpha.
+
     assert_eq!(mid_scene.rects.len(), 1);
     assert!(mid_scene.texts.is_empty());
 
@@ -366,7 +362,6 @@ fn morph_bounds_radii_content_blur_and_origin_rects() {
         Some([panel_full.x, panel_full.y, panel_full.w, panel_full.h])
     );
 
-    // A bar or hidden-dock origin can morph to its own settled panel rect.
     let top_origin = LauncherMorphOrigin {
         rect: Rect {
             x: 420.0,
@@ -481,7 +476,6 @@ fn launcher_polish_geometry_and_calc_card_scene() {
     assert_eq!(active_tab.weight, 560);
     assert_eq!(active_tab.size, scaled(LABEL_LARGE));
 
-    // Header, row title, subtitle and action hint use Lucid type roles.
     let mut rows_model = sample_model(
         vec![
             row(0, "Frequent", "", None, true),
@@ -528,7 +522,6 @@ fn launcher_polish_geometry_and_calc_card_scene() {
     assert_eq!(count.weight, 560);
     assert_eq!(count.size, scaled(LABEL_SMALL));
 
-    // Empty/error states keep their explicit icon box and centred copy.
     let mut empty = sample_model(Vec::new(), None);
     empty.query = "zzzz".to_owned();
     empty.total_matches = 0;
@@ -574,7 +567,7 @@ fn mode_tabs_fit_and_hit_every_tab_at_all_scales_and_narrow_widths() {
                         content_scale,
                         layout.mode_tab_scale
                     );
-                    // Wide panels at normal widths need no fit scaling.
+
                     if width >= 960.0 && width_kind == "wide" {
                         assert_eq!(layout.mode_tab_scale, 1.0);
                     }
@@ -602,7 +595,7 @@ fn mode_tabs_fit_and_hit_every_tab_at_all_scales_and_narrow_widths() {
                             "{mode:?} centre must hit itself at scale {content_scale} {width}x{height}"
                         );
                     }
-                    // The count readout keeps clear of the last tab.
+
                     let last = layout.mode_tabs.last().unwrap();
                     assert!(last.1.right() <= layout.mode_bar.right() + 0.01);
                     assert_eq!(
@@ -639,7 +632,7 @@ fn commands_tab_pill_fits_its_measured_label() {
         commands.w,
         needed
     );
-    // And the flat 0.56em estimate really would have been too short.
+
     let flat = "Commands".chars().count() as f32 * label_size * TEXT_CHAR_WIDTH;
     assert!(full_text_width("Commands", label_size, 0.2) > flat + 2.0);
 }
@@ -658,7 +651,6 @@ fn tab_switch_slides_retargets_and_snaps_under_reduced_motion() {
     assert_eq!(settled.content_slide_x, 0.0);
     assert_eq!(settled.content_fade, 1.0);
 
-    // Apps -> Commands (forward): body enters from the right, tabs animate.
     model.mode = LauncherMode::Commands;
     motion.sync(&model, &look);
     let entered = motion.snapshot();
@@ -685,8 +677,6 @@ fn tab_switch_slides_retargets_and_snaps_under_reduced_motion() {
     assert!(mid.content_slide_x < entered.content_slide_x && mid.content_slide_x > -2.0);
     assert!(mid.content_fade > 0.0 && mid.content_fade < 1.0);
 
-    // Neighbours slide: Clipboard's animated x sits between its settled
-    // Apps-mode and Commands-mode positions.
     let metrics = LauncherRowMetrics::from_look(&look);
     let mut apps_model = sample_model(rows.clone(), Some(0));
     apps_model.total_matches = model.total_matches;
@@ -723,8 +713,6 @@ fn tab_switch_slides_retargets_and_snaps_under_reduced_motion() {
     );
     assert!(clip_x(&commands_layout) > clip_x(&apps_layout));
 
-    // Retarget mid-flight back to Apps: expansions keep their values, then
-    // settle exactly on Apps.
     model.mode = LauncherMode::Apps;
     motion.sync(&model, &look);
     assert_eq!(
@@ -748,8 +736,6 @@ fn tab_switch_slides_retargets_and_snaps_under_reduced_motion() {
     assert_eq!(back.content_fade, 1.0);
     assert!(!motion.is_animating());
 
-    // Wrap-around: Power -> Apps travels forward (from the right), while a
-    // direct jump Apps -> Power takes the short way back (from the left).
     let mut wrap = LauncherMotion::new();
     let mut power_model = sample_model(rows.clone(), Some(0));
     power_model.mode = LauncherMode::Power;
@@ -765,7 +751,6 @@ fn tab_switch_slides_retargets_and_snaps_under_reduced_motion() {
     jump.sync(&apps_model, &look);
     assert!(jump.snapshot().content_slide_x < 0.0);
 
-    // Reduced motion: sync then snap lands settled with no ripple alive.
     let mut reduced = LauncherMotion::new();
     let mut reduced_model = sample_model(rows.clone(), Some(0));
     reduced.sync(&reduced_model, &look);
@@ -813,7 +798,6 @@ fn tab_ripple_grows_fades_and_paints_a_masked_circle() {
     assert!(!motion.tab_ripple_active());
     assert_eq!(motion.snapshot().tab_ripple, None);
 
-    // Painted: a masked circle rect on the pressed tab, under its icon.
     let mut anim = LauncherAnim::snap(&model);
     anim.tab_ripple = Some(LauncherTabRipple {
         mode: LauncherMode::Commands,
@@ -864,7 +848,7 @@ fn body_slide_offsets_body_text_but_not_the_tab_head() {
             .x
     };
     assert!((text_x(&slid, "Files") - text_x(&settled, "Files") - 14.0).abs() < 0.01);
-    // The active tab label belongs to the head and does not move.
+
     assert!((text_x(&slid, "Apps") - text_x(&settled, "Apps")).abs() < 0.01);
     assert_eq!(settled.clip, slid.clip);
 }
@@ -892,7 +876,6 @@ fn panel_size_springs_between_settled_sizes() {
     assert!((snap.panel_w.unwrap() - settled_few.w).abs() < 0.5);
     assert!((snap.panel_h.unwrap() - settled_few.h).abs() < 0.5);
 
-    // A taller result list (as on a mode switch) grows the panel by spring.
     let many_rows: Vec<_> = (0..12)
         .map(|i| row(i, &format!("Row{i}"), "", None, false))
         .collect();
@@ -935,7 +918,6 @@ fn outgoing_body_is_preserved_and_interrupted_transitions_do_not_pop() {
     }
     assert!(motion.snapshot().outgoing.is_none());
 
-    // Switch: outgoing is the previous Apps body at rest, incoming at entry.
     motion.sync(&commands, &look);
     let entered = motion.snapshot();
     let outgoing = entered.outgoing.expect("outgoing body missing");
@@ -945,8 +927,6 @@ fn outgoing_body_is_preserved_and_interrupted_transitions_do_not_pop() {
     assert_eq!(outgoing.slide_x, 0.0);
     assert!(entered.content_slide_x > 0.0 && entered.content_fade == 0.0);
 
-    // Both bodies are painted mid-transition: outgoing row text offset by
-    // its (negative) slide, incoming row text by its positive slide.
     for _ in 0..5 {
         motion.advance(1.0 / 120.0);
     }
@@ -975,8 +955,6 @@ fn outgoing_body_is_preserved_and_interrupted_transitions_do_not_pop() {
         .expect("incoming row painted");
     assert!(apps_text.x < lock_text.x);
 
-    // Interrupt to Clipboard: the outgoing snapshot becomes the Commands
-    // body, starting from exactly where its entry had reached.
     let before_interrupt = motion.snapshot();
     let mut clipboard = sample_model(vec![row(0, "ClipRow", "", None, false)], Some(0));
     clipboard.mode = LauncherMode::Clipboard;
@@ -1005,7 +983,6 @@ fn outgoing_body_is_preserved_and_interrupted_transitions_do_not_pop() {
     assert_eq!(settled.content_fade, 1.0);
     assert_eq!(settled.content_slide_x, 0.0);
 
-    // Interrupt back to the start also preserves expansion values.
     let mut motion = LauncherMotion::new();
     motion.sync(&apps, &look);
     motion.sync(&commands, &look);
@@ -1049,7 +1026,6 @@ fn staggered_tab_entrance_assembles_in_order_and_snaps() {
     );
     assert!(apps.0 < 0.8 && power.0 < 0.8);
 
-    // After ~200ms the first tab has largely arrived; the last is behind it.
     for _ in 0..24 {
         motion.advance(1.0 / 120.0);
     }
@@ -1068,7 +1044,6 @@ fn staggered_tab_entrance_assembles_in_order_and_snaps() {
     assert!(motion.snapshot().tab_entrance.is_empty());
     assert!(!motion.tab_animating());
 
-    // Reduced motion: snap clears the entrance entirely.
     let mut reduced = LauncherMotion::new();
     reduced.start_open();
     reduced.sync(&model, &look);
@@ -1127,7 +1102,6 @@ fn hit_testing_tracks_animated_tab_geometry() {
     commands.query = ">".to_owned();
     apps.total_matches = commands.total_matches;
 
-    // Settled snapshots agree with the settled hit test everywhere.
     let snap_anim = LauncherAnim::snap(&commands);
     let settled_layout = launcher_layout_for_model(&commands, &look);
     for (mode, rect) in &settled_layout.mode_tabs {
@@ -1137,9 +1111,6 @@ fn hit_testing_tracks_animated_tab_geometry() {
         );
     }
 
-    // Mid-slide (Apps still half-expanded, Commands half-grown): the centre
-    // of Commands' *animated* rect hits Commands, while its settled centre
-    // (further right than the pill has reached) does not.
     let mut mid = LauncherAnim::snap(&commands);
     mid.tab_expansions = LauncherMode::TABS
         .iter()
@@ -1197,7 +1168,6 @@ fn hit_testing_tracks_animated_tab_geometry() {
         "settled trailing edge must not hit a pill that has not grown there yet"
     );
 
-    // Entrance scale shrinks the hittable rect about the tab centre.
     let apps_layout = launcher_layout_for_model(&apps, &look);
     let (_, apps_rect) = apps_layout
         .mode_tabs
@@ -1261,17 +1231,16 @@ fn bento_slots_match_lucid_geometry() {
         hero.rect.w
     );
     assert!((hero.rect.h - area.h).abs() < 0.01);
-    // Prev column: two stacked halves at the left edge.
+
     let prev = at(-1);
     assert!((prev.rect.x - area.x).abs() < 0.01);
     assert!((prev.rect.w - 900.0 * 0.11).abs() < 2.0);
-    // Next tiles descend in opacity and the far ones park off-stage.
+
     assert!(at(1).opacity > at(2).opacity);
     assert!(at(5).opacity > 0.8);
     assert_eq!(at(6).opacity, 0.0);
     assert_eq!(at(-3).opacity, 0.0);
-    // The hero's right neighbour is full height, the subdivided columns
-    // stack without overlap.
+
     assert!((at(1).rect.h - area.h).abs() < 0.01);
     assert!((at(2).rect.bottom() - at(3).rect.y).abs() <= 9.0);
     assert!((at(4).rect.bottom() - at(5).rect.y).abs() <= 9.0);
@@ -1330,7 +1299,7 @@ fn tiles_slots_scroll_to_contain_current() {
         current.rect,
         area
     );
-    // Tiles flow top-to-bottom: 18 is column 9, row 0 at two rows.
+
     assert!((current.rect.y - area.y - 5.0).abs() < 6.0);
 }
 
@@ -1346,7 +1315,7 @@ fn picker_layout_sizes_panel_and_hits_cards() {
     model.mode = LauncherMode::Wallpapers;
     model.wallpaper_picker = Some(picker_model("bento", 6, 2));
     let layout = launcher_layout_for_model(&model, &look);
-    // Picker panel is wider than the plain 560dp list panel.
+
     assert!(layout.panel.w > 600.0, "panel width {}", layout.panel.w);
     assert_eq!(layout.picker_slots.len(), 6);
     let hero = layout.picker_slots[picker_current(&model)];
@@ -1354,7 +1323,7 @@ fn picker_layout_sizes_panel_and_hits_cards() {
         launcher_hit_look(&model, hero.rect.cx(), hero.rect.cy(), &look),
         LauncherHit::Entry(hero.result_index)
     );
-    // The settled scene paints image cards (bg tiles) for the picker.
+
     let scene = launcher_scene_animated_with_look(
         &model,
         &ThemePalette::default(),
@@ -1399,12 +1368,11 @@ fn clipboard_thumb_preview_and_copy_hint_paint() {
     let model = sample_model(vec![r], Some(0));
     let scene = launcher_scene(&model);
 
-    // The picture itself fills the badge.
     assert!(scene
         .images
         .iter()
         .any(|image| Arc::ptr_eq(&image.asset, &thumb)));
-    // Selected clipboard rows advertise Copy, not Open.
+
     let hint = scene
         .texts
         .iter()
@@ -1412,7 +1380,7 @@ fn clipboard_thumb_preview_and_copy_hint_paint() {
         .expect("Copy hint missing");
     assert_eq!(hint.weight, 560);
     assert!(!scene.texts.iter().any(|text| text.text == "Open"));
-    // Hint icon: Material Symbols Rounded at a bolder weight.
+
     let icon = scene
         .texts
         .iter()

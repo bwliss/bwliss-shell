@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Native PolicyKit1 authentication agent.
-//!
-//! Bwliss owns an object at [`AGENT_PATH`] implementing
-//! `org.freedesktop.PolicyKit1.AuthenticationAgent` on the system bus and
-//! registers it with polkitd.  A background thread drives zbus, while each
-//! authentication request runs a small worker thread that speaks the
-//! polkit-agent-helper protocol (or the socket-activated variant when the
-//! distribution ships it) and publishes immutable snapshots for the shell.
 
 use std::collections::HashMap;
 use std::env;
@@ -27,32 +20,29 @@ use std::time::Duration;
 
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-/// Object path exported by Bwliss on the system bus.
 pub const AGENT_PATH: &str = "/org/bwliss/PolicyKit1/AuthenticationAgent";
-/// Well-known name of polkitd on the system bus.
+
 pub const AUTHORITY_BUS_NAME: &str = "org.freedesktop.PolicyKit1";
-/// Object path of the polkitd authority.
+
 pub const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
-/// Interface implemented by polkitd's authority object.
+
 pub const AUTHORITY_INTERFACE: &str = "org.freedesktop.PolicyKit1.Authority";
-/// Interface implemented by authentication agents.
+
 pub const AGENT_INTERFACE: &str = "org.freedesktop.PolicyKit1.AuthenticationAgent";
-/// systemd-logind manager used to resolve the shell process's login session.
+
 const LOGIN1_BUS_NAME: &str = "org.freedesktop.login1";
 const LOGIN1_MANAGER_PATH: &str = "/org/freedesktop/login1";
 const LOGIN1_MANAGER_INTERFACE: &str = "org.freedesktop.login1.Manager";
 const LOGIN1_SESSION_INTERFACE: &str = "org.freedesktop.login1.Session";
 const LOGIN1_USER_INTERFACE: &str = "org.freedesktop.login1.User";
 
-/// Socket-activated helper endpoint used by modern polkit installations.
 pub const HELPER_SOCKET_PATH: &str = "/run/polkit/agent-helper.socket";
-/// Helper binaries in preference order (Fedora/Arch vs. traditional layout).
+
 const HELPER_PATHS: [&str; 2] = [
     "/usr/lib/polkit-1/polkit-agent-helper-1",
     "/usr/libexec/polkit-agent-helper-1",
 ];
 
-/// Brief hold time for the green authenticated outline before closing.
 pub const GRANT_HOLD_MS: u64 = 700;
 
 fn unix_ms_now() -> u64 {
@@ -63,24 +53,22 @@ fn unix_ms_now() -> u64 {
 const MAX_TEXT_CHARS: usize = 1024;
 const MAX_STDERR_CHARS: usize = 200;
 
-/// One identity offered by polkit in `BeginAuthentication`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolkitIdentity {
-    /// Unix account or group name.
+
     pub name: String,
-    /// Human-readable name (GECOS for users, name for groups).
+
     pub display_name: String,
-    /// Unix user id for `unix-user` identities.
+
     pub uid: Option<u32>,
-    /// True for `unix-group` identities.
+
     pub is_group: bool,
-    /// Polkit's canonical identity string, e.g. `unix-user:1000`.
+
     pub string: String,
 }
 
 impl PolkitIdentity {
-    /// Name to show in the dialog: display name, then name, then identity
-    /// string.
+
     pub fn label(&self) -> &str {
         if !self.display_name.is_empty() {
             &self.display_name
@@ -92,45 +80,43 @@ impl PolkitIdentity {
     }
 }
 
-/// Immutable view of the agent consumed by the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolkitSnapshot {
-    /// True once polkitd accepted our agent registration.
+
     pub registered: bool,
-    /// Dialog should be visible.
+
     pub open: bool,
-    /// Authentication succeeded (shown briefly before the dialog closes).
+
     pub granted: bool,
-    /// Wall-clock ms when `granted` was set; drives the success morph.
+
     pub granted_at_ms: Option<u64>,
-    /// Waiting for the helper or the verdict of a submitted response.
+
     pub busy: bool,
-    /// PAM is currently asking for a response.
+
     pub prompting: bool,
-    /// PAM's prompt text (e.g. `Password:`).
+
     pub prompt: String,
-    /// True when the response is hidden input.
+
     pub secret: bool,
-    /// Humanised polkit request message.
+
     pub message: String,
-    /// Polkit action identifier.
+
     pub action_id: String,
-    /// Localized description from `pkaction`, or empty.
+
     pub title: String,
-    /// Vendor from `pkaction`, or empty.
+
     pub vendor: String,
-    /// Icon name supplied by polkitd.
+
     pub icon_hint: String,
-    /// One of `shield`, `terminal`, `drive`, `power`, `network`, `user`,
-    /// `package`, `key`, `check`.
+
     pub glyph: &'static str,
-    /// Identities offered for authentication.
+
     pub identities: Vec<PolkitIdentity>,
-    /// Selected index into [`PolkitSnapshot::identities`].
+
     pub identity_index: usize,
-    /// Failure line (or empty).
+
     pub error_text: String,
-    /// Supplementary PAM info line (or empty).
+
     pub info_text: String,
 }
 
@@ -159,14 +145,11 @@ impl Default for PolkitSnapshot {
     }
 }
 
-/// Event emitted by [`PolkitHandle::spawn`].  The payload is empty; read
-/// [`PolkitHandle::snapshot`] for the current state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PolkitEvent {
     Changed,
 }
 
-/// Parsed helper protocol line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HelperLine {
     Prompt { text: String, echo: bool },
@@ -177,7 +160,6 @@ pub enum HelperLine {
     Unknown(String),
 }
 
-/// Humanise polkit's `` `like this' `` quoting into typographic quotes.
 pub fn humanise(message: &str) -> String {
     if message.is_empty() {
         return String::new();
@@ -201,7 +183,6 @@ pub fn humanise(message: &str) -> String {
     out
 }
 
-/// Pick the badge glyph using `Polkit.qml`'s `glyphFor` rules.
 pub fn glyph_for(action_id: &str, icon_hint: &str) -> &'static str {
     let action = action_id;
     let icon = icon_hint;
@@ -242,7 +223,6 @@ pub fn glyph_for(action_id: &str, icon_hint: &str) -> &'static str {
     "shield"
 }
 
-/// Material Symbol name for an [`PolkitSnapshot::glyph`].
 pub fn glyph_symbol(glyph: &str) -> &'static str {
     match glyph {
         "shield" => "shield_lock",
@@ -309,7 +289,6 @@ fn strip_helper_prefix<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
     line.strip_prefix(prefix)?.strip_prefix(' ')
 }
 
-/// Parse one line emitted by `polkit-agent-helper-1`.
 pub fn parse_helper_line(raw: &str) -> HelperLine {
     let line = raw.trim_end_matches(['\r', '\n']);
     if line == "SUCCESS" {
@@ -339,7 +318,6 @@ pub fn parse_helper_line(raw: &str) -> HelperLine {
     HelperLine::Unknown(bounded_chars(line, 512))
 }
 
-/// Parse `pkaction --action-id <id> --verbose` output.
 pub fn parse_pkaction_meta(output: &str) -> (String, String) {
     let mut title = String::new();
     let mut vendor = String::new();
@@ -384,13 +362,12 @@ fn current_uid() -> i32 {
         .unwrap_or(0)
 }
 
-/// Parse field 22 (`starttime`) from `/proc/<pid>/stat` content.
 pub fn parse_stat_start_time(stat: &str) -> Option<u64> {
     let close = stat.rfind(')')?;
     let rest = stat.get(close + 1..)?;
     let mut fields = rest.split_whitespace();
-    let _state = fields.next()?; // field 3
-                                 // field 22 is 19 tokens after the state field (field 4 is index 1).
+    let _state = fields.next()?;
+
     fields.nth(18)?.parse::<u64>().ok()
 }
 
@@ -566,7 +543,6 @@ fn parse_identities(raw: &[(String, HashMap<String, OwnedValue>)]) -> Vec<Polkit
     resolve_identities(raw, &users, &groups)
 }
 
-/// Pick the first unix-user identity, falling back to index 0.
 pub fn default_identity_index(identities: &[PolkitIdentity]) -> usize {
     identities
         .iter()
@@ -574,7 +550,6 @@ pub fn default_identity_index(identities: &[PolkitIdentity]) -> usize {
         .unwrap_or(0)
 }
 
-/// The username used to start the helper for an identity.
 pub fn identity_username(identity: &PolkitIdentity) -> Option<&str> {
     if identity.is_group || identity.uid.is_none() || identity.name.is_empty() {
         None
@@ -655,9 +630,6 @@ fn env_session_id() -> Option<String> {
     valid_session_id(trimmed).then(|| trimmed.to_owned())
 }
 
-/// polkitd matches session-wide challenges by resolving the challenged process
-/// to its `unix-session`; a `unix-process` subject only matches the agent's
-/// own PID, so `pkexec` and other callers never find it.
 fn session_subject(session_id: &str) -> PolkitSubject {
     let mut details = HashMap::new();
     details.insert(
@@ -701,10 +673,6 @@ async fn fetch_display_session_id(
     Ok(session_id)
 }
 
-/// Mirrors `polkit_unix_session_new_for_process(getpid())` as used by
-/// Quickshell: resolve the process's own login session, then fall back to the
-/// user's graphical session (and finally `XDG_SESSION_ID`) for processes that
-/// live outside a logind session scope.
 async fn resolve_session_id(conn: &zbus::Connection, pid: u32) -> Result<String, String> {
     let manager = zbus::Proxy::new(
         conn,
@@ -776,10 +744,6 @@ async fn unregister_agent(conn: &zbus::Connection, session_id: &str) -> zbus::Re
     .await?;
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Helper protocol transport
-// ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 enum HelperKill {
@@ -919,7 +883,7 @@ fn spawn_socket_helper(
     let reader_stream = stream.try_clone()?;
     let kill_stream = stream.try_clone()?;
     let mut writer: Box<dyn Write + Send> = Box::new(stream);
-    // Socket-activated helpers receive the username first, then the cookie.
+
     writer.write_all(username.as_bytes())?;
     writer.write_all(b"\n")?;
     writer.write_all(cookie.as_bytes())?;
@@ -977,8 +941,7 @@ fn spawn_child_helper(
         };
         let child_arc = Arc::new(Mutex::new(Some(child)));
         let mut writer: Box<dyn Write + Send> = Box::new(helper_stdin);
-        // Direct (setuid) helpers are invoked with the username as argv[1]
-        // and read the cookie as the first line of stdin.
+
         let initial = (|| -> io::Result<()> {
             writer.write_all(cookie.as_bytes())?;
             writer.write_all(b"\n")?;
@@ -1032,8 +995,7 @@ fn spawn_helper_process(
 ) -> Result<HelperProcess, String> {
     let username = username.replace(['\n', '\r'], "");
     let cookie = cookie.replace(['\n', '\r'], "");
-    // Modern polkit ships the helper socket-activated. Prefer it when the
-    // socket exists; it authenticates using the peer pidfd of this process.
+
     if Path::new(HELPER_SOCKET_PATH).exists() {
         if let Ok(helper) = spawn_socket_helper(&username, &cookie, session_id, helper_tx.clone()) {
             return Ok(helper);
@@ -1041,10 +1003,6 @@ fn spawn_helper_process(
     }
     spawn_child_helper(&username, &cookie, session_id, helper_tx)
 }
-
-// ---------------------------------------------------------------------------
-// Shared state and worker
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default)]
 struct ActionMeta {
@@ -1290,8 +1248,7 @@ impl AuthWorker {
         if trimmed.is_empty() {
             return;
         }
-        // Never echo the helper's stderr to logs; it is only a last-resort
-        // error hint when the helper exits without a protocol message.
+
         self.last_stderr = bounded_chars(trimmed, MAX_STDERR_CHARS);
     }
 
@@ -1435,8 +1392,7 @@ impl AuthWorker {
 
     fn submit(&mut self, secret: String) {
         if self.helper.is_none() {
-            // Start the replacement helper first: start_helper/kill_helper
-            // clears any stale pending response.
+
             if !self.start_helper() {
                 return;
             }
@@ -1555,10 +1511,6 @@ fn run_worker(worker: &mut AuthWorker, commands: Receiver<WorkerCommand>) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Metadata lookup
-// ---------------------------------------------------------------------------
-
 fn spawn_meta_lookup(
     shared: Arc<Mutex<AgentState>>,
     events: Sender<PolkitEvent>,
@@ -1609,10 +1561,6 @@ fn spawn_meta_lookup(
             }
         });
 }
-
-// ---------------------------------------------------------------------------
-// D-Bus interface
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, zbus::DBusError)]
 #[zbus(prefix = "org.freedesktop.PolicyKit1")]
@@ -1765,10 +1713,6 @@ impl AgentInterface {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Runtime thread
-// ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct ShutdownState {
@@ -1934,16 +1878,13 @@ impl Drop for HandleInner {
     }
 }
 
-/// Cloneable shell-side handle to the PolicyKit authentication agent.
 #[derive(Clone)]
 pub struct PolkitHandle {
     inner: Arc<HandleInner>,
 }
 
 impl PolkitHandle {
-    /// Start the background agent thread and return a handle plus event
-    /// receiver.  Never blocks or panics on a missing system bus; the agent
-    /// simply logs the failure and leaves `registered` false.
+
     pub fn spawn() -> (PolkitHandle, Receiver<PolkitEvent>) {
         let (event_tx, event_rx) = mpsc::channel();
         let shared = Arc::new(Mutex::new(AgentState::default()));
@@ -1970,17 +1911,14 @@ impl PolkitHandle {
         (PolkitHandle { inner }, event_rx)
     }
 
-    /// Latest immutable snapshot; safe to call from the UI thread every frame.
     pub fn snapshot(&self) -> PolkitSnapshot {
         lock(&self.inner.shared).snapshot.clone()
     }
 
-    /// Whether the dialog is currently open.
     pub fn active(&self) -> bool {
         lock(&self.inner.shared).snapshot.open
     }
 
-    /// Submit a response to the current PAM prompt.
     pub fn submit(&self, secret: String) {
         let mut changed = false;
         let mut send: Option<(Sender<WorkerCommand>, String)> = None;
@@ -2023,7 +1961,6 @@ impl PolkitHandle {
         }
     }
 
-    /// Cancel the current request (or close a preview).
     pub fn cancel(&self) {
         let mut changed = false;
         {
@@ -2044,7 +1981,6 @@ impl PolkitHandle {
         }
     }
 
-    /// Select another identity, restarting the helper with that account.
     pub fn pick_identity(&self, index: usize) {
         {
             let mut state = lock(&self.inner.shared);
@@ -2086,7 +2022,6 @@ impl PolkitHandle {
         emit_event(&self.inner.events);
     }
 
-    /// Show the themed preview/demo dialog without a PAM session.
     pub fn preview_show(&self) {
         let identities = preview_identities();
         let current = current_uid() as u32;
@@ -2142,7 +2077,6 @@ impl PolkitHandle {
         );
     }
 
-    /// Show the success check state in the preview.
     pub fn preview_grant(&self) {
         let changed = {
             let mut state = lock(&self.inner.shared);
@@ -2163,7 +2097,6 @@ impl PolkitHandle {
         }
     }
 
-    /// Show the error state in the preview.
     pub fn preview_fail(&self) {
         let changed = {
             let mut state = lock(&self.inner.shared);
@@ -2181,7 +2114,6 @@ impl PolkitHandle {
         }
     }
 
-    /// Request a clean shutdown without dropping every clone.
     pub fn shutdown(&self) {
         self.inner.shutdown.fire();
         let tx = lock(&self.inner.shared)

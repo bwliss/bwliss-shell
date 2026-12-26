@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Session and power menu state, allowlisted commands and scene builder.
-//!
-//! Mirrors Lucid's `Power.qml`, `Session.qml` (full-screen expressive
-//! shapes) and `SessionMenu.qml` (bar pill list/grid). The module is pure
-//! except for [`CommandSpec::spawn_detached`]; Wayland/IPC integration calls
-//! into [`SessionState`] and executes the returned [`SessionEvent`]s.
+//! Session and power menu state, allowlisted commands and scene.
 
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::shapes::MaterialShape;
@@ -17,12 +12,10 @@ use crate::render::{
     icon_vcenter, line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor,
 };
 
-/// Delay between hiding the full-screen menu and running the action, so the
-/// compositor can present a clean frame (`runLater` in `Session.qml`).
 pub const SESSION_RUN_DELAY_MS: u64 = 260;
-/// How long an armed destructive action waits for a second press.
+
 pub const SESSION_CONFIRM_MS: u64 = 4_000;
-/// Pill menu confession window (`disarm` in `SessionMenu.qml`).
+
 pub const PILL_CONFIRM_MS: u64 = 3_000;
 
 const FULLSCREEN_ENTER_MS: f32 = 320.0;
@@ -39,7 +32,7 @@ pub enum SessionAction {
 }
 
 impl SessionAction {
-    /// Full-screen session menu, in `Session.qml` order.
+
     pub const FULLSCREEN: [Self; 5] = [
         Self::Lock,
         Self::Suspend,
@@ -47,7 +40,7 @@ impl SessionAction {
         Self::Reboot,
         Self::Shutdown,
     ];
-    /// All actions known to the pill menu (`SessionMenu.qml` catalogue).
+
     pub const CATALOGUE: [Self; 6] = [
         Self::Lock,
         Self::Suspend,
@@ -80,7 +73,6 @@ impl SessionAction {
         }
     }
 
-    /// Label used by the full-screen `Session.qml` tiles.
     pub const fn label(self) -> &'static str {
         match self {
             Self::Lock => "Lock",
@@ -92,7 +84,6 @@ impl SessionAction {
         }
     }
 
-    /// Label used by `Power.qml` / `SessionMenu.qml`.
     pub const fn menu_label(self) -> &'static str {
         match self {
             Self::Lock => "Lock",
@@ -115,7 +106,6 @@ impl SessionAction {
         }
     }
 
-    /// Material Expressive blob used by the full-screen grid.
     pub const fn shape(self) -> MaterialShape {
         match self {
             Self::Lock => MaterialShape::Cookie4Sided,
@@ -127,7 +117,6 @@ impl SessionAction {
         }
     }
 
-    /// Keyboard shortcut hint from `Session.qml`.
     pub const fn shortcut(self) -> char {
         match self {
             Self::Lock => 'L',
@@ -139,7 +128,6 @@ impl SessionAction {
         }
     }
 
-    /// Index into `SessionState`'s per-action icon fill tweens.
     const fn fill_slot(self) -> usize {
         match self {
             Self::Lock => 0,
@@ -151,7 +139,6 @@ impl SessionAction {
         }
     }
 
-    /// Whether this action asks for a second press in `Session.qml`.
     pub const fn asks(self) -> bool {
         matches!(self, Self::Logout | Self::Reboot | Self::Shutdown)
     }
@@ -167,7 +154,6 @@ impl SessionAction {
         }
     }
 
-    /// Red-toned action (destructive or power-off).
     pub const fn danger(self) -> bool {
         matches!(self, Self::Shutdown | Self::Reboot | Self::Logout)
     }
@@ -186,8 +172,6 @@ impl SessionAction {
     }
 }
 
-/// Parse `Prefs.powerModuleActions` (`"lock,suspend,reboot,shutdown"`),
-/// dropping unknown ids and hibernate when logind says it is unavailable.
 pub fn pill_actions_from_csv(csv: &str, can_hibernate: bool) -> Vec<SessionAction> {
     let mut out = Vec::new();
     for id in csv.split(',') {
@@ -232,24 +216,22 @@ pub enum SessionKey {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionEvent {
-    /// The confirmation window timed out and the armed action stood down.
+
     Disarmed,
-    /// Menu closed (escape, backdrop click or after a press).
+
     Closed,
-    /// The screen has cleared; run this action now.
+
     Run(SessionAction),
 }
 
-/// Host facts used to pick an allowlisted command line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionEnv {
-    /// `$KIT_INSTANCE_SIGNATURE` (Kit socket path) when running under KitWM.
+
     pub kit_socket: Option<String>,
-    /// True when the session was started by `uwsm`.
+
     pub uwsm: bool,
 }
 
-/// Absolute-program allowlist for session actions. No shell is ever spawned.
 pub const ALLOWED_PROGRAMS: [&str; 6] =
     ["systemctl", "loginctl", "uwsm", "talkit", "mmsg", "busctl"];
 
@@ -257,7 +239,6 @@ pub fn is_allowed_program(program: &str) -> bool {
     ALLOWED_PROGRAMS.contains(&program)
 }
 
-/// A validated command line (argv array, never a shell string).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandSpec {
     pub program: String,
@@ -270,8 +251,6 @@ impl CommandSpec {
         is_allowed_program(&self.program) && !self.args.iter().any(|a| a.contains('\0'))
     }
 
-    /// Spawns the command detached with no inherited stdio. Refuses any
-    /// program outside [`ALLOWED_PROGRAMS`].
     pub fn spawn_detached(&self) -> io::Result<()> {
         if !self.is_allowlisted() {
             return Err(io::Error::new(
@@ -290,13 +269,6 @@ impl CommandSpec {
     }
 }
 
-/// Maps an action to its Lucid command, restricted to the static allowlist.
-///
-/// * `Lock` → `loginctl lock-session` (prefer handling this internally in the
-///   shell lock engine; this is the logind-compatible fallback).
-/// * `Logout` → `uwsm stop`, else Kit `talkit dispatch quit`, else the
-///   compositor's `mmsg dispatch quit`.
-/// * `Suspend`/`Hibernate`/`Reboot`/`Shutdown` → `systemctl`.
 pub fn command_for(action: SessionAction, env: &SessionEnv) -> Option<CommandSpec> {
     let spec = match action {
         SessionAction::Lock => CommandSpec {
@@ -349,7 +321,6 @@ pub fn command_for(action: SessionAction, env: &SessionEnv) -> Option<CommandSpe
     spec.is_allowlisted().then_some(spec)
 }
 
-/// Formats uptime the way `SessionMenu.qml` does (`"Up 2 days 3 h 4 min"`).
 pub fn format_uptime(seconds: u64) -> String {
     let days = seconds / 86_400;
     let hours = (seconds % 86_400) / 3_600;
@@ -375,13 +346,12 @@ struct PendingRun {
     due_ms: u64,
 }
 
-/// Pure menu state: focus, armed confirmation, countdown and close timing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionState {
     pub open: bool,
     pub mode: SessionMode,
     pub pill_grid: bool,
-    /// Pill menu action list; ignored in full-screen mode.
+
     pub actions: Vec<SessionAction>,
     pub focus: usize,
     pub hover: Option<usize>,
@@ -390,15 +360,15 @@ pub struct SessionState {
     pub can_hibernate: bool,
     pub uptime_secs: u64,
     pub display_name: String,
-    /// `Prefs.powerModuleConfirm`: require a second press in the pill menu.
+
     pub confirm_pill: bool,
     pub open_started_ms: u64,
     pub close_started_ms: Option<u64>,
-    /// Material icon fill tween for each action's hot/focused session tile.
+
     icon_fills: [EaseTween; 6],
-    /// Smooth hover/focus tween for each tile (color, morph, lift, glow).
+
     tile_hot: [EaseTween; 6],
-    /// Smooth armed-state tween for each tile (focus lock, error halo, ring).
+
     tile_arm: [EaseTween; 6],
     fill_last_ms: Option<u64>,
     reduced_motion: bool,
@@ -453,12 +423,10 @@ impl SessionState {
         self.open || self.close_started_ms.is_some()
     }
 
-    /// True while a closed menu still has a delayed action waiting to run.
     pub fn has_pending(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// Opens the menu at `now_ms`, resetting focus, hover and confirmation.
     pub fn open_at(&mut self, mode: SessionMode, now_ms: u64) {
         self.mode = mode;
         self.open = true;
@@ -484,7 +452,6 @@ impl SessionState {
         }
     }
 
-    /// Closes the menu. Any armed confirmation is forgotten.
     pub fn hide(&mut self, now_ms: u64) {
         if !self.open && self.close_started_ms.is_some() {
             return;
@@ -495,7 +462,6 @@ impl SessionState {
         self.close_started_ms = Some(now_ms);
     }
 
-    /// Actions drawn by the current mode, already filtered for availability.
     pub fn visible_actions(&self) -> Vec<SessionAction> {
         match self.mode {
             SessionMode::Fullscreen => SessionAction::FULLSCREEN.to_vec(),
@@ -531,7 +497,6 @@ impl SessionState {
         }
     }
 
-    /// 1 → 0 countdown while an action is armed, `None` otherwise.
     pub fn arm_progress(&self, now_ms: u64) -> Option<f32> {
         let armed = self.armed?;
         self.visible_actions().iter().any(|a| *a == armed).then(|| {
@@ -541,7 +506,6 @@ impl SessionState {
         })
     }
 
-    /// 0 → 1 reveal factor for the scene, honouring motion scaling.
     pub fn reveal_at(&self, now_ms: u64, look: &LookConfig) -> f32 {
         if self.open {
             let dur = look.ms(FULLSCREEN_ENTER_MS).max(1.0);
@@ -556,8 +520,6 @@ impl SessionState {
         }
     }
 
-    /// Advances timers. Emits [`SessionEvent::Disarmed`] when a confirmation
-    /// lapses and [`SessionEvent::Run`] once the close delay has elapsed.
     pub fn tick(&mut self, now_ms: u64) -> Vec<SessionEvent> {
         let mut events = Vec::new();
         if let Some(armed) = self.armed {
@@ -578,9 +540,6 @@ impl SessionState {
         events
     }
 
-    /// Advances the hot-tile Material Symbols FILL tweens (emphasized decel,
-    /// `look.ms(200)`) along with smooth hover/focus/arm spatial tweens.
-    /// Reduced motion snaps directly to the target.
     pub fn advance_icon_fills(&mut self, now_ms: u64, look: &LookConfig, reduced: bool) -> bool {
         self.reduced_motion = reduced;
         let dt = self
@@ -652,22 +611,18 @@ impl SessionState {
         changed
     }
 
-    /// Current Material Symbols FILL value for an action's session tile.
     pub fn icon_fill(&self, action: SessionAction) -> f32 {
         self.icon_fills[action.fill_slot()].value.clamp(0.0, 1.0)
     }
 
-    /// Smooth hover/focus progress (may overshoot slightly with spatial curve).
     pub fn tile_hot(&self, action: SessionAction) -> f32 {
         self.tile_hot[action.fill_slot()].value.clamp(-0.08, 1.15)
     }
 
-    /// Smooth armed-state progress in `0..=1`.
     pub fn tile_arm(&self, action: SessionAction) -> f32 {
         self.tile_arm[action.fill_slot()].value.clamp(0.0, 1.0)
     }
 
-    /// Moves focus by `delta`, wrapping, and clears any armed action.
     pub fn move_focus(&mut self, delta: i32) {
         let len = self.visible_actions().len();
         if len == 0 {
@@ -681,8 +636,6 @@ impl SessionState {
         self.armed = None;
     }
 
-    /// Second press on an armed action (or the first press on a safe one)
-    /// closes the menu and schedules the run event.
     pub fn press(&mut self, index: usize, now_ms: u64) -> Option<SessionEvent> {
         let actions = self.visible_actions();
         let action = *actions.get(index)?;
@@ -705,7 +658,6 @@ impl SessionState {
         Some(SessionEvent::Closed)
     }
 
-    /// Keyboard handling from `Session.qml` / `SessionMenu.qml`.
     pub fn handle_key(&mut self, key: SessionKey, now_ms: u64) -> Option<SessionEvent> {
         if !self.open {
             return None;
@@ -738,7 +690,6 @@ impl SessionState {
         }
     }
 
-    /// Pointer press on a tile index; uses the same confirmation flow as keys.
     pub fn click_action(&mut self, index: usize, now_ms: u64) -> Option<SessionEvent> {
         if !self.open {
             return None;
@@ -746,8 +697,6 @@ impl SessionState {
         self.press(index, now_ms)
     }
 
-    /// Hovering a tile focuses it and cancels an armed action on a different
-    /// tile (matching `Session.qml` mouse `onEntered`).
     pub fn hover_action(&mut self, index: Option<usize>) {
         self.hover = index.filter(|i| *i < self.visible_actions().len());
         if let Some(i) = self.hover {
@@ -761,7 +710,6 @@ impl SessionState {
         }
     }
 
-    /// Backdrop click: cancels an armed action first, otherwise closes.
     pub fn click_backdrop(&mut self, now_ms: u64) -> Option<SessionEvent> {
         if !self.open {
             return None;
@@ -842,16 +790,16 @@ fn color_alpha(color: Rgba, alpha: f32) -> Rgba {
 pub struct SessionTile {
     pub index: usize,
     pub action: SessionAction,
-    /// Full pointer/selection target (blob/row plus caption area).
+
     pub hit: Rect,
-    /// Expressive blob in full-screen mode, or the icon disc in pill mode.
+
     pub glyph_box: Rect,
     pub cell: Rect,
     pub focused: bool,
     pub armed: bool,
-    /// Animated Material Symbols FILL value in `0..=1` for hot tiles.
+
     pub icon_fill: f32,
-    /// Staggered entrance factor 0..=1.
+
     pub enter: f32,
 }
 
@@ -859,7 +807,7 @@ pub struct SessionTile {
 pub struct SessionLayout {
     pub mode: SessionMode,
     pub grid_panel: bool,
-    /// Pill card; `None` in full-screen mode.
+
     pub panel: Option<Rect>,
     pub tiles: Vec<SessionTile>,
     pub reveal: f32,
@@ -876,7 +824,6 @@ pub struct SessionLayout {
     pub header_size: f32,
 }
 
-/// Computes hit targets and geometry for both menu faces.
 pub fn session_layout(
     state: &SessionState,
     look: &LookConfig,
@@ -970,7 +917,6 @@ pub fn session_layout(
         };
     }
 
-    // Pill menu (SessionMenu.qml): list or 3-column grid in a rounded card.
     let grid = state.pill_grid;
     let pad = look.dp(16.0);
     let panel_w = if grid { look.dp(300.0) } else { look.dp(260.0) };
@@ -1066,9 +1012,9 @@ pub fn session_layout(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionHit {
     Action(usize),
-    /// Inside the card but not on an action; should not dismiss the menu.
+
     Panel,
-    /// The dimmed area outside the card.
+
     Backdrop,
 }
 
@@ -1077,7 +1023,7 @@ pub struct SessionUi {
     pub scene: Scene,
     pub layout: SessionLayout,
     hits: Vec<(Rect, SessionHit)>,
-    /// Blur strength the compositor/underlay should apply behind the menu.
+
     pub blur_radius: f32,
 }
 
@@ -1092,7 +1038,6 @@ impl SessionUi {
     }
 }
 
-/// Builds the session/power menu scene for the current state at `now_ms`.
 pub fn build_session_ui(
     state: &SessionState,
     theme: &ThemePalette,
@@ -1135,7 +1080,6 @@ pub fn build_session_ui(
                 .unwrap_or(SessionAction::Lock);
             let focus_accent = action_accent(focus_action, theme);
 
-            // Deep atmospheric scrim + subtle vignette shifting toward error when armed.
             let base_scrim = if look.blur > 0.0 { 0.46 } else { 0.76 };
             let scrim_alpha = (base_scrim + if armed_any { 0.14 } else { 0.0 }) * stage_alpha;
             let scrim_tint = if armed_any {
@@ -1160,7 +1104,6 @@ pub fn build_session_ui(
                 };
             }
 
-            // Ambient breathing aurora halos behind the active area.
             let breath = 0.5 + 0.5 * (time_s * 1.15).sin();
             let drift_x = (time_s * 0.42).sin() * look.dp(48.0);
             let drift_y = (time_s * 0.31).cos() * look.dp(24.0);
@@ -1185,7 +1128,7 @@ pub fn build_session_ui(
                     (if armed_any { 0.11 } else { 0.06 } + 0.02 * breath) * stage_alpha,
                 ),
             );
-            // Soft counter-drift secondary wash on the opposite side.
+
             let wash_w = look.dp(340.0);
             let wash_h = look.dp(180.0);
             scene.soft_shadow_round_rect(
@@ -1198,7 +1141,6 @@ pub fn build_session_ui(
                 color_alpha(rgba(theme.primary, 1.0), 0.03 * stage_alpha),
             );
 
-            // Heading: the ask while armed, otherwise a greeting.
             let heading_size = layout.heading_size;
             let heading = match state.armed {
                 Some(action) => action.ask().to_owned(),
@@ -1231,7 +1173,6 @@ pub fn build_session_ui(
                 );
             }
 
-            // Subtitle / uptime as simple dimmed text.
             let sub = if state.armed.is_some() {
                 "Press again to confirm  ·  Esc to cancel".to_owned()
             } else if state.uptime_secs > 0 {
@@ -1263,7 +1204,6 @@ pub fn build_session_ui(
                 );
             }
 
-            // Expressive tiles.
             for tile in &layout.tiles {
                 let raw_enter = tile.enter.clamp(0.0, 1.0);
                 let enter = (raw_enter * stage_alpha).clamp(0.0, 1.0);
@@ -1284,7 +1224,6 @@ pub fn build_session_ui(
                 let accent = action_accent(tile.action, theme);
                 let on_accent = action_on_accent(tile.action, theme);
 
-                // Tactile bounce scale + idle breathing.
                 let phase = tile.index as f32 * 1.17;
                 let idle_breathe = if state.reduced_motion {
                     0.0
@@ -1300,7 +1239,6 @@ pub fn build_session_ui(
                 let x = blob.x + blob.w * 0.5 - w * 0.5;
                 let y = blob.y + offset_y + blob.h * 0.5 - h * 0.5;
 
-                // Soft grounded shadow + radiant colored glow under hot/armed blobs.
                 let shadow_alpha = (0.28 + 0.16 * hot_clamped + 0.12 * arm_t) * tile_alpha;
                 scene.soft_shadow_round_rect(
                     x + look.dp(2.0),
@@ -1330,13 +1268,11 @@ pub fn build_session_ui(
                     );
                 }
 
-                // Smooth color interpolation: container -> action accent -> error when armed.
                 let rest_fill = color_alpha(rgba(theme.surface_container_high, 1.0), 0.90);
                 let blended = mix_rgba(rest_fill, accent, hot_clamped);
                 let fill_base = mix_rgba(blended, rgba(theme.error, 1.0), arm_t);
                 let fill = color_alpha(fill_base, tile_alpha);
 
-                // Expressive shape morph + subtle organic idle rotation.
                 let shape = tile.action.shape();
                 let idle_rot = if state.reduced_motion {
                     0.0
@@ -1361,7 +1297,6 @@ pub fn build_session_ui(
                     );
                 }
 
-                // Crisp armed countdown ring with subtle track + glowing leading dot.
                 if tile.armed {
                     let progress = layout.arm_progress.unwrap_or(0.0).clamp(0.0, 1.0);
                     let ring_size = look.dp(166.0).max(h + look.dp(16.0));
@@ -1371,7 +1306,7 @@ pub fn build_session_ui(
                         .dp(4.5)
                         .max(2.0)
                         .clamp(ring_size * 0.02, ring_size * 0.4);
-                    // Track ring.
+
                     scene.ring_arc(
                         rx,
                         ry,
@@ -1398,7 +1333,6 @@ pub fn build_session_ui(
                     }
                 }
 
-                // Icon with smooth FILL morph + scale pop.
                 let rest_icon = rgba(theme.on_surface, 1.0);
                 let icon_base = mix_rgba(
                     mix_rgba(rest_icon, on_accent, hot_clamped),
@@ -1419,7 +1353,6 @@ pub fn build_session_ui(
                 );
                 scene.icon_fill(tile.icon_fill);
 
-                // Label + crisp keycap shortcut pill.
                 let label_size = look.fs(15.5).max(11.0);
                 let label_y = blob.y + offset_y + blob.h + look.dp(20.0);
                 let label_base = mix_rgba(
@@ -1475,11 +1408,10 @@ pub fn build_session_ui(
                     FontFamily::Sans,
                     TextAnchor::Center,
                 );
-                // Hit rects stay where the tiles settle (no enter/hover offset).
+
                 hits.push((tile.hit, SessionHit::Action(tile.index)));
             }
 
-            // Contextual translucent footer bar.
             let footer_text = if armed_any {
                 "Enter or click again to confirm   ·   Esc to cancel"
             } else {
@@ -1564,7 +1496,6 @@ pub fn build_session_ui(
                 SessionHit::Panel,
             ));
 
-            // Header: "Power" on the left, optional uptime pill on the right.
             let title_color = color_alpha(rgba(theme.primary, 1.0), reveal);
             scene.text(
                 layout.heading_x,
@@ -1761,7 +1692,7 @@ mod tests {
         state.display_name = "Miles Davis".into();
         state.uptime_secs = 90061;
         state.open_at(SessionMode::Fullscreen, 1_000);
-        // Move to Shutdown (index 4).
+
         for _ in 0..4 {
             assert_eq!(state.handle_key(SessionKey::Right, 1_010), None);
         }
@@ -1769,13 +1700,13 @@ mod tests {
             state.visible_actions()[state.focus],
             SessionAction::Shutdown
         );
-        // First press arms, does not close.
+
         assert_eq!(state.handle_key(SessionKey::Enter, 1_100), None);
         assert_eq!(state.armed, Some(SessionAction::Shutdown));
         assert!(state.open);
         assert_eq!(state.arm_progress(1_100), Some(1.0));
         assert!((state.arm_progress(3_100).unwrap() - 0.5).abs() < 1e-6);
-        // Second press closes and schedules after 260 ms.
+
         assert_eq!(
             state.handle_key(SessionKey::Space, 3_200),
             Some(SessionEvent::Closed)
@@ -1794,14 +1725,14 @@ mod tests {
     fn confirmation_times_out_and_escape_disarms_first() {
         let mut state = SessionState::new(SessionMode::Fullscreen);
         state.open_at(SessionMode::Fullscreen, 0);
-        state.focus = 2; // Logout
+        state.focus = 2;
         assert_eq!(state.handle_key(SessionKey::Enter, 100), None);
         assert_eq!(state.armed, Some(SessionAction::Logout));
         assert_eq!(state.tick(4_099), vec![]);
         assert_eq!(state.tick(4_100), vec![SessionEvent::Disarmed]);
         assert!(state.open);
         assert!(state.armed.is_none());
-        // Escape arms nothing -> closes.
+
         state.focus = 2;
         state.handle_key(SessionKey::Enter, 5_000);
         assert_eq!(
@@ -1826,7 +1757,7 @@ mod tests {
         assert_eq!(state.focus, 0);
         state.handle_key(SessionKey::BackTab, 30);
         assert_eq!(state.focus, 4);
-        // Lock shortcut (L) prompts immediately and closes.
+
         assert_eq!(
             state.handle_key(SessionKey::Shortcut('l'), 40),
             Some(SessionEvent::Closed)
@@ -1835,12 +1766,12 @@ mod tests {
             state.tick(300),
             vec![SessionEvent::Run(SessionAction::Lock)]
         );
-        // Shortcut for an ask action arms once.
+
         state.open_at(SessionMode::Fullscreen, 500);
         assert_eq!(state.handle_key(SessionKey::Shortcut('r'), 510), None);
         assert_eq!(state.armed, Some(SessionAction::Reboot));
         assert!(state.open);
-        // Switching focus clears the armed action.
+
         state.handle_key(SessionKey::Right, 520);
         assert!(state.armed.is_none());
     }
@@ -1855,13 +1786,13 @@ mod tests {
             SessionAction::Shutdown,
         ];
         state.open_at(SessionMode::Pill, 0);
-        // Suspend in pill mode needs no confirm; runs immediately on next tick.
+
         assert_eq!(state.click_action(1, 10), Some(SessionEvent::Closed));
         assert_eq!(
             state.tick(10),
             vec![SessionEvent::Run(SessionAction::Suspend)]
         );
-        // Reboot requires confirm in pill mode.
+
         state.open_at(SessionMode::Pill, 100);
         assert_eq!(state.click_action(2, 110), None);
         assert_eq!(state.armed, Some(SessionAction::Reboot));
@@ -1873,7 +1804,7 @@ mod tests {
             state.tick(3_400),
             vec![SessionEvent::Run(SessionAction::Reboot)]
         );
-        // Clicking backdrop disarms first.
+
         state.open_at(SessionMode::Pill, 4_000);
         state.click_action(2, 4_010);
         assert_eq!(state.click_backdrop(4_100), Some(SessionEvent::Disarmed));
@@ -1954,7 +1885,7 @@ mod tests {
         );
         assert!(!ui.scene.shapes.is_empty());
         assert!(!ui.scene.texts.is_empty());
-        // Armed state draws an error blob and countdown dots.
+
         state.armed = Some(SessionAction::Shutdown);
         state.armed_since_ms = 900;
         let ui = build_session_ui(&state, &theme, &look, 1920.0, 1080.0, 1_000);
@@ -1981,7 +1912,7 @@ mod tests {
             ui.hit_test(panel.x - 4.0, panel.y - 4.0),
             SessionHit::Backdrop
         );
-        // Empty action list does not panic.
+
         state.actions.clear();
         let ui = build_session_ui(&state, &theme, &look, 1280.0, 720.0, 500);
         assert!(ui.layout.tiles.is_empty());
@@ -1995,7 +1926,6 @@ mod tests {
         state.open_at(SessionMode::Fullscreen, 0);
         assert_eq!(state.icon_fill(SessionAction::Lock), 0.0);
 
-        // Target retargets immediately but starts from the outlined value.
         state.advance_icon_fills(0, &look, false);
         assert_eq!(state.icon_fill(SessionAction::Lock), 0.0);
         state.advance_icon_fills(100, &look, false);
@@ -2014,10 +1944,9 @@ mod tests {
         assert!((lock_icon.icon_fill.unwrap() - mid).abs() < 1e-4);
         assert!(!lock_icon.symbol_filled);
 
-        // Settle exactly on the filled active tile.
         state.advance_icon_fills(1_000, &look, false);
         assert_eq!(state.icon_fill(SessionAction::Lock), 1.0);
-        // Moving focus cross-fades the actual FILL axis between both tiles.
+
         state.handle_key(SessionKey::Right, 1_000);
         state.advance_icon_fills(1_050, &look, false);
         let old = state.icon_fill(SessionAction::Lock);
@@ -2025,7 +1954,6 @@ mod tests {
         assert!(old > 0.0 && old < 1.0, "old focus still filled: {old}");
         assert!(new > 0.0 && new < 1.0, "new focus filling: {new}");
 
-        // Reduced motion snaps both endpoints.
         let mut reduced = SessionState::new(SessionMode::Fullscreen);
         reduced.open_at(SessionMode::Fullscreen, 0);
         reduced.advance_icon_fills(0, &look, true);
@@ -2046,7 +1974,6 @@ mod tests {
             .unwrap();
         assert_eq!(suspend_icon.icon_fill, Some(1.0));
 
-        // Pill menu icons do not use the hot full-screen fill.
         let mut pill = SessionState::new(SessionMode::Pill);
         pill.open_at(SessionMode::Pill, 0);
         pill.advance_icon_fills(1_000, &look, false);

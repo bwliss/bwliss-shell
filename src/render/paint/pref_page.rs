@@ -1,5 +1,5 @@
-//! Generic Configure System page renderer for declarative preference pages.
 // SPDX-License-Identifier: MPL-2.0
+//! Generic Configure System page renderer for declarative.
 
 use crate::render::icon_vcenter;
 use bwliss_shell::prefs_schema::{
@@ -15,14 +15,11 @@ use super::{
 use crate::render::Rgba;
 use bwliss_shell::theme::ThemePalette;
 
-/// Font dropdown geometry, in unscrolled page-content coordinates.
 pub const FONT_ITEM_H: f32 = 36.0;
 const FONT_SEARCH_H: f32 = 36.0;
 const FONT_PANEL_PAD: f32 = 6.0;
 pub const FONT_VISIBLE_ROWS: usize = 6;
 
-/// Open dropdown panel for one font row, computed from the model snapshot so
-/// painting and hit testing share identical geometry.
 #[derive(Clone, Debug)]
 pub struct FontPanelLayout {
     pub panel: Rect,
@@ -60,7 +57,7 @@ pub struct PrefRowLayout {
     pub inline_choice: bool,
     pub radii: [f32; 4],
     pub font_panel: Option<FontPanelLayout>,
-    /// Optional `>` open-module button beside a toggle in Bar `Modules`.
+
     pub module_open: Option<(usize, Rect)>,
 }
 
@@ -224,7 +221,7 @@ fn row_height(control: PrefControl, width: f32, has_description: bool) -> f32 {
                 82.0
             }
         }
-        // Big square curve/spring editor + side parameters.
+
         PrefControl::Easing { .. } => {
             if has_description {
                 416.0
@@ -235,16 +232,14 @@ fn row_height(control: PrefControl, width: f32, has_description: bool) -> f32 {
     }
 }
 
-/// Height of the easing control area inside its row.
 const EASING_CONTROL_H: f32 = 344.0;
-/// Spring parameter slider ranges (stiffness, damping, mass):
-/// `(min, max, snap step)`.
+
 const SPRING_SLIDERS: [(f32, f32, f32); 3] = [
     (10.0, 2000.0, 1.0),
     (1.0, 200.0, 0.1),
     (0.25, 10.0, 0.05),
 ];
-/// Labels for the spring sliders, in [`SPRING_SLIDERS`] order.
+
 const SPRING_SLIDER_LABELS: [&str; 3] = ["Stiffness", "Damping", "Mass"];
 
 #[derive(Clone, Copy, Debug)]
@@ -253,15 +248,11 @@ struct EasingLayout {
     kind_spring: Rect,
     editor: Rect,
     sliders: [Rect; 3],
-    /// Label column start for spring sliders or curve value chips.
+
     panel_x: f32,
     panel_w: f32,
 }
 
-/// Sub-geometry of an easing row's control rect: a big square-ish editor plot
-/// on the left (accounting for the 92px preview track + preset chip strip
-/// built into `libglint::motion_editors`) with the Curve/Spring toggle and
-/// readout chips or spring sliders stacked cleanly to its right.
 fn easing_layout(control: Rect) -> EasingLayout {
     let editor_w = (control.w * 0.54).clamp(240.0, 340.0);
     let editor_h = control.h.max(260.0);
@@ -321,8 +312,6 @@ fn easing_value_of(model: &SettingsModel, control: PrefControl) -> EasingValue {
     }
 }
 
-/// The value an easing row should paint: the live hover value while
-/// its drag is in flight, else the saved value.
 fn easing_display_value(
     model: &SettingsModel,
     key: &'static str,
@@ -348,8 +337,7 @@ fn easing_hit(
 ) -> Option<SettingsHit> {
     let layout = easing_layout(row.control_rect);
     let current = easing_value_of(model, row.control);
-    // Drag continuation: the pointer may leave the row mid-drag; the
-    // pressed marker routes every motion point back here.
+
     if let Some(SettingsHit::PrefEasingPress(pressed, target)) = &model.pressed {
         if *pressed == key {
             let value = match (*target, current) {
@@ -386,7 +374,7 @@ fn easing_hit(
             return Some(SettingsHit::PrefEasing(key, value));
         }
     }
-    // Kind segmented control.
+
     if layout.kind_curve.contains(x, y) {
         return current
             .is_spring()
@@ -446,7 +434,7 @@ fn easing_hit(
                 ));
             }
             for (i, slider) in layout.sliders.iter().enumerate() {
-                // Generous grab band around the thin track.
+
                 let grab = Rect::new(slider.x - 8.0, slider.y - 14.0, slider.w + 16.0, 36.0);
                 if grab.contains(x, y) {
                     return Some(SettingsHit::PrefEasingPress(
@@ -578,7 +566,7 @@ fn control_rect(control: PrefControl, row: Rect) -> Rect {
             w: (row.w - ROW_PAD * 2.0).max(1.0),
             h: EASING_CONTROL_H,
         },
-        // Inline pill button aligned vertically on the right.
+
         PrefControl::Action { key, .. } => {
             let w = if key == "chooseTimeZone" {
                 176.0
@@ -629,7 +617,6 @@ fn section_label(title: &str) -> String {
     label
 }
 
-/// Computes row geometry for `page` inside the Configure System pane.
 pub fn layout_page(
     page: &'static PrefPage,
     layout: &SettingsLayout,
@@ -741,8 +728,7 @@ pub fn layout_page(
             let mut i = 0;
             while i < count {
                 let row = &section.rows[i];
-                // Fold "Automatic location" toggle + "Choose time zone…" action pill
-                // into one crisp horizontal card on Date & Time.
+
                 if row.control.key() == "clockAutoLocation"
                     && i + 1 < count
                     && section.rows[i + 1].control.key() == "chooseTimeZone"
@@ -958,10 +944,6 @@ pub fn layout_page(
     (rows, sections)
 }
 
-/// Panel geometry for the open dropdown: below its trigger when the visible
-/// pane has room, above it when it does not, and shrunk to whole rows when
-/// neither side fits the full list. Rows are whole items only, so the list
-/// never paints a half-clipped row (the scene has no per-item clip).
 fn font_panel_layout(
     model: &SettingsModel,
     dropdown: &super::FontDropdownModel,
@@ -1106,9 +1088,6 @@ fn rows_fit(space: f32, overhead: f32, total: usize) -> usize {
     fit.min(total.max(1)).min(FONT_VISIBLE_ROWS)
 }
 
-/// Hit for the open font dropdown (panel, search, scrollbar, items, and its
-/// trigger as the toggle-close target), or `None` outside all of them.
-/// Coordinates are unscrolled page-content coordinates.
 pub fn font_dropdown_hit(layout: &SettingsLayout, x: f32, y: f32) -> Option<SettingsHit> {
     let row = layout
         .pref_rows
@@ -1132,7 +1111,6 @@ pub fn font_dropdown_hit(layout: &SettingsLayout, x: f32, y: f32) -> Option<Sett
     None
 }
 
-/// First-visible row for a scrollbar drag at `y` (content coordinates).
 pub fn font_scroll_at(layout: &SettingsLayout, key: &str, y: f32) -> Option<usize> {
     let row = layout.pref_rows.iter().find(|row| row.key == key)?;
     let panel = row.font_panel.as_ref()?;
@@ -1433,8 +1411,7 @@ fn paint_row(
                 palette.on_surface_variant
             };
             colors.state_tint = palette.on_surface;
-            // Paint a continuous sliding active pill across the connected choices
-            // so switching between tabs/options glides instead of blinking.
+
             let single_row = !row.choices.is_empty()
                 && row
                     .choices
@@ -1522,8 +1499,7 @@ fn paint_row(
                     );
                 }
             } else {
-                // Multi-row wrapped choices crossfade per-segment pills cleanly
-                // instead of stretching one pill horizontally across row 0.
+
                 for (index, (choice, option)) in row.choices.iter().enumerate() {
                     let selected = current == choice.value;
                     let sel_t = anim
@@ -1853,7 +1829,7 @@ fn paint_row(
         PrefControl::Easing { key, .. } => {
             let value = easing_display_value(model, key, row.control);
             let layout = easing_layout(row.control_rect);
-            // Kind segmented control (Curve | Spring).
+
             let style = glint::controls::SegmentedStyle {
                 gap: 2.0,
                 radius: 16.0,
@@ -1936,7 +1912,7 @@ fn paint_row(
                             _marker: std::marker::PhantomData,
                         },
                     );
-                    // Live control-point readouts in a neat 2×2 grid beside the plot.
+
                     let chip_gap = 8.0;
                     let chip_w = (layout.panel_w - chip_gap) * 0.5;
                     let chip_h = 36.0;
@@ -1971,7 +1947,7 @@ fn paint_row(
                             TextAnchor::Center,
                         );
                     }
-                    // Live mini-window action preview driven by the actual curve.
+
                     let eased = glint::motion::CubicBezier::new(
                         points[0], points[1], points[2], points[3],
                     )
@@ -2128,7 +2104,7 @@ fn paint_row(
                             track.h * 0.5,
                             palette.primary,
                         );
-                        // Material handle: tall pill at the value.
+
                         let hx = track.x + fraction * (track.w - 4.0).max(0.0);
                         scene.round_rect(hx, cy - 14.0, 4.0, 28.0, 2.0, palette.primary);
                         if dragging {
@@ -2257,9 +2233,6 @@ fn paint_row(
     }
 }
 
-/// The open font dropdown, painted last so it overlays the rows beneath it.
-/// Item names render in the current interface face: per-family preview faces
-/// need a core-text change this layer does not own.
 pub fn paint_font_dropdown(
     scene: &mut Scene,
     palette: &Palette,
@@ -2293,7 +2266,7 @@ pub fn paint_font_dropdown(
         palette.container_highest,
         palette.outline_variant,
     );
-    // Search field (the dropdown holds keyboard focus while open).
+
     scene.outlined_round_rect(
         panel.search.x,
         panel.search.y,
@@ -2319,8 +2292,7 @@ pub fn paint_font_dropdown(
             overlay,
         );
     }
-    // Caret and selection follow the shared edit state (click-to-caret,
-    // Ctrl+A/C/X/V, double-click word) rather than sitting at the end.
+
     let filter = &dropdown.filter;
     let clamp_idx = |idx: usize| {
         let mut i = idx.min(filter.len());
@@ -2522,8 +2494,6 @@ pub fn paint_font_dropdown(
     }
 }
 
-/// Sleek slider with top-right monospaced value pill (no floating bubble
-/// colliding with text above). Shared by `pref_page` and `notification_settings`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_compact_slider(
     scene: &mut Scene,
@@ -2558,7 +2528,6 @@ pub fn paint_compact_slider(
         palette.outline_variant
     };
 
-    // Right-aligned monospaced value pill aligned with the row title.
     let pill_w = (glint::field::advance_width(label, 12.0) + 18.0).clamp(44.0, 96.0);
     let pill_h = 24.0;
     let pill_x = row_rect.right() - ROW_PAD - pill_w;
@@ -2623,7 +2592,6 @@ pub fn paint_compact_slider(
     }
 }
 
-/// Paints a declarative preference page body without the open font dropdown.
 pub fn paint_body(
     scene: &mut Scene,
     palette: &Palette,
@@ -2738,8 +2706,7 @@ pub fn paint_body(
         }
         if open {
             let fold_id = format!("{}:{index}", page.slug);
-            // Non-collapsible sections must never stay hidden behind a stale
-            // fold spring left over from a shorter window height (< 680px).
+
             let fold_t = if collapsible {
                 anim.section_fold
                     .iter()

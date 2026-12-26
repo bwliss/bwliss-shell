@@ -20,9 +20,6 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(6);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_CAPTURE_BYTES: u64 = 64 * 1024;
 
-/// Per-command upper bound. Radio toggles, pairing and Wi-Fi connects are
-/// slow BlueZ/NetworkManager transitions; killing them part-way leaves the
-/// adapter half-switched and the UI showing stale state.
 fn command_timeout(command: &ControlCentreCommand) -> Duration {
     match command {
         ControlCentreCommand::BluetoothScan(true) => Duration::from_secs(10),
@@ -62,8 +59,7 @@ done
 exit 1"#;
 
 impl ControlCentreCommand {
-    /// Returns an allowlisted argv for the command, or `None` when the action
-    /// is model-only (for example the night-light schedule, which is stored).
+
     pub fn argv(&self) -> Option<Vec<String>> {
         let own =
             |parts: &[&str]| -> Vec<String> { parts.iter().map(|s| (*s).to_owned()).collect() };
@@ -272,10 +268,6 @@ impl ControlCentreQuery {
     }
 }
 
-/// Spawns a Control Centre command detached; the program is spawned *inside*
-/// the helper thread so even fork/exec never runs on the UI thread. The waiter
-/// enforces a hard timeout and kills the child so nothing leaks.
-/// Returns false when the command is model-only or the thread cannot start.
 pub fn spawn_control_centre_command(command: &ControlCentreCommand) -> bool {
     let Some(argv) = command.argv() else {
         return false;
@@ -305,8 +297,6 @@ pub fn spawn_control_centre_command(command: &ControlCentreCommand) -> bool {
     true
 }
 
-// One writer per device. Slow helpers may skip intermediate positions,
-// but a stale process can never overwrite the final drag value.
 fn queue_slider_command(key: String, argv: Vec<String>) {
     static WRITES: OnceLock<atomical::KeyedCoalescer<String, Vec<String>>> = OnceLock::new();
     WRITES
@@ -349,13 +339,10 @@ fn run_command(argv: &[String], timeout: Duration) {
     }
 }
 
-/// Runs a query with a hard timeout and bounded stdout capture. Intended for
-/// a background thread; returns None when the tool is missing or fails.
 pub fn run_control_centre_query(query: ControlCentreQuery) -> Option<String> {
     run_bounded_capture(&query.argv(), QUERY_TIMEOUT)
 }
 
-/// Runs an explicit argv with a hard timeout and bounded stdout capture.
 pub fn run_bounded_capture(argv: &[String], timeout: Duration) -> Option<String> {
     run_bounded_capture_cancel(argv, timeout, None)
 }
@@ -426,10 +413,6 @@ fn run_bounded_capture_cancel(
         None
     }
 }
-
-// ---------------------------------------------------------------------------
-// Background device-query worker
-// ---------------------------------------------------------------------------
 
 type QueryReply = Sender<(ControlCentreQuery, Option<String>)>;
 
@@ -514,9 +497,7 @@ impl QueryWorker {
 
 impl Drop for QueryWorker {
     fn drop(&mut self) {
-        // Stop an in-flight query, close the queue so the worker loop exits,
-        // then reap the worker thread. The child itself is killed by the
-        // worker's cancellation poll and/or its parent-death signal.
+
         self.cancel();
         self.tx.take();
         if let Some(join) = self.join.take() {
@@ -531,8 +512,7 @@ fn query_worker() -> Option<&'static QueryWorker> {
 
 fn query_worker_loop(rx: Receiver<QueryJob>, current: Arc<Mutex<Option<Arc<AtomicBool>>>>) {
     while let Ok(mut job) = rx.recv() {
-        // Only the newest request matters: cancel and drop anything queued
-        // behind a slow bluetoothctl/nmcli call.
+
         while let Ok(next) = rx.try_recv() {
             job.cancel.store(true, Ordering::Release);
             job = next;
@@ -556,9 +536,6 @@ fn query_worker_loop(rx: Receiver<QueryJob>, current: Arc<Mutex<Option<Arc<Atomi
     }
 }
 
-/// Queues a Control Centre device query on the persistent background worker.
-/// Any previous in-flight query is cancelled so a slow bluetoothctl call
-/// cannot hold up a newer view's request. Never blocks the caller.
 pub fn submit_control_centre_query(query: ControlCentreQuery, reply: QueryReply) -> bool {
     let Some(worker) = query_worker() else {
         return false;
@@ -566,16 +543,11 @@ pub fn submit_control_centre_query(query: ControlCentreQuery, reply: QueryReply)
     worker.submit_argv(query, query.argv(), reply, QUERY_TIMEOUT)
 }
 
-/// Cancels the in-flight background query (e.g. when switching views).
 pub fn cancel_control_centre_queries() {
     if let Some(Some(worker)) = QUERY_WORKER.get() {
         worker.cancel();
     }
 }
-
-// ---------------------------------------------------------------------------
-// Background system-info sampler (off the UI thread)
-// ---------------------------------------------------------------------------
 
 struct SystemWorker {
     tx: SyncSender<()>,
@@ -608,13 +580,10 @@ fn system_worker() -> Option<&'static SystemWorker> {
         .as_ref()
 }
 
-/// Asks the background sampler for a fresh `/proc` + `df` reading.
-/// `try_send` coalesces requests; the caller never blocks.
 pub fn request_control_centre_system_sample() -> bool {
     system_worker().is_some_and(|worker| worker.tx.try_send(()).is_ok())
 }
 
-/// Last completed system sample, if the worker has produced one.
 pub fn latest_control_centre_system_sample() -> Option<SystemInfo> {
     let worker = SYSTEM_WORKER.get()?.as_ref()?;
     worker
@@ -624,7 +593,6 @@ pub fn latest_control_centre_system_sample() -> Option<SystemInfo> {
         .clone()
 }
 
-/// Convenience description for a command, used in status/error messages.
 pub fn describe_command(command: &ControlCentreCommand) -> &'static str {
     match command {
         ControlCentreCommand::WifiRadio(_) => "Wi-Fi radio",

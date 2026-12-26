@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! EasyEffects 10-band equalizer integration with auto-launch and live preset reload.
+//! EasyEffects 10-band equalizer integration with auto-launch and.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,7 +30,6 @@ pub struct EqPreset {
     pub preamp: f32,
 }
 
-/// Built-in 10-band presets matching Serpantinum's 2×4 grid.
 pub const BUILTIN_PRESETS: [EqPreset; 8] = [
     EqPreset {
         name: "Flat",
@@ -120,8 +119,6 @@ impl EqState {
         };
     }
 
-    /// Returns the name of a matching built-in preset if every band is within
-    /// `0.15 dB`, otherwise `"Custom"`.
     pub fn matched_preset_name(&self) -> &'static str {
         for preset in &BUILTIN_PRESETS {
             if self
@@ -259,7 +256,7 @@ fn ensure_easyeffects_running(evt_tx: &Sender<EqEvent>) -> EqStatus {
     let deadline = Instant::now() + Duration::from_secs(4);
     while Instant::now() < deadline {
         if easyeffects_running() {
-            // Give the Qt/PipeWire service a brief moment to register its socket.
+
             thread::sleep(Duration::from_millis(350));
             let status = EqStatus::Active;
             let _ = evt_tx.send(EqEvent::Status(status.clone()));
@@ -272,8 +269,6 @@ fn ensure_easyeffects_running(evt_tx: &Sender<EqEvent>) -> EqStatus {
     status
 }
 
-/// Reads the user's existing `StreamOutputs.blocklist` from `easyeffectsrc` so
-/// applying an EQ preset never wipes apps they excluded from EasyEffects.
 pub fn parse_blocklist_from_rc(content: &str) -> Vec<String> {
     let mut in_outputs = false;
     for raw in content.lines() {
@@ -296,7 +291,6 @@ pub fn parse_blocklist_from_rc(content: &str) -> Vec<String> {
     Vec::new()
 }
 
-/// Parses EasyEffects 8.x `equalizerrc` INI values into an `EqState`.
 pub fn parse_equalizerrc(content: &str) -> Option<EqState> {
     let mut section = String::new();
     let mut state = EqState::default();
@@ -341,7 +335,6 @@ pub fn parse_equalizerrc(content: &str) -> Option<EqState> {
     }
 }
 
-/// Parses an EasyEffects JSON preset file into an `EqState`.
 pub fn parse_preset_json(content: &str) -> Option<EqState> {
     let v: Value = serde_json::from_str(content).ok()?;
     let eq = v.get("output")?.as_object()?.get("equalizer#0")?;
@@ -373,7 +366,6 @@ pub fn parse_preset_json(content: &str) -> Option<EqState> {
     }
 }
 
-/// Serializes an `EqState` into an EasyEffects 8.x output preset JSON document.
 pub fn build_preset_json(state: &EqState, blocklist: &[String]) -> Value {
     let mut left = serde_json::Map::new();
     let mut right = serde_json::Map::new();
@@ -520,7 +512,7 @@ fn worker_loop(cmd_rx: Receiver<EqCommand>, evt_tx: Sender<EqEvent>) {
     loop {
         let now = Instant::now();
         if now >= playback_poll {
-            // The player selected by the bar can be paused while another plays.
+
             let playing = Command::new("playerctl")
                 .args(["--all-players", "status"])
                 .stdin(Stdio::null())
@@ -627,7 +619,7 @@ band9Gain=4.0
     #[test]
     fn preset_json_round_trips_and_clamps() {
         let mut state = EqState::default();
-        state.apply_preset(&BUILTIN_PRESETS[5]); // Rock
+        state.apply_preset(&BUILTIN_PRESETS[5]);
         state.enabled = false;
         state.bands[0] = 99.0;
         let json = build_preset_json(&state, &["mpv".to_owned()]);

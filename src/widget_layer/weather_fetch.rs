@@ -1,27 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Online weather fetch service (Open-Meteo) with Lucid-cache compatibility.
-//!
-//! Lucid's `WeatherSource.qml` fetches one Open-Meteo forecast for the whole
-//! shell and caches the normalized report at
-//! `~/.cache/quickshell/lucid-weather.json`. Bwliss previously only *read*
-//! that cache, so without Lucid running the bar, widgets and lock screen
-//! never got weather. This module is the first-party equivalent: it fetches
-//! the same Open-Meteo URL with `curl`, normalizes the reply into Lucid's
-//! exact cache shape (`{key, at, report}`), writes the same cache file
-//! atomically, and hands `WeatherInfo` to the caller. Readers that already
-//! watch the cache file (bar, widgets, lock, control centre) therefore pick
-//! fresh data up with no other changes, and a failed fetch simply leaves the
-//! last cached report in place (offline behavior).
+//! Online weather fetch service (Open-Meteo) with Lucid-cache.
+
 use super::*;
 
 use bwliss_shell::widgets::{default_weather_path, WeatherInfo, MAX_WEATHER_BYTES};
 
-/// Lucid `WeatherSource.freshMs`: a forecast is fresh for 15 minutes.
 pub const WEATHER_FRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
-/// Where the forecast is taken for. Mirrors Lucid `Loc`/`Prefs`: explicit
-/// `locationLat`/`locationLon`/`locationLabel` (falling back to
-/// `locationName`), with IP-based detection when `gpsEnabled` is on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeatherLocation {
     pub lat: f64,
@@ -31,7 +16,7 @@ pub struct WeatherLocation {
 }
 
 impl WeatherLocation {
-    /// Lucid `Prefs` defaults (Poznań) used when no location is configured.
+
     pub const DEFAULT_LAT: f64 = 52.4083;
     pub const DEFAULT_LON: f64 = 16.9336;
 
@@ -75,9 +60,6 @@ impl WeatherLocation {
         }
     }
 
-    /// Cache key in Lucid's form (`Loc.lat.toFixed(3) + "," + Loc.lon.toFixed(3)`).
-    /// GPS locations key on the detector itself; the cache file carries the
-    /// resolved coordinates.
     pub fn key(&self) -> String {
         if self.gps {
             "gps".to_owned()
@@ -91,7 +73,6 @@ fn coord_key(lat: f64, lon: f64) -> String {
     format!("{lat:.3},{lon:.3}")
 }
 
-/// The exact forecast URL Lucid `WeatherSource.ensure` builds.
 pub fn weather_url(lat: f64, lon: f64) -> String {
     format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}\
@@ -122,7 +103,6 @@ fn run_curl_bounded(args: &[&str], limit: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Lucid `Loc.detect`: `ipapi.co`, falling back to `ip-api.com`.
 pub fn detect_ip_location() -> Option<WeatherLocation> {
     for url in ["https://ipapi.co/json/", "http://ip-api.com/json/"] {
         let Some(bytes) = run_curl_bounded(&["-sf", "--max-time", "8", url], 64 * 1024) else {
@@ -189,9 +169,6 @@ fn round_i64(value: f64) -> i64 {
     value.round() as i64
 }
 
-/// Normalizes one Open-Meteo reply into Lucid's cache document and the parsed
-/// `WeatherInfo`, following `WeatherSource.store` field for field. Returns
-/// `None` when the reply has no current temperature or no daily block.
 pub fn parse_open_meteo(
     bytes: &[u8],
     lat: f64,
@@ -325,7 +302,6 @@ pub fn parse_open_meteo(
     Some((cache, info))
 }
 
-/// Atomic, bounded cache write to Lucid's `lucid-weather.json` path.
 pub fn save_weather_cache(text: &str) -> bool {
     if text.len() as u64 > MAX_WEATHER_BYTES {
         return false;
@@ -351,8 +327,6 @@ pub fn save_weather_cache(text: &str) -> bool {
     true
 }
 
-/// Blocking fetch used only on the background worker thread. Resolves GPS
-/// locations first (Lucid `Loc.refresh`), then fetches and caches.
 pub fn fetch_weather_blocking(location: &WeatherLocation) -> Option<WeatherInfo> {
     let resolved = if location.gps {
         detect_ip_location().unwrap_or_else(|| location.clone())
@@ -366,8 +340,6 @@ pub fn fetch_weather_blocking(location: &WeatherLocation) -> Option<WeatherInfo>
     Some(info)
 }
 
-/// One-request-at-a-time weather service, bounded like `GithubFetcher`:
-/// single worker thread, latest pending location wins, 15-minute freshness.
 pub struct WeatherFetcher {
     tx: mpsc::Sender<Option<WeatherInfo>>,
     rx: Receiver<Option<WeatherInfo>>,
@@ -413,7 +385,6 @@ impl WeatherFetcher {
         true
     }
 
-    /// Requests a fetch now (forced refresh). Queues as pending while busy.
     pub fn request(&mut self, location: &WeatherLocation) -> bool {
         if self.in_flight {
             self.pending = Some(location.clone());
@@ -422,8 +393,6 @@ impl WeatherFetcher {
         self.start(location.clone())
     }
 
-    /// Requests only when the location key changed or the 15-minute
-    /// freshness window expired.
     pub fn ensure_recent(&mut self, location: &WeatherLocation) -> bool {
         if self.in_flight {
             return false;
@@ -436,8 +405,6 @@ impl WeatherFetcher {
         self.start(location.clone())
     }
 
-    /// Drains a finished fetch. `Some(None)` is folded into `None` here:
-    /// callers only care about a fresh report; failures keep the old cache.
     pub fn poll(&mut self) -> Option<WeatherInfo> {
         let result = match self.rx.try_recv() {
             Ok(result) => result,
@@ -487,7 +454,7 @@ mod tests {
         assert_eq!(info.days[0].pop, 84);
         assert_eq!(info.hours.len(), 1);
         assert_eq!(info.sunrise_minute, Some(7 * 60 + 58));
-        // The cache document must round-trip through Lucid's reader.
+
         let root: serde_json::Value = serde_json::from_str(&cache).unwrap();
         assert_eq!(root["key"], "51.508,-0.128");
         assert!(WeatherInfo::parse_cache(cache.as_bytes()).is_ok());

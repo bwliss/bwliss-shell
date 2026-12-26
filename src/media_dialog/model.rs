@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Model, animation and action types for the media dialog.
-
 use super::*;
 
-/// Actions that can be hit in the dialog. `Outside` is the modal barrier that
-/// dismisses the dialog; `Noop` is the panel background.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaDialogAction {
     Cover,
@@ -23,9 +19,6 @@ pub enum MediaDialogAction {
     Noop,
 }
 
-/// Identity of the element carrying a press ripple: a transport/header
-/// action or an extra-page button. Painted into the element's own rect
-/// (Configure System pattern), never as a free-floating overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaRippleHit {
     Action(MediaDialogAction),
@@ -33,8 +26,7 @@ pub enum MediaRippleHit {
 }
 
 impl MediaRippleHit {
-    /// Builds a fresh ripple descriptor for a press at `local` (relative
-    /// to the parent rect); reduced motion yields `None`.
+
     pub fn start(
         self,
         local: (f32, f32),
@@ -102,7 +94,6 @@ impl DialogCurve {
     }
 }
 
-/// Damped squash-and-stretch spring matching Lucid `Jelly.qml` on `IconButton`.
 #[derive(Clone, Copy, Debug)]
 pub struct JellySpring {
     pub stretch: f32,
@@ -191,7 +182,6 @@ fn jelly_gain(look: &LookConfig, reduced: bool) -> f32 {
     }
 }
 
-/// Per-button animation matching Lucid `IconButton.qml` + `StateLayer.qml` + `Jelly.qml`.
 #[derive(Clone, Copy, Debug)]
 pub struct IconButtonAnim {
     pub fill: f32,
@@ -390,16 +380,13 @@ impl DialogTween {
     }
 }
 
-/// Paint-relevant snapshot of one settled track, captured so a track or
-/// player change can animate out of it (cover crossfade, text slide/fade,
-/// palette wash, progress travel) instead of snapping to the new state.
 #[derive(Clone, Debug)]
 pub struct TrackSnapshot {
     pub title: String,
     pub artist: String,
     pub player: String,
     pub art: Option<Arc<IconAsset>>,
-    /// Cover-derived palette in effect for this track (`None` = shell theme).
+
     pub palette: Option<ThemePalette>,
     pub seed: Option<[u8; 3]>,
     pub playing: bool,
@@ -408,15 +395,12 @@ pub struct TrackSnapshot {
     pub length_ms: u64,
 }
 
-/// One in-flight track-change transition as paint sees it: eased progress
-/// `t` (0 = outgoing track, 1 = incoming track) plus the outgoing snapshot.
 #[derive(Clone, Debug)]
 pub struct TrackTransitionView {
     pub t: f32,
     pub from: TrackSnapshot,
 }
 
-/// Animated slider wave, thumb height, play-pill morph, icon buttons and slider hover matching `Mpris.qml`.
 #[derive(Clone, Debug)]
 pub struct MediaDialogAnim {
     pub wave_amp: f32,
@@ -442,7 +426,7 @@ pub struct MediaDialogAnim {
     pub wave_drag_t: f32,
     pub seek_progress: f32,
     pub seek_progress_ready: bool,
-    /// In-flight track/player change transition, if any.
+
     pub track: Option<TrackTransitionView>,
     pub lyrics_scroll: f32,
     lyrics_scroll_spring: glint::motion::Spring,
@@ -525,9 +509,6 @@ impl MediaDialogAnim {
         self.seek_tween.active
     }
 
-    /// Starts the crossfade/slide/wash into a new track or player from the
-    /// outgoing settled snapshot. Reduced motion (or a missing snapshot)
-    /// snaps instantly, matching every other dialog tween.
     pub fn begin_track_transition(
         &mut self,
         from: TrackSnapshot,
@@ -904,9 +885,6 @@ impl MediaDialogAnim {
     }
 }
 
-/// State painted by one media dialog frame. The Wayland shell owns the live
-/// interaction fields; everything else comes from the existing status/cover
-/// pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaPanelStyle {
     Side,
@@ -941,18 +919,17 @@ pub struct MediaDialogModel {
     pub play_radius_t: f32,
     pub screen_w: f32,
     pub screen_h: f32,
-    /// Screen-space rect of the media pill in the bar, when visible.
+
     pub anchor: Option<Rect>,
     pub media: Option<MediaStatus>,
     pub art: Option<Arc<IconAsset>>,
     pub art_palette: Option<ThemePalette>,
-    /// In-flight track/player change transition (cover/text/palette/
-    /// progress crossfade), when the shell is animating into `media`.
+
     pub track_transition: Option<TrackTransitionView>,
-    /// `mediaPanelStyle == "backdrop"`: blurred cover behind the panel.
+
     pub panel_style_backdrop: bool,
     pub panel_style: MediaPanelStyle,
-    /// Show the Lucid viz strip between header and progress.
+
     pub show_viz_strip: bool,
     pub hover: Option<MediaDialogAction>,
     pub pressed: Option<MediaDialogAction>,
@@ -992,7 +969,6 @@ impl MediaDialogModel {
     }
 }
 
-/// Extra pages offered by the dialog. Existing callers stay on the player page.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MediaDialogPage {
@@ -1016,67 +992,63 @@ impl MediaDialogPage {
     }
 }
 
-/// Additive dialog state (lyrics page, player switcher + queue, live
-/// visualiser, wheel feedback, MPRIS controls and motion state).
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct MediaDialogExtras {
     pub page: MediaDialogPage,
     pub lyrics: Option<LyricsState>,
-    /// True while lyrics are being fetched off-thread for the current track.
+
     pub lyrics_loading: bool,
-    /// Elapsed loading-indicator time in `glint::loading::STEP_MS` steps.
+
     pub lyrics_loading_t: f32,
-    /// Auto-hiding lyrics scrollbar opacity `0..=1`.
+
     pub lyrics_scrollbar_alpha: f32,
-    /// Hover grow blend `0..=1` for the lyrics scrollbar.
+
     pub lyrics_scrollbar_hover_t: f32,
-    /// Drag blend `0..=1` (eases thumb from accent to white).
+
     pub lyrics_scrollbar_drag_t: f32,
-    /// Manual scroll offset for unsynced/plain lyrics (in lines).
+
     pub lyrics_scroll_lines: usize,
     pub lyrics_scroll_px: Option<f32>,
     pub players: Vec<PlayerSummary>,
-    /// Pinned player instance/name; `None` follows the active player.
+
     pub active_player: Option<String>,
     pub queue: Option<QueueModel>,
     pub visualizer: Option<Arc<VisualizerFrame>>,
-    /// Transient wheel feedback shown on the player page (0..=100).
+
     pub volume_percent: Option<u8>,
     pub seek_preview_ms: Option<u64>,
-    /// Pointer x while hovering the waveform slider (for hover timestamp pill).
+
     pub wave_hover_x: Option<f32>,
-    /// Hover highlight progress `0..=1` for the cava visualiser strip.
+
     pub viz_hover_t: f32,
-    /// Per-line eased active weight `0..=1` so dismissed lyrics fade smoothly
-    /// from bright white to dimmed instead of snapping.
+
     pub lyrics_line_active_t: std::collections::HashMap<usize, f32>,
-    /// Equalizer bottom-sheet slide progress `0..=1` (`0` hidden, `1` open).
+
     pub eq_sheet_t: f32,
     pub hover_extra: Option<MediaDialogExtraAction>,
     pub pressed_extra: Option<MediaDialogExtraAction>,
-    /// Current 10-band equalizer state (synced with EasyEffects).
+
     pub eq: status::equalizer::EqState,
-    /// Animated display values for the 10 EQ bands (`-12..=+12 dB`).
+
     pub eq_display_bands: [f32; status::equalizer::EQ_BANDS],
-    /// Animated display value for the EQ preamp/output gain.
+
     pub eq_display_preamp: f32,
-    /// Animated hover/drag glow blends for each EQ band (`0..=1`).
+
     pub eq_band_hover_t: [f32; status::equalizer::EQ_BANDS],
     pub eq_band_drag_t: [f32; status::equalizer::EQ_BANDS],
-    /// Animated preamp hover/drag glow blends (`0..=1`).
+
     pub eq_preamp_hover_t: f32,
     pub eq_preamp_drag_t: f32,
-    /// Animated enabled-switch blend (`0..=1`).
+
     pub eq_enabled_t: f32,
-    /// Index of the band currently being dragged, if any.
+
     pub eq_dragging_band: Option<usize>,
-    /// Whether the preamp slider is currently being dragged.
+
     pub eq_dragging_preamp: bool,
-    /// Animated intro reveal progress for the EQ page (`0..=1`).
+
     pub eq_intro_t: f32,
-    /// In-flight press ripple (hit, press point relative to the parent
-    /// rect, tween), baked into paint at the parent element.
+
     pub ripple: Option<(MediaRippleHit, (f32, f32), glint::widgets::RippleTween)>,
     pub controls: MediaControls,
     pub show_remaining: bool,
@@ -1138,8 +1110,7 @@ impl Default for MediaDialogExtras {
 
 #[allow(dead_code)]
 impl MediaDialogExtras {
-    /// Starts (or restarts) a press ripple for `hit` at `local` (press
-    /// point relative to the parent rect). Reduced motion suppresses it.
+
     pub fn start_ripple(
         &mut self,
         hit: MediaRippleHit,
@@ -1156,9 +1127,6 @@ impl MediaDialogExtras {
             .is_some_and(|(_, _, tween)| tween.is_active())
     }
 
-    /// Advances the ripple tween by a wall-clock delta (the media dialog
-    /// has no frame tick; the render loop drives this). Returns true while
-    /// the ripple is (or was) active so the caller keeps repainting.
     pub fn advance_ripple(&mut self, dt: f32, reduced: bool) -> bool {
         let mut finished = false;
         let mut active = false;
@@ -1211,8 +1179,6 @@ impl MediaDialogExtras {
         self
     }
 
-    /// Captures the current shared visualiser frame (consumer handle stays
-    /// owned by status::shared_visualizer()).
     #[allow(dead_code)]
     pub fn with_shared_visualizer(mut self, shared: &SharedVisualizer) -> Self {
         self.visualizer = Some(shared.snapshot());
@@ -1233,8 +1199,7 @@ impl MediaDialogExtras {
 }
 
 impl MediaDialogModel {
-    /// Scene hook equivalent to [`media_dialog_scene_with_extras`], kept on
-    /// the model without changing its existing struct fields.
+
     #[allow(dead_code)]
     pub fn scene_with_extras(
         &self,
@@ -1246,8 +1211,6 @@ impl MediaDialogModel {
     }
 }
 
-/// Extra hit targets for the additive pages; `MediaDialogAction` is kept
-/// unchanged so existing wayland matches stay exhaustive.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaDialogExtraAction {

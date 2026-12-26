@@ -3,12 +3,6 @@
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Glance
-// ---------------------------------------------------------------------------
-
-/// Lucid WeatherIcon symbol for the glance row (clear night uses
-/// `clear_night`, not the bar's bedtime glyph).
 fn glance_weather_glyph(weather: &WeatherInfo) -> &'static str {
     let night = weather.night();
     match weather.kind() {

@@ -3,10 +3,6 @@
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Weather cache
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WeatherKind {
     Clear,
@@ -36,12 +32,6 @@ impl WeatherKind {
     }
 }
 
-/// Lucid `WeatherSource.kindFor` bands, in threshold order. Lucid has
-/// no drizzle or overcast kind: codes 1..=3 are all partly cloudy (the
-/// screenshot's partly-night moon+cloud at code 3), drizzle codes fall
-/// in the rain band, and only codes past 99 fall back to plain cloud.
-/// Every consumer (bar, glance, lock, control centre) funnels through
-/// here, so this one match is the whole mapping.
 pub fn weather_kind(code: u16) -> WeatherKind {
     match code {
         0 => WeatherKind::Clear,
@@ -277,7 +267,6 @@ impl WeatherInfo {
         format!("{}°", if celsius { self.feels_c } else { self.feels_f })
     }
 
-    /// Lucid `Units.wind`: metric shows km/h, imperial mph.
     pub fn wind_text(&self, celsius: bool) -> String {
         if celsius {
             format!("{} km/h", self.wind_kmph.round() as i64)
@@ -286,7 +275,6 @@ impl WeatherInfo {
         }
     }
 
-    /// Lucid hourly sampling: every 3rd hour, at most 7 shown.
     pub fn sampled_hours(&self) -> Vec<WeatherHour> {
         self.hours.iter().step_by(3).take(7).cloned().collect()
     }

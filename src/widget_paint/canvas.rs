@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Canvas primitives, style resolution, and text measurement for widget painting.
+//! Canvas primitives, style resolution, and text measurement for.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Palette / ink resolution
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
 pub struct Style {
@@ -15,28 +11,12 @@ pub struct Style {
     pub faint: Rgba,
     pub accent: Rgba,
     pub fg_accent: Rgba,
-    /// Lucid `Theme.secondary` (the accent hue walked -20 degrees), for the
-    /// metric tiles and anything else drawn in the secondary family.
+
     pub secondary: Rgba,
-    /// Lucid `Theme.tertiary` (+14 degrees), ditto.
+
     pub tertiary: Rgba,
     pub tonal: bool,
 }
-
-// ---------------------------------------------------------------------------
-// Lucid `Theme.qml` colour derivations
-//
-// The widget cards are not the raw matugen roles: tonal containers are
-// rebuilt from the primary-container seed (`containerFill`/`containerInk`),
-// the surface ramp is tinted toward the accent hue (`surface()`/`tint()`),
-// and the secondary/tertiary families are hue-walked off the primary. The
-// helpers below port those derivations (the same atTone core as
-// `render::paint::theme_fg_on_fill`, generalised) so a widget's fill and ink
-// land on the colours Lucid actually paints: e.g. with the capture palette
-// the stack clock's hour is containerInk = #c9e6ff, not on_primary_container
-// (#ffffff), and its card is the deep rebuilt container, not the raw
-// primary_container role.
-// ---------------------------------------------------------------------------
 
 pub use glint::desktop_widgets::{
     hsl_of, lucid_at_tone, lucid_container_fill, lucid_secondary, lucid_surface_rung,
@@ -44,9 +24,7 @@ pub use glint::desktop_widgets::{
 };
 
 impl Style {
-    /// `surface_tint` / `pill_darkness` are the raw preferences (-1 when
-    /// unset, resolved the way `Theme.qml` does); `accent_punch` defaults
-    /// to 1 in Lucid's schema.
+
     pub fn resolve(
         instance: &WidgetInstance,
         theme: &ThemePalette,
@@ -83,8 +61,7 @@ impl Style {
         };
         let secondary = rgba(lucid_secondary(theme), 1.0);
         let tertiary = rgba(lucid_tertiary(theme, is_light), 1.0);
-        // The container family: one rebuilt fill for every tonal card, a
-        // pale ink of the same hue over it, and the deep on-fill ink.
+
         let seed = if theme.primary_container == [0, 0, 0] {
             theme.surface
         } else {
@@ -112,10 +89,7 @@ impl Style {
             lucid_container_fill(seed, (container_tone + 45.0).clamp(90.0, 98.0), 0.22),
             1.0,
         );
-        // Lucid `Theme.fgOnFill`: pale ink over a light scheme's deep
-        // accent, deep ink over a dark scheme's pale accent. Hardcoding
-        // the dark ink left light-scheme text dark-on-dark on every
-        // accent fill (badges, chips, the oval clock band).
+
         let fg_on_fill = rgba(
             lucid_container_fill(seed, if is_light { 98.0 } else { 20.0 }, 0.22),
             1.0,
@@ -128,7 +102,7 @@ impl Style {
             surf_tint,
             is_light,
         );
-        // `Theme.subtextDim`: the variant ink pulled toward the accent hue.
+
         let subtext_dim = rgba(
             lucid_tint(
                 theme,
@@ -152,9 +126,7 @@ impl Style {
             };
         }
         if kind == WidgetKind::Media && instance.kind.bare_variant(variant) {
-            // The shape lands straight on the wallpaper: the cover fallback
-            // is the (opaque, tinted) surface container, and everything else
-            // reads in the surface tone's inks.
+
             return Self {
                 card_fill: rgba(m_container, 1.0),
                 ink: rgba(theme.on_surface, 1.0),
@@ -180,11 +152,7 @@ impl Style {
                 tonal: false,
             };
         }
-        // Only minimal/poster draw white type straight on the wallpaper.
-        // Oval and dial are also `bare` (no container card behind them)
-        // but Lucid draws its own face from the tone fill (`w.fill`) and
-        // inks in the tone inks, so they fall through to tone resolution
-        // below and paint from `card_fill`/`ink`/`accent`.
+
         if kind == WidgetKind::Clock && matches!(variant, "minimal" | "poster") {
             return Self {
                 card_fill: CLEAR,
@@ -198,7 +166,7 @@ impl Style {
                 tonal: false,
             };
         }
-        // Lyrics with the card off reads in white straight off the wallpaper.
+
         if kind == WidgetKind::Lyrics && !instance.opts.lyrics_card {
             return Self {
                 card_fill: CLEAR,
@@ -212,10 +180,7 @@ impl Style {
                 tonal: false,
             };
         }
-        // Other bare faces (toggles/shortcuts shapes, photo shape) sit on
-        // the wallpaper but paint their own opaque fills from the surface
-        // container, like Lucid's bg fill. Clock oval/dial are excluded:
-        // they draw their own face from the tone fill below.
+
         if kind != WidgetKind::Clock && kind.bare_variant(variant) {
             return Self {
                 card_fill: rgba(m_container, 1.0),
@@ -268,27 +233,21 @@ impl Style {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Canvas and text helpers
-// ---------------------------------------------------------------------------
-
 pub struct Canvas {
     pub targets: Vec<MediaTarget>,
     pub calendar_targets: Vec<CalendarTarget>,
     pub widget_targets: Vec<WidgetTarget>,
     pub w: f32,
     pub h: f32,
-    /// Card corner radius in body coordinates (Lucid `w.corner`):
-    /// the layout radius un-zoomed. 0 when unknown.
+
     pub radius: f32,
     pub scale: f32,
-    /// Lucid Flex brand active for the configured family (see
-    /// `PaintContext::shadow_text_flex`).
+
     pub shadow_flex: bool,
     pub items: Vec<DrawItem>,
-    /// Continuous paint clock (seconds) for marquees/rotations.
+
     pub frame_seconds: f32,
-    /// Reduced motion: marquees rest at their first frame.
+
     pub reduced_motion: bool,
 }
 
@@ -320,7 +279,6 @@ impl Canvas {
         }
     }
 
-    /// Scaled, rounded dp value (Lucid's `Theme.dp`).
     pub fn u(&self, value: f32) -> f32 {
         (value * self.scale).round()
     }
@@ -381,7 +339,6 @@ impl Canvas {
         );
     }
 
-    /// Like [`Self::text_at`] with Lucid `LText.tabular` (`tnum`) on.
     #[allow(clippy::too_many_arguments)]
     pub fn tabular_text_at(
         &mut self,
@@ -399,10 +356,6 @@ impl Canvas {
         );
     }
 
-    /// Tabular text with an explicit Lucid letter spacing (em). The stack
-    /// clock sets `-round(unit * 0.03)` px, i.e. about `-0.03` em at any
-    /// scale, plus matching right padding in LText (handled by callers
-    /// when they centre by measured width).
     #[allow(clippy::too_many_arguments)]
     pub fn tracked_tabular_text_at(
         &mut self,
@@ -430,9 +383,6 @@ impl Canvas {
         );
     }
 
-    /// Text clipped to `max_width` without an ellipsis (the resting
-    /// frame of Lucid's scrolling Marquee). The string is pre-clipped
-    /// here so the generic fit in `styled_text_top` does not elide it.
     #[allow(clippy::too_many_arguments)]
     pub fn clipped_text_at(
         &mut self,
@@ -451,8 +401,6 @@ impl Canvas {
         );
     }
 
-    /// Lucid `Marquee`: pause 2.2s, then scroll at 34dp/s looping with
-    /// a second copy trailing. Reduced motion rests at the first frame.
     pub fn marquee_text_at(
         &mut self,
         x: f32,
@@ -474,13 +422,13 @@ impl Canvas {
         let cycle = 2.2 + step_len / 34.0;
         let t = self.frame_seconds.rem_euclid(cycle.max(0.001));
         let offset = if t < 2.2 { 0.0 } else { (t - 2.2) * 34.0 };
-        // First copy, scrolled/clipped into [x, x+max_width].
+
         let suffix = marquee_suffix(text, size, weight, offset);
         let first = fit_text_clip(&suffix, size, weight, max_width);
         self.styled_text_at(
             x, center_y, first, size, weight, color, anchor, None, false, None,
         );
-        // Trailing copy while scrolling.
+
         if offset > 0.0 {
             let second_x = x + step_len - offset;
             let room = (x + max_width - second_x).max(0.0);
@@ -493,9 +441,6 @@ impl Canvas {
         }
     }
 
-    /// Lucid `CircularProgress`: a plain track ring with a wavy active
-    /// arc parted from it by a small gap (no gap at the ends). Drawn as
-    /// stroked polylines; `wavy` follows Lucid's size threshold.
     #[allow(clippy::too_many_arguments)]
     pub fn circular_progress(
         &mut self,
@@ -527,8 +472,7 @@ impl Canvas {
         } else {
             0.0
         };
-        // Draw each arc as one filled ribbon. Separate translucent quads
-        // and caps would blend twice at every join.
+
         let mut arc = |start: f32, sweep: f32, amp: f32, ink: Rgba| {
             if sweep <= 0.0 || ink[3] <= 0.0 {
                 return;
@@ -566,10 +510,6 @@ impl Canvas {
         }
     }
 
-    /// Lucid `Gauge.qml`: a plain track arc over `sweep_deg` from
-    /// `start_top_deg` (clockwise from twelve) with a filled arc of
-    /// `value * sweep_deg`. Used by the thermal rings (start so the
-    /// 110-degree gap sits at the bottom) and similar dial gauges.
     #[allow(clippy::too_many_arguments)]
     pub fn gauge_arc(
         &mut self,
@@ -620,8 +560,6 @@ impl Canvas {
         }
     }
 
-    /// A vertical wavy line (Lucid `LinearProgress` rotated 90 degrees:
-    /// thickness 2, amplitude 3, wavelength 18 at full value).
     pub fn wavy_vertical(
         &mut self,
         x: f32,
@@ -781,16 +719,7 @@ impl Canvas {
         max_width: Option<f32>,
         shadow: bool,
     ) {
-        // Lucid `ShadowText.qml` never sets `font.weight`: the authored
-        // weight reaches the glyphs only as the Flex variable `wght`
-        // axis (`Theme.axes`, snapped to 25), and every current caller
-        // leaves `bold` false. A non-Flex family (live: Allo Variable)
-        // therefore renders at Qt Normal 400, where LText quantization
-        // of the authored 560/480 gave 600/500 — 3px stems at 24px
-        // against Lucid's measured 2px. Layout estimates in the callers
-        // keep the authored weights: Allo advances differ by ~1.5%
-        // between 400 and 600, and the authored estimate lands the
-        // glance divider where Lucid's implicitWidth puts it.
+
         let weight = if self.shadow_flex {
             crate::typography::flex_weight(weight)
         } else {
@@ -806,9 +735,7 @@ impl Canvas {
                 Some(limit) => fit_text(&raw, size, weight, limit),
                 None => raw.clone(),
             };
-            // Lucid margins are raw logical px (0.5 left, 1.5 top), not
-            // dp-scaled; canvas units are already screen px at zoom 1
-            // (sizes go through `u()`), so no `self.scale` here.
+
             self.text_top(
                 x + 0.5,
                 top + 1.5,
@@ -883,7 +810,6 @@ impl Canvas {
     }
 }
 
-/// Text remaining after scrolling `offset` px into it (whole chars).
 fn marquee_suffix(text: &str, size: f32, weight: u16, offset: f32) -> String {
     if offset <= 0.0 {
         return text.to_string();

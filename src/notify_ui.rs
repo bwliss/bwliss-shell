@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Notification popup cards and shade panel painted into a Bwliss scene.
+//! Notification popup cards and shade panel painted into a Bwliss.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -19,26 +19,21 @@ use crate::render::{icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Sc
 mod motion;
 pub use motion::ShadeMotion;
 
-/// Hard upper bound for simultaneously visible popups (`toastMaxVisible` 1..=6).
 pub const MAX_VISIBLE_POPUPS: usize = 6;
 const DEFAULT_ACTION_KEY: &str = "default";
 
-/// Shared body text size used by both card painting and inline-reply caret hit-testing.
 pub fn reply_body_size(look: &LookConfig) -> f32 {
     look.fs(11.0).max(9.5)
 }
 
-/// Shared horizontal text inset inside the inline-reply pill.
 pub fn reply_input_pad_x(look: &LookConfig) -> f32 {
     look.dp(12.0)
 }
 
-/// Vertical spacing between stacked popup cards.
 fn card_gap(look: &LookConfig) -> f32 {
     look.dp(8.0)
 }
 
-/// Vertical spacing between shade rows/cards.
 fn group_gap(look: &LookConfig) -> f32 {
     look.dp(6.0)
 }
@@ -101,7 +96,6 @@ pub enum NotifyHit {
     Noop,
 }
 
-/// One popup card that is leaving the stack and still animating out.
 #[derive(Clone, Debug)]
 pub struct LeavingPopup {
     pub notification: Notification,
@@ -110,7 +104,6 @@ pub struct LeavingPopup {
     pub start_dy: f32,
 }
 
-/// One notification card leaving the shade history while animating out.
 #[derive(Clone, Debug)]
 pub struct LeavingShadeCard {
     pub notification: Notification,
@@ -209,7 +202,6 @@ impl NotifyHit {
     }
 }
 
-/// Mutable interaction/animation state owned by the Wayland shell.
 #[derive(Clone, Debug)]
 pub struct NotifyUiState {
     pub hover: Option<NotifyHit>,
@@ -222,29 +214,28 @@ pub struct NotifyUiState {
     pub dnd_animating: bool,
     pub dnd_pulse: f32,
     pub ripple: Option<(NotifyHit, (f32, f32), glint::widgets::RippleTween)>,
-    /// Smooth pixel scroll offset for the shade history.
+
     pub scroll_px: f32,
     pub scrollbar_alpha: f32,
     pub scrollbar_hover_t: f32,
     pub scrollbar_drag_t: f32,
     pub drag_card: Option<(u32, f32, f32)>,
     pub expanded_groups: HashSet<String>,
-    /// Live unfold progress `0.0..=1.0` for groups currently animating.
-    /// Missing entries default to settled (`1.0` if expanded, `0.0` if collapsed).
+
     pub group_progress: HashMap<String, f32>,
-    /// Shade card arrival progress `0.0..=1.0`; missing entries are settled.
+
     pub shade_enter: HashMap<u32, f32>,
-    /// Shade cards currently exiting the history list.
+
     pub shade_leaving: Vec<LeavingShadeCard>,
     pub reply_open: Option<u32>,
     pub reply_text: String,
-    /// Shared edit caret/anchor byte indices into `reply_text`.
+
     pub reply_cursor: usize,
     pub reply_anchor: usize,
     pub reply_history: glint::text_input::TextEditHistory,
-    /// Popup arrival progress 0..=1; missing entries are settled.
+
     pub popup_enter: HashMap<u32, f32>,
-    /// Cards that just left the popup stack.
+
     pub leaving: Vec<LeavingPopup>,
 }
 
@@ -525,10 +516,9 @@ impl NotifyUiState {
 }
 
 pub struct NotificationsUi {
-    /// Flattened scene used for entry/exit frames and tests.
+
     pub scene: Scene,
-    /// Shade compositing layers: surface panel, scrollable list (clipped by
-    /// the caller), and chrome. `None` for popup stacks.
+
     pub background: Option<Scene>,
     pub content: Option<Scene>,
     pub chrome: Option<Scene>,
@@ -540,16 +530,15 @@ pub struct NotificationsUi {
     pub max_scroll: f32,
     #[allow(dead_code)]
     pub popup_overflow: usize,
-    /// Settled popup card rectangles keyed by notification id.
+
     pub popup_rects: Vec<(u32, HitBox)>,
-    /// Last painted shade card rectangles keyed by notification id.
+
     pub shade_rects: Vec<(u32, HitBox)>,
     pub row_targets: HashMap<NotifyRow, f32>,
 }
 
 impl NotificationsUi {
-    /// Returns the topmost hit at `(x, y)`; later-pushed button regions win
-    /// over the card/background that contains them.
+
     pub fn hit(&self, x: f32, y: f32) -> Option<NotifyHit> {
         self.hits
             .iter()
@@ -562,7 +551,6 @@ impl NotificationsUi {
         self.hits.iter().map(|(rect, hit)| (*rect, hit))
     }
 
-    /// Rectangle of the topmost matching hit target, if present.
     pub fn hit_box(&self, target: &NotifyHit) -> Option<HitBox> {
         self.hits
             .iter()
@@ -597,9 +585,6 @@ fn line_height(size: f32) -> f32 {
     size * 1.26
 }
 
-/// Wrap width with a small safety reserve so measured lines never touch
-/// the card's rounded edge (the per-char table still approximates the
-/// rendered Sans advances).
 fn wrap_budget(max_width: f32, size: f32) -> f32 {
     (max_width - size * 0.18).max(size)
 }
@@ -619,8 +604,7 @@ fn wrap_text(text: &str, max_width: f32, size: f32, weight: u16, max_lines: usiz
         for word in paragraph.split_whitespace() {
             let word_w = measure(word);
             if word_w > budget {
-                // Long unbroken word/URL: break by measured prefixes so no
-                // chunk can cross the card padding.
+
                 if !current.is_empty() {
                     lines.push(std::mem::take(&mut current));
                     current_w = 0.0;
@@ -958,8 +942,7 @@ pub fn build_notifications_ui(
     top_offset: f32,
     icons: &HashMap<u32, Arc<IconAsset>>,
 ) -> NotificationsUi {
-    // The legacy test helper preserves the historical ungrouped layout so
-    // older assertions stay meaningful; production uses the default prefs.
+
     let mut prefs = NotificationPrefs::default();
     prefs.notif_grouping = false;
     build_notifications_ui_with_prefs(
@@ -967,9 +950,6 @@ pub fn build_notifications_ui(
     )
 }
 
-/// Build the notification overlay scene for the current snapshot and
-/// effective notification preferences using the current wall clock for
-/// relative timestamps.
 #[allow(clippy::too_many_arguments)]
 pub fn build_notifications_ui_with_prefs(
     snapshot: &NotificationStoreSnapshot,
@@ -998,8 +978,6 @@ pub fn build_notifications_ui_with_prefs(
     )
 }
 
-/// Deterministic variant of [`build_notifications_ui_with_prefs`] with an
-/// explicit `now_ms` for relative timestamp labels.
 #[allow(clippy::too_many_arguments)]
 pub fn build_notifications_ui_with_prefs_at(
     snapshot: &NotificationStoreSnapshot,
@@ -1025,8 +1003,6 @@ pub fn build_notifications_ui_with_prefs_at(
     )
 }
 
-/// Full-featured builder used by the live shell: grouping, sections, inline
-/// reply, smooth pixel scroll, hover/pressed states and popup animations.
 #[allow(clippy::too_many_arguments)]
 pub fn build_notifications_ui_animated(
     snapshot: &NotificationStoreSnapshot,
@@ -1085,7 +1061,6 @@ pub fn build_notifications_ui_animated(
     let mut popup_rects = Vec::new();
     let mut row_targets = HashMap::new();
 
-    // Leaving cards render underneath the live stack while they animate out.
     for leaving in &state.leaving {
         let progress = leaving.progress.clamp(0.0, 1.0);
         if progress >= 1.0 {
@@ -1138,7 +1113,7 @@ pub fn build_notifications_ui_animated(
         let eased = if enter_t >= 1.0 {
             1.0
         } else {
-            // Dynamic overshoot entry, matching the panel morphs.
+
             crate::render::paint::cubic_bezier_ease(enter_t, 0.05, 0.7, 0.1, 1.12)
         };
         let mut scratch = Scene::new([0.0; 4]);
@@ -1520,9 +1495,7 @@ mod tests {
 
     #[test]
     fn rich_image_payloads_add_no_card_height() {
-        // Lucid cards have no thumbnail slot: an `image-data` / `image-path`
-        // payload must not resurrect the full-width picture block, so a
-        // rich notification lays out exactly like the same text without one.
+
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let icons = HashMap::new();
@@ -1749,10 +1722,7 @@ mod tests {
 
     #[test]
     fn closing_shade_rebuild_keeps_an_exit_face_when_popups_are_suspended() {
-        // Regression: closing the shade suspends popups, so a UI rebuilt
-        // in popup mode for the exit frame has no face rect and
-        // `exit_frame` returns `None` (the surface snapped shut). The
-        // shade rebuild always carries the panel face.
+
         let theme = ThemePalette::default();
         let look = LookConfig::default();
         let mut item = notification(7, "Chat", "A message", "Hello there");
@@ -1941,7 +1911,7 @@ mod tests {
             false,
         );
         assert!(ui.scene.texts.iter().any(|t| t.text == "New"));
-        // Collapsed group shows only the newest card and a count badge.
+
         assert!(ui.scene.texts.iter().any(|t| t.text == "Newest"));
         assert!(!ui.scene.texts.iter().any(|t| t.text == "Older"));
         assert!(ui
@@ -2521,7 +2491,7 @@ mod tests {
                 );
             }
         }
-        // Ultra-narrow output: popup and shade stay within [0, width].
+
         for w in [260.0_f32, 180.0_f32] {
             let popup = build_notifications_ui_animated(
                 &NotificationStoreSnapshot {

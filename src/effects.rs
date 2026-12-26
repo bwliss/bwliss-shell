@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Shared effect-geometry ABI loaded from `libglint.so`.
+//! Shared effect-geometry ABI loaded from `libglint.
 
 pub use glint::effects::{EffectsError, EffectsGeometry, DEFAULT_LIBRARY, LIBRARY_ENV};
 

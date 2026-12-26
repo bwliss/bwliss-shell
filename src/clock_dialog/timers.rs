@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Timer and stopwatch page painters for the clock dialog.
-
 use super::*;
 use crate::render::icon_vcenter;
 
@@ -277,7 +275,6 @@ pub fn paint_timers(
         hits.push((br, hit));
     }
 
-    // Pomodoro card.
     scene.round_rect(
         pomo.x,
         pomo.y,
@@ -400,7 +397,6 @@ pub fn paint_timers(
         hits.push((br, hit));
     }
 
-    // Active timers list.
     scene.round_rect(
         list.x,
         list.y,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Standalone Wayland overlay surface, spring tab motion, and GIF/emoji input handling.
+//! Standalone Wayland overlay surface, spring tab motion, and.
 
 use super::*;
 use crate::render::paint::{

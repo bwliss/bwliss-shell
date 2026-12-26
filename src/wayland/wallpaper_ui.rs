@@ -12,9 +12,6 @@ impl App {
         }
     }
 
-    /// Resolves the picker's candidate list from the custom-folder pref
-    /// (empty = the default `~/Pictures/Wallpapers` scan). `Err` carries a
-    /// user-facing message for invalid relative folders.
     pub(super) fn wallpaper_candidate_paths(&self) -> Result<Vec<PathBuf>, String> {
         let folder = self
             .prefs
@@ -32,9 +29,6 @@ impl App {
         }
     }
 
-    /// Refreshes the picker candidate list on the poll cadence; a changed
-    /// list (new files dropped into the folder) re-arms the thumbnail
-    /// worker so newly discovered wallpapers get cached in the background.
     pub(super) fn refresh_wallpaper_candidates(&mut self) {
         if self.loading.is_some() {
             return;
@@ -49,7 +43,7 @@ impl App {
                 self.dirty_settings = true;
             }
         } else if self.wallpaper_thumbs.lock().map_or(0, |g| g.len()) != self.wallpaper_thumb_seen {
-            // Worker populated new thumbnails since the last poll.
+
             self.wallpaper_thumb_seen = self.wallpaper_thumbs.lock().map_or(0, |g| g.len());
             if self.settings_is_visible() {
                 self.dirty_settings = true;
@@ -57,10 +51,6 @@ impl App {
         }
     }
 
-    /// Background thumbnail precache (disk + memory), spawned once at
-    /// startup so it runs under the loading layer, and re-armed whenever
-    /// the candidate list changes. Static files: the (dev, ino, size,
-    /// mtime) key means replaced files regenerate automatically.
     pub(super) fn spawn_wallpaper_thumb_worker(&mut self) {
         let folder = self
             .prefs
@@ -115,7 +105,6 @@ impl App {
         }
     }
 
-    /// Applies one wallpaper file (picker tile click / Prev-Next cycle).
     pub(super) fn apply_wallpaper_path(&mut self, path: &Path) {
         if !self.wallpaper.script_is_available() {
             self.set_wallpaper_error(wallpaper_script_unavailable_message(
@@ -140,8 +129,6 @@ impl App {
         }
     }
 
-    /// Non-blocking reap of spawned wallpaper scripts. The UI thread only
-    /// calls `try_wait`, so a slow awww transition never stalls the event loop.
     pub(super) fn poll_wallpaper_jobs(&mut self) {
         let mut failure: Option<String> = None;
         let mut completed_ok = false;
@@ -153,8 +140,7 @@ impl App {
                     atomical::log_prod!("Bwliss: wallpaper script finished (pid {pid})");
                     completed_ok = true;
                 } else {
-                    // Non-zero exits and signals are surfaced inline, not
-                    // silently swallowed by a detached reaper thread.
+
                     failure = Some(format!("Wallpaper script failed: {status}"));
                 }
                 false
@@ -174,15 +160,11 @@ impl App {
             if self.wallpaper_error.take().is_some() {
                 self.dirty_settings = true;
             }
-            // The wallpaper script also regenerates the palette; pick up the
-            // new colours (and re-apply KitWM titlebar colours) as soon as
-            // they land.
+
             self.refresh_palette_if_changed();
         }
     }
 
-    /// Re-reads the Lucid wallpaper cache without touching it and updates the
-    /// Configure System label/log only when the snapshot actually changes.
     pub(super) fn refresh_wallpaper_snapshot(&mut self) -> bool {
         if let Err(err) = self.wallpaper.refresh() {
             atomical::log_error!("Bwliss: wallpaper cache refresh failed: {err}");
@@ -207,12 +189,11 @@ impl App {
                 describe(&previous),
                 describe(&self.wallpaper_snapshot)
             );
-            // An external change (keybind, script or awww) makes an older
-            // inline set-wallpaper failure stale.
+
             if self.wallpaper_error.take().is_some() {
                 self.dirty_settings = true;
             }
-            // Re-apply titlebar colours if the palette cache already moved.
+
             self.refresh_palette_if_changed();
         }
         self.dirty_bar = true;

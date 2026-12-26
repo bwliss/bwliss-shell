@@ -1,14 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Lyrics widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `LyricsWidget.qml` + `lucidui/Lyrics.js` +
-//! `LyricLine.qml`: words pop in as sung on centred balanced rows cut
-//! into pages (unsung words keep their space but stay invisible),
-//! karaoke fills letter by letter at a sung pace with ghost/next-line
-//! transitions, and classic anchors the sung line at 42% height.
-//! Empty lines are three filling pause dots. Transitions are derived
-//! deterministically from the position inside each word/line, so a
-//! static frame lands exactly where Lucid's behaviours pass through.
+//! Painting for the Lyrics widget kind (extracted from `extra.
 
 use super::*;
 use crate::render::TextGlow;
@@ -21,8 +12,6 @@ pub fn lyrics_showing(ctx: &PaintContext<'_>, _variant: &str) -> bool {
     matches!(&ctx.data.lyrics, Some(lyrics) if !lyrics.is_empty())
 }
 
-/// Interpolated playback position in ms: prefer the media animator's
-/// live position (Lucid's FrameAnimation) over the stepped snapshot.
 fn media_position_ms(ctx: &PaintContext<'_>) -> u64 {
     if let Some(anim) = ctx.media_animation {
         return (anim.live_position_secs.max(0.0) * 1000.0) as u64;
@@ -74,7 +63,6 @@ fn letters_sung(word: &LyricWord, pos_ms: u64) -> f32 {
     n as f32
 }
 
-/// Sung prefix clipped to the interpolated advance width (Lucid fillW).
 fn sung_prefix(word: &LyricWord, sung: f32, size: f32, weight: u16) -> String {
     let chars: Vec<char> = word.text.chars().collect();
     if sung <= 0.0 || chars.is_empty() {
@@ -92,8 +80,6 @@ fn sung_prefix(word: &LyricWord, sung: f32, size: f32, weight: u16) -> String {
     fit_text_clip(&word.text, size, weight, w0 + (w1 - w0) * frac)
 }
 
-/// Text through Lucid's soft shadow when the words sit bare on the
-/// wallpaper (card off), plain text on a card.
 #[allow(clippy::too_many_arguments)]
 fn lyric_text(
     canvas: &mut Canvas,
@@ -326,7 +312,6 @@ fn pause_gap01(line: &LyricLine, pos: u64) -> f32 {
     }
 }
 
-/// Lucid `pagesOf`: chunk a line's words into caption pages.
 fn lyrics_pages(words: &[LyricWord], two_rows: bool) -> Vec<Vec<usize>> {
     let (char_limit, word_limit) = if two_rows { (34usize, 9usize) } else { (20, 5) };
     let mut out: Vec<Vec<usize>> = Vec::new();
@@ -347,7 +332,6 @@ fn lyrics_pages(words: &[LyricWord], two_rows: bool) -> Vec<Vec<usize>> {
     out
 }
 
-/// Lucid `Lyrics.splitRows`: two rows as even as their letters allow.
 fn lyrics_split_rows(page: &[usize], words: &[LyricWord]) -> Vec<Vec<usize>> {
     if page.len() < 2 {
         return vec![page.to_vec()];
@@ -433,10 +417,7 @@ fn paint_lyrics_words(
         .any(|line| !lyric_line_bg_words(line).is_empty());
     if group_lines.len() <= 1 && !has_bg {
         let two_rows = inst.opts.lyrics_two_lines;
-        // Without real word timestamps there is no word to page by:
-        // show the whole line as one page (words light uniformly via
-        // their zero-width timings) instead of flipping pages on
-        // invented timings.
+
         let timed = line_has_word_timings(&lyrics.lines[idx]);
         let word_idx = if timed {
             words.iter().rposition(|w| pos >= w.start_ms).unwrap_or(0)

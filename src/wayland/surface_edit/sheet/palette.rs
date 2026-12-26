@@ -160,7 +160,6 @@ impl ColorEditor {
         self.field = Some((index, editor));
     }
 
-    /// Returns whether the field handled the key and any selected text to copy.
     pub(super) fn edit_key(
         &mut self,
         key: crate::widget_layer::DesktopKey,
@@ -189,7 +188,7 @@ impl ColorEditor {
                     return Some(None);
                 }
                 let len = self.values().len();
-                // At the end of the component fields, return focus to the sheet.
+
                 let next = if back {
                     index.checked_sub(1)
                 } else {

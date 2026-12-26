@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the desktop sheets: the widget options sheet, the widget
-//! panel (gallery, placed list, layouts), the empty-desktop menu, the
-//! immersive toolbar, plus the edit shade, panel dim, marquee box and
-//! gallery drag ghost. Geometry comes from `desktop.rs` layouts so paint
-//! and hit-testing always agree. Known simplifications vs Lucid: switch
-//! thumbs snap instead of springing, menu/panel fades do not grow or
-//! scale the sheet (no per-item clip in the scene), and marks are rounded
-//! rects rather than cookie shapes.
+//! Painting for the desktop sheets: the widget options sheet, the.
 
 #![allow(dead_code)]
 
@@ -465,8 +458,6 @@ fn item_outside(item: &DrawItem, thumb: Rect) -> bool {
     }
 }
 
-/// Paints a live miniature of `inst` fitted into `thumb` (Lucid
-/// WidgetPreview): the real painter at natural size, scaled to fit.
 #[allow(clippy::too_many_arguments)]
 fn paint_preview(
     adapter: &mut WidgetAdapter,
@@ -515,7 +506,7 @@ fn paint_preview(
         radius: (DESIGN_RADIUS_XL * fit).clamp(0.0, w.min(h) * 0.5),
         bare: inst.kind.bare_variant(&inst.variant),
     };
-    // Live-enough data: a silent visualiser must still draw its bars.
+
     let mut preview_data = data.clone();
     preview_data.visualiser.active = true;
     preview_data.visualiser.fresh = true;
@@ -576,14 +567,11 @@ fn preview_instance(
     inst
 }
 
-/// Full-screen edit shade (Lucid Desktop shade): scrim at 34% on light
-/// schemes, 50% on dark, eased by the input shade reveal.
 pub fn paint_shade(scene: &mut Scene, theme: &ThemePalette, shade_value: f32, w: f32, h: f32) {
     let alpha = shade_value.clamp(0.0, 1.0) * 0.5;
     glint::views::paint_scrim(scene, Rect::new(0.0, 0.0, w, h), theme, alpha, 0.80);
 }
 
-/// Dim behind the widget panel sheet while it is up.
 pub fn paint_panel_dim(
     scene: &mut Scene,
     theme: &ThemePalette,
@@ -599,13 +587,11 @@ pub fn paint_panel_dim(
     glint::views::paint_scrim(scene, Rect::new(0.0, 0.0, w, h), theme, alpha, 0.80);
 }
 
-/// Live marquee box: translucent accent fill, solid square edge.
 pub fn paint_marquee(scene: &mut Scene, theme: &ThemePalette, rect: (f32, f32, f32, f32)) {
     let (x, y, w, h) = rect;
     glint::views::paint_selection_band(scene, Rect::new(x, y, w, h), theme);
 }
 
-/// The options sheet for the card whose menu is open (Lucid WidgetMenu).
 #[allow(clippy::too_many_arguments)]
 pub fn paint_menu(
     adapter: &mut WidgetAdapter,
@@ -659,7 +645,6 @@ pub fn paint_menu(
     let body_x = card.x + layout.pad;
     let visible = |rect: Rect| intersects(rect, card);
 
-    // Header: mark, name + face, lock and close.
     let mark_rect = Rect {
         x: body_x,
         y: layout.header_y,
@@ -736,7 +721,6 @@ pub fn paint_menu(
         );
     }
 
-    // Style faces.
     for (id, rect, on) in &layout.style_tiles {
         if !visible(*rect) {
             continue;
@@ -838,7 +822,6 @@ pub fn paint_menu(
         );
     }
 
-    // Colour swatches.
     if !layout.tones.is_empty() {
         let tone_now = inst.opts.tone;
         for (tone, rect) in &layout.tones {
@@ -933,7 +916,6 @@ pub fn paint_menu(
         }
     }
 
-    // Size.
     if layout.resizable {
         if let Some(note) = layout.size_note {
             if visible(note) {
@@ -1007,7 +989,6 @@ pub fn paint_menu(
         paint_button_group(scene, &segments, pos, a(1.0), theme, scale);
     }
 
-    // Bool options as one grouped switch list.
     for (index, (key, row, switch)) in layout.bools.iter().enumerate() {
         if !visible(*row) {
             continue;
@@ -1085,7 +1066,6 @@ pub fn paint_menu(
         paint_switch(scene, *switch, t, a(1.0), theme);
     }
 
-    // Choice options under their labels.
     for (key, picks, label_rect) in &layout.choices {
         if !visible(*label_rect) && picks.iter().all(|(_, rect)| !visible(*rect)) {
             continue;
@@ -1132,7 +1112,6 @@ pub fn paint_menu(
         paint_button_group(scene, &segments, pos, a(1.0), theme, scale);
     }
 
-    // Screen choices (multi-display only).
     if !layout.screens.is_empty() {
         let current = if inst.screen_name.is_empty() {
             primary.to_string()
@@ -1158,7 +1137,6 @@ pub fn paint_menu(
         paint_button_group(scene, &segments, pos, a(1.0), theme, scale);
     }
 
-    // Duplicate / Remove.
     let full = board.instances.len() >= bwliss_shell::widgets::MAX_WIDGETS;
     paint_tonal_button(
         scene,
@@ -1193,17 +1171,6 @@ fn layout_screen_body(inst: &WidgetInstance, laid: f32) -> (f32, f32) {
     ((inst.bw * ss).round(), (inst.bh * ss).round())
 }
 
-/// The widget panel sheet (Lucid WidgetPanel): Add gallery, placed list
-/// with behaviour switches, and layouts.
-///
-/// Paints in three layers so hardware scissors can do what scene batching
-/// never can: `scene` gets the sheet chrome (background, header, search,
-/// tabs), `pages` gets the scrollable pane content of the visible slide
-/// pages (clipped to the panes), and `top` gets everything that must
-/// cover sliding content (scrollbar, the opaque footer band). Because
-/// `Scene` renders all rects before all text, merging these into one
-/// scene would let pane text punch through the footer (as it once did).
-/// `build_layers` submits them through `Renderer::render_layers` in order.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_panel(
     adapter: &mut WidgetAdapter,
@@ -1240,7 +1207,7 @@ pub fn paint_panel(
         rgba(theme.surface_container, a(sheet_alpha)),
         rgba(theme.outline_variant, a(0.4)),
     );
-    // Header.
+
     let mark_rect = Rect {
         x: sheet.x + layout.pad,
         y: sheet.y + layout.pad,
@@ -1297,8 +1264,7 @@ pub fn paint_panel(
     );
     paint_search_bar(adapter, scene, theme, &layout, &panel, a);
     paint_panel_tabs(scene, theme, &layout, &panel, a, scale);
-    // Paged pane content: SlideView position offsets each intersecting
-    // page; the merged layer is scissored to the panes rect at submit time.
+
     let sliding = panel.slides.is_animating();
     let position = panel.slides.position().clamp(0.0, 2.0);
     let extent = layout.panes.w.max(1.0);
@@ -1311,8 +1277,7 @@ pub fn paint_panel(
         page_panel.tab = tab;
         page_panel.scroll = page_panel.scrolls[index];
         page_panel.scroll_target = page_panel.scroll_targets[index];
-        // One frame's worth of a settled page: skip the off-tab layout
-        // work entirely unless the pager is actually sliding.
+
         if !sliding && tab != panel.tab {
             continue;
         }
@@ -1410,7 +1375,7 @@ fn paint_search_bar(
             rgba(theme.surface_container_high, a(0.9)),
         );
     }
-    // Search glyph.
+
     icon(
         scene,
         rect.x + dp(scale, 26.0),
@@ -1464,9 +1429,7 @@ fn paint_panel_tabs(
     a: impl Fn(f32) -> f32,
     scale: f32,
 ) {
-    // Sliding pill + ink crossfade driven by the same SlideView position
-    // as the pane pager (Lucid TabBar's moving indicator, Configure System
-    // nav-rail rhythm).
+
     let count = layout.tabs.len();
     let position = panel
         .slides
@@ -1539,7 +1502,7 @@ fn paint_panel_tabs(
             &tab_style,
         );
     }
-    // Close button lives in the header computed by panel_layout.
+
     paint_icon_button(
         scene,
         layout.close_btn,
@@ -1566,19 +1529,14 @@ fn paint_panel_add(
 ) {
     let scale = adapter.input.scale();
     let sheet = layout.sheet;
-    // (Pane content lands in the panel's clipped pages layer; no scene
-    // clip needed here.)
 
-    // Gallery content enter for category changes: tiles slide in from
-    // the travel direction while fading up (settings page-enter rhythm).
     let cat_t = panel.cat_enter.value.clamp(0.0, 1.0);
     let cat_offset = panel.cat_dir * (1.0 - cat_t) * dp(scale, 24.0);
     let cat_alpha = cat_t;
 
     let full = board.instances.len() >= bwliss_shell::widgets::MAX_WIDGETS;
     let carrying = panel.ghost.as_ref().is_some_and(|ghost| ghost.carried);
-    // Group headers + tiles. Headers are recomputed from the same walk
-    // the layout used (22dp + gap), tracking tile tops per kind.
+
     let mut header_y: Option<(WidgetKind, f32, usize)> = None;
     let mut placed_counts: Vec<(WidgetKind, usize)> = Vec::new();
     for (kind, _, _) in &layout.tiles {
@@ -1667,7 +1625,7 @@ fn paint_panel_add(
             rgba(theme.surface_container_high, tile_alpha * surface_alpha)
         };
         scene.round_rect(rect.x, rect.y, rect.w, rect.h, dp(scale, 20.0), fill);
-        // Live preview stage.
+
         let stage = Rect {
             x: rect.x + dp(scale, 10.0),
             y: rect.y + dp(scale, 10.0),
@@ -1702,7 +1660,7 @@ fn paint_panel_add(
             stage,
             tile_alpha,
         );
-        // Placed count badge.
+
         let placed = board
             .instances
             .iter()
@@ -1823,15 +1781,6 @@ fn paint_panel_add(
         );
     }
 
-    // Category chips paint last (above the gallery tiles) behind a
-    // gradient scrim, so scrolled previews dissolve under the row
-    // instead of overlapping the chips (contrast fix).
-    // Category chips: one sliding pill (Configure System nav-rail rhythm)
-    // driven by the continuous chip_pos spring, ink crossfading by each
-    // chip's distance from the pill position.
-    // Gradient scrim behind the chip row: solid sheet colour behind the
-    // chips, dissolving ~30dp below them, so gallery previews scrolling
-    // under the row fade out instead of fighting the chips' contrast.
     if let Some((_, first_chip)) = layout.chips.first() {
         let scrim_y = (first_chip.y - dp(scale, 10.0)).max(sheet.y);
         scene.vertical_fade_rect(
@@ -1966,7 +1915,7 @@ fn paint_panel_placed(
     let a = |base: f32| base * opacity;
 
     let visible = |rect: Rect| intersects(rect, sheet);
-    // Section header + remove all.
+
     let head_y = layout.panes.y + dp(scale, 14.0) + dp(scale, 18.0);
     if !layout.rows.is_empty() || !board.instances.is_empty() {
         text(
@@ -2150,10 +2099,6 @@ fn paint_panel_placed(
         );
     }
 
-    // Behaviour switches. The heading anchors to the first behaviour
-    // row's top (already scroll-adjusted in the layout) so it travels
-    // with the content instead of staying fixed and sinking onto the
-    // first row once the pane is scrolled.
     let heading_cy = match layout.behaviors.first() {
         Some((_, first_row, _)) => first_row.y - dp(scale, 25.0),
         None => {
@@ -2335,7 +2280,7 @@ fn paint_panel_layouts(
                 false,
             );
         } else {
-            // Miniature desktop: preset cards scaled into the stage.
+
             for (cx0, cy0, cw0, ch0) in cards {
                 let x = stage.x + (*cx0 / 1920.0) * stage.w;
                 let y = stage.y + (*cy0 / 1080.0) * stage.h;
@@ -2459,7 +2404,7 @@ fn paint_panel_layouts(
                 None,
                 &cards,
             );
-            // Remove affordance (top-right corner, matches hit area).
+
             let del = Rect {
                 x: rect.right() - dp(scale, 32.0),
                 y: rect.y,
@@ -2541,8 +2486,6 @@ fn saved_blurb(saved_ms: i64) -> String {
     format!("Saved {} {}", moment.day, moment.month_name())
 }
 
-/// Pane scrollbar: thin track line with a Settings-style thumb that
-/// thickens on hover and turns accent while held/dragged.
 fn paint_panel_scrollbar(
     adapter: &mut WidgetAdapter,
     scene: &mut Scene,
@@ -2598,9 +2541,7 @@ fn paint_panel_foot(
     scale: f32,
 ) {
     let divider_y = layout.sheet.bottom() - layout.foot_h;
-    // Real footer background: the band gets its own opaque fill so
-    // pane content (and the desktop behind the glass sheet) never
-    // shows through the Settings/Done row.
+
     let foot = Rect {
         x: layout.sheet.x,
         y: divider_y,
@@ -2683,7 +2624,6 @@ fn paint_panel_foot(
     );
 }
 
-/// The carried gallery ghost with its snap guides.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_ghost(
     adapter: &mut WidgetAdapter,
@@ -2757,7 +2697,6 @@ pub fn paint_ghost(
     );
 }
 
-/// The empty-desktop menu card (single level).
 pub fn paint_desktop_menu(
     adapter: &mut WidgetAdapter,
     scene: &mut Scene,
@@ -2777,10 +2716,7 @@ pub fn paint_desktop_menu(
     let opacity = reveal;
     let mut menu = Scene::new([0.0; 4]);
     let sheet_alpha = surface_alpha.clamp(0.55, 0.86);
-    // Painted by the shared libglint menu core (DesktopContextMenu):
-    // same glass popup card, rows, checks and state layers as every
-    // other menu; geometry stays desktop_layout's so routing and
-    // painting keep agreeing row-for-row.
+
     let metrics = glint::menu::MenuMetrics {
         pad: 6.0,
         row_h: 38.0,
@@ -2816,7 +2752,6 @@ pub fn paint_desktop_menu(
     scene.append_scaled_transformed(&menu, anchor, 0.94 + 0.06 * reveal, (0.0, 0.0), 1.0);
 }
 
-/// The immersive edit toolbar.
 pub fn paint_toolbar(
     adapter: &mut WidgetAdapter,
     scene: &mut Scene,
@@ -2860,7 +2795,7 @@ pub fn paint_toolbar(
         pill.h * 0.5,
         rgba(theme.surface_container, reveal * sheet_alpha),
     );
-    // Lead block.
+
     let lead = Rect {
         y: layout.lead.y + dy,
         ..layout.lead
@@ -2909,7 +2844,7 @@ pub fn paint_toolbar(
         rgba(theme.on_surface_variant, reveal),
         SceneTextAnchor::Start,
     );
-    // Separator after lead.
+
     let sep_x = lead.right() + dp(scale, 6.0);
     scene.round_rect(
         sep_x,

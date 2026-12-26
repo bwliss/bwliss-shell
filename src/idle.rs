@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Native idle daemon model (`ext-idle-notify-v1` / KitWM idle inhibitor
-//! oriented) with Lucid's IdlePage sequence:
-//! idle seconds → dim → lock → DPMS off → suspend.
-//!
-//! [`IdleState::tick`] is pure: it never spawns processes or reads the clock.
-//! Wayland integration feeds user activity, inhibitor objects, fullscreen /
-//! media / AC facts and executes the returned [`IdleAction`]s.
+//! Native idle daemon model (`ext-idle-notify-v1` / KitWM idle.
 
 use std::env;
 use std::fs::File;
@@ -20,7 +14,6 @@ use bwliss_shell::theme::ThemePalette;
 use crate::render::paint::Rect;
 use crate::render::Scene;
 
-/// Coarse timeout ladder from `Idle.qml` (`Idle.steps`), in seconds.
 pub const IDLE_STEPS: [u32; 13] = [
     30, 60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200,
 ];
@@ -37,7 +30,6 @@ const DEFAULT_LOCK_AFTER: u32 = 600;
 const DEFAULT_SCREEN_OFF_AFTER: u32 = 900;
 const DEFAULT_SUSPEND_AFTER: u32 = 1800;
 
-/// Nearest ladder index for a timeout in seconds (`Idle.stepIndex`).
 pub fn step_index(sec: u32) -> usize {
     let mut best = 0usize;
     let mut dist = IDLE_STEPS[0].abs_diff(sec);
@@ -51,19 +43,16 @@ pub fn step_index(sec: u32) -> usize {
     best
 }
 
-/// Ladder value at an index (`Idle.stepAt`), clamped.
 pub fn step_at(index: usize) -> u32 {
     IDLE_STEPS[index.min(IDLE_STEPS.len() - 1)]
 }
 
-/// Snaps a timeout to the ladder and clamps it to the supported range.
 pub fn snap_timeout(sec: u32) -> u32 {
     step_at(step_index(
         sec.clamp(IDLE_STEPS[0], IDLE_STEPS[IDLE_STEPS.len() - 1]),
     ))
 }
 
-/// Human label for a timeout, as `Idle.durationText` formats it.
 pub fn duration_text(sec: u32) -> String {
     if sec < 60 {
         return format!("{sec} sec");
@@ -81,7 +70,6 @@ pub fn duration_text(sec: u32) -> String {
     }
 }
 
-/// Idle timings and switches from Lucid `Prefs.qml` / `IdlePage.qml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdleConfig {
     pub enabled: bool,
@@ -89,7 +77,7 @@ pub struct IdleConfig {
     pub keep_awake: bool,
     pub dim: bool,
     pub dim_after_secs: u32,
-    /// Backlight level during dim, `1..=50` percent (`idleDimLevel`).
+
     pub dim_level_percent: u8,
     pub dim_keyboard: bool,
     pub lock: bool,
@@ -131,8 +119,7 @@ impl Default for IdleConfig {
 }
 
 impl IdleConfig {
-    /// Read-only Lucid prefs beneath `$HOME`, overlaid with Bwliss
-    /// `Preferences.extra`.
+
     pub fn load(extra: &Map<String, Value>) -> Self {
         let mut config = Self::from_lucid_config();
         config.apply_object(extra);
@@ -143,15 +130,12 @@ impl IdleConfig {
         Self::load(&prefs.extra)
     }
 
-    /// Built-in defaults overlaid with extra keys only (no filesystem I/O).
     pub fn from_extra(extra: &Map<String, Value>) -> Self {
         let mut config = Self::default();
         config.apply_object(extra);
         config
     }
 
-    /// Reads `~/.config/quickshell/lucidprefs/prefs.json` read-only, bounded.
-    /// Never writes or creates Lucid files.
     pub fn from_lucid_config() -> Self {
         let Some(home) = env::var_os("HOME").filter(|value| !value.is_empty()) else {
             return Self::default();
@@ -178,8 +162,6 @@ impl IdleConfig {
         config
     }
 
-    /// Overlays Lucid preference keys from an object. Returns whether any
-    /// recognized key changed.
     pub fn apply_object(&mut self, object: &Map<String, Value>) -> bool {
         let before = self.clone();
         let bool_key = |key: &str, out: &mut bool| {
@@ -221,7 +203,6 @@ impl IdleConfig {
         *self != before
     }
 
-    /// Enabled stages in `Idle.qml` ladder order.
     pub fn stages(&self, caps: &IdleCapabilities) -> Vec<IdleStage> {
         let mut stages = Vec::with_capacity(4);
         if self.dim && caps.has_backlight {
@@ -255,7 +236,6 @@ impl IdleConfig {
         stages
     }
 
-    /// True when a later stage is set to fire at or before an earlier one.
     pub fn out_of_order(&self, caps: &IdleCapabilities) -> bool {
         let stages = self.stages(caps);
         stages
@@ -263,7 +243,6 @@ impl IdleConfig {
             .any(|pair| pair[1].after_secs <= pair[0].after_secs)
     }
 
-    /// Summary line matching `Idle.qml`'s `summary`.
     pub fn summary(&self, caps: &IdleCapabilities) -> String {
         if !self.enabled {
             return "Turned off — this machine never goes idle on its own".into();
@@ -310,14 +289,12 @@ pub struct IdleStage {
     pub after_secs: u32,
 }
 
-/// Hardware facts probed once by the integration (backlight devices, battery,
-/// AC online file). Defaults assume a backlight and no battery.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdleCapabilities {
     pub has_backlight: bool,
     pub has_kbd_backlight: bool,
     pub has_battery: bool,
-    /// `Some(true)` when mains power is online; `None` when unknown or absent.
+
     pub ac_online: Option<bool>,
 }
 
@@ -341,7 +318,7 @@ pub enum InhibitScope {
 }
 
 impl InhibitScope {
-    /// Parses a logind `what` list such as `"idle:sleep"` or `"handle-lid-switch"`.
+
     pub fn from_logind_what(what: &str) -> Self {
         let has = |token: &str| what.split(':').any(|part| part.trim() == token);
         if has("idle") {
@@ -360,7 +337,7 @@ impl InhibitScope {
 pub struct Inhibitor {
     pub id: String,
     pub scope: InhibitScope,
-    /// Optional expiry (Wayland `ext-idle-notify-v1` one-shot inhibitors).
+
     pub expires_at_ms: Option<u64>,
 }
 
@@ -375,7 +352,6 @@ pub enum IdleAction {
     Notify,
 }
 
-/// Pure idle daemon state: timers, latches, inhibitors and exclusions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IdleState {
     pub config: IdleConfig,
@@ -424,7 +400,6 @@ impl IdleState {
         }
     }
 
-    /// The backlight percent currently in force while dimmed.
     pub fn dim_level_percent(&self) -> u8 {
         if self.dimmed {
             self.config.dim_level_percent.clamp(1, 50)
@@ -437,8 +412,7 @@ impl IdleState {
         self.inhibitors
             .retain(|existing| existing.id != inhibitor.id);
         if self.inhibitors.len() >= MAX_INHIBITORS {
-            // Drop the oldest entry; the set stays bounded no matter how many
-            // clients create idle inhibitors.
+
             self.inhibitors.remove(0);
         }
         self.inhibitors.push(inhibitor);
@@ -465,8 +439,6 @@ impl IdleState {
         !self.config.enabled || self.config.keep_awake
     }
 
-    /// `idleRespectInhibitors`: an active idle inhibitor or a fullscreen window
-    /// keeps the machine awake and restarts the countdown.
     fn idle_held(&self) -> bool {
         self.config.respect_inhibitors
             && (self.fullscreen || self.active_inhibitor(InhibitScope::Idle))
@@ -496,7 +468,6 @@ impl IdleState {
         vec![IdleAction::Notify]
     }
 
-    /// True while any inhibitor or fullscreen exclusion currently holds idle.
     pub fn is_held(&self) -> bool {
         self.idle_held()
     }
@@ -516,7 +487,7 @@ impl IdleState {
         if self.fullscreen != fullscreen {
             self.fullscreen = fullscreen;
             if fullscreen {
-                // reset after the tick handles the held state; harmless here.
+
                 let _ = now_ms;
             }
         }
@@ -526,7 +497,6 @@ impl IdleState {
         self.caps.ac_online = ac_online;
     }
 
-    /// Keep-awake toggle (caffeine). Either way the idle countdown restarts.
     pub fn set_keep_awake(
         &mut self,
         keep_awake: bool,
@@ -556,8 +526,6 @@ impl IdleState {
         }
     }
 
-    /// User input at `now_ms`: wakes dim/DPMS and restarts the countdown.
-    /// A manual lock stays engaged.
     pub fn activity(&mut self, now_ms: u64, _look: &LookConfig) -> Vec<IdleAction> {
         self.last_activity_ms = now_ms;
         self.reset_stage_latches();
@@ -576,8 +544,6 @@ impl IdleState {
         actions
     }
 
-    /// Resume from suspend: optionally wakes the panel (`idleWakeAfterSleep`)
-    /// and restores brightness; the idle countdown restarts.
     pub fn wake_from_suspend(&mut self, now_ms: u64, _look: &LookConfig) -> Vec<IdleAction> {
         let was_suspended = self.suspended;
         self.suspended = false;
@@ -588,7 +554,7 @@ impl IdleState {
         }
         let mut actions = Vec::new();
         if was_suspended && !self.config.wake_after_sleep {
-            // Wait for a real key press instead of lighting the panel eagerly.
+
             return actions;
         }
         if self.dimmed {
@@ -602,14 +568,13 @@ impl IdleState {
         actions
     }
 
-    /// Pure timer evaluation. Returns ordered actions for the caller to run.
     pub fn tick(&mut self, now_ms: u64, look: &LookConfig) -> Vec<IdleAction> {
         self.prune_inhibitors(now_ms);
         if self.suspended || self.idle_paused() {
             return Vec::new();
         }
         if self.idle_held() {
-            // Inhibited / fullscreen: acts as continuous activity.
+
             self.last_activity_ms = now_ms;
             self.reset_stage_latches();
             let mut actions = Vec::new();
@@ -629,7 +594,6 @@ impl IdleState {
         let mut actions = Vec::new();
         let media_guard = self.config.while_media && self.media_playing;
 
-        // Dim stage.
         if self.config.dim
             && self.caps.has_backlight
             && !self.fired_dim
@@ -642,7 +606,6 @@ impl IdleState {
             }
         }
 
-        // Lock stage (deferred while a lock-scoped inhibitor is held).
         let lock_due = self.config.lock
             && !self.fired_lock
             && self.config.lock_after_secs <= idle_secs_u32
@@ -655,7 +618,6 @@ impl IdleState {
             }
         }
 
-        // DPMS off stage.
         if self.config.screen_off
             && !self.fired_dpms
             && self.config.screen_off_after_secs <= idle_secs_u32
@@ -667,7 +629,6 @@ impl IdleState {
             }
         }
 
-        // Suspend stage (last, with battery/AC exclusions and lock-before-sleep).
         if self.config.suspend
             && !self.fired_suspend
             && self.config.suspend_after_secs <= idle_secs_u32
@@ -707,17 +668,12 @@ impl IdleState {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Minimal status summary scene (optional overlay for idle / caffeine changes)
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Debug)]
 pub struct IdleStatusUi {
     pub scene: Scene,
     pub rect: Rect,
 }
 
-/// Small pill showing the idle summary, used by settings/IPC previews.
 pub fn build_idle_status_ui(
     config: &IdleConfig,
     caps: &IdleCapabilities,
@@ -864,7 +820,7 @@ mod tests {
         let bytes = serde_json::to_vec(&lucid).unwrap();
         let mut c = IdleConfig::from_lucid_bytes(&bytes);
         assert!(c.enabled);
-        assert_eq!(c.dim_after_secs, 900); // snapped 777 -> 900? nearest is 900? 777 vs 600/900 => 900 (123) vs 600 (177)
+        assert_eq!(c.dim_after_secs, 900);
         assert_eq!(c.dim_level_percent, 50);
         assert!(!c.lock);
         assert!(c.suspend);
@@ -903,10 +859,10 @@ mod tests {
         assert!(state.screen_locked);
         assert_eq!(state.tick(900_000, &look), vec![IdleAction::DpmsOff]);
         assert!(state.dpms_off);
-        // Suspend stage: lock_before_sleep already satisfied.
+
         assert_eq!(state.tick(1_800_000, &look), vec![IdleAction::Suspend]);
         assert!(state.suspended);
-        // While suspended nothing else fires.
+
         assert!(state.tick(5_000_000, &look).is_empty());
     }
 
@@ -921,13 +877,13 @@ mod tests {
         let wake = state.activity(1_000_000, &look);
         assert_eq!(wake, vec![IdleAction::Undim, IdleAction::DpmsOn]);
         assert!(!state.dimmed && !state.dpms_off);
-        // Manual lock survives activity.
+
         assert!(state.screen_locked);
         assert!(state.tick(1_119_999, &look).is_empty());
         assert_eq!(state.tick(1_120_000, &look), vec![IdleAction::Dim]);
-        // Lock stage does not re-fire because the screen is still locked.
+
         assert!(state.tick(1_600_000, &look).is_empty());
-        // DPMS off fires at 900 s idle.
+
         let acts = state.tick(1_900_000, &look);
         assert_eq!(acts, vec![IdleAction::DpmsOff]);
     }
@@ -947,12 +903,11 @@ mod tests {
         assert!(state.is_held());
         assert!(state.tick(250_000, &look).is_empty());
         assert!(state.tick(299_000, &look).is_empty());
-        // Inhibitor expired at 300s; countdown restarted at 299s -> dim at 419s.
+
         assert!(state.tick(300_500, &look).is_empty());
         assert!(state.tick(418_000, &look).is_empty());
         assert_eq!(state.tick(419_000, &look), vec![IdleAction::Dim]);
 
-        // Fullscreen behaves as an exclusion under respectInhibitors.
         state.activity(500_000, &look);
         state.set_fullscreen(true, 500_000);
         assert!(state.tick(5_000_000, &look).is_empty());
@@ -960,7 +915,6 @@ mod tests {
         assert!(state.tick(5_119_000, &look).is_empty());
         assert_eq!(state.tick(5_120_000, &look), vec![IdleAction::Dim]);
 
-        // respect_inhibitors = false ignores both.
         state.config.respect_inhibitors = false;
         state.activity(6_000_000, &look);
         state.add_inhibitor(Inhibitor {
@@ -1000,7 +954,7 @@ mod tests {
         let look = LookConfig::default();
         let mut state = IdleState::new(config, IdleCapabilities::default(), 0);
         state.set_media_playing(true);
-        // Each due stage is consumed without acting while media plays.
+
         assert!(state.tick(120_000, &look).is_empty());
         assert!(!state.dimmed);
         assert!(state.tick(600_000, &look).is_empty());
@@ -1011,7 +965,7 @@ mod tests {
         assert_eq!(notify, vec![IdleAction::Notify]);
         assert!(state.last_notice.as_deref().unwrap().contains("playing"));
         assert!(!state.suspended);
-        // Stopping playback later does not replay consumed stages.
+
         state.set_media_playing(false);
         assert!(state.tick(1_900_000, &look).is_empty());
     }
@@ -1019,7 +973,7 @@ mod tests {
     #[test]
     fn suspend_on_battery_only_and_lock_before_sleep() {
         let mut config = cfg();
-        config.lock = false; // lock_before_sleep must still lock before suspend
+        config.lock = false;
         config.screen_off = false;
         config.dim = false;
         config.suspend = true;
@@ -1036,13 +990,13 @@ mod tests {
         assert_eq!(acts, vec![IdleAction::Notify]);
         assert!(!state.suspended);
         assert!(!state.screen_locked);
-        // Once on battery, suspend runs and locks first.
+
         state.set_ac_online(Some(false));
         state.activity(2_000_000, &look);
         let acts = state.tick(3_800_000, &look);
         assert_eq!(acts, vec![IdleAction::Lock, IdleAction::Suspend]);
         assert!(state.screen_locked && state.suspended);
-        // Wake with idleWakeAfterSleep turns panel back on.
+
         state.dpms_off = true;
         let wake = state.wake_from_suspend(4_000_000, &look);
         assert_eq!(wake, vec![IdleAction::DpmsOn]);
@@ -1079,7 +1033,7 @@ mod tests {
             scope: InhibitScope::Suspend,
             expires_at_ms: None,
         });
-        // Lock still fires at 600s; suspend at 1800s is deferred.
+
         assert_eq!(state.tick(600_000, &look), vec![IdleAction::Lock]);
         assert!(state.tick(1_800_000, &look).is_empty());
         assert!(!state.suspended);

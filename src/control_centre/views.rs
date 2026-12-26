@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Geometry, hit routing, keyboard focus and custom main layouts for Control
-//! Centre subviews and PanelStudio.
+//! Geometry, hit routing, keyboard focus and custom main layouts.
 
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::theme::ThemePalette;
@@ -33,10 +32,6 @@ pub(super) fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         h: h.max(0.0),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Layout structs
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SubviewRowLayout {
@@ -245,10 +240,6 @@ pub struct CustomGridGeometry {
     pub pitch: f32,
     pub cols: Vec<u16>,
 }
-
-// ---------------------------------------------------------------------------
-// Subview layout
-// ---------------------------------------------------------------------------
 
 pub fn build_subview(
     model: &ControlCentreModel,
@@ -765,7 +756,7 @@ fn build_studio_context(
     let content_w = popup.w - 2.0 * pad;
     let close = rect(popup.right() - pad - pill_h, popup.y + pad, pill_h, pill_h);
     let mut y = close.bottom() + gap;
-    // Always show the 4-tab bar when the gallery/library is open so Custom Tiles are 1 click away.
+
     let mut tab_buttons = Vec::new();
     if model.studio_library {
         let tabs = [
@@ -946,7 +937,7 @@ fn build_studio_context(
                 ey += preview_h + sm_gap;
 
                 let mut fields = Vec::new();
-                // Label & Icon side-by-side; commands full-width below
+
                 let half_w = ((content_w - pad_e * 2.0 - sm_gap) * 0.5).max(80.0);
                 fields.push((
                     CustomTileField::Label,
@@ -958,7 +949,6 @@ fn build_studio_context(
                 ));
                 ey += field_h + sm_gap;
 
-                // Quick icon chips row (6 per row, 2 rows)
                 let icon_cols = 6usize;
                 let icon_chip_h = look.dp(26.0).max(22.0);
                 let icon_chip_w = ((content_w - pad_e * 2.0 - sm_gap * (icon_cols - 1) as f32)
@@ -1005,7 +995,7 @@ fn build_studio_context(
                     done,
                 });
             } else {
-                // Pin custom tiles at the top, then matching-size tiles for the inspected block.
+
                 let prefer_big = model.studio_properties.and_then(|kind| match kind {
                     ControlCentreBlockKind::BigTiles => Some(true),
                     ControlCentreBlockKind::Tiles => Some(false),
@@ -1127,12 +1117,6 @@ fn build_studio_context(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Hit routing
-// ---------------------------------------------------------------------------
-
-/// Click area of a standing slider's inset icon, mirroring the rotated Lucid
-/// `Slider.qml` placement (bottom of the active fill, or just above the handle).
 fn dynamic_vertical_icon_rect(
     model: &ControlCentreModel,
     layout: &super::SliderLayout,
@@ -1163,8 +1147,6 @@ fn dynamic_vertical_icon_rect(
     }
 }
 
-/// Click area of a slider's inset icon: it sits on the active fill when the
-/// fill fits it, otherwise at the start of the empty segment (Lucid Slider).
 fn dynamic_slider_icon_rect(
     model: &ControlCentreModel,
     slider: &super::SliderLayout,
@@ -1272,9 +1254,6 @@ pub fn hit_target(
     ControlCentreTarget::Panel
 }
 
-/// Bounds/radius for the Material state-layer ripple Lucid draws for a press.
-/// This follows the StateLayer parent in Lucid rather than returning the
-/// whole hit region where only a bubble/icon/button ripples.
 pub fn ripple_rect_for_target(
     model: &ControlCentreModel,
     layout: &ControlCentreLayout,
@@ -1293,11 +1272,6 @@ fn push_ripple_rect(out: &mut Vec<(Rect, f32)>, rect: Rect, radius: f32) {
     }
 }
 
-/// All ripple-candidate parent rects for `target` in `layout`, in press
-/// priority order (first containing candidate wins at press time). The
-/// baked ripple stores the chosen candidate index at press and re-resolves
-/// it against the current layout every frame, so the wave stays glued to
-/// its parent through reflow, morphs and slides.
 pub fn ripple_rect_candidates(
     model: &ControlCentreModel,
     layout: &ControlCentreLayout,
@@ -1339,7 +1313,7 @@ pub fn ripple_rect_candidates(
         for block in &custom.blocks {
             for (tile, big) in &block.big_tiles {
                 if tile.tile_index == index {
-                    // Bubble first: a press inside it ripples the bubble.
+
                     for rect in [big.bubble, big.rect] {
                         if rect.w > 0.0 && rect.h > 0.0 {
                             out.push((rect, rect.h * 0.5));
@@ -1651,7 +1625,7 @@ fn hit_custom_main(
                         return ControlCentreTarget::SliderIcon(slider.slider);
                     }
                     let track = slider.layout.track;
-                    // Include the entire handle and end stops in the grab area.
+
                     let handle = slider.vertical
                         && (x - track.cx()).abs()
                             <= (track.w * 0.72).min(slider.layout.row.w * 0.5)
@@ -2106,7 +2080,7 @@ fn hit_subview(
                         ));
                     }
                 }
-                // Hit-test floating hover `×` remove and `edit` badges before the block body.
+
                 let hovered_idx = match &model.hover_target {
                     Some(ControlCentreTarget::Studio(StudioAction::SelectBlock(i)))
                     | Some(ControlCentreTarget::Studio(StudioAction::RemoveBlock(i)))
@@ -2140,10 +2114,6 @@ fn hit_subview(
     ControlCentreTarget::Panel
 }
 
-// ---------------------------------------------------------------------------
-// Slider value mapping
-// ---------------------------------------------------------------------------
-
 fn percent_from_x(layout: &super::SliderLayout, x: f32) -> u8 {
     let progress = ((x - layout.bar.x) / layout.bar.w.max(1.0)).clamp(0.0, 1.0);
     (progress * 100.0).round().clamp(0.0, 100.0) as u8
@@ -2154,8 +2124,6 @@ fn percent_from_y_vertical(layout: &super::SliderLayout, y: f32) -> u8 {
     (progress * 100.0).round().clamp(0.0, 100.0) as u8
 }
 
-/// Maps a pointer position to 0..=100 for any extended slider (horizontal or
-/// vertical standing slider).
 pub fn slider_value_at_point(
     layout: &ControlCentreLayout,
     slider: ControlCentreSlider,
@@ -2211,10 +2179,6 @@ pub fn slider_value_at_ext(
 ) -> u8 {
     slider_value_at_point(layout, slider, x, y).unwrap_or(0)
 }
-
-// ---------------------------------------------------------------------------
-// Keyboard focus targets
-// ---------------------------------------------------------------------------
 
 pub fn focus_targets(
     model: &ControlCentreModel,
@@ -2414,10 +2378,6 @@ pub fn focus_targets(
     out
 }
 
-// ---------------------------------------------------------------------------
-// Custom main layout builder
-// ---------------------------------------------------------------------------
-
 fn cc_block_look(model: &ControlCentreModel, kind: ControlCentreBlockKind) -> String {
     model
         .panel
@@ -2437,8 +2397,6 @@ fn cc_block_carded(model: &ControlCentreModel, kind: ControlCentreBlockKind) -> 
         )
 }
 
-/// CcBlock's inset inside its card: 12dp all round, except the media card
-/// (flush) and the classic ring gauges (16dp wide, 14dp tall insets).
 fn cc_block_pad(
     model: &ControlCentreModel,
     look: &LookConfig,
@@ -2465,11 +2423,6 @@ fn cc_block_has_pieces(model: &ControlCentreModel, kind: ControlCentreBlockKind)
     }
 }
 
-/// Builds one block's content at a content origin. `avail_h` is the height
-/// the grid box gives the content (used by the network graph, standing
-/// sliders and spreading lying sliders); `cols` is the small-tile column
-/// count from the grid spot. Returns the block (rect not yet set to the
-/// outer card) and the content's natural height.
 #[allow(clippy::too_many_arguments)]
 fn build_block_content(
     model: &ControlCentreModel,
@@ -2507,8 +2460,7 @@ fn build_block_content(
             }
             let spot = model.panel.spot(kind);
             if spot.lie {
-                // CcBlock lying: each slider as tall as its handle
-                // (bold 64, thin 36, plain/wavy 50), 8dp between.
+
                 let each = match style.as_str() {
                     "bold" => look.dp(64.0).max(48.0),
                     "thin" => look.dp(36.0).max(28.0),
@@ -2546,8 +2498,7 @@ fn build_block_content(
                 for (i, role) in roles.iter().enumerate() {
                     let col_x = content_x + i as f32 * (col_w + gap);
                     let row_rect = rect(col_x, content_y, col_w, standing_h);
-                    // CcStandingSlider: a 38dp-wide track (rotated Slider size m)
-                    // spanning the room, with the volume picker foot beneath it.
+
                     let foot_w = look.dp(50.0).max(32.0);
                     let foot_h = look.dp(38.0).max(28.0);
                     let has_foot = *role == SliderRole::Volume;
@@ -2610,8 +2561,7 @@ fn build_block_content(
             if big_tiles.is_empty() {
                 return None;
             }
-            // CcBlock: two to a row in the column, three grid columns each
-            // on the laid-out grid. Compact look is 48dp, the rest 64dp.
+
             let per_row = if grid { (cols / 3).max(1) } else { 2 };
             let tile_w = ((content_w - gap * (per_row - 1) as f32) / per_row as f32).max(40.0);
             let big_h = if style == "compact" {
@@ -2650,8 +2600,7 @@ fn build_block_content(
             if small_tiles.is_empty() {
                 return None;
             }
-            // CcSmallTile: the tile fills its column's width, its name in
-            // the 20dp under it (icons-only look drops the name).
+
             let per_row = cols.max(1);
             let cell_w = ((content_w - gap * (per_row - 1) as f32) / per_row as f32)
                 .floor()
@@ -2684,7 +2633,7 @@ fn build_block_content(
             rows as f32 * tile_h + rows.saturating_sub(1) as f32 * gap
         }
         ControlCentreBlockKind::Media => {
-            // CcMedia's card look (84dp). Other looks keep the card geometry.
+
             let media_h = look.dp(84.0).max(72.0);
             let card = rect(content_x, content_y, content_w, media_h);
             block.media = Some(super::build_media_card(card, look, model.media.is_some()));
@@ -2763,8 +2712,7 @@ fn build_block_content(
             h
         }
         ControlCentreBlockKind::Network => {
-            // CcNetwork's graph look is 96dp (line look 40dp) and fills the
-            // height its grid box gives it.
+
             let natural = if style == "line" {
                 look.dp(40.0).max(32.0)
             } else {
@@ -2775,8 +2723,7 @@ fn build_block_content(
             h
         }
         ControlCentreBlockKind::Power => {
-            // CcPower's buttons look: a 26dp head (icons/list looks have
-            // none) over 48dp buttons, 4dp apart.
+
             let head_h = if matches!(style.as_str(), "icons" | "list") {
                 0.0
             } else {
@@ -2821,8 +2768,6 @@ fn build_block_content(
     Some((block, height))
 }
 
-/// One block laid out at an outer (card) origin. `drop` centres the content
-/// inside a taller grid box; the card itself fills `avail_h` when given.
 #[allow(clippy::too_many_arguments)]
 fn build_block_outer(
     model: &ControlCentreModel,
@@ -2840,7 +2785,7 @@ fn build_block_outer(
     let content_x = outer_x + pad_x;
     let content_w = (outer_w - pad_x * 2.0).max(40.0);
     let avail_content = avail_h.map(|h| (h - pad_y * 2.0).max(0.0));
-    // Only the network graph and the sliders use the height they are given.
+
     let content_avail = match kind {
         ControlCentreBlockKind::Sliders | ControlCentreBlockKind::Network => avail_content,
         _ => None,
@@ -2869,8 +2814,6 @@ fn build_block_outer(
     Some(block)
 }
 
-/// The block's natural outer height (card plus padding), measured at a
-/// dummy origin.
 fn measure_block_outer(
     model: &ControlCentreModel,
     look: &LookConfig,
@@ -2899,8 +2842,6 @@ pub fn build_custom_main(
         .filter(|kind| cc_block_has_pieces(model, *kind))
         .collect();
 
-    // Lucid draws the laid-out grid only on the main view while it fits the
-    // screen; otherwise the single column it always was.
     let grid_used = model.panel.grid_used_cols();
     let grid_unit = look.dp(52.0).max(36.0);
     let grid_gap = look.dp(12.0).max(6.0);
@@ -2944,7 +2885,6 @@ pub fn build_custom_main(
         };
     }
 
-    // --- the laid-out grid (Prefs.systemGridPlace / Fill, System.qml) ---
     let unit = if grid_span(grid_used.len() as u16) > content_w && !grid_used.is_empty() {
         ((content_w - grid_gap * (grid_used.len() - 1) as f32) / grid_used.len() as f32).max(24.0)
     } else {
@@ -2953,8 +2893,6 @@ pub fn build_custom_main(
     let span = |n: u16| -> f32 { n as f32 * unit + (n.saturating_sub(1)) as f32 * grid_gap };
     let col_index = |x: u16| -> usize { grid_used.iter().position(|c| *c == x).unwrap_or(0) };
 
-    // Fit each saved spot, then place: rising as far as the blocks above in
-    // its columns allow, with no empty rows left between.
     #[derive(Clone, Copy)]
     struct Placed {
         kind: ControlCentreBlockKind,
@@ -3029,8 +2967,7 @@ pub fn build_custom_main(
         }
         placed.push(p);
     }
-    // Fill: the last block in each column runs down to the foot, unless it
-    // puts its height to use or only a strip or two is left.
+
     let bottom = placed.iter().map(|p| p.y + p.h).max().unwrap_or(0);
     for i in 0..placed.len() {
         let p = placed[i];
@@ -3043,7 +2980,7 @@ pub fn build_custom_main(
             placed[i].h = bottom - p.y;
         }
     }
-    // Row edges in pixels: just under the tallest block ending on the row.
+
     let mut boundaries: Vec<u16> = Vec::new();
     for p in &placed {
         for v in [p.y, p.y + p.h] {
@@ -3122,11 +3059,6 @@ pub fn build_custom_main(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Morph geometry
-// ---------------------------------------------------------------------------
-
-/// Geometry/anchor morph for the System pill opening into the panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ControlCentreMorph {
     pub progress: f32,
@@ -3142,9 +3074,6 @@ pub struct ControlCentreMorph {
     pub backdrop_alpha: f32,
 }
 
-/// Computes the Lucid-style panel morph for both the full bar (panel unfolds
-/// down from the strip) and floating island/notch bars (panel rises out of the
-/// System pill). `elapsed` is seconds since opening/closing began.
 pub fn control_centre_morph(
     model: &ControlCentreModel,
     layout: &ControlCentreLayout,
@@ -3153,12 +3082,7 @@ pub fn control_centre_morph(
     closing: bool,
     reduced: bool,
 ) -> ControlCentreMorph {
-    // Mirrors the notifications shade entry (`notify_ui::motion`):
-    // the panel rect morphs from the anchor pill (right edge pinned)
-    // on the emphasized-decel curve while the unscaled content fades
-    // in behind a delay and is clipped to the morphing rect; a
-    // linear-decay blur overlay softens the first frames. Exit is
-    // the emphasized-accel reverse with a (1-t)^1.4 content fade.
+
     let panel = layout.panel;
     let morph_ms = look.bar_ms(360.0);
     let duration_ms = if closing {
@@ -3179,7 +3103,7 @@ pub fn control_centre_morph(
         }
     };
     let linear = (elapsed / duration).clamp(0.0, 1.0);
-    // Entry overshoots slightly (y2 > 1) and settles back; exit clamps.
+
     let p = if reduced {
         if closing {
             0.0
@@ -3243,8 +3167,6 @@ pub fn control_centre_morph(
     }
 }
 
-/// Applies the morph to a fully-painted content scene: draws the interpolated
-/// panel shell and scales/fades/blur the content around the anchor pivot.
 pub fn apply_morph_scene(
     content: Scene,
     layout: &ControlCentreLayout,
@@ -3274,8 +3196,7 @@ pub fn apply_morph_scene(
         border,
     );
     if morph.content_alpha > 0.001 {
-        // Content stays unscaled (only faded); the caller clips to
-        // the morphing panel rect, like the notifications entry.
+
         let _ = layout;
         frame.append_transformed(
             &content,
@@ -3297,7 +3218,6 @@ pub fn apply_morph_scene(
     }
 }
 
-/// Paint is kept in a sibling module; re-exported here for discoverability.
 pub fn paint_subview_scene(
     scene: &mut Scene,
     model: &ControlCentreModel,

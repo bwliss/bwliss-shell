@@ -211,9 +211,6 @@ impl SettingsPage {
         }
     }
 
-    /// One-line page summary, kept as data (search/tests) but no longer
-    /// painted under the page title: the header is title-only, with the
-    /// group eyebrow carrying hierarchy instead of a subtitle sentence.
     pub fn blurb(self) -> &'static str {
         match self {
             Self::General => "How Bwliss looks and behaves on this desktop.",
@@ -258,9 +255,6 @@ impl SettingsPage {
     }
 }
 
-/// Every settings page, in rail order (hidden pages first/last; see
-/// [`NAV_PAGES`]). This is the registry: icons, header group eyebrow and
-/// slug/title coverage look pages up here.
 pub const PAGES: [(SettingsPage, &str, &str); 38] = [
     (SettingsPage::Users, "Account", "account_circle"),
     (SettingsPage::General, "Appearance", "tune"),
@@ -302,20 +296,6 @@ pub const PAGES: [(SettingsPage, &str, &str); 38] = [
     (SettingsPage::Search, "", "search"),
 ];
 
-/// What the rail actually lists, in display order.
-///
-/// Groups are balanced by task (the look of the system, the shell's own
-/// surfaces, windows and the compositor, attached hardware, then the
-/// machine itself) instead of one long "Desktop" run. Two pages are
-/// deliberately absent, Lucid-style: a hidden page still gets a pane and
-/// a header, it just has no rail entry because something else on screen
-/// already leads to it — Users is reached from the account card above
-/// the search field, Search from typing in that field. Folded pages
-/// (Glass, Theme, Colours, Palettes, Environment into Appearance;
-/// Titlebar/Context Menus/Genie/Workspaces into Windows; Bluetooth/Phone
-/// into Network; Idle/Lock into Power & Lock) likewise have no entry:
-/// their sections live on their host page and their old slugs resolve to
-/// the host in [`SettingsPage::from_slug`].
 pub const NAV_PAGES: [(SettingsPage, &str, &str); 23] = [
     (SettingsPage::Appearance, "Appearance", "palette"),
     (SettingsPage::General, "Appearance", "wallpaper"),
@@ -343,7 +323,7 @@ pub const NAV_PAGES: [(SettingsPage, &str, &str); 23] = [
 ];
 
 impl SettingsPage {
-    /// Material Symbols icon for this page (rail + sticky header).
+
     pub fn icon(self) -> &'static str {
         NAV_PAGES
             .iter()
@@ -352,8 +332,6 @@ impl SettingsPage {
             .map_or("settings", |(_, _, icon)| icon)
     }
 
-    /// Short rail label. Page titles stay full-length for headers
-    /// ("Screenshots & Recording"); the rail uses the compact form.
     pub fn rail_label(self) -> &'static str {
         match self {
             Self::General => "Wallpaper",
@@ -397,8 +375,6 @@ impl SettingsPage {
         }
     }
 
-    /// Rail/header group this page belongs to ("" for Search, which
-    /// belongs to no group). Drives the header eyebrow.
     pub fn group(self) -> &'static str {
         NAV_PAGES
             .iter()
@@ -426,26 +402,19 @@ pub const WALLPAPER_ERROR_LINE_H: f32 = 15.0;
 pub const WALLPAPER_ERROR_MAX_LINES: usize = 2;
 pub const WALLPAPER_ERROR_SPACE: f32 =
     WALLPAPER_ERROR_TOP_GAP + WALLPAPER_ERROR_MAX_LINES as f32 * WALLPAPER_ERROR_LINE_H + 12.0;
-/// Picker strip spacing-slot geometry (true 16:9; center hero scales up via 3D engine).
+
 pub const WALLPAPER_TILE_W: f32 = 228.0;
 pub const WALLPAPER_TILE_H: f32 = 128.0;
 pub const WALLPAPER_TILE_GAP: f32 = 14.0;
 pub const WALLPAPER_TILE_RADIUS: f32 = 12.0;
 pub const WALLPAPER_STRIP_GAP: f32 = 10.0;
 pub const WALLPAPER_SCROLLBAR_H: f32 = 14.0;
-/// Hit-only padding above/below the wallpaper scrollbar track: the
-/// painted thumb is only 4–8px thick inside the 14px track, so aiming
-/// a few px off the visible bar must still grab it. Sizes stay inside
-/// the layout gaps around the track (6px above, to the tiles; 10px
-/// below, to the Prev/Next buttons), so no neighbour loses hits.
+
 pub const WALLPAPER_SCROLLBAR_HIT_PAD_BEFORE: f32 = 4.0;
 pub const WALLPAPER_SCROLLBAR_HIT_PAD_AFTER: f32 = 8.0;
-/// Horizontal inset of the picker strip/scrollbar from the card edges:
-/// the card padding plus a comfort margin, so the tile grid always sits
-/// visibly inside the card instead of running edge-to-edge.
+
 pub const WALLPAPER_STRIP_INSET_X: f32 = WALLPAPER_CARD_PAD_X + 14.0;
 
-/// Total width of the picker strip's tiles (the horizontal scroll extent).
 pub fn wallpaper_strip_content_width(count: usize) -> f32 {
     if count == 0 {
         0.0
@@ -454,14 +423,10 @@ pub fn wallpaper_strip_content_width(count: usize) -> f32 {
     }
 }
 
-/// Max horizontal scroll offset so both the first (`index = 0`) and last
-/// (`index = count - 1`) wallpapers can be scrolled dead center inside `strip`.
 pub fn wallpaper_scroll_limit(count: usize, _strip_w: f32) -> f32 {
     count.saturating_sub(1) as f32 * (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP)
 }
 
-/// Effective horizontal scrollbar content width matching `wallpaper_scroll_limit`
-/// (`content_w - strip_w == limit`) so the thumb travels 0% → 100% cleanly.
 pub fn wallpaper_scrollbar_content_width(count: usize, strip_w: f32) -> f32 {
     if count <= 1 {
         strip_w
@@ -470,7 +435,6 @@ pub fn wallpaper_scrollbar_content_width(count: usize, strip_w: f32) -> f32 {
     }
 }
 
-/// Effective vertical scrollbar content height matching `wallpaper_vertical_scroll_limit`.
 pub fn wallpaper_scrollbar_content_height(count: usize, strip_h: f32) -> f32 {
     if count <= 1 {
         strip_h
@@ -499,7 +463,6 @@ pub fn wallpaper_is_vertical(model: &SettingsModel) -> bool {
         == Some("vertical")
 }
 
-/// Max scroll offset in canonical `wallpaper_scroll` units for the active axis.
 pub fn wallpaper_scroll_limit_for(model: &SettingsModel, strip: Rect) -> f32 {
     if wallpaper_is_vertical(model) {
         let limit_y = wallpaper_vertical_scroll_limit(
@@ -512,8 +475,6 @@ pub fn wallpaper_scroll_limit_for(model: &SettingsModel, strip: Rect) -> f32 {
     }
 }
 
-/// Tile `index` rect at horizontal scroll offset `scroll` with index `0`
-/// centered at `scroll = 0` and index `count - 1` centered at `scroll = limit`.
 pub fn wallpaper_tile_rect(strip: Rect, index: usize, scroll: f32) -> Rect {
     let cx = strip.cx() + index as f32 * (WALLPAPER_TILE_W + WALLPAPER_TILE_GAP) - scroll;
     Rect {
@@ -524,8 +485,6 @@ pub fn wallpaper_tile_rect(strip: Rect, index: usize, scroll: f32) -> Rect {
     }
 }
 
-/// Card height excluding the strip tiles themselves (heading, description,
-/// gaps, scrollbar, buttons) — the fixed part of the adaptive tile sizing.
 fn wallpaper_fixed_card_h(inner_w: f32) -> f32 {
     let lines = wallpaper_desc_lines(inner_w) as f32;
     WALLPAPER_HEADING_GAP
@@ -546,108 +505,102 @@ pub enum SettingsHit {
     Logo(LogoColor),
     WallpaperPrev,
     WallpaperNext,
-    /// Click a wallpaper picker strip tile to apply it (drag to scroll).
+
     WallpaperTile(usize),
-    /// Drag the picker strip's bottom scrollbar.
+
     WallpaperScrollbar,
     CompositorKind(bool),
     NotificationToggle(NotificationSetting),
     NotificationValue(NotificationSetting, u32),
     PrefToggle(&'static str),
     PrefChoice(&'static str, &'static str),
-    /// Open or close a font dropdown for this preference key.
+
     PrefFontTrigger(&'static str),
-    /// Focus a font dropdown's search field.
+
     PrefFontSearch(&'static str),
-    /// Drag a font dropdown's list scrollbar.
+
     PrefFontScrollbar(&'static str),
-    /// Choose this installed family in a font dropdown.
+
     PrefFontChoice(&'static str, String),
     PrefValue(&'static str, f32),
-    /// Commit an easing editor value (preset, kind switch, or the
-    /// live value under the pointer while dragging).
+
     PrefEasing(&'static str, bwliss_shell::prefs_schema::EasingValue),
-    /// Press marker for an easing drag (which sub-control was
-    /// grabbed); carries no value — the hover hit computes it.
+
     PrefEasingPress(&'static str, EasingDragTarget),
-    /// Activate a momentary preference action button (e.g. Re-read).
+
     PrefAction(&'static str),
     MatugenInstall,
     MatugenRegenerate,
     HealthRerun,
     HealthFix(bwliss_shell::health::HealthFix),
     ReopenOnboarding,
-    /// Collapse or expand the navigation rail.
+
     ToggleRail,
-    /// Focus the rail's settings search.
+
     SearchFocus,
-    /// Open a search result's page, optionally revealing a control key.
+
     SearchResult(SettingsPage, &'static str),
-    /// Expand or collapse collapsible section `index` on the current page.
+
     SectionToggle(usize),
-    /// Jump to section `index` from the top jump-chip strip (expands if
-    /// collapsible and scrolls smoothly into view).
+
     SectionJump(usize),
-    /// Open bar widget section `index` in breadcrumb full-view on the Bar page.
+
     BarWidgetOpen(usize),
-    /// Leave the focused bar widget breadcrumb full-view back to the Bar overview.
+
     BarWidgetBack,
-    /// Reset every setting shown on this page to its shipped default.
+
     ResetPage(SettingsPage),
-    /// Reset one preference key to its shipped default.
+
     ResetPref(&'static str),
-    /// Drag the Configure System content pane's vertical scrollbar.
+
     PaneScrollbar,
-    /// Drag the navigation rail's vertical scrollbar.
+
     RailScrollbar,
-    /// Activate item `n` of an open text-field context menu
-    /// (0 Cut, 1 Copy, 2 Paste, 3 Select all).
+
     TextMenuItem(usize),
-    /// Toggle the folded Keybinds section on the Input page.
+
     KeybindsToggle,
-    /// Open inline composer to add a new keybind.
+
     KeybindsAdd,
-    /// Two-click reset to defaults seeded from `lucid_binds.py`.
+
     KeybindsReset,
-    /// Focus inline keybind filter input.
+
     KeybindsFilterInput,
-    /// Clear inline keybind filter input.
+
     KeybindsFilterClear,
-    /// Filter list by category (`None` = All).
+
     KeybindsCategoryFilter(Option<bwliss_shell::keybinds::KeybindCategory>),
-    /// Toggle enable state of a keybind row.
+
     KeybindsRowToggle(String),
-    /// Start live shortcut capture directly on a keybind row.
+
     KeybindsRowCapture(String),
-    /// Edit a keybind row in the inline composer.
+
     KeybindsRowEdit(String),
-    /// Delete a keybind row.
+
     KeybindsRowDelete(String),
-    /// Start live shortcut capture inside the inline composer.
+
     KeybindsDraftCapture,
-    /// Pick action category inside the inline composer.
+
     KeybindsDraftCategory(bwliss_shell::keybinds::KeybindCategory),
-    /// Pick an action preset inside the inline composer.
+
     KeybindsDraftPreset(usize),
-    /// Focus command input inside the inline composer.
+
     KeybindsDraftCommandInput,
-    /// Focus optional label input inside the inline composer.
+
     KeybindsDraftLabelInput,
-    /// Save the inline composer draft and notify KitWM via `libatomical`.
+
     KeybindsDraftSave,
-    /// Cancel the inline composer.
+
     KeybindsDraftCancel,
-    /// Delete the keybind currently open in the composer.
+
     KeybindsDraftDelete,
 }
 
-/// Grab target inside an easing editor row, recorded at press time
-/// so pointer motion can compute the dragged value statelessly.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EasingDragTarget {
-    /// Curve editor handle `0` (`x1,y1`) or `1` (`x2,y2`).
+
     CurveHandle(usize),
-    /// Spring parameter slider: 0 stiffness, 1 damping, 2 mass.
+
     SpringSlider(usize),
 }
 
@@ -672,40 +625,30 @@ impl SettingsHit {
     }
 }
 
-/// Snapshot of an open font dropdown, carried from the event loop's input
-/// state into painting and hit testing so both agree on its geometry.
-/// `highlighted` and `first_visible` index the *filtered* family list.
 #[derive(Clone, Debug)]
 pub struct FontDropdownModel {
     pub key: &'static str,
     pub filter: String,
     pub highlighted: usize,
     pub first_visible: usize,
-    /// Families on offer, including the saved value even when it names a
-    /// font that is not installed. Shared so per-frame model builds do not
-    /// clone hundreds of names.
+
     pub families: std::sync::Arc<Vec<String>>,
-    /// Caret/anchor byte indices into `filter` for the shared text-edit
-    /// state (painting draws the caret and selection from these).
+
     pub filter_cursor: usize,
     pub filter_anchor: usize,
 }
 
-/// An open right-click text menu (Cut/Copy/Paste/Select all), anchored in
-/// window coordinates. Enter progress comes from `SettingsAnim`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SettingsTextMenu {
     pub x: f32,
     pub y: f32,
     pub hover: Option<usize>,
-    /// Whether Cut/Copy have a selection to act on (refreshed from the
-    /// field's live edit state when the model is built).
+
     pub has_selection: bool,
-    /// Whether Paste has text available on the clipboard.
+
     pub can_paste: bool,
 }
 
-/// Whether item `index` (0 Cut, 1 Copy, 2 Paste, 3 Select all) is enabled.
 pub fn settings_text_menu_item_enabled(index: usize, has_selection: bool, can_paste: bool) -> bool {
     match index {
         0 | 1 => has_selection,
@@ -719,8 +662,6 @@ pub const SETTINGS_TEXT_MENU_ROW_H: f32 = 36.0;
 pub const SETTINGS_TEXT_MENU_PAD: f32 = 6.0;
 pub const SETTINGS_TEXT_MENU_ITEMS: usize = 4;
 
-/// Rect of the text context menu opened at `(x, y)`, clamped/flipped
-/// inside the window (shared by painting and hit testing).
 pub fn settings_text_menu_rect(width: f32, height: f32, x: f32, y: f32) -> Rect {
     let h =
         SETTINGS_TEXT_MENU_PAD * 2.0 + SETTINGS_TEXT_MENU_ITEMS as f32 * SETTINGS_TEXT_MENU_ROW_H;
@@ -733,11 +674,6 @@ pub fn settings_text_menu_rect(width: f32, height: f32, x: f32, y: f32) -> Rect 
     )
 }
 
-/// Painted rect (and coordinate surface) for a hit, used to anchor press
-/// ripples exactly to their parent button. Window-surface hits are rail /
-/// header chrome; content-surface hits are pane controls in unscrolled
-/// page coordinates. `x` disambiguates the two search fields (rail field
-/// vs Search-page field, both `SearchFocus`).
 pub fn settings_hit_rect(
     model: &SettingsModel,
     hit: &SettingsHit,
@@ -869,7 +805,6 @@ pub fn settings_hit_rect(
     }
 }
 
-/// Item index under window point `(x, y)` for an open text menu, if any.
 pub fn settings_text_menu_item_at(
     menu: &SettingsTextMenu,
     width: f32,
@@ -901,99 +836,85 @@ pub struct SettingsModel {
     pub page: SettingsPage,
     pub hover: Option<SettingsHit>,
     pub pressed: Option<SettingsHit>,
-    /// Hardware adapter description shown on General and About.
+
     pub adapter: String,
-    /// Current mark tint: `None` keeps the exact gradient artwork.
+
     pub mark_tint: Option<[u8; 3]>,
     pub logo_color: LogoColor,
-    /// Basename of the current wallpaper, or a friendly empty-state label.
+
     pub wallpaper_label: String,
-    /// Last wallpaper action failure shown inline under the WALLPAPER card.
+
     pub wallpaper_error: Option<String>,
-    /// Picker strip candidates in display order.
+
     pub wallpaper_candidates: Vec<std::path::PathBuf>,
-    /// Cover-cropped thumbnails aligned with `wallpaper_candidates`
-    /// (`None` until the precache worker has made one).
+
     pub wallpaper_thumbs: Vec<Option<std::sync::Arc<crate::icons::IconAsset>>>,
-    /// Currently applied wallpaper (selected tile ring), if any.
+
     pub wallpaper_current: Option<std::path::PathBuf>,
-    /// Animated horizontal picker-strip scroll offset in pixels.
+
     pub wallpaper_scroll: f32,
-    /// True while the keyboard focus is on the Configure System window.
+
     pub keyboard_focus: bool,
-    /// Whether the window shows Bwliss's own close button. Hidden while
-    /// KitWM draws compositor titlebars (which already carry a close control).
+
     pub show_close: bool,
     pub hyprland_tab: bool,
     pub workspaces_shown: usize,
     pub notification_settings: bwliss_shell::notify::NotificationPrefs,
-    /// Effective Lucid/Bwliss look values for declarative preference pages.
+
     pub pref_look: LookConfig,
-    /// Raw `Preferences.extra` values so pages beyond the original Lucid
-    /// fields display and gate their saved values.
+
     pub pref_extra: serde_json::Map<String, serde_json::Value>,
-    /// Current query in the rail's settings search.
+
     pub search_query: String,
-    /// User preference for the collapsible navigation rail.
+
     pub sidebar_collapsed: bool,
-    /// Animated fold progress (0 collapsed .. 1 expanded) fed by the event
-    /// loop's rail tween, mirroring Lucid's `railT`. `None` derives the
-    /// binary end state from `sidebar_collapsed` (never the search), so
-    /// stills and unit tests keep their snapped geometry.
+
     pub rail_t: Option<f32>,
-    /// Rail scroll offset in pixels (animated toward its target with a
-    /// 170 ms OutCubic tween, Lucid `navFlick`); `None` auto-centres the
-    /// active page in the rail viewport.
+
     pub rail_scroll: Option<f32>,
-    /// Caret/anchor byte indices into `search_query` (shared text-edit
-    /// state; painting draws the blinking caret and selection from these).
+
     pub search_cursor: usize,
     pub search_anchor: usize,
-    /// Open right-click text menu, if any.
+
     pub text_menu: Option<SettingsTextMenu>,
-    /// Vertical scroll of the page content, mirroring the event loop's
-    /// settings scroll so an open font dropdown can flip above its trigger
-    /// when the pane bottom is near. Zero in unit tests unless set.
+
     pub content_scroll: f32,
-    /// Maximum vertical scroll offset for the current page, used to size and
-    /// place the pane's vertical scrollbar.
+
     pub scroll_limit: f32,
-    /// True while a settings search input holds keyboard focus.
+
     pub search_focus: bool,
-    /// Blink phase for editable input carets (defaults to `true` in tests).
+
     pub caret_visible: bool,
-    /// The font dropdown currently open on this page, if any.
+
     pub font_dropdown: Option<FontDropdownModel>,
     pub font_scroll_rows: Option<f32>,
     pub fold_sections: bool,
     pub open_section: Option<usize>,
-    /// Indices of collapsible sections currently expanded on this page.
+
     pub expanded_sections: Vec<usize>,
-    /// Focused bar widget section open in breadcrumb full-view on `SettingsPage::Bar`.
+
     pub bar_widget: Option<usize>,
-    /// SlideView position (`0.0` = Bar overview, `1.0` = focused module view).
+
     pub bar_widget_slide: f32,
-    /// Saved Bar overview scroll offset so returning from a module never jumps.
+
     pub bar_overview_scroll: f32,
-    /// True after a first click on the header Reset button (second click commits).
+
     pub reset_armed: bool,
-    /// Compact live hardware/system status items for device & system pages.
+
     pub status_cards: Vec<(String, String)>,
-    /// Font trigger holding keyboard focus (Tab on the Environment page),
-    /// drawn with a focus ring; `Enter` opens its dropdown.
+
     pub font_focus_key: Option<&'static str>,
     pub focused_control: Option<SettingsHit>,
-    /// Momentary action button currently armed for confirmation (first
-    /// click arms, second click runs), mirroring Lucid's confirm step.
+
     pub armed_action: Option<&'static str>,
-    /// Account card in the rail (Lucid UserCard).
+
     pub user_display: String,
     pub user_subtitle: String,
     pub user_initials: String,
     pub user_avatar: Option<std::sync::Arc<crate::icons::IconAsset>>,
-    /// State for the folded Keybinds editor rendered inside `SettingsPage::Input`.
+
     pub keybinds: Option<super::KeybindsUiModel>,
-    /// Cached doctor health checks so paint/hit never block on subprocesses.
+
     pub health_checks: Vec<bwliss_shell::health::HealthCheck>,
     pub health_loading: bool,
     pub health_fixing: Option<bwliss_shell::health::HealthFix>,
@@ -1068,10 +989,6 @@ pub fn settings_expanded(width: f32) -> bool {
     width >= 880.0
 }
 
-/// Vertical edge fade for a rail item at `y`, matching the OpenWith list's
-/// scroll-edge gradient: rows fade in/out over the top and bottom of the rail
-/// viewport, and the edge fade itself eases in only while content exists
-/// beyond that edge so the resting top/bottom rows stay fully opaque.
 pub fn settings_rail_scroll_fade(
     y: f32,
     top: f32,
@@ -1095,19 +1012,10 @@ pub fn settings_rail_scroll_fade(
         * (1.0 - bottom_strength + bottom_strength * bottom_t)
 }
 
-/// Whether the rail draws expanded, taking only the user's collapse toggle
-/// (and the 880 px floor) into account. Searching must NOT unfold a
-/// collapsed rail (user requirement, superseding Lucid's
-/// `railSearch.focused || searching` clause): the `searching` argument is
-/// kept for call-site compatibility and ignored.
 pub fn settings_rail_expanded(width: f32, collapsed: bool, _searching: bool) -> bool {
     settings_expanded(width) && !collapsed
 }
 
-/// Fold target for the rail animation: 1 expanded, 0 folded. Below 880 the
-/// rail always folds, whatever the saved preference says; an active search
-/// query or search focus never unfolds it (see
-/// [`settings_rail_expanded`]).
 pub fn settings_rail_target_t(width: f32, collapsed: bool, searching: bool) -> f32 {
     if settings_rail_expanded(width, collapsed, searching) {
         1.0
@@ -1116,37 +1024,24 @@ pub fn settings_rail_target_t(width: f32, collapsed: bool, searching: bool) -> f
     }
 }
 
-/// Rail width at fold progress `t` (Lucid animates `rail.width` between
-/// dp(88) and dp(268); everything inside reads its own share of the width).
 pub fn settings_rail_width_t(rail_t: f32) -> f32 {
     let t = rail_t.clamp(0.0, 1.0);
     RAIL_NARROW + (RAIL_WIDE - RAIL_NARROW) * t
 }
 
-/// Smoothstep over `[edge0, edge1]`: 0 below, 1 above, eased at both ends
-/// so fold fades start and settle without a derivative jump.
 fn settings_rail_smoothstep(rail_t: f32, edge0: f32, edge1: f32) -> f32 {
     let t = ((rail_t.clamp(0.0, 1.0) - edge0) / (edge1 - edge0).max(1e-4)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Rail label fade: labels ease in over the middle-to-late fold and are
-/// settled before the rail finishes opening. The shared nav-row widget
-/// also slides icons with this fade, so starting at 0.30 (rather than
-/// 0.50) keeps icons leaving their folded centre in step with the width
-/// instead of jumping late.
 pub fn settings_rail_label_fade(rail_t: f32) -> f32 {
     settings_rail_smoothstep(rail_t, 0.30, 0.85)
 }
 
-/// Heading/wordmark fade: group names and the wordmark arrive a little
-/// later than the row labels, likewise eased at both ends.
 pub fn settings_rail_heading_fade(rail_t: f32) -> f32 {
     settings_rail_smoothstep(rail_t, 0.45, 0.95)
 }
 
-/// Collapsed group rule fade: the small rule under a folded group
-/// heading is gone by 35% of the unfold.
 pub fn settings_rail_rule_fade(rail_t: f32) -> f32 {
     1.0 - settings_rail_smoothstep(rail_t, 0.0, 0.35)
 }
@@ -1163,21 +1058,21 @@ pub fn settings_rail_width(width: f32) -> f32 {
 pub struct WallpaperLayout {
     pub heading_y: f32,
     pub card: Rect,
-    /// Horizontal picker strip viewport (tiles scroll inside it).
+
     pub strip: Rect,
-    /// Bottom scrollbar track under the strip.
+
     pub scrollbar: Rect,
     pub prev: Rect,
     pub next: Rect,
     pub error_y: f32,
-    /// Number of inline error lines that fit below the card.
+
     pub error_max_lines: usize,
 }
 
 #[derive(Clone, Debug)]
 pub struct SettingsLayout {
     pub expanded: bool,
-    /// Fold progress this layout was built at (0 collapsed .. 1 expanded).
+
     pub rail_t: f32,
     pub rail_w: f32,
     pub pane: Rect,
@@ -1258,7 +1153,7 @@ pub fn estimate_wrapped_lines(text: &str, width: f32, font_size: f32) -> usize {
             cur = w;
             continue;
         }
-        // A long unbreakable token (paths, URLs) wraps across lines too.
+
         if cur > 0.0 {
             lines += 1;
         }
@@ -1329,8 +1224,7 @@ pub fn wallpaper_section_layout(
         w: width,
         h: card_h,
     };
-    // The strip (and its scrollbar) sit a comfort margin inside the card
-    // padding on both sides — narrower than the card, never edge-to-edge.
+
     let strip_w = (width - WALLPAPER_STRIP_INSET_X * 2.0)
         .max(40.0)
         .min(inner_w);
@@ -1409,7 +1303,7 @@ fn layout_section_chips(
     y: f32,
     max_w: f32,
 ) -> (Vec<(usize, &'static str, Rect)>, f32) {
-    // Skip jump chips on short, quickly scrollable pages like Locale.
+
     if page.sections.len() < 4 || matches!(page.slug, "datetime" | "locale") {
         return (Vec::new(), y);
     }
@@ -1436,10 +1330,6 @@ pub fn settings_layout(width: f32, height: f32, page: SettingsPage) -> SettingsL
     settings_layout_with_rail(width, height, page, false, false)
 }
 
-/// Layout for a live `SettingsModel` (honours rail collapse and search).
-/// When the event loop feeds an animated `rail_t` the whole layout — pane,
-/// toggle, search field and navigation rows — is built at that fold
-/// progress, so painting and hit testing track the moving rail.
 pub fn settings_layout_for(
     model: &SettingsModel,
     height: f32,
@@ -1486,8 +1376,7 @@ impl SettingsLayout {
         let bottom = height - 8.0;
         let stride = 42.0;
         let row_h = stride - 4.0;
-        // Lucid shrinks each group heading to a rule as the rail folds; the
-        // 15px folded heading is the space that rule sits in.
+
         let heading_h = 15.0 + 3.0 * self.rail_t;
         let margin = 16.0 - 4.0 * self.rail_t;
 
@@ -1506,17 +1395,13 @@ impl SettingsLayout {
             .map(|(_, _, _, y)| y + row_h)
             .unwrap_or(top);
         let max_scroll = (total_bottom - bottom).max(0.0);
-        // Hidden pages (Users/Search) have no rail row to centre: the
-        // account card / search field already shows where you are.
+
         let selected = NAV_PAGES
             .iter()
             .position(|(candidate, ..)| *candidate == page)
             .unwrap_or(0);
         let viewport_h = (bottom - top).max(1.0);
-        // `scroll` is a pixel offset (the event loop tweens it with a
-        // 170 ms OutCubic, Lucid `navFlick`); `None` auto-centres the
-        // selected page. Rows may sit part-way through the viewport while
-        // the tween runs — painting clamps them to the rail viewport.
+
         let desired_scroll = match scroll {
             Some(px) => px.max(0.0),
             None => positions
@@ -1588,9 +1473,6 @@ pub fn settings_layout_with_rail(
     )
 }
 
-/// Layout at an explicit fold progress (Lucid's `railT`, 0 collapsed ..
-/// 1 expanded). The pane rides the rail's right edge and the toggle, account
-/// card and search field all track the animated rail width.
 pub fn settings_layout_with_rail_t(
     width: f32,
     height: f32,
@@ -1621,8 +1503,7 @@ pub fn settings_layout_with_rail_t(
         w: reset_w,
         h: 34.0,
     };
-    // Lucid rail head: the menu button slides from the wordmark's left
-    // (x = 20 expanded) to centred in the folded rail.
+
     let rail_toggle = Rect {
         x: 20.0 * rail_t + ((rail_w - 44.0) * 0.5) * (1.0 - rail_t),
         y: 17.0,
@@ -1635,8 +1516,7 @@ pub fn settings_layout_with_rail_t(
         w: (rail_w - 24.0).max(1.0),
         h: 58.0,
     };
-    // Lucid's search field keeps the rail pad at both ends; folded, only its
-    // magnifier is visible but the field (and its hit area) stays put.
+
     let search = Rect {
         x: 12.0,
         y: 146.0,
@@ -1663,7 +1543,6 @@ pub fn settings_layout_with_rail_t(
         _ => None,
     };
 
-    // Live theme swatch preview + Bwliss mark tint chips live together on Appearance.
     let appearance_preview = (page == SettingsPage::Appearance).then_some(Rect {
         x: content_x,
         y: pane.y + 104.0,
@@ -1677,7 +1556,6 @@ pub fn settings_layout_with_rail_t(
         (None, Vec::new())
     };
 
-    // Wallpaper page owns the full-width picker strip directly at the top.
     let wallpaper = (page == SettingsPage::General)
         .then(|| general_section_layout(pane, content_x, content_w));
 
@@ -1841,7 +1719,6 @@ pub fn with_pref_layout(mut layout: SettingsLayout, model: &SettingsModel) -> Se
     layout
 }
 
-/// Maps every Bar `Modules` toggle key to its `BAR_MODULE_PAGES` index.
 pub fn bar_module_section(key: &str) -> Option<usize> {
     match key {
         "showStart" => Some(0),
@@ -1857,7 +1734,6 @@ pub fn bar_module_section(key: &str) -> Option<usize> {
     }
 }
 
-/// Rect of the Edit Mode-style `46×46` back badge shown inside a Bar module view.
 pub fn bar_breadcrumb_back_rect(layout: &SettingsLayout) -> Option<Rect> {
     let y = layout
         .preview
@@ -1865,14 +1741,12 @@ pub fn bar_breadcrumb_back_rect(layout: &SettingsLayout) -> Option<Rect> {
     Some(Rect::new(layout.content_x, y, 46.0, 46.0))
 }
 
-/// Vertical extent occupied by a `paint_license_group` block.
 pub fn license_group_height(item_count: usize) -> f32 {
     let row_h = 54.0;
     let gap = 3.0;
     24.0 + item_count as f32 * row_h + item_count.saturating_sub(1) as f32 * gap + 18.0
 }
 
-/// Centered pill button rect at the very bottom of the About page.
 pub fn about_reopen_button_rect(layout: &SettingsLayout) -> Rect {
     let top = layout.pane.y + 104.0;
     let y = top
@@ -1975,7 +1849,6 @@ pub struct SearchResultLayout {
     pub rect: Rect,
 }
 
-/// Geometry for the Search page's results, shared by painting and hit testing.
 pub fn search_result_layouts(
     model: &SettingsModel,
     layout: &SettingsLayout,
@@ -2028,8 +1901,6 @@ pub fn settings_search_field_rect(layout: &SettingsLayout) -> Rect {
 pub const SETTINGS_STICKY_HEADER_H: f32 = 56.0;
 pub const SETTINGS_SCROLLBAR_W: f32 = 10.0;
 
-/// Scrollbar geometry for the Configure System content pane, matching Lucid's
-/// `Settings.qml` (`topPadding: pageHeader.height`, `bottomPadding: content.radius`).
 pub fn settings_pane_scrollbar_metrics(
     model: &SettingsModel,
     scroll: f32,
@@ -2057,7 +1928,6 @@ pub fn settings_pane_scrollbar_metrics(
     )
 }
 
-/// Scrollbar geometry for the navigation rail when pages overflow vertically.
 pub fn settings_rail_scrollbar_metrics(
     layout: &SettingsLayout,
     height: f32,
@@ -2068,18 +1938,12 @@ pub fn settings_rail_scrollbar_metrics(
     let top = layout.search.bottom() + 8.0;
     let bottom = (height - 8.0).max(top + 1.0);
     let viewport_h = bottom - top;
-    // Total content height is exactly viewport + max scroll (pixels).
+
     let content_h = viewport_h + layout.rail_scroll_limit;
     let track = Rect::new(layout.rail_w - 10.0, top, 8.0, viewport_h);
     glint::widgets::scrollbar_metrics(track, viewport_h, content_h, layout.rail_scroll, 28.0)
 }
 
-/// Full content layout built exactly as painted (content-height based,
-/// pref rows applied) — the single geometry source for wallpaper strip
-/// drag/wheel/scrollbar handling. Building it at the *window* height
-/// instead diverges from the painted strip: tile height and the
-/// stacked-vs-columns choice both depend on the height passed in, so
-/// the drag track/limit would not match the thumb under the pointer.
 pub fn wallpaper_content_layout(model: &SettingsModel, content_height: f32) -> SettingsLayout {
     with_pref_layout(
         settings_layout_for(model, content_height, model.page),
@@ -2087,11 +1951,6 @@ pub fn wallpaper_content_layout(model: &SettingsModel, content_height: f32) -> S
     )
 }
 
-/// Scroll offset for a wallpaper scrollbar-thumb drag that preserves
-/// the grab point: the offset at press plus the pointer travel scaled
-/// by content-per-track-pixel. A press with no travel never moves the
-/// strip (unlike re-centring the thumb on the pointer, which jumps by
-/// up to half the thumb's travel).
 pub fn wallpaper_scrollbar_drag_offset(
     start_scroll: f32,
     dx: f32,
@@ -2107,7 +1966,6 @@ pub fn wallpaper_scrollbar_drag_offset(
     (start_scroll + dx * limit / travel).clamp(0.0, limit)
 }
 
-/// Scrollbar geometry for the wallpaper picker strip (horizontal or vertical).
 pub fn settings_wallpaper_scrollbar_metrics(
     model: &SettingsModel,
     layout: &SettingsLayout,
@@ -2148,8 +2006,7 @@ pub fn settings_hit_scrolled(
     content_height: f32,
     scroll: f32,
 ) -> Option<SettingsHit> {
-    // An open text context menu floats above everything (including an
-    // open font dropdown's filter field).
+
     if let Some(menu) = &model.text_menu {
         if let Some(item) = settings_text_menu_item_at(menu, model.width, model.height, x, y) {
             return Some(SettingsHit::TextMenuItem(item));
@@ -2181,10 +2038,7 @@ pub fn settings_hit_scrolled(
         return notification_settings::hit(model, &layout, x, y + scroll);
     }
     if model.font_dropdown.is_some() {
-        // An open font dropdown is modal over the pane: panel hits win, and
-        // pane hits underneath the panel are swallowed. Header and rail
-        // hits still fall through so the window can be closed or navigated
-        // (activating those clears the dropdown in the event loop).
+
         let mut probe = model.clone();
         probe.content_scroll = scroll;
         let layout = with_pref_layout(
@@ -2205,8 +2059,7 @@ pub fn settings_hit_scrolled(
     if layout.reset.contains(x, y) {
         return Some(SettingsHit::ResetPage(model.page));
     }
-    // Lucid's menu button is disabled below 880 wide, where the rail is
-    // folded regardless of the saved preference.
+
     if settings_expanded(model.width) && layout.rail_toggle.contains(x, y) {
         return Some(SettingsHit::ToggleRail);
     }
@@ -2238,9 +2091,7 @@ pub fn settings_hit_scrolled(
         settings_layout_for(model, content_height, model.page),
         model,
     );
-    // Pinned section jump chips sit in window coordinates below the sticky
-    // header bar. Test them BEFORE shadowing `y` with `y + scroll`, and eat
-    // clicks inside the pinned bar so nothing passes through to rows behind.
+
     if !layout.section_chips.is_empty() {
         let pinned_y = layout.pane.y + 62.0;
         let chips_top = layout
@@ -2267,8 +2118,7 @@ pub fn settings_hit_scrolled(
             }
         }
     }
-    // Never let scrolled-out content behind the sticky title bar steal hits
-    // or switch the cursor to an I-beam.
+
     if scroll > 0.5 && y < layout.pane.y + 62.0 {
         return None;
     }
@@ -2318,9 +2168,7 @@ pub fn settings_hit_scrolled(
         }
     }
     if let Some(wallpaper) = &layout.wallpaper {
-        // Hit pad around the thin painted thumb (see
-        // WALLPAPER_SCROLLBAR_HIT_PAD_*): aiming a few px off the
-        // visible bar still grabs it.
+
         let vertical_mode = model
             .pref_extra
             .get("wallpaperScrollAxis")
@@ -2410,9 +2258,7 @@ pub fn settings_hit_scrolled(
             return Some(SettingsHit::CompositorKind(*hyprland));
         }
     }
-    // On the Compositor page's Hyprland tab the declarative rows are not
-    // painted (that tab shows info text in the same space), so they must
-    // not take hits either.
+
     if model.page == SettingsPage::Input {
         if let Some(kb_hit) = super::keybinds_ui::hit(model, &layout, x, y) {
             return Some(kb_hit);
@@ -2425,7 +2271,6 @@ pub fn settings_hit_scrolled(
     None
 }
 
-/// First-visible row for a font-dropdown scrollbar drag at screen `y`.
 pub fn font_scroll_at_point(
     model: &SettingsModel,
     _x: f32,
@@ -2437,10 +2282,6 @@ pub fn font_scroll_at_point(
     font_dropdown_window_at_point(model, y, content_height, scroll, key).map(|(first, _, _)| first)
 }
 
-/// Scrollbar window for a drag at screen `y`: the first-visible row the
-/// track position maps to, how many whole rows the panel actually shows
-/// (fewer than the nominal maximum when the panel flips/shrinks near the
-/// pane edge), and the total filtered count.
 pub fn font_dropdown_window_at_point(
     model: &SettingsModel,
     y: f32,
@@ -2466,16 +2307,16 @@ mod rail_tests {
 
     #[test]
     fn search_never_unfolds_a_collapsed_rail() {
-        // Collapsed + searching (or search-focused) stays folded.
+
         assert_eq!(settings_rail_target_t(1200.0, true, true), 0.0);
         assert_eq!(settings_rail_target_t(1200.0, true, false), 0.0);
         assert!(!settings_rail_expanded(1200.0, true, true));
-        // Expanded preference is unaffected by the query either way.
+
         assert_eq!(settings_rail_target_t(1200.0, false, true), 1.0);
         assert_eq!(settings_rail_target_t(1200.0, false, false), 1.0);
-        // Below 880 the rail always folds.
+
         assert_eq!(settings_rail_target_t(800.0, false, true), 0.0);
-        // Layout-level: a searching collapsed model builds a narrow rail.
+
         let mut model = SettingsModel::new(String::new());
         model.sidebar_collapsed = true;
         model.search_query = "accent".to_owned();
@@ -2500,9 +2341,7 @@ mod rail_tests {
             "scroll {}",
             layout.rail_scroll
         );
-        // Rows slide continuously: the first visible row sits part-way up
-        // and a row partially below the viewport is still present for the
-        // edge fade to paint.
+
         let first = layout.nav.first().expect("nav rows");
         assert!(
             first.3.y < layout.search.bottom() + 8.0 + 42.0,
@@ -2511,11 +2350,11 @@ mod rail_tests {
         );
         let last = layout.nav.last().expect("last nav row");
         assert!(last.3.bottom() <= model.height + 42.0);
-        // Clamped past the end.
+
         model.rail_scroll = Some(1.0e9);
         let layout = settings_layout_for(&model, model.height, model.page);
         assert!((layout.rail_scroll - layout.rail_scroll_limit).abs() < 1e-4);
-        // Scrollbar metrics use the same pixel units.
+
         let metrics =
             settings_rail_scrollbar_metrics(&layout, model.height).expect("rail scrollbar");
         assert!((metrics.thumb.y - metrics.track.y).abs() < metrics.track.h);
@@ -2527,12 +2366,12 @@ mod rail_tests {
         let bottom = 600.0;
         let row_h = 38.0;
         let limit = 200.0;
-        // At the top rest, even a row sitting at the viewport edge is opaque.
+
         assert_eq!(
             settings_rail_scroll_fade(top, top, bottom, 0.0, limit, row_h),
             1.0
         );
-        // Mid-scroll, rows fade in across the top edge and out across the bottom.
+
         let scroll = 100.0;
         let at_top = settings_rail_scroll_fade(top, top, bottom, scroll, limit, row_h);
         let inside = settings_rail_scroll_fade(top + 40.0, top, bottom, scroll, limit, row_h);
@@ -2541,7 +2380,7 @@ mod rail_tests {
         assert!(at_top < 0.01 && at_bottom < 0.01);
         assert!((inside - 1.0).abs() < 1e-4);
         assert!(entering > at_top && entering < inside);
-        // At the bottom rest, the bottom edge is opaque again.
+
         assert_eq!(
             settings_rail_scroll_fade(bottom, top, bottom, limit, limit, row_h),
             1.0
@@ -2576,7 +2415,7 @@ mod rail_tests {
                 layout.prev.x >= card.x && layout.next.right() <= card.right(),
                 "buttons OOB at width {width}"
             );
-            // Tiles never paint outside the (narrower) strip at any scroll.
+
             let max_scroll = wallpaper_scroll_limit(9, strip.w);
             for scroll in [0.0, max_scroll * 0.5, max_scroll] {
                 for index in 0..9 {
@@ -2653,8 +2492,7 @@ mod font_window_tests {
         let families: Vec<String> = (0..12).map(|index| format!("Font {index:02}")).collect();
         let mut model = SettingsModel::new(String::new());
         model.page = SettingsPage::Environment;
-        // Short pane: the mono-font panel flips above its trigger and
-        // shows fewer than the nominal rows.
+
         model.height = 520.0;
         model.font_dropdown = Some(FontDropdownModel {
             key: "envMonoFont",

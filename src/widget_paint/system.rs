@@ -1,17 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! System widget painting.
-//!
-//! Transcribed from Lucid `lucidwidgets/SystemWidget.qml`: tiles as
-//! before, plus meters (bars), rings, graph (cpu spark + chips),
-//! network (down/up sparks) and the compact ring strip. Metric values
-//! are tabular LText in Lucid; details/shorts/labels are not.
 
 use super::*;
 use crate::widgets::format_rate;
-
-// ---------------------------------------------------------------------------
-// System
-// ---------------------------------------------------------------------------
 
 pub struct Metric {
     pub key: &'static str,
@@ -127,7 +118,7 @@ pub fn metric_tint(key: &str, value: f32, style: &Style, theme: &ThemePalette) -
         return rgba(theme.error, 1.0);
     }
     if key == "temp" && value > 0.7 {
-        // Lucid `Theme.warning` (statusHue 45), not the tertiary family.
+
         return rgba(
             lucid_warning(theme, lucid_tone_of(theme.surface) > 50.0),
             1.0,
@@ -138,8 +129,7 @@ pub fn metric_tint(key: &str, value: f32, style: &Style, theme: &ThemePalette) -
             if style.tonal {
                 style.accent
             } else {
-                // `Theme.secondary`: hue-walked off the primary, not the
-                // raw matugen secondary role.
+
                 style.secondary
             }
         }
@@ -154,8 +144,6 @@ pub fn metric_tint(key: &str, value: f32, style: &Style, theme: &ThemePalette) -
     }
 }
 
-/// Sutherland–Hodgman clip of a polygon to the horizontal strip y0..=y1
-/// (used to band the spark fill gradient).
 fn clip_polygon_y(points: &[(f32, f32)], y0: f32, y1: f32) -> Vec<(f32, f32)> {
     let clip_edge = |pts: Vec<(f32, f32)>, edge: f32, keep_above: bool| -> Vec<(f32, f32)> {
         if pts.is_empty() {
@@ -198,10 +186,6 @@ fn metric_target(canvas: &mut Canvas, key: &str, x: f32, y: f32, w: f32, h: f32)
     }
 }
 
-/// Lucid `Spark`: polyline over `samples` (0..=1 or auto-scaled to the
-/// peak), optionally filled to the baseline. Returns the peak used
-/// (auto-scale: max * 1.15, or 1 when empty/flat), for the network
-/// up-line that shares the down-line's scale.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_spark(
     canvas: &mut Canvas,
@@ -243,9 +227,7 @@ pub fn paint_spark(
         let mut area = points.clone();
         area.push((x + w, y + h + 2.0));
         area.push((x, y + h + 2.0));
-        // Spark.qml fills with a vertical gradient from alpha 0.32 at
-        // the top to clear at the baseline; DrawItem has no gradient,
-        // so slice the area into horizontal bands of fading alpha.
+
         let bands = 8usize;
         for band in 0..bands {
             let frac = (band as f32 + 0.5) / bands as f32;
@@ -316,11 +298,7 @@ pub fn paint_system(
         metric_target(canvas, metric.key, x, y, width, tile_h);
         canvas.rect(x, y, width, tile_h, radius, with_alpha(tint, 0.14));
         if metric.value > 0.0 {
-            // Lucid's rising fill is anchored to the tile foot, so a
-            // partial fill reads as a rounded blob — but cropped to
-            // the tile rect: the bottom corners follow the tile's own
-            // radius (a plain rect's clamped radii would poke past
-            // the rounded tile corners on shallow fills).
+
             let fill_h = tile_h * metric.value.clamp(0.0, 1.0);
             let top = y + tile_h - fill_h;
             let rt = radius.min(fill_h).min(width * 0.5);
@@ -386,7 +364,7 @@ pub fn paint_system(
             tint,
             1.0,
         );
-        // The column is bottom-anchored with negative spacing (-3dp).
+
         let label_bottom = y + tile_h - canvas.u(10.0);
         let label_center = label_bottom - label_lh * 0.5;
         let spacing = -canvas.u(3.0);
@@ -397,7 +375,7 @@ pub fn paint_system(
         let value_center = value_center
             .max(y + canvas.u(34.0) + value_lh * 0.5)
             .min(label_center - label_lh * 0.5 - spacing - value_lh * 0.5);
-        // Lucid tiles value: headlineSmall, weight 680, tabular.
+
         canvas.tabular_text_at(
             text_x,
             value_center,
@@ -422,8 +400,7 @@ pub fn paint_system(
 }
 
 fn solid_track(style: &Style) -> Rgba {
-    // Opaque mix against the card fill: `push_polyline` stacks per-segment
-    // quads and vertex discs, so translucent tracks pile up unevenly and blur.
+
     let a = 0.14;
     [
         style.card_fill[0] * (1.0 - a) + style.ink[0] * a,
@@ -433,7 +410,6 @@ fn solid_track(style: &Style) -> Rgba {
     ]
 }
 
-/// Lucid meters ("bars"): a labelled row per reading over a thick bar.
 pub fn paint_system_bars(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -463,8 +439,7 @@ pub fn paint_system_bars(
             1.0,
         );
         let label_x = margin + canvas.u(18.0) + canvas.u(8.0);
-        // Value at the right edge first; detail sits 14dp left of it so
-        // bold tabular percentages never crowd the adjacent label.
+
         let value_size = canvas.u(13.0);
         let value_w = text_width(&metric.text, value_size, 680) + canvas.u(4.0);
         let value_x = margin + content_w;
@@ -525,7 +500,6 @@ pub fn paint_system_bars(
     }
 }
 
-/// Lucid rings: one thick ring per reading, icon inside, number under.
 pub fn paint_system_rings(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -591,7 +565,6 @@ pub fn paint_system_rings(
     }
 }
 
-/// Lucid graph: processor head + load, cpu spark, chips for the rest.
 pub fn paint_system_graph(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -645,7 +618,6 @@ pub fn paint_system_graph(
     );
     metric_target(canvas, "cpu", margin, margin, content_w, head_h);
 
-    // Chips along the bottom for every non-cpu metric.
     let chip_h = canvas.u(28.0);
     let chip_y = canvas.h - margin - chip_h;
     let spark_top = margin + head_h + canvas.u(4.0);
@@ -702,7 +674,6 @@ pub fn paint_system_graph(
     }
 }
 
-/// Lucid compact: first three readings as ring + value/short cells.
 pub fn paint_system_compact(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -776,7 +747,6 @@ pub fn paint_system_compact(
     }
 }
 
-/// Lucid network: down/up rate cells over two shared-scale sparks.
 pub fn paint_system_network(
     canvas: &mut Canvas,
     inst: &WidgetInstance,

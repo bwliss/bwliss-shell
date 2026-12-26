@@ -29,8 +29,6 @@ pub fn search_haystack(entry: &DesktopEntry) -> String {
     hay.to_lowercase()
 }
 
-/// Lucid `matchScore`: start, word start, contains, keywords/comment, initials
-/// and subsequence, in that priority order. `q` must be lower-cased.
 #[must_use]
 pub fn match_score(entry: &DesktopEntry, q: &str) -> i32 {
     let name = entry.name.to_lowercase();

@@ -3,17 +3,8 @@
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Dock
-// ---------------------------------------------------------------------------
-
-/// Logical height of the transparent bottom dock layer surface (includes
-/// headroom above the pill for magnified icons).
 pub const DOCK_SURFACE_HEIGHT: f32 = 112.0;
 
-/// Surface height that leaves room above a peak-magnified, lifted icon for
-/// the two-line tooltip (gap + rest lift offset), on top of the bottom
-/// margin and the resting icon floor offset inside the shell.
 pub fn dock_surface_height(look: &LookConfig) -> f32 {
     let peak = if look.dock.magnify {
         look.dock.magnify_scale.max(1.0)
@@ -34,22 +25,20 @@ pub fn dock_surface_height(look: &LookConfig) -> f32 {
 pub const DOCK_SIDE_MARGIN: f32 = 16.0;
 pub const DOCK_MIN_ICON: f32 = 24.0;
 pub const DOCK_MIN_SPACING: f32 = 3.0;
-/// Width of the capsule separator between pinned and running groups.
+
 pub const DOCK_SEPARATOR_WIDTH: f32 = 3.0;
-/// Icon assets are rasterized at peak magnification resolution by the shell;
-/// this constant is kept for compatibility with older layout callers.
+
 #[allow(dead_code)]
 pub const DOCK_ICON_RASTER: u32 = 96;
-/// Exclusive zone reserved from the bottom edge (visible pill + margin).
+
 pub const DOCK_EXCLUSIVE_ZONE: f32 = 80.0;
-/// Lucid magnification energy tween duration (140 ms OutCubic).
+
 pub const DOCK_MAGNIFY_ENERGY_SECS: f32 = 0.240;
-/// Lucid iconRow spacing and runningGroup lead (authored dp tokens).
+
 pub const DOCK_ROW_SPACING: f32 = 10.0;
 pub const DOCK_RUNNING_LEAD: f32 = 21.0;
 pub const DOCK_LAUNCH_BOUNCE_VELOCITY: f32 = -380.0;
 
-/// One visual dock entry, with its icon already resolved from the cache.
 #[derive(Clone, Debug)]
 pub struct DockEntry {
     pub key: String,
@@ -61,7 +50,6 @@ pub struct DockEntry {
     pub icon: Option<Arc<IconAsset>>,
 }
 
-/// Input to the pure dock layout and painter.
 #[derive(Clone, Debug)]
 pub struct DockModel {
     pub width: f32,
@@ -69,15 +57,12 @@ pub struct DockModel {
     pub entries: Vec<DockEntry>,
     pub hover: Option<usize>,
     pub pressed: Option<usize>,
-    /// Animated hover tooltip frame (libglint `TooltipTracker`);
-    /// replaces the instant hover tooltip, including during exit.
+
     pub tip: Option<DockTip>,
-    /// Latest pointer position in surface logical pixels (kept on leave so a
-    /// fading magnification lobe stays anchored to the last pointer spot).
+
     pub pointer_x: Option<f32>,
 }
 
-/// One frame of the animated dock tooltip (tracker output + target).
 #[derive(Clone, Debug)]
 pub struct DockTip {
     pub index: usize,
@@ -95,13 +80,13 @@ pub enum DockHit {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DockSlot {
-    /// Index into `DockModel::entries`.
+
     pub index: usize,
-    /// Interaction zone including magnified icon headroom.
+
     pub hit: Rect,
-    /// Magnified icon box on the current reflowed row, anchored to the floor.
+
     pub icon: Rect,
-    /// Cosine-lobe magnification scale applied to this slot (>= 1).
+
     pub scale: f32,
 }
 
@@ -109,7 +94,7 @@ pub struct DockSlot {
 pub struct DockLayout {
     pub surface: Rect,
     pub panel: Rect,
-    /// [top-left, top-right, bottom-right, bottom-left] shell radii.
+
     pub panel_radii: [f32; 4],
     pub icon_size: f32,
     pub glyph_size: f32,
@@ -117,10 +102,10 @@ pub struct DockLayout {
     pub spacing: f32,
     pub slots: Vec<DockSlot>,
     pub separator: Option<Rect>,
-    /// Index of the last pinned slot before the pinned/running separator.
+
     pub separator_after: Option<usize>,
     pub headroom_top: f32,
-    /// Y coordinate of the dock floor (icon bottom at rest).
+
     pub slot_bottom: f32,
     pub item_count: usize,
     pub rest_width: f32,
@@ -219,9 +204,7 @@ pub fn dock_rest_metrics(width: f32, entries: &[DockEntry], look: &LookConfig) -
     let base_row = dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead);
     if base_row + pad_total > max_panel_w + 0.001 {
         let max_row = (max_panel_w - pad_total).max(1.0);
-        // Shrink the scalable icon/gap portion while keeping the row lead
-        // fixed, then hide trailing items only if the minimum still cannot
-        // fit on very narrow outputs.
+
         for _ in 0..6 {
             let (pinned, running) = counts(visible);
             let row = dock_rest_total_width(icon, gap, pinned, running, row_spacing, lead);
@@ -273,8 +256,6 @@ pub fn dock_rest_metrics(width: f32, entries: &[DockEntry], look: &LookConfig) -
     }
 }
 
-/// Maps a screen-space pointer x onto the Lucid dock row that owns it at the
-/// resting geometry. Each `DockRow` has its own hover area and cosine field.
 pub fn dock_row_for_pointer(
     rest: &DockRestMetrics,
     width: f32,
@@ -297,8 +278,6 @@ pub fn dock_row_for_pointer(
     None
 }
 
-/// The macOS (US patent 7,434,177) cosine lobe falloff:
-/// `cos(pi * d / (2 * mag_width)) * energy` for `d < mag_width`, else 0.
 pub fn dock_cosine_falloff(distance: f32, mag_width: f32, energy: f32) -> f32 {
     if energy <= 0.001 || mag_width <= 0.0 || !distance.is_finite() || distance >= mag_width {
         return 0.0;
@@ -307,13 +286,11 @@ pub fn dock_cosine_falloff(distance: f32, mag_width: f32, energy: f32) -> f32 {
     angle.cos().max(0.0) * energy.clamp(0.0, 1.0)
 }
 
-/// Settled or animated magnification scale for one slot.
 #[allow(dead_code)]
 pub fn dock_cosine_scale(distance: f32, mag_width: f32, peak: f32, energy: f32) -> f32 {
     1.0 + (peak.max(1.0) - 1.0) * dock_cosine_falloff(distance, mag_width, energy)
 }
 
-/// `Easing.OutCubic` for the 140 ms magnification energy tween.
 pub fn dock_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
@@ -343,13 +320,11 @@ pub fn dock_row_growth(
     growth
 }
 
-/// Pure dock geometry with Lucid defaults and resting (unmagnified) layout.
 #[allow(dead_code)]
 pub fn dock_layout(width: f32, height: f32, entries: &[DockEntry]) -> DockLayout {
     dock_layout_animated(width, height, entries, &LookConfig::default(), None, 0.0)
 }
 
-/// Resting layout with injected look configuration.
 pub fn dock_layout_look(
     width: f32,
     height: f32,
@@ -359,8 +334,6 @@ pub fn dock_layout_look(
     dock_layout_animated(width, height, entries, look, None, 0.0)
 }
 
-/// Exact Lucid dock layout: per-row cosine magnification fields, symmetric
-/// shell recentre, bottom-anchored icon scaling and pointer-aware hit zones.
 pub fn dock_layout_animated(
     width: f32,
     height: f32,
@@ -380,8 +353,6 @@ pub fn dock_layout_animated(
     dock_layout_animated_rows(width, height, entries, look, pointer_x, rows)
 }
 
-/// Animated dock layout with independent pinned/running row energies, as the
-/// two Lucid `DockRow` hover handlers tween their own 140 ms energy terms.
 pub fn dock_layout_animated_rows(
     width: f32,
     height: f32,
@@ -466,10 +437,6 @@ pub fn dock_layout_animated_rows(
     let energy = row_energy[0].max(row_energy[1]);
     let pointer_screen = pointer_x.unwrap_or(width * 0.5);
 
-    // Fixed point: each row grows from its own hovered local pointer, the
-    // shell recentres symmetrically on the total grown width, and the running
-    // row starts after the pinned row's current (grown) width. This matches
-    // the Lucid DockRow x-bindings plus the outer centred shell.
     let mut growth_pinned = 0.0_f32;
     let mut growth_running = 0.0_f32;
     if energy > 0.0005 && has_pointer && mag_width > 0.0 {
@@ -618,8 +585,6 @@ pub fn js_round_local(value: f32) -> f32 {
     (value + 0.5).floor()
 }
 
-/// Returns the dock item under `(x, y)` choosing the structurally nearest
-/// visual icon if magnified hit zones overlap.
 pub fn dock_hit(layout: &DockLayout, x: f32, y: f32) -> Option<DockHit> {
     let mut best: Option<(f32, usize)> = None;
     for slot in &layout.slots {
@@ -652,9 +617,6 @@ pub fn intersect_rect(a: Rect, b: Rect) -> Option<Rect> {
     })
 }
 
-/// Input-region rectangles: the visible expanded shell plus magnified-icon
-/// headroom above occupied slots. Nothing outside the floating dock is
-/// interactive; rectangles are clipped to the surface.
 pub fn dock_input_rects(layout: &DockLayout) -> Vec<Rect> {
     if layout.slots.is_empty() {
         return Vec::new();
@@ -689,7 +651,6 @@ pub fn dock_input_rects(layout: &DockLayout) -> Vec<Rect> {
     rects
 }
 
-/// The monogram letter used when no icon asset can be resolved.
 pub fn dock_monogram(name: &str) -> String {
     name.chars()
         .find(|ch| ch.is_alphanumeric())
@@ -697,20 +658,18 @@ pub fn dock_monogram(name: &str) -> String {
         .unwrap_or_else(|| "•".to_owned())
 }
 
-/// Animated per-icon values consumed by the dock painter.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DockItemAnim {
     pub layer: f32,
     pub hover: f32,
     pub press: f32,
-    /// Launch bounce vertical offset in logical pixels.
+
     pub bounce: f32,
-    /// Running indicator presence in `0..=1` (fade + scale).
+
     pub indicator_running: f32,
-    /// Focused indicator morph in `0..=1` (with slight spatial overshoot).
+
     pub indicator_focused: f32,
-    /// Genie landing squash scale around the icon's bottom-center
-    /// (`1.0` at rest, dipping toward `0.82` when a flight lands).
+
     pub genie_pulse: f32,
 }
 
@@ -731,7 +690,7 @@ impl Default for DockItemAnim {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DockAnim {
     pub items: Vec<DockItemAnim>,
-    /// Magnification lobe energy in `0..=1` (140 ms OutCubic tween).
+
     pub energy: f32,
 }
 
@@ -840,8 +799,7 @@ impl EnergyCurve {
         } else {
             1.0
         };
-        // Smoothstep avoids the 3x initial slope of OutCubic so hovering the
-        // dock ramps magnification smoothly instead of jumping on entry.
+
         let eased = t * t * (3.0 - 2.0 * t);
         self.value = self.from + (self.to - self.from) * eased;
         if t >= 1.0 {
@@ -862,14 +820,10 @@ impl EnergyCurve {
     }
 }
 
-/// Lucid's genie-pulse timeline (`DockItem.qml` `geniePulseAnim`): an
-/// 80 ms OutQuad squash to `0.82`, then a 340 ms OutBack settle (overshoot
-/// 3.2) back to `1.0`.
 pub const GENIE_PULSE_SQUASH_MS: f32 = 80.0;
 pub const GENIE_PULSE_SETTLE_MS: f32 = 340.0;
 pub const GENIE_PULSE_SQUASH_SCALE: f32 = 0.82;
 
-/// The genie-pulse scale at `elapsed_ms` into the landing pulse.
 pub fn genie_pulse_scale_at(elapsed_ms: f32) -> f32 {
     if !elapsed_ms.is_finite() || elapsed_ms <= 0.0 {
         return 1.0;
@@ -900,9 +854,9 @@ pub struct DockItemSprings {
     pub bounce: Spring,
     pub indicator_running: EnergyCurve,
     pub indicator_focused: Spring,
-    /// Current genie-pulse scale (`1.0` at rest).
+
     pub genie_pulse: f32,
-    /// Milliseconds into the current genie pulse; negative when idle.
+
     pub genie_pulse_elapsed_ms: f32,
 }
 
@@ -965,12 +919,10 @@ impl DockItemSprings {
     }
 }
 
-/// Persistent magnification energy, state-layer and launch-bounce springs.
 #[derive(Clone, Debug)]
 pub struct DockMotion {
     pub items: Vec<DockItemSprings>,
-    /// Independent 140 ms OutCubic energy terms for the pinned and running
-    /// DockRows, matching Lucid's two HoverHandler-driven rows.
+
     pub energy: [EnergyCurve; 2],
     pub pointer_x: Option<f32>,
     pub magnify_enabled: bool,
@@ -1031,14 +983,13 @@ impl DockMotion {
                 .set_duration(look.ms(200.) / 1000.);
             springs.indicator_running.retarget(state.indicator_running);
             springs.indicator_focused.retarget(state.indicator_focused);
-            // Snap initial indicators on startup so already-running apps do
-            // not all pop in simultaneously when the shell launches.
+
             if first_sync {
                 springs.indicator_running.snap();
                 springs.indicator_focused.snap();
                 springs.layer.snap();
             } else if is_new && entry.running {
-                // Newly launched running-only app starts dot width at focused/unfocused target.
+
                 springs.indicator_focused.snap();
             }
             next.push(springs);
@@ -1073,24 +1024,20 @@ impl DockMotion {
         });
     }
 
-    /// Current magnification energy in `0..=1` (maximum of both dock rows).
     #[allow(dead_code)]
     pub fn energy(&self) -> f32 {
         self.energy[0].value.max(self.energy[1].value)
     }
 
-    /// Independent pinned/running magnification row energies in `0..=1`.
     pub fn row_energies(&self) -> [f32; 2] {
         [self.energy[0].value, self.energy[1].value]
     }
 
-    /// Latest pointer x handed to sync (kept for anchored fade-out).
     #[allow(dead_code)]
     pub fn pointer_x(&self) -> Option<f32> {
         self.pointer_x
     }
 
-    /// Starts the genie landing pulse (squash-and-settle) for `key`.
     pub fn pulse(&mut self, key: &str) -> bool {
         let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
             return false;
@@ -1100,15 +1047,11 @@ impl DockMotion {
         true
     }
 
-    /// Starts a one-shot launch bounce for the item with `key`.
     pub fn bounce(&mut self, key: &str) -> bool {
         let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
             return false;
         };
-        // Impulse from the current offset (no teleport to rest on a
-        // retrigger): the spring keeps its value and gains the upward
-        // launch velocity, then settles cleanly back to 0 once the window
-        // opens — syncs preserve this spring by key across snapshots.
+
         if item.bounce.value > 0.0 {
             item.bounce.value = 0.0;
         }
@@ -1216,7 +1159,6 @@ pub fn dock_scene_animated_with_look(
     dock_scene_animated_rows_with_look(model, palette, anim, rows, look)
 }
 
-/// Paints the dock with independent pinned/running row magnification energy.
 pub fn dock_scene_animated_rows_with_look(
     model: &DockModel,
     palette: &ThemePalette,
@@ -1227,8 +1169,6 @@ pub fn dock_scene_animated_rows_with_look(
     dock_scene_animated_rows_dragging_with_look(model, palette, anim, row_energy, look, None)
 }
 
-/// Paints the dock while omitting the slot at `dragging` (the caller draws
-/// the lifted copy directly under the pointer so no monogram fallback shows).
 pub fn dock_scene_animated_rows_dragging_with_look(
     model: &DockModel,
     palette: &ThemePalette,
@@ -1241,14 +1181,6 @@ pub fn dock_scene_animated_rows_dragging_with_look(
     dock_scene_in_with_drag(model, &palette, anim, look, row_energy, dragging)
 }
 
-/// Dock icon tint colour. Dark themes take the primary verbatim.
-/// Light docks normalize the primary's luminance into a mid-tone
-/// band: the mono tint shader multiplies the tint by each icon's
-/// own luminance, so a mid-dark primary (typical in light themes)
-/// compounds into near-black silhouettes, while a pastel primary
-/// would wash out against the pale dock. Mid-tone keeps the hue,
-/// stays legible after the luminance multiply, and never crushes
-/// to black.
 pub fn dock_icon_tint_color_for_theme(theme: &ThemePalette, look: &LookConfig) -> Rgba {
     let palette = Palette::from_theme_with_glass(theme, look.glass_alpha.max(0.84));
     dock_icon_tint_color(&palette, look.dock.icon_tint_amount)
@@ -1326,14 +1258,14 @@ fn dock_flare_outline(right: bool) -> Arc<ShapeGeometry> {
     let build = || {
         let k = 0.552_284_8_f32;
         let cubics = if right {
-            // Right bottom flare: concave arc from (1,1) on bottom edge to (0,0) on dock side.
+
             vec![
                 Cubic::from_points([1.0, 1.0], [1.0 - k, 1.0], [0.0, k], [0.0, 0.0]),
                 Cubic::straight_line(0.0, 0.0, 0.0, 1.0),
                 Cubic::straight_line(0.0, 1.0, 1.0, 1.0),
             ]
         } else {
-            // Left bottom flare: concave arc from (0,1) on bottom edge to (1,0) on dock side.
+
             vec![
                 Cubic::from_points([0.0, 1.0], [k, 1.0], [1.0, k], [1.0, 0.0]),
                 Cubic::straight_line(1.0, 0.0, 1.0, 1.0),
@@ -1349,7 +1281,6 @@ fn dock_flare_outline(right: bool) -> Arc<ShapeGeometry> {
     }
 }
 
-/// Computes the two concave bottom-edge flare rects for a notch dock, if active.
 pub fn dock_notch_flares(layout: &DockLayout, look: &LookConfig) -> Option<(Rect, Rect)> {
     if look.dock.style != "notch" || look.dock_bottom_margin_px() > 1.0 || layout.panel.w <= 0.0 {
         return None;
@@ -1413,8 +1344,6 @@ fn paint_dock_notch_flares(
     }
 }
 
-/// Closed perimeter outline for a flush notch dock including its concave
-/// bottom-edge flares, normalized into `(panel.x - left_w, panel.y, panel.w + left_w + right_w, panel.h)`.
 pub fn dock_notch_outline_geometry(
     w: f32,
     h: f32,
@@ -1442,7 +1371,6 @@ pub fn dock_notch_outline_geometry(
     let flare_top = (bh - depth).max(tr);
     let mut cubics = Vec::with_capacity(10);
 
-    // Top edge left -> right.
     let top_l = [left_w + tr, top_y];
     let top_r_pt = [left_w + w - tr, top_y];
     cubics.push(line(top_l, top_r_pt));
@@ -1457,7 +1385,7 @@ pub fn dock_notch_outline_geometry(
             norm(p1),
         ));
     }
-    // Right wall + right concave flare.
+
     cubics.push(line([rx, top_y + tr], [rx, flare_top]));
     if right_w > 0.5 && depth > 0.5 {
         let p0 = [rx, flare_top];
@@ -1475,7 +1403,7 @@ pub fn dock_notch_outline_geometry(
         cubics.push(line([rx, flare_top], [rx, bot_y]));
         cubics.push(line([rx, bot_y], [lx, bot_y]));
     }
-    // Left concave flare + left wall.
+
     if left_w > 0.5 && depth > 0.5 {
         let p0 = [half, bot_y];
         let p1 = [lx, flare_top];
@@ -1538,7 +1466,7 @@ pub fn dock_scene_in_with_drag(
 
     let panel = layout.panel;
     if look.dock.style == "split" {
-        // Split islands: launcher/pins and running apps sit on their own shells.
+
         let gap = look.dp(look.dock.split_gap).max(look.dp(4.0));
         let pinned: Vec<&DockSlot> = layout
             .slots
@@ -1608,7 +1536,7 @@ pub fn dock_scene_in_with_drag(
         if !running.is_empty() {
             if !pinned.is_empty() {
                 let gap_half = gap * 0.5;
-                // Shift the running island away from the pinned one.
+
                 let Some(first) = running.first() else {
                     return scene;
                 };
@@ -1647,8 +1575,7 @@ pub fn dock_scene_in_with_drag(
             }
         }
     } else {
-        // Lucid shell fill is Theme.bg (container at the configured glass alpha,
-        // so Kit's layer blur shows through instead of an opaque slab).
+
         let flares = dock_notch_flares(&layout, look);
         paint_dock_notch_flares(&mut scene, &layout, look, palette);
         scene.round_rect_radii(
@@ -1842,9 +1769,6 @@ pub fn dock_scene_in_with_drag(
         }
     }
 
-    // Hover tooltip matching DockTooltip.qml, painted in the dock surface's
-    // headroom above the icon row. Motion (fade/shift/scale, Lucid
-    // curves) comes from the libglint TooltipTracker via the model.
     if let Some(tip) = &model.tip {
         if let Some(slot) = layout.slots.iter().find(|slot| slot.index == tip.index) {
             if !tip.label.trim().is_empty() && look.dock.show_tooltips {
@@ -1871,21 +1795,6 @@ pub fn dock_scene_in_with_drag(
     scene
 }
 
-// ---------------------------------------------------------------------------
-// Dock audio visualiser strip
-// ---------------------------------------------------------------------------
-//
-// Full-width bars along the bottom edge on their own layer surface, stacked
-// directly beneath the dock surface (same Top band, mapped first). KitWM's
-// layer glass captures the scene beneath the dock — including this strip —
-// and frosts it behind the translucent dock panel, so the panel reflects
-// the bars live. Geometry mirrors Lucid's `VisualiserWidget` columns:
-// integer bar edges, density slot periods (fine 5 / normal 9 / wide 18 px),
-// a minimum bar so a dead band reads as a dot, and peak-folded levels.
-
-/// Idle fade step for the dock visualiser strip: fast attack while sound is
-/// moving, slower release into silence (Lucid fades a silent visualiser out
-/// instead of leaving minimum bars standing).
 pub fn dock_visualiser_fade_step(fade: f32, active: bool, dt: f32) -> f32 {
     let fade = fade.clamp(0.0, 1.0);
     let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
@@ -1896,8 +1805,6 @@ pub fn dock_visualiser_fade_step(fade: f32, active: bool, dt: f32) -> f32 {
     }
 }
 
-/// Pure bar rectangles for the strip, baseline on the surface bottom edge.
-/// `levels` are folded (peak) to the density-derived bar count for `width`.
 pub fn dock_visualiser_bars(
     width: f32,
     height: f32,
@@ -1916,7 +1823,7 @@ pub fn dock_visualiser_bars(
     let folded = fold_visualiser_levels(levels, count);
     let slot = width / count as f32;
     let gap = (slot * density.gap_ratio()).max(1.0);
-    // A dead band while the rest are moving reads as a dot, not a gap.
+
     let min_bar = min_bar_floor.max((slot - gap).min(height * 0.045)).max(1.0);
     let mut bars = Vec::with_capacity(count);
     for (index, level) in folded.iter().enumerate() {
@@ -1939,9 +1846,6 @@ pub fn dock_visualiser_bars(
     bars
 }
 
-/// Paints the dock visualiser strip into a transparent scene. `fade` is the
-/// idle fade (0 = invisible, 1 = full); bar alpha scales by it so a silent
-/// strip dissolves instead of popping.
 pub fn dock_visualiser_scene(
     width: f32,
     height: f32,
@@ -2006,13 +1910,13 @@ mod visualiser_tests {
             assert!(bar.x.fract() == 0.0 && bar.w >= 1.0);
             assert!(bar.bottom() <= 140.0 + 1e-4);
         }
-        // Silent bands still draw the minimum dot bar at the baseline.
+
         let silent = dock_visualiser_bars(180.0, 100.0, &[], Density::Wide, 2.0);
         assert!(!silent.is_empty());
         assert!(silent
             .iter()
             .all(|bar| bar.h >= 1.0 && (bar.bottom() - 100.0).abs() < 1e-4));
-        // Degenerate geometry draws nothing.
+
         assert!(dock_visualiser_bars(0.0, 100.0, &[1.0], Density::Fine, 2.0).is_empty());
         assert!(dock_visualiser_bars(100.0, -1.0, &[1.0], Density::Fine, 2.0).is_empty());
     }
@@ -2032,12 +1936,12 @@ mod visualiser_tests {
         let mut look = LookConfig::default();
         let theme = ThemePalette::default();
         let levels = [1.0f32, 0.5, 0.0];
-        // Fully faded: transparent scene, no bars leak through.
+
         let faded = dock_visualiser_scene(180.0, 100.0, &levels, 0.0, &look, &theme);
         assert!(faded.rects.is_empty() && faded.shapes.is_empty());
         let shown = dock_visualiser_scene(180.0, 100.0, &levels, 1.0, &look, &theme);
         assert!(!shown.rects.is_empty() || !shown.shapes.is_empty());
-        // Mono tint is white at Lucid's 0.92 alpha, scaled by fade.
+
         look.dock.visualiser.tint = "mono".to_owned();
         let mono = dock_visualiser_scene(180.0, 100.0, &levels, 0.5, &look, &theme);
         assert!(!mono.rects.is_empty() || !mono.shapes.is_empty());
@@ -2053,7 +1957,7 @@ mod genie_pulse_tests {
         assert_eq!(genie_pulse_scale_at(0.0), 1.0);
         assert_eq!(genie_pulse_scale_at(-5.0), 1.0);
         assert_eq!(genie_pulse_scale_at(f32::NAN), 1.0);
-        // OutQuad halfway into the squash, then the 0.82 floor at 80 ms.
+
         let mid = genie_pulse_scale_at(40.0);
         assert!((mid - 0.865).abs() < 1e-4, "mid squash {mid}");
         assert!(
@@ -2061,7 +1965,7 @@ mod genie_pulse_tests {
             "squash floor {}",
             genie_pulse_scale_at(80.0)
         );
-        // Settle overshoots slightly past 1.0, then rests exactly at 1.0.
+
         let mut peak = 0.0_f32;
         let mut elapsed = 80.0;
         while elapsed <= 420.0 {

@@ -39,7 +39,7 @@ pub struct LockUser {
     pub username: String,
     pub display_name: String,
     pub initials: String,
-    /// Avatar file/URL; the scene falls back to initials when unset/unloaded.
+
     pub avatar: Option<String>,
 }
 
@@ -201,7 +201,7 @@ impl LockBluetooth {
 pub struct LockStatusChips {
     pub battery_percent: Option<u8>,
     pub charging: bool,
-    /// `"offline"`, `"wifi"`, `"ethernet"` or a custom label with `network_up`.
+
     pub network_label: String,
     pub network_up: bool,
     pub ethernet: bool,
@@ -264,7 +264,7 @@ pub struct LockWeather {
     pub temp_text: String,
     pub description: String,
     pub detail: String,
-    /// `clear`, `partly`, `cloud`, `rain`, `snow`, `fog`, `storm`.
+
     pub kind: String,
     pub night: bool,
 }
@@ -295,10 +295,6 @@ impl LockWeather {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Password field and key events
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockKey {
     Char(char),
@@ -322,10 +318,6 @@ pub enum LockKey {
     Enter,
     Escape,
 }
-
-// ---------------------------------------------------------------------------
-// Lock screen state
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LockMediaAction {
@@ -361,14 +353,14 @@ pub enum LockscreenTarget {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LockscreenState {
-    // Session / lock surface
+
     pub locked: bool,
     pub leaving: bool,
     pub focused: bool,
     pub primary: bool,
     pub lock_started_ms: u64,
     pub leave_started_ms: Option<u64>,
-    // Auth
+
     pub phase: LockPhase,
     pub prompt: String,
     pub secret: bool,
@@ -379,12 +371,12 @@ pub struct LockscreenState {
     pub lockout_until_ms: Option<u64>,
     pub pam_service: String,
     pub field: LockField,
-    // Keyboard
+
     pub caps_lock: bool,
     pub layout: String,
-    /// Caret blink phase for the focused password field.
+
     pub caret_visible: bool,
-    // Display content
+
     pub user: LockUser,
     pub media: Option<LockMedia>,
     pub notifications: Vec<LockNotification>,
@@ -394,7 +386,7 @@ pub struct LockscreenState {
     pub clock_24h: bool,
     pub utc_offset_secs: i32,
     pub wallpaper: Option<String>,
-    // Internal timing
+
     pub granted_at_ms: Option<u64>,
     pub checking_since_ms: Option<u64>,
     pub last_engage_ms: u64,
@@ -403,13 +395,12 @@ pub struct LockscreenState {
     pub pending_request: Option<AuthRequest>,
     pub power_pending: Option<SessionAction>,
     pub power_pending_since_ms: u64,
-    /// Reverse-animation source after a confirm pill is recanted
-    /// (action, recant time): the pill shrinks back into the bar.
+
     pub power_dead: Option<(SessionAction, u64)>,
-    /// Pointer hover target for highlight fades.
+
     pub hover: Option<LockscreenTarget>,
     pub hover_since_ms: u64,
-    /// `lockBlur` preference: blur the wallpaper behind the card.
+
     pub blur_enabled: bool,
 }
 
@@ -490,8 +481,6 @@ impl LockscreenState {
         self.deny_after.saturating_sub(self.attempts)
     }
 
-    /// Nothing may be typed while PAM owns the turn, the account is barred,
-    /// the lock is granting/leaving, or it is not locked.
     pub fn accepts_input(&self, now_ms: u64) -> bool {
         self.locked && !self.busy() && !self.granted() && !self.leaving && !self.locked_out(now_ms)
     }
@@ -612,7 +601,6 @@ impl LockscreenState {
         self.field.secret = true;
     }
 
-    /// Begins a lock at `now_ms` (equivalent to `Lockscreen.lockNow`).
     pub fn lock(&mut self, now_ms: u64) {
         if self.locked {
             return;
@@ -634,8 +622,6 @@ impl LockscreenState {
         self.lock(now_ms);
     }
 
-    /// External unlock request (logind `Unlock`, IPC). Plays the exit and
-    /// releases; valid even when nothing was granted.
     pub fn request_unlock(&mut self, now_ms: u64) {
         if !self.locked || self.leaving {
             return;
@@ -663,8 +649,6 @@ impl LockscreenState {
         self.reset_auth();
     }
 
-    /// Accepts the password as granted (`Lockscreen.grant`), starting the
-    /// grace beat before the exit animation.
     pub fn grant(&mut self, now_ms: u64) {
         self.phase = LockPhase::Granted;
         self.attempts = 0;
@@ -679,8 +663,6 @@ impl LockscreenState {
         self.granted_at_ms = Some(now_ms);
     }
 
-    /// Starts a PAM submission. Stores the request for the integration layer
-    /// to hand to [`PamAuth::submit`] via [`Self::take_auth_request`].
     pub fn submit(&mut self, now_ms: u64) -> bool {
         if !self.accepts_input(now_ms) || self.field.is_empty() {
             return false;
@@ -702,7 +684,6 @@ impl LockscreenState {
         self.pending_request.take()
     }
 
-    /// PAM asked a follow-up question (or the first prompt with visible echo).
     pub fn apply_prompt(&mut self, prompt: impl Into<String>, secret: bool, now_ms: u64) {
         if self.leaving || self.granted() {
             return;
@@ -720,7 +701,6 @@ impl LockscreenState {
         }
     }
 
-    /// Applies the background worker's result.
     pub fn apply_auth_result(&mut self, result: AuthResult, now_ms: u64) {
         if self.phase != LockPhase::Checking {
             return;
@@ -734,8 +714,6 @@ impl LockscreenState {
         }
     }
 
-    /// Records a refused password: increments attempts, clears the field,
-    /// starts the shake and focuses the field.
     pub fn fail(&mut self, text: impl Into<String>, now_ms: u64) {
         self.attempts = self.attempts.saturating_add(1);
         let text = text.into();
@@ -754,7 +732,6 @@ impl LockscreenState {
         self.granted_at_ms = None;
     }
 
-    /// Records an authentication error (helper missing, timeout, PAM error).
     pub fn error(&mut self, text: impl Into<String>, now_ms: u64) {
         self.pam_text = text.into();
         self.phase = LockPhase::Error;
@@ -770,16 +747,12 @@ impl LockscreenState {
         self.shake_started_ms = Some(now_ms);
     }
 
-    /// Applies a faillock-style lockout in seconds.
     pub fn set_lockout(&mut self, seconds: u32, now_ms: u64) {
         if seconds > 0 {
             self.lockout_until_ms = Some(now_ms.saturating_add(u64::from(seconds) * 1_000));
         }
     }
 
-    /// Tick for timers that are independent of PAM: grant grace beat, exit
-    /// animation completion, lockout expiry, glance idle-back and power bar
-    /// confirmation recant.
     pub fn tick(&mut self, now_ms: u64, look: &LookConfig) -> LockTick {
         let mut out = LockTick::default();
         if !self.locked {
@@ -858,7 +831,6 @@ impl LockscreenState {
         out
     }
 
-    /// Horizontal offset of the wrong-password shake at `now_ms`.
     pub fn shake_offset(&self, now_ms: u64, look: &LookConfig) -> f32 {
         let Some(started) = self.shake_started_ms else {
             return 0.0;
@@ -888,7 +860,6 @@ impl LockscreenState {
         self.shake_started_ms.is_some() && self.shake_offset(now_ms, look) != 0.0
     }
 
-    /// True while the focus ramp (520ms) is still in flight.
     pub fn focus_animating(&self, now_ms: u64, look: &LookConfig) -> bool {
         let dur = look.ms(520.0) as u64;
         if self.focused {
@@ -900,8 +871,6 @@ impl LockscreenState {
         }
     }
 
-    /// True while any bead is popping, holding its shape, melting,
-    /// dying, or the reveal/pick crossfades are running.
     pub fn beads_animating(&self, now_ms: u64, look: &LookConfig) -> bool {
         self.field.animating(now_ms, &auth_field_metrics(look))
     }
@@ -910,8 +879,6 @@ impl LockscreenState {
         self.shake_started_ms = None;
     }
 
-    /// Handles a key. Enter stores an [`AuthRequest`] retrievable with
-    /// [`Self::take_auth_request`]; Escape clears the field/reveal.
     pub fn handle_key(&mut self, key: LockKey, now_ms: u64) -> LockAction {
         if !self.locked || self.leaving {
             return LockAction::None;
@@ -1072,8 +1039,7 @@ impl LockscreenState {
         if !LOCK_POWER_ACTIONS.contains(&action) {
             return None;
         }
-        // Every power action confirms first: the first press arms the
-        // expanding Confirm? pill, a second press on it executes.
+
         if self.power_pending == Some(action) {
             self.power_pending = None;
             self.power_pending_since_ms = 0;
@@ -1086,7 +1052,6 @@ impl LockscreenState {
         None
     }
 
-    /// Records a recanted confirm pill so it can shrink back animated.
     fn recant_power(&mut self, now_ms: u64) {
         if let Some(action) = self.power_pending.take() {
             self.power_dead = Some((action, now_ms));
@@ -1103,7 +1068,6 @@ impl LockscreenState {
         true
     }
 
-    /// Eased 0..1 hover fade for `target` (180ms emphasized decel).
     pub fn hover_t(&self, target: LockscreenTarget, now_ms: u64, look: &LookConfig) -> f32 {
         if self.hover != Some(target) {
             return 0.0;
@@ -1118,7 +1082,6 @@ impl LockscreenState {
             && now_ms.saturating_sub(self.hover_since_ms) < look.ms(180.0) as u64 + 16
     }
 
-    /// Confirm-pill expansion (or recant shrink) still in flight.
     pub fn power_animating(&self, now_ms: u64, look: &LookConfig) -> bool {
         if self.power_pending.is_some_and(|_| {
             now_ms.saturating_sub(self.power_pending_since_ms) < look.ms(380.0) as u64
@@ -1129,13 +1092,11 @@ impl LockscreenState {
             .is_some_and(|(_, since)| now_ms.saturating_sub(since) < look.ms(300.0) as u64)
     }
 
-    /// Handles a pointer click on a lock-screen hit target.
     pub fn click(&mut self, target: LockscreenTarget, now_ms: u64) -> LockAction {
         if !self.locked || self.leaving {
             return LockAction::None;
         }
-        // A click anywhere but the Confirm? pill recants it (animated
-        // shrink-back) and then falls through to its normal handling.
+
         if self.power_pending.is_some() && target != LockscreenTarget::PowerConfirm {
             self.recant_power(now_ms);
             if target == LockscreenTarget::PowerCancel {

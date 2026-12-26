@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Alt-Tab live window switcher model and scene builder matching Lucid's
-//! `Switcher.qml`: recency-ranked rows, grid fit, cycling, commit/cancel,
-//! delete-to-close, workspace badges and hit testing.
+//! Alt-Tab live window switcher model and scene builder matching.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,7 +13,7 @@ use crate::render::{
 
 pub const SWITCHER_OPEN_MS: f32 = 180.0;
 pub const SWITCHER_CLOSE_MS: f32 = 90.0;
-/// Upper bound for rows kept in one switcher session.
+
 pub const MAX_SWITCHER_ROWS: usize = 128;
 const MAX_STAMPS: usize = 256;
 
@@ -25,17 +23,17 @@ pub struct SwitcherWindow {
     pub title: String,
     pub app_id: String,
     pub app_name: String,
-    /// Optional icon name/path; scenes fall back to a generic glyph.
+
     pub icon: Option<String>,
-    /// Workspace id; `None` for special workspaces without a numeric id.
+
     pub workspace: Option<u32>,
-    /// Optional raw workspace name (`"special:scratchpad"`).
+
     pub workspace_name: Option<String>,
     pub monitor: Option<String>,
     pub focused: bool,
-    /// Hyprland-style focus history id; smaller is more recent.
+
     pub focus_history: u64,
-    /// Window aspect ratio for cropping previews.
+
     pub aspect: f32,
 }
 
@@ -146,11 +144,11 @@ pub enum SwitcherKey {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwitcherEvent {
-    /// Focus this window id after the switcher releases the keyboard.
+
     Focus(u64),
-    /// Close this window id.
+
     Close(u64),
-    /// Escape / release without accepting.
+
     Cancelled,
 }
 
@@ -166,18 +164,18 @@ impl SwitcherEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwitcherState {
     pub open: bool,
-    /// Window ids in recency order.
+
     pub rows: Vec<u64>,
-    /// Snapshot of windows captured at open / refresh.
+
     pub windows: Vec<SwitcherWindow>,
     pub focused_workspace: Option<u32>,
     pub index: usize,
     pub opened_back: bool,
-    /// True once the selection was moved by keys or live pointer.
+
     pub moved: bool,
     pub opened_at_ms: u64,
     pub closed_at_ms: Option<u64>,
-    /// Focus stamps seen during this shell lifetime (higher = more recent).
+
     stamps: HashMap<u64, u64>,
     tick: u64,
     pointer_live: bool,
@@ -209,7 +207,6 @@ impl SwitcherState {
         }
     }
 
-    /// Records that a window just received focus (Hyprland `activewindowv2`).
     pub fn note_focus(&mut self, id: u64) {
         self.tick = self.tick.wrapping_add(1).max(1);
         self.stamps.insert(id, self.tick);
@@ -228,8 +225,6 @@ impl SwitcherState {
         self.stamps.get(&id).copied().unwrap_or(0)
     }
 
-    /// Recency order: focus seen by the shell first, then `focus_history`,
-    /// then id for determinism.
     pub fn ranked_ids(&self, windows: &[SwitcherWindow]) -> Vec<u64> {
         let mut list: Vec<&SwitcherWindow> = windows
             .iter()
@@ -272,7 +267,6 @@ impl SwitcherState {
         }
     }
 
-    /// Opens the switcher with a fresh recency snapshot.
     pub fn open(
         &mut self,
         windows: &[SwitcherWindow],
@@ -293,7 +287,6 @@ impl SwitcherState {
         self.opened_at_ms = now_ms;
     }
 
-    /// Alt+Tab pressed: opens on first press, then cycles while open.
     pub fn step(
         &mut self,
         windows: &[SwitcherWindow],
@@ -353,7 +346,6 @@ impl SwitcherState {
         self.rows.iter().position(|row| *row == id)
     }
 
-    /// Commits the selection (or `index`) and hides.
     pub fn commit(&mut self, index: Option<usize>, now_ms: u64) -> Option<SwitcherEvent> {
         let idx = index.unwrap_or(self.index);
         let id = self.rows.get(idx).copied();
@@ -361,7 +353,6 @@ impl SwitcherState {
         id.map(SwitcherEvent::Focus)
     }
 
-    /// Closes the selected (or `index`) window without hiding the switcher.
     pub fn close_at(&mut self, index: Option<usize>) -> Option<SwitcherEvent> {
         let idx = index.unwrap_or(self.index);
         self.rows.get(idx).copied().map(SwitcherEvent::Close)
@@ -377,8 +368,6 @@ impl SwitcherState {
         self.pointer_start = None;
     }
 
-    /// Alt released: accepts the current selection, or cancels if `accept` is
-    /// false. A hidden switcher emits nothing.
     pub fn release(&mut self, accept: bool, now_ms: u64) -> Option<SwitcherEvent> {
         if !self.open {
             return None;
@@ -439,8 +428,6 @@ impl SwitcherState {
         }
     }
 
-    /// Pointer travel gate: hover only takes over once the pointer moved more
-    /// than 6 px from where the switcher opened.
     pub fn pointer_moved(&mut self, x: f32, y: f32) -> bool {
         if self.pointer_live {
             return true;
@@ -483,8 +470,6 @@ impl SwitcherState {
         self.close_at(Some(index))
     }
 
-    /// Removes windows that closed while the switcher is up, keeping the
-    /// current selection on the same window when it still exists.
     pub fn prune(&mut self, live_ids: &HashSet<u64>) {
         let keep = self.selected_id();
         let before = self.rows.len();
@@ -501,8 +486,6 @@ impl SwitcherState {
         }
     }
 
-    /// Reorders rows after a refresh without admitting new windows, preserving
-    /// a manual selection (matching `Switcher.reorder`).
     pub fn reorder(&mut self, windows: &[SwitcherWindow], focused_workspace: Option<u32>) {
         self.windows = windows.to_vec();
         self.focused_workspace = focused_workspace;
@@ -524,7 +507,6 @@ impl SwitcherState {
         };
     }
 
-    /// 0 → 1 reveal factor (`Switcher.qml` reveal transition).
     pub fn reveal_at(&self, now_ms: u64, look: &LookConfig) -> f32 {
         if self.open {
             let dur = look.ms(SWITCHER_OPEN_MS).max(1.0);
@@ -561,7 +543,7 @@ pub struct SwitcherFit {
 pub struct SwitcherTile {
     pub index: usize,
     pub id: u64,
-    /// Full tile hit rect (preview + caption).
+
     pub rect: Rect,
     pub thumb: Rect,
     pub shot: Rect,
@@ -586,7 +568,7 @@ pub struct SwitcherLayout {
     pub footer: Rect,
     pub empty: bool,
     pub inner_w: f32,
-    /// Effective window aspect used to crop previews.
+
     pub aspect: f32,
 }
 
@@ -610,7 +592,6 @@ impl SwitcherLayout {
         hit
     }
 
-    /// Column count needed for up/down keyboard navigation.
     pub fn cols(&self) -> usize {
         self.fit.cols.max(1)
     }
@@ -620,12 +601,11 @@ impl SwitcherLayout {
 pub enum SwitcherHit {
     Tile(usize),
     Close(usize),
-    /// Inside the card but not on a tile.
+
     Card,
     Backdrop,
 }
 
-/// Computes card/tile geometry matching `Switcher.qml`'s `fit` search.
 pub fn switcher_layout(
     state: &SwitcherState,
     look: &LookConfig,
@@ -696,7 +676,6 @@ pub fn switcher_layout(
         iterations += 1;
     };
 
-    // Keep the selected tile in view when the grid overflows vertically.
     let mut scroll_y = 0.0_f32;
     let content_h = (fit.full_h + small_gap).max(0.0);
     let view_content_h = (fit.view_h + small_gap).max(0.0);
@@ -839,9 +818,9 @@ pub fn switcher_layout(
 pub struct SwitcherUi {
     pub scene: Scene,
     pub layout: SwitcherLayout,
-    /// Blur strength for the card region.
+
     pub blur_radius: f32,
-    /// Card region (in screen coordinates) that receives the blur.
+
     pub blur_region: Rect,
 }
 
@@ -880,7 +859,6 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// Builds the full-output switcher overlay scene.
 pub fn build_switcher_ui(
     state: &SwitcherState,
     theme: &ThemePalette,
@@ -999,9 +977,6 @@ pub fn build_switcher_ui(
             shot_border,
         );
 
-        // Window preview proxy: a cropped inner rectangle with the app glyph.
-        // Real live thumbnails are composited by the Wayland layer over the
-        // returned layout tile rects (`tiles[i].shot`).
         let inner_margin = look.dp(14.0);
         let icon_size = (shot.h * 0.42).min(look.dp(56.0)).max(14.0);
         scene.text_anchored(
@@ -1015,9 +990,6 @@ pub fn build_switcher_ui(
             TextAnchor::Center,
         );
 
-        // Workspace badge (chip). Anchor to the painted shot, not the
-        // layout rect: on the selected tile the shot scales up around its
-        // centre, so a layout-anchored chip floats too high inside it.
         if let Some(tile_badge) = tile.badge {
             let badge = Rect {
                 x: if shot.w >= tile_badge.w + look.dp(12.0) {
@@ -1062,7 +1034,6 @@ pub fn build_switcher_ui(
             }
         }
 
-        // Caption: icon glyph + elided window title, centered under the thumb.
         let label = truncate_chars(
             &window.label(),
             ((tile.rect.w - look.dp(22.0)) / (caption_size * 0.56))
@@ -1102,8 +1073,6 @@ pub fn build_switcher_ui(
             TextAnchor::Start,
         );
 
-        // Selected tile shows a close button (top-right of the preview),
-        // anchored to the painted shot like the badge above.
         if let Some(tile_close) = tile.close {
             let close = Rect {
                 x: shot.x + shot.w - tile_close.w - look.dp(6.0),
@@ -1134,7 +1103,6 @@ pub fn build_switcher_ui(
         let _ = inner_margin;
     }
 
-    // Empty state.
     if layout.empty {
         let icon_size = look.dp(36.0);
         let center_x = card.cx();
@@ -1162,7 +1130,6 @@ pub fn build_switcher_ui(
         );
     }
 
-    // Footer: window count + shortcut hint.
     let footer = layout.footer;
     let foot_label = look.fs(12.0).max(9.0);
     let count_text = if layout.tiles.len() == 1 {
@@ -1222,7 +1189,6 @@ pub fn build_switcher_ui(
     }
 }
 
-// Keep `Scene` text helper import used across configurations.
 #[allow(dead_code)]
 fn _switcher_text_metrics(size: f32) -> f32 {
     line_height(size)
@@ -1266,20 +1232,20 @@ mod tests {
         windows[4].workspace = None;
         windows[4].workspace_name = Some("special:scratch".into());
         let order = state.ranked_ids(&windows);
-        // No stamps yet: focus history ascending, id tiebreak. Special still valid.
+
         assert_eq!(order, vec![5, 4, 2, 3, 1]);
         state.note_focus(3);
         state.note_focus(1);
         let order = state.ranked_ids(&windows);
         assert_eq!(&order[..2], &[1, 3]);
-        // Windows without any workspace are skipped.
+
         windows.push({
             let mut w = window(6, "Ghost", 1, false, 0);
             w.workspace = None;
             w
         });
         assert!(!state.ranked_ids(&windows).contains(&6));
-        // Open sets rows and reveal transitions.
+
         state.open(&windows, false, Some(1), 0);
         assert!(state.open);
         assert_eq!(state.rows.len(), 5);
@@ -1295,23 +1261,23 @@ mod tests {
     fn start_index_skips_current_and_back_opens_last() {
         let windows = sample_windows();
         let mut state = SwitcherState::new();
-        // Rows without stamps: 5,4,2,3,1. Top row is id 5 (not focused) -> index 0.
+
         state.open(&windows, false, Some(1), 0);
         assert_eq!(state.selected_id(), Some(5));
-        // Make focused window top row and on the focused workspace -> start at 1.
+
         let mut ws = sample_windows();
         ws[0].focus_history = 0;
         state.open(&ws, false, Some(1), 0);
         assert_eq!(state.rows[0], 1);
-        assert_eq!(state.index, 1); // skips itself to the next recent window
+        assert_eq!(state.index, 1);
         assert_eq!(state.selected_id(), Some(5));
-        // Focused top row on another workspace starts at 0.
+
         state.open(&ws, false, Some(2), 0);
         assert_eq!(state.index, 0);
-        // Backwards open begins on the last row.
+
         state.open(&ws, true, Some(1), 0);
         assert_eq!(state.index, state.rows.len() - 1);
-        // Single window.
+
         state.open(&ws[..1], false, Some(1), 0);
         assert_eq!(state.index, 0);
     }
@@ -1329,22 +1295,22 @@ mod tests {
         assert!(state.moved);
         state.move_by(-1);
         assert_eq!(state.selected_id().unwrap(), first);
-        // Wrap backwards.
+
         state.move_by(-1);
         assert_eq!(state.index, n - 1);
-        // Commit returns selected id and hides.
+
         let expected = state.selected_id().unwrap();
         assert_eq!(
             state.commit(None, 100),
             Some(SwitcherEvent::Focus(expected))
         );
         assert!(!state.open);
-        // Release after hidden emits nothing.
+
         assert_eq!(state.release(true, 200), None);
-        // Step opens when closed.
+
         state.step(&windows, 1, Some(1), 300);
         assert!(state.open);
-        // Tab cycles forward, Shift+Tab / Backtab backward.
+
         let start = state.index;
         assert_eq!(state.handle_key(SwitcherKey::Tab, 3, 310), None);
         assert_eq!(state.index, (start + 1) % n);
@@ -1352,18 +1318,18 @@ mod tests {
         assert_eq!(state.index, start);
         assert_eq!(state.handle_key(SwitcherKey::Left, 3, 330), None);
         assert_eq!(state.index, (start + n - 1) % n);
-        // Escape cancels.
+
         assert_eq!(
             state.handle_key(SwitcherKey::Escape, 3, 340),
             Some(SwitcherEvent::Cancelled)
         );
         assert!(!state.open);
-        // Release accepts the current selection.
+
         state.open(&windows, false, Some(1), 400);
         state.move_by(2);
         let picked = state.selected_id().unwrap();
         assert_eq!(state.release(true, 450), Some(SwitcherEvent::Focus(picked)));
-        // Release accept=false cancels.
+
         state.open(&windows, false, Some(1), 500);
         assert_eq!(state.release(false, 550), Some(SwitcherEvent::Cancelled));
         assert!(!state.open);
@@ -1378,19 +1344,19 @@ mod tests {
         assert_eq!(state.index, state.rows.len() - 1);
         state.handle_key(SwitcherKey::Home, 3, 2);
         assert_eq!(state.index, 0);
-        // Delete reports the close request but keeps switcher open.
+
         let victim = state.selected_id().unwrap();
         assert_eq!(
             state.handle_key(SwitcherKey::Delete, 3, 3),
             Some(SwitcherEvent::Close(victim))
         );
         assert!(state.open);
-        // Middle click closes a specific tile.
+
         assert_eq!(
             state.middle_click(1),
             Some(SwitcherEvent::Close(state.rows[1]))
         );
-        // Enter commits.
+
         let expected = state.selected_id().unwrap();
         assert_eq!(
             state.handle_key(SwitcherKey::Enter, 3, 4),
@@ -1407,19 +1373,19 @@ mod tests {
         state.index = 0;
         state.move_line(1, 3);
         assert_eq!(state.index, 3);
-        state.move_line(1, 3); // would be 6 >= 5 and on last line -> stays
+        state.move_line(1, 3);
         assert_eq!(state.index, 3);
-        state.move_line(1, 3); // on last line? 3/3=1, lines=2 -> no move
+        state.move_line(1, 3);
         assert_eq!(state.index, 3);
         state.index = 0;
-        state.move_line(-1, 3); // above first row -> stays
+        state.move_line(-1, 3);
         assert_eq!(state.index, 0);
         state.index = 3;
         state.move_line(-1, 3);
         assert_eq!(state.index, 0);
         state.move_line(1, 3);
         state.index = 1;
-        state.move_line(1, 3); // 4 < 5
+        state.move_line(1, 3);
         assert_eq!(state.index, 4);
     }
 
@@ -1430,12 +1396,12 @@ mod tests {
         state.open(&windows, false, Some(1), 0);
         state.move_by(2);
         let keep = state.selected_id().unwrap();
-        // Close a different window while open.
+
         let live: HashSet<u64> = state.rows.iter().copied().filter(|id| *id != 4).collect();
         state.prune(&live);
         assert_eq!(state.selected_id(), Some(keep));
         assert!(!state.rows.contains(&4));
-        // Closing the selected window moves selection to a valid row.
+
         let selected = state.selected_id().unwrap();
         let live: HashSet<u64> = state
             .rows
@@ -1447,7 +1413,6 @@ mod tests {
         assert!(state.selected_id().is_some());
         assert!(state.index < state.rows.len());
 
-        // Reorder: new focus stamp moves window 3 to top, manual selection kept.
         state.open(&windows, false, Some(1), 0);
         state.move_by(1);
         let keep = state.selected_id().unwrap();
@@ -1456,7 +1421,7 @@ mod tests {
         assert_eq!(state.selected_id(), Some(keep));
         windows.push(window(9, "New", 1, false, 0));
         state.reorder(&windows, Some(1));
-        assert!(!state.rows.contains(&9)); // new windows wait for next open
+        assert!(!state.rows.contains(&9));
     }
 
     #[test]
@@ -1472,7 +1437,7 @@ mod tests {
         assert!(layout.fit.tile_w <= look.dp(264.0) + 0.01);
         assert!(layout.fit.cols >= 1);
         assert!(layout.fit.lines * layout.fit.cols >= 5);
-        // Tiles don't overlap.
+
         for (i, a) in layout.tiles.iter().enumerate() {
             for b in layout.tiles.iter().skip(i + 1) {
                 let overlap = a.rect.x < b.rect.right()
@@ -1482,11 +1447,11 @@ mod tests {
                 assert!(!overlap, "tiles {i} and {} overlap", b.index);
             }
         }
-        // Card centered and contains the view.
+
         assert!((layout.card.cx() - 960.0).abs() <= 1.0);
         assert!((layout.card.cy() - 540.0).abs() <= 1.0);
         assert!(layout.card.x <= layout.view.x);
-        // Hit test: center of each tile, close button on selected, card gaps, backdrop.
+
         for tile in &layout.tiles {
             assert_eq!(
                 layout.hit_test(tile.rect.cx(), tile.rect.cy()),
@@ -1516,7 +1481,7 @@ mod tests {
         state.open(&windows, false, Some(1), 0);
         let layout = switcher_layout(&state, &look, 1366.0, 768.0, 500);
         assert_eq!(layout.tiles.len(), 40);
-        // Overflow scrolls to keep the selected tile inside the view.
+
         state.jump(39);
         let layout = switcher_layout(&state, &look, 1366.0, 768.0, 500);
         assert!(layout.fit.full_h > layout.fit.view_h);
@@ -1524,7 +1489,6 @@ mod tests {
         assert!(selected.rect.y >= layout.view.y - 0.5);
         assert!(selected.rect.bottom() <= layout.view.bottom() + 0.5);
 
-        // Empty state.
         state.open(&windows[..0], false, Some(1), 0);
         let layout = switcher_layout(&state, &look, 1920.0, 1080.0, 500);
         assert!(layout.empty);
@@ -1550,7 +1514,7 @@ mod tests {
         assert!(ui.scene.texts.iter().any(|t| t.text.contains("windows")));
         assert!(ui.scene.texts.iter().any(|t| t.text == "Workspace 2"));
         assert!(ui.blur_radius > 0.0);
-        // Special workspace badge label.
+
         let mut special = SwitcherWindow::new(9, "Scratch", "kit.scratch");
         special.workspace = None;
         special.workspace_name = Some("special:scratchpad".into());
@@ -1568,10 +1532,10 @@ mod tests {
         state.open(&windows, false, Some(1), 0);
         let start_index = state.index;
         state.pointer_hover(2, 100.0, 100.0);
-        assert_eq!(state.index, start_index); // just resting at open
-        state.pointer_hover(2, 103.0, 102.0); // travel 5 <= 6
         assert_eq!(state.index, start_index);
-        state.pointer_hover(2, 110.0, 100.0); // travel 10 > 6 -> live
+        state.pointer_hover(2, 103.0, 102.0);
+        assert_eq!(state.index, start_index);
+        state.pointer_hover(2, 110.0, 100.0);
         assert_eq!(state.index, 2);
         assert_eq!(
             state.click(2, 1000),

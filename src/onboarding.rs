@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Full-screen Material 3 Expressive onboarding stage shown after the startup
-//! loading screen and before the 3D desktop reveal (and reopenable from
-//! Settings → About).
+//! Full-screen Material 3 Expressive onboarding stage shown after.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,9 +21,6 @@ use glint::widgets::RippleTween;
 
 pub const STEP_COUNT: usize = 8;
 
-/// Exact dark Material 3 palette extracted from `m3e-iris-bloom.png`
-/// (`scheme-tonal-spot`, `--source-color-index 0`) so onboarding starts
-/// vibrant from frame zero instead of inheriting monochrome host caches.
 pub fn iris_bloom_dark() -> ThemePalette {
     ThemePalette {
         source_color: [0x65, 0x50, 0xc8],
@@ -67,7 +62,6 @@ pub fn iris_bloom_dark() -> ThemePalette {
     }
 }
 
-/// Complementary light Material 3 palette for `m3e-iris-bloom.png`.
 pub fn iris_bloom_light() -> ThemePalette {
     ThemePalette {
         source_color: [0x65, 0x50, 0xc8],
@@ -177,7 +171,7 @@ pub struct OnboardingDraft {
     pub window_gaps_in: f64,
     pub window_rounding: f64,
     pub motion_scale: f64,
-    /// 0.0 = off, >0.0..=1.0 = genie minimize expressiveness (no raw ms shown).
+
     pub genie_strength: f64,
     pub icon_theme: String,
     pub cursor_theme: String,
@@ -201,7 +195,7 @@ impl OnboardingDraft {
         let f = |k: &str, d: f64| extra.get(k).and_then(serde_json::Value::as_f64).unwrap_or(d);
         let b = |k: &str, d: bool| extra.get(k).and_then(serde_json::Value::as_bool).unwrap_or(d);
         let scheme = s("matugenScheme", "scheme-tonal-spot");
-        // Never force monochrome as the onboarding starting scheme.
+
         let safe_scheme = if scheme == "scheme-monochrome" {
             "scheme-tonal-spot".to_owned()
         } else {
@@ -642,7 +636,6 @@ impl OnboardingState {
             .retarget(if self.draft.color_mode == "light" { 1.0 } else { 0.0 });
         self.bg_light_mix.step(dt);
 
-        // Smooth real-time palette interpolation
         let pal_k = 1.0 - (-dt * 8.0).exp();
         self.palette_cur.lerp_toward(&self.palette_tgt, pal_k);
 
@@ -662,7 +655,6 @@ impl OnboardingState {
             self.dropdown_scroll = self.dropdown_scroll_target;
         }
 
-        // Smooth per-widget hover and press transitions
         let hov_k = 1.0 - (-dt * 18.0).exp();
         let prs_k = 1.0 - (-dt * 24.0).exp();
         if let Some(h_hit) = self.hover.clone() {
@@ -831,7 +823,7 @@ impl OnboardingState {
     pub fn on_pointer_press(&mut self, x: f32, y: f32) {
         self.on_pointer_move(x, y);
         if let Some(dd) = self.open_dropdown {
-            // Interactable scrollbar track hit area (slightly wider for easy grabbing)
+
             let sb = self.dropdown_scrollbar_track;
             if sb.w > 0.0 && sb.h > 0.0 && Rect::new(sb.x - 10.0, sb.y, sb.w + 16.0, sb.h).contains(x, y) {
                 self.dropdown_scrollbar_drag = true;
@@ -1007,7 +999,7 @@ impl OnboardingState {
                 } else {
                     self.open_dropdown = Some(dd);
                     self.dropdown_scrollbar_drag = false;
-                    // Scroll directly to the currently selected option when opened.
+
                     let (list, current) = match dd {
                         DropdownId::IconTheme => (&self.icon_themes, &self.draft.icon_theme),
                         DropdownId::CursorTheme => (&self.cursor_themes, &self.draft.cursor_theme),
@@ -1054,11 +1046,6 @@ impl OnboardingState {
         }
     }
 
-    /// Builds strictly ordered GPU layers so blurred backdrops, sharp preview
-    /// wallpapers, per-surface frosted glass blur slices, clipped desktop UI,
-    /// sharp onboarding chrome, and floating dropdown overlays ALWAYS composite
-    /// in exact back-to-front order (never letting `append_transformed` unwrap
-    /// `foreground_blur` into the wrong pass).
     pub fn build_layers(&mut self, w: f32, h: f32) -> Vec<Scene> {
         self.viewport = (w, h);
         self.regions.clear();
@@ -1078,9 +1065,6 @@ impl OnboardingState {
             ]
         };
 
-        // Live contrast tuning: smoothly pushes foreground/surface/border
-        // separation in real time as the Contrast slider moves (before and
-        // after matugen --dry-run resolves).
         let contrast = self.draft.matugen_contrast.clamp(0.0, 1.0) as f32;
         let dark_floor = [0.02, 0.02, 0.03, 1.0];
         let light_ceil = [1.0, 1.0, 1.0, 1.0];
@@ -1124,7 +1108,7 @@ impl OnboardingState {
             light * 0.55,
         );
         let dim = mix_c(dim_base, ink, contrast * 0.42);
-        // Higher Glass intensity = MORE translucent (glassy); lower = more solid.
+
         let glass = (self.draft.glass_amount as f32).clamp(0.15, 0.90);
         let card_alpha = (1.0 - glass * 0.78).clamp(0.18, 0.92);
         let chip_alpha = (card_alpha + 0.14).clamp(0.28, 0.96);
@@ -1141,7 +1125,6 @@ impl OnboardingState {
         let py = self.pointer_norm_y.value;
         let exit_a = (1.0 - self.exit_fade.value).clamp(0.0, 1.0);
 
-        // Subtle ambient chromatic aura drifting across pure black / pure white
         let aura_a = if light > 0.5 { 0.06 } else { 0.09 } * exit_a;
         let ox1 = w * (0.24 + 0.09 * (t * 0.25).sin()) - px * 24.0;
         let oy1 = h * (0.26 + 0.08 * (t * 0.19).cos()) - py * 18.0;
@@ -1182,7 +1165,6 @@ impl OnboardingState {
             with_alpha(secondary, aura_a * 0.50),
         );
 
-        // Soft, lower-amplitude rounded silhouettes (blended gently toward Circle)
         let step_shapes = [
             MaterialShape::Cookie12Sided,
             MaterialShape::Puffy,
@@ -1194,7 +1176,7 @@ impl OnboardingState {
             MaterialShape::Cookie12Sided,
         ];
         let sh = step_shapes[self.step];
-        // Blending ~36-46% toward Circle keeps lobes round & decreases amplitude gently.
+
         let soften_t = 0.38 + 0.08 * (t * 0.55).sin();
         let bg_sh_sz = (w.min(h) * 0.30).clamp(190.0, 360.0);
         bg.shape_morph_rotated(
@@ -1221,7 +1203,6 @@ impl OnboardingState {
             with_alpha(tertiary, (if light > 0.5 { 0.04 } else { 0.05 }) * exit_a),
         );
 
-        // Subtle drifting orbital particles
         for i in 0..10 {
             let fi = i as f32;
             let px_i = w * (0.08 + 0.84 * (0.5 + 0.5 * (t * (0.11 + fi * 0.015) + fi * 1.9).sin()));
@@ -1296,7 +1277,6 @@ impl OnboardingState {
             step_alpha,
         );
 
-        // Top progress pill dots (clickable)
         if self.step > 0 {
             let gap = 8.0;
             let total_w: f32 = self.dot_widths.iter().map(|d| d.value).sum::<f32>()
@@ -1324,18 +1304,13 @@ impl OnboardingState {
             }
         }
 
-        // Bottom persistent navigation chrome
         self.paint_footer(&mut fg, &ctx, exit_a);
 
-        // Open dropdown popover and status toast live in a dedicated overlay
-        // layer composited AFTER `fg` so their backgrounds always occlude
-        // underlying text glyphs (glint batches rects before glyphs per scene).
         let mut overlay = Scene::new([0.0; 4]);
         if let Some(dd) = self.open_dropdown {
             self.paint_dropdown_popover(&mut overlay, &ctx, dd);
         }
 
-        // Transient status toast
         if let Some((msg, at)) = &self.status_toast {
             let age = at.elapsed().as_secs_f32();
             let ta = (age / 0.18).min(1.0) * ((3.2 - age) / 0.35).clamp(0.0, 1.0) * exit_a;
@@ -1368,7 +1343,7 @@ impl OnboardingState {
 
         let mut layers = Vec::with_capacity(6 + preview_blurs.len() + preview_fg_layers.len());
         layers.push(bg_layer);
-        // Subtle 8-bit post-blur debanding grain over the ambient glow backdrop.
+
         if let Some(noise) = self.deband_asset.clone() {
             let mut grain = Scene::new([0.0; 4]);
             let tile = 128.0;
@@ -1395,7 +1370,6 @@ impl OnboardingState {
         layers
     }
 
-    /// Single-scene convenience wrapper used by headless geometry unit tests.
     pub fn build_scene(&mut self, _theme: &ThemePalette, w: f32, h: f32) -> Scene {
         let layers = self.build_layers(w, h);
         let mut out = Scene::new([0.0; 4]);
@@ -1413,8 +1387,6 @@ impl OnboardingState {
         self.press_anim.get(hit).copied().unwrap_or(0.0).clamp(0.0, 1.0)
     }
 
-    /// Draws an Android/Material-style ripple strictly clipped inside the widget's
-    /// rounded rect bounds so no unclipped click circle ever bleeds across the screen.
     fn paint_widget_ripple(
         &self,
         scene: &mut Scene,
@@ -1533,7 +1505,7 @@ impl OnboardingState {
 
         let intro_bloom = 0.76 + 0.24 * ctx.intro_t;
         let crest_sz = crest_base * (0.70 + 0.30 * e0);
-        // Gentle, very slow vertical hover (no rings around the logo).
+
         let bob_y = (ctx.t * 0.65).sin() * 6.0;
         let logo_cy = crest_cy + bob_y;
         let halo_pulse = (1.0 + 0.05 * (ctx.t * 1.1).sin()) * intro_bloom;
@@ -1546,7 +1518,7 @@ impl OnboardingState {
             56.0,
             with_alpha(ctx.primary, 0.08 * e0),
         );
-        // Rounder, softer amplitude crest morphing between Cookie12Sided & Circle
+
         scene.shape_morph_rotated(
             cx - crest_sz * 0.5,
             logo_cy - crest_sz * 0.5,
@@ -1807,7 +1779,6 @@ impl OnboardingState {
             e0,
         );
 
-        // Polarity segmented pills
         let modes = [("dark", "Dark"), ("light", "Light"), ("auto", "Auto")];
         let mw = 92.0;
         let mx0 = cx - (modes.len() as f32 * mw + 16.0) * 0.5;
@@ -1852,7 +1823,6 @@ impl OnboardingState {
             self.regions.push((r, hit));
         }
 
-        // Opaque 3D perspective carousel (no see-through overlap on distant cards)
         let carousel_top = 192.0;
         let bottom_chrome = 104.0;
         let avail_h = (footer_top - bottom_chrome - carousel_top).max(160.0);
@@ -1878,8 +1848,7 @@ impl OnboardingState {
             let offset_x = d * (card_w * 0.72);
             let z = abs_d * 145.0;
             let rot_y = (-d * 0.36).clamp(-0.85, 0.85);
-            // Keep cards fully opaque so stacked cards read like solid prints instead
-            // of ghostly see-through panes; fade only beyond the far edge.
+
             let edge_fade = if abs_d > 2.35 {
                 (1.0 - (abs_d - 2.35) / 1.05).clamp(0.0, 1.0)
             } else {
@@ -1948,7 +1917,6 @@ impl OnboardingState {
             }
         }
 
-        // Active wallpaper title + live extracted palette dots
         let info_y = center_y + card_h * 0.5 + 22.0;
         if let Some(current) = self.wallpapers.get(self.wallpaper_idx) {
             scene.text_anchored(
@@ -2048,7 +2016,6 @@ impl OnboardingState {
             e0,
         );
 
-        // 1. Live labeled palette hero strip
         let hero_y = 140.0;
         let hero_h = 84.0;
         self.paint_card(scene, ctx, Rect::new(x, hero_y, card_w, hero_h), 22.0, e0);
@@ -2076,7 +2043,6 @@ impl OnboardingState {
             );
         }
 
-        // 2. Colour scheme 3x3 card
         let scheme_y = hero_y + hero_h + 14.0;
         let scheme_h = 176.0;
         self.paint_card(scene, ctx, Rect::new(x, scheme_y, card_w, scheme_h), 22.0, e0);
@@ -2139,7 +2105,6 @@ impl OnboardingState {
             self.regions.push((r, hit));
         }
 
-        // 3. Contrast & Glass intensity sliders card (matches Settings)
         let tune_y = scheme_y + scheme_h + 14.0;
         let tune_h = (footer_top - tune_y - 56.0).clamp(112.0, 148.0);
         self.paint_card(scene, ctx, Rect::new(x, tune_y, card_w, tune_h), 22.0, e0);
@@ -2258,8 +2223,7 @@ impl OnboardingState {
         let slide_x = (1.0 - s_prog) * 86.0 * self.step_dir;
         let slide_y = (1.0 - s_prog) * 16.0;
         let rect = Rect::new(rect.x + slide_x, rect.y + slide_y, rect.w, rect.h);
-        // Outer bezel + soft accent shadow (drawn below the wallpaper mid-layer?
-        // Actually the bezel border sits on fg_scene around the mid_scene screen.)
+
         let pad = 4.0;
         let sx = rect.x + pad;
         let sy = rect.y + pad;
@@ -2267,9 +2231,6 @@ impl OnboardingState {
         let sh = rect.h - pad * 2.0;
         let sr = 16.0;
 
-        // Real selected wallpaper image rendered into `mid_scene` (sharp layer
-        // strictly BELOW `fg_scene`) so miniature windows, bar, dock, and OSD
-        // always render crisp and cleanly on top of the wallpaper.
         mid_scene.soft_shadow_round_rect(
             rect.x,
             rect.y + 8.0,
@@ -2299,8 +2260,7 @@ impl OnboardingState {
         } else {
             mid_scene.round_rect(sx, sy, sw, sh, sr, ctx.primary_c);
         }
-        // Subtle bezel frame outline on fg_scene around the screen edge (unshifted
-        // by outer `fg.append_scaled_transformed` since `rect` already includes slide).
+
         let mut bezel = Scene::new([0.0; 4]);
         bezel.outlined_round_rect(
             rect.x,
@@ -2329,7 +2289,6 @@ impl OnboardingState {
         let glass_bg = with_alpha(ctx.surface_card, glass_a);
         let glass_hi = with_alpha(ctx.surface_chip, (glass_a + 0.14).min(0.96));
 
-        // Miniature desktop windows matching layout, gaps, and corner rounding
         let win_gap = ((self.draft.window_gaps_in as f32) * 0.28).clamp(2.0, 11.0);
         let win_r = ((self.draft.window_rounding as f32) * 0.42).clamp(0.0, 13.0);
         let top_safe = match (bar_bottom, dock_bottom) {
@@ -2387,9 +2346,7 @@ impl OnboardingState {
                 ]
             }
         };
-        // Live frosted blur behind miniature windows, bar, dock, and OSD:
-        // blur the preview wallpaper once and append clipped slices onto `mid_scene`
-        // directly behind every translucent desktop surface.
+
         let (bar_x, bar_w, bar_radii) = match self.draft.bar_style.as_str() {
             "full" => (
                 sx,
@@ -2479,8 +2436,7 @@ impl OnboardingState {
                 ));
             }
         }
-        // Clip all preview foreground elements (windows, bar, dock, OSD) inside
-        // the rounded monitor screen bounds so notch OSD never bleeds outside.
+
         let mut screen_fg = Scene::new([0.0; 4]);
         let scene_ref = &mut screen_fg;
         for (idx, wr) in wins.into_iter().enumerate() {
@@ -2494,7 +2450,7 @@ impl OnboardingState {
                 if idx == 0 { glass_hi } else { glass_bg },
                 with_alpha(if idx == 0 { ctx.primary } else { ctx.ink }, if idx == 0 { 0.45 } else { 0.12 }),
             );
-            // Tiny titlebar dots
+
             if wr.h > 26.0 && wr.w > 48.0 {
                 for (di, c) in [ctx.error, ctx.tertiary, ctx.secondary].into_iter().enumerate() {
                     scene_ref.round_rect(wr.x + 8.0 + di as f32 * 8.0, wr.y + 6.5, 4.5, 4.5, 2.25, with_alpha(c, 0.85));
@@ -2502,9 +2458,8 @@ impl OnboardingState {
             }
         }
 
-        // Real miniature Bar
         scene_ref.round_rect_radii(bar_x, bar_y, bar_w, bar_h, bar_radii, glass_hi);
-        // Workspace dots on bar left
+
         for d in 0..4 {
             let dw = if d == 0 { 10.0 } else { 4.0 };
             scene_ref.round_rect(
@@ -2516,7 +2471,7 @@ impl OnboardingState {
                 if d == 0 { ctx.primary } else { with_alpha(ctx.ink, 0.35) },
             );
         }
-        // Live mini clock honoring clock_24h
+
         let sample_time = if self.draft.clock_24h { "14:30" } else { "2:30" };
         scene_ref.text_anchored(
             bar_x + bar_w * 0.5,
@@ -2528,12 +2483,11 @@ impl OnboardingState {
             FontFamily::Sans,
             TextAnchor::Center,
         );
-        // Status dots on bar right
+
         for d in 0..3 {
             scene_ref.round_rect(bar_x + bar_w - 26.0 + d as f32 * 7.0, bar_y + 7.0, 4.0, 4.0, 2.0, with_alpha(ctx.ink, 0.55));
         }
 
-        // Real miniature Dock (follows dock_position; stacks with bar when on same edge)
         let app_cols = [ctx.primary, ctx.tertiary, ctx.secondary, ctx.primary_c, ctx.ink];
         if self.draft.dock_style == "split" {
             let lw = 72.0;
@@ -2566,8 +2520,6 @@ impl OnboardingState {
             }
         }
 
-        // Draw OSD on its own layer directly above `screen_fg` so its frosted
-        // blur slice cleanly covers any underlying wallpaper, window, or bar.
         let osd_fill = with_alpha(ctx.surface_chip, (glass_a * 0.72).clamp(0.18, 0.62));
         let mut osd_scene = Scene::new([0.0; 4]);
         if osd_notch {
@@ -2578,6 +2530,14 @@ impl OnboardingState {
         osd_scene.round_rect(ox + 7.0, oy + 6.0, 6.0, 6.0, 3.0, ctx.primary);
         osd_scene.round_rect(ox + 17.0, oy + 7.0, osd_w - 25.0, 4.0, 2.0, with_alpha(ctx.ink, 0.22));
         osd_scene.round_rect(ox + 17.0, oy + 7.0, (osd_w - 25.0) * 0.65, 4.0, 2.0, ctx.primary);
+
+        let osd_blur_rad = osd_radii.iter().copied().fold(0.0f32, f32::max);
+        let osd_blur_clip = BlurClip {
+            rect: [ox, oy, osd_w, osd_h],
+            radius: osd_blur_rad,
+            feather: 0.0,
+        };
+        let osd_bar_blur = screen_fg.clone().blurred_clipped(16.0, osd_blur_clip);
 
         preview_fg_layers.push(screen_fg.clipped_rounded(
             0.0,
@@ -2595,15 +2555,9 @@ impl OnboardingState {
             let mut osd_blur = Scene::new([0.0; 4]);
             osd_blur.image_rounded(sx, sy, sw, sh, sr, wp_asset, 1.0);
             osd_blur.cover_crop_last_image();
-            preview_fg_layers.push(osd_blur.blurred_clipped(
-                16.0,
-                BlurClip {
-                    rect: [ox, oy, osd_w, osd_h],
-                    radius: osd_radii.iter().copied().fold(0.0f32, f32::max),
-                    feather: 0.0,
-                },
-            ));
+            preview_fg_layers.push(osd_blur.blurred_clipped(16.0, osd_blur_clip));
         }
+        preview_fg_layers.push(osd_bar_blur);
         preview_fg_layers.push(osd_scene.clipped_rounded(
             0.0,
             BlurClip {
@@ -2646,7 +2600,6 @@ impl OnboardingState {
         let preview_rect = Rect::new(cx - preview_w * 0.5, preview_y, preview_w, preview_h);
         self.paint_desktop_preview(mid_scene, preview_blurs, preview_fg_layers, scene, ctx, preview_rect);
 
-        // Two-column frosted control cards below
         let cy = preview_y + preview_h + 18.0;
         let col_gap = 14.0;
         let lw = (total_w - col_gap) * 0.52;
@@ -2657,7 +2610,7 @@ impl OnboardingState {
         self.paint_card(scene, ctx, right_card, 22.0, e0);
 
         self.paint_choice_row(scene, ctx, left_card.x + 20.0, left_card.y + 18.0, left_card.w - 40.0, "Bar style", &[("island", "Island"), ("full", "Full"), ("notch", "Notch")], &self.draft.bar_style.clone(), OnboardingHit::BarStyle);
-        // Compact side-by-side Bar position + Dock position row
+
         let half_pos = ((left_card.w - 40.0) - 14.0) * 0.5;
         self.paint_choice_row(scene, ctx, left_card.x + 20.0, left_card.y + 62.0, half_pos, "Bar", &[("top", "Top"), ("bottom", "Bottom")], &self.draft.bar_position.clone(), OnboardingHit::BarPosition);
         self.paint_choice_row(scene, ctx, left_card.x + 20.0 + half_pos + 14.0, left_card.y + 62.0, half_pos, "Dock", &[("top", "Top"), ("bottom", "Bottom")], &self.draft.dock_position.clone(), OnboardingHit::DockPosition);
@@ -2666,7 +2619,6 @@ impl OnboardingState {
 
         self.paint_choice_row(scene, ctx, right_card.x + 20.0, right_card.y + 24.0, right_card.w - 40.0, "OSD style", &[("notch", "Notch"), ("island", "Island")], &self.draft.osd_style.clone(), OnboardingHit::OsdStyle);
 
-        // OSD position 3x2 directional arrow grid using Material Symbols
         let pos_y = right_card.y + 82.0;
         scene.text(
             right_card.x + 20.0,
@@ -2775,7 +2727,6 @@ impl OnboardingState {
         self.paint_card(scene, ctx, left_card, 22.0, e0);
         self.paint_card(scene, ctx, right_card, 22.0, e0);
 
-        // Left card: layout & transition chips stacked neatly
         scene.text(left_card.x + 22.0, left_card.y + 20.0, "Window layout", 14.0, 620, ctx.ink, FontFamily::Sans);
         let layouts = [("grid", "Grid"), ("dwindle", "Dwindle"), ("master", "Master"), ("scroller", "Scroller"), ("floating", "Float")];
         self.paint_chip_wrap(scene, ctx, left_card.x + 22.0, left_card.y + 48.0, left_card.w - 44.0, &layouts, &self.draft.window_layout.clone(), OnboardingHit::WindowLayout);
@@ -2784,7 +2735,6 @@ impl OnboardingState {
         let transitions = [("slidefade", "Slide fade"), ("slide", "Slide"), ("fade", "Fade"), ("none", "None")];
         self.paint_chip_wrap(scene, ctx, left_card.x + 22.0, left_card.y + 156.0, left_card.w - 44.0, &transitions, &self.draft.workspace_transition.clone(), OnboardingHit::WorkspaceTransition);
 
-        // Right card: 4 smooth sliders (no milliseconds on genie!)
         let sx = right_card.x + 22.0;
         let sw = right_card.w - 44.0;
         let gaps_t = (self.draft.window_gaps_in / 32.0).clamp(0.0, 1.0) as f32;
@@ -2835,7 +2785,6 @@ impl OnboardingState {
             e0,
         );
 
-        // Live typography + sample clock card
         let hero_y = 132.0;
         let hero_h = 122.0;
         self.paint_card(scene, ctx, Rect::new(x, hero_y, card_w, hero_h), 22.0, e0);
@@ -2871,7 +2820,6 @@ impl OnboardingState {
         );
         scene.text(x + 26.0, hero_y + 88.0, &copy, 13.0, 420, ctx.dim, FontFamily::Sans);
 
-        // Controls card
         let panel_y = hero_y + hero_h + 16.0;
         let panel_h = 266.0;
         self.paint_card(scene, ctx, Rect::new(x, panel_y, card_w, panel_h), 22.0, e0);
@@ -2976,7 +2924,7 @@ impl OnboardingState {
             52.0,
             with_alpha(ctx.primary, 0.11 * e0),
         );
-        // Slowly spinning cookie badge
+
         scene.shape_morph_rotated(
             cx - sz * 0.5,
             crest_cy - sz * 0.5,
@@ -3148,7 +3096,6 @@ impl OnboardingState {
         scene.text(x, text_vcenter(cy, 14.0), label, 14.0, 580, ctx.ink, FontFamily::Sans);
         slider.paint(scene, t, None);
 
-        // Canonical M3E stop dot at end of inactive track when handle clears it
         let end_x = slider.center(1.0).clamp(track_x + 6.0, track_x + track_w - 6.0);
         if (end_x - slider.center(t)).abs() >= 10.0 {
             scene.circle(end_x, cy, 2.0, with_alpha(ctx.ink, 0.36));
@@ -3322,8 +3269,7 @@ impl OnboardingState {
             24.0,
             with_alpha([0.0, 0.0, 0.0, 1.0], 0.42),
         );
-        // Solid-frosted dropdown popover on dedicated overlay layer so it always
-        // cleanly occludes underlying rows & text.
+
         scene.outlined_round_rect(
             panel.x,
             panel.y,
@@ -3387,7 +3333,7 @@ impl OnboardingState {
             }
             self.regions.push((r, OnboardingHit::DropdownOption(dd, idx)));
         }
-        // Interactable scrollbar track & thumb when overflowing
+
         if max_scroll > 1.0 {
             let track_h = panel_h - 16.0;
             let track_x = panel.right() - 8.0;
@@ -3587,8 +3533,6 @@ impl OnboardingState {
             Rect::new(ctx.w - 40.0 - next_w, y - 2.0, next_w, 38.0)
         });
 
-        // Quiet "Just let me in..." button smoothly glides left when Continue
-        // appears after clicking "Start setting up Bwliss" (hidden on Finale).
         if self.step < STEP_COUNT - 1 {
             let skip_label = "Just let me in...";
             let skip_w = (text_width(skip_label, 13.0, 500) + 34.0).max(148.0);

@@ -16,14 +16,9 @@ pub fn human_secs(s: u32) -> String {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LockTick {
     pub changed: bool,
-    /// The exit animation finished; the Wayland layer should release the
-    /// ext-session-lock surface now.
+
     pub released: bool,
 }
-
-// ---------------------------------------------------------------------------
-// Animation frame
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LockFrame {
@@ -85,9 +80,6 @@ impl LockFrame {
         ease_out_quint((self.enter_t - d) / (1.0 - d))
     }
 
-    /// Staggered dismiss progress in `0..=1` (`0` = fully present,
-    /// `1` = fully exited) on the emphasized accelerate curve so elements
-    /// leave in layered depth beats like `reveal.rs`.
     pub fn dismiss(&self, delay: f32, span: f32) -> f32 {
         if self.exit_u <= 0.0 {
             return 0.0;
@@ -130,9 +122,7 @@ impl LockscreenState {
         let enter = ease_out_quint(enter_t);
         let exit_eased = bezier(EASE_EMPHASIZED_DECEL, exit_u);
         let out = 1.0 - exit_eased;
-        // Focus ramps over 520ms (Lucid LockClock `Behavior on k`), driven
-        // by the engage/disengage stamps so blur and the clock shrink
-        // glide instead of popping.
+
         let focus_dur = look.ms(520.0).max(1.0);
         let focus_k = if self.focused {
             bezier(
@@ -147,12 +137,10 @@ impl LockscreenState {
         } else {
             0.0
         };
-        // Clear the scrim slightly ahead of the final handoff so the
-        // wallpaper looks seamless when the lock surface releases.
+
         let shade_out = (1.0 - smoothstep(clamp01(exit_u / 0.86))).clamp(0.0, 1.0);
         let shade = enter * shade_out;
-        // Subtle cinematic push-in & settle to exactly 1.0 at exit_u == 1.0
-        // (mirrors `reveal.rs`'s `z_offset_px` pull-back into the desktop).
+
         let exit_zoom = if exit_u > 0.0 {
             let bell = (exit_u * std::f32::consts::PI).sin().max(0.0);
             0.032 * bell * (1.0 - exit_u * 0.35)
@@ -160,8 +148,7 @@ impl LockscreenState {
             0.0
         };
         let backdrop_scale = 1.0 + (0.035 * (1.0 - enter) + focus_k * 0.025) * out + exit_zoom;
-        // Release blur faster than alpha so the desktop comes into razor
-        // focus before the final veil clears.
+
         let blur_out = (1.0 - exit_u).powf(1.8);
         let blur_radius = if self.blur_enabled {
             64.0 * look.blur * (enter * blur_out * (0.5 + focus_k * 0.32)).clamp(0.0, 1.0)

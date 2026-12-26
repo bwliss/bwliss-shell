@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Todo widget kind (extracted from `extra.rs`).
+//! Painting for the Todo widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Todo
-// ---------------------------------------------------------------------------
 
 fn paint_todo_adder(
     canvas: &mut Canvas,
@@ -13,7 +9,7 @@ fn paint_todo_adder(
     style: &Style,
     ctx: &PaintContext<'_>,
 ) {
-    // Lucid adder pill: always under the list (draft shows while editing).
+
     let editing = ctx
         .editing_user
         .filter(|(uid, _)| *uid == inst.uid.as_str());
@@ -135,8 +131,6 @@ fn paint_todo_adder(
     canvas.widget_target(WidgetAction::TodoAdd, x, y, w, h);
 }
 
-/// Shared Lucid header: 28dp animated progress ring with its glyph, title
-/// over a dim subtitle. Returns the header bottom y.
 fn paint_todo_header(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -217,7 +211,7 @@ fn paint_todo_header(
             None,
         );
     }
-    // Spatial chevrons in Up next header when there are multiple open tasks.
+
     if focus {
         let open = items.len() - TodoItem::done_count(items);
         if open > 1 {
@@ -299,7 +293,7 @@ fn paint_todo_list(
     let list_bottom = canvas.h - canvas.u(10.0) - canvas.u(44.0) - canvas.u(8.0);
     let has_exiting = anim.is_some_and(|a| !a.exiting.is_empty());
     if shown.is_empty() && !has_exiting {
-        // Centred empty column (Lucid): glyph over dim text.
+
         let area_h = (list_bottom - y).max(1.0);
         let icon_d = canvas.u(30.0);
         let text_size = canvas.u(14.0);
@@ -452,7 +446,6 @@ fn paint_todo_list(
         y += cur_h + canvas.u(2.0) * enter_t;
     }
 
-    // Smooth exit collapse/slide for recently dismissed tasks.
     if let Some(a) = anim {
         for ex in &a.exiting {
             let t = ex.enter.clamp(0.0, 1.0);
@@ -555,7 +548,6 @@ fn paint_todo_focus(
         return;
     }
 
-    // Spatial horizontal carousel over open tasks with depth/scale/opacity parallax.
     let active_idx = anim.map_or(0, |a| a.focus_index.min(open - 1));
     let focus_offset = anim.map_or(active_idx as f32, |a| a.focus_offset);
     let span = canvas.w.max(120.0);
@@ -599,10 +591,9 @@ fn paint_todo_focus(
             ly += line_height(size);
         }
     }
-    // Click-drag track area across the focus task text.
+
     canvas.widget_target(WidgetAction::TodoFocusTrack, pad, area_top, area_w, area_h);
 
-    // Material 3 stretching pill pagination dots when multiple open tasks exist.
     if open > 1 {
         let dot_h = canvas.u(5.0).max(4.0);
         let gap = canvas.u(5.0).max(4.0);

@@ -5,13 +5,7 @@ use super::*;
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-/// Arc segments closing each end of the wavy ribbon. Mirrors libglint's
-/// `render::slider::CAP_STEPS` so both renderers round the same way.
 const WAVE_CAP_STEPS: usize = 8;
-
-// ---------------------------------------------------------------------------
-// Media
-// ---------------------------------------------------------------------------
 
 pub struct MediaView {
     pub has: bool,
@@ -122,8 +116,6 @@ pub fn paint_media(
     let media = ctx.data.media.as_ref();
     let has = view.has;
 
-    // artTint colours arrive already overridden on `style` (see
-    // paint_with_layout); the blob is the tone fill at full alpha.
     let play_fill = style.accent;
     let play_ink = style.fg_accent;
     let tinted = opts.art_tint && media.is_some_and(|m| m.accent_rgb.is_some());
@@ -203,7 +195,6 @@ pub fn paint_media(
         }
     }
 
-    // Play / pause shape at 80% across the blob, layered above the cover.
     let play_size = canvas.u(64.0);
     let play_cx = blob_x + blob_size * 0.8;
     let play_cy = blob_y + blob_size * 0.8;
@@ -244,7 +235,6 @@ pub fn paint_media(
         play_opacity,
     );
 
-    // Text column and skip buttons under the blob.
     let col_x = canvas.u(12.0);
     let col_y = blob_y + blob_size + canvas.u(10.0);
     let skip_size = canvas.u(38.0);
@@ -292,8 +282,7 @@ pub fn paint_media(
         let col_bottom = col_y + title_lh + canvas.u(2.0) + artist_lh;
         let center_y = col_bottom + canvas.u(2.0) + item_h * 0.5;
         canvas.seek_target(media, col_x, center_y, col_w);
-        // Lucid LinearProgress: flowing wavy active stroke, a gap, then the
-        // flat rail with its end stop indicator.
+
         let phase = view.wave_time * std::f32::consts::TAU / 1.4;
         draw_linear_progress(
             canvas,
@@ -344,8 +333,6 @@ pub fn paint_media(
     );
 }
 
-/// Lucid `LinearProgress`, rendered as draw-list primitives. The active stroke
-/// is a sine wave whose phase advances while the track plays.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_linear_progress(
     canvas: &mut Canvas,
@@ -442,7 +429,7 @@ pub fn draw_linear_progress_ex(
         return;
     }
     let x0 = thickness * 0.5;
-    // WaveSeek's active wave stops 6dp before the handle.
+
     let end = if envelope {
         (split - canvas.u(6.0) - thickness * 0.5).max(x0)
     } else {
@@ -486,7 +473,6 @@ pub fn draw_linear_progress_ex(
     );
 }
 
-/// A continuous stroke with semicircular ends, filled in one pass.
 pub(super) fn stroke_ribbon(
     centers: &[(f32, f32)],
     half: f32,
@@ -594,8 +580,6 @@ fn media_art_source<'a>(ctx: &'a PaintContext<'_>) -> Option<&'a str> {
         .filter(|source| !source.is_empty())
 }
 
-/// Lucid `Cover`: a rounded rect over the artwork (or the fallback
-/// note), raising the player on tap when there is one.
 fn paint_cover(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -636,8 +620,6 @@ fn paint_cover(
     let _ = inst;
 }
 
-/// Lucid `PlayShape`: circle while paused morphing to square while
-/// playing, icon at 46% of the face.
 fn paint_play_shape(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -685,9 +667,6 @@ fn paint_play_shape(
     }
 }
 
-/// One line of media text with Lucid's elision semantics: a scrolling
-/// Marquee title clips (no ellipsis) at rest; otherwise text elides
-/// with an ellipsis. Artists always elide.
 #[allow(clippy::too_many_arguments)]
 fn media_line(
     canvas: &mut Canvas,
@@ -725,9 +704,6 @@ fn fmt_media_time(secs: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// Lucid `Transport` row: skip icon buttons (36dp, 20dp glyphs) around
-/// a play pill `1.3 * big` wide. Returns no geometry; callers place the
-/// centre. Hover/press swell on the pill is not modelled here.
 fn paint_transport(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -775,7 +751,7 @@ fn paint_transport(
     }
     let pill_x = left + btn + gap;
     let pill_opacity = if view.has { 1.0 } else { 0.4 };
-    // Lucid pill: swells on hover, squares off under the finger.
+
     let toggle_motion = ctx
         .buttons
         .iter()
@@ -811,8 +787,6 @@ fn transport_width(canvas: &Canvas, big: f32) -> f32 {
     canvas.u(36.0) + canvas.u(8.0) + (big * 1.3).round() + canvas.u(8.0) + canvas.u(36.0)
 }
 
-/// Lucid `WaveSeek` (card variant): wavy played part with an enveloped
-/// flow, flat rail, handle and end stop, plus position/length times.
 fn paint_wave_seek(
     canvas: &mut Canvas,
     media: Option<&MediaInfo>,
@@ -917,8 +891,7 @@ fn paint_media_card(
     style: &Style,
     ctx: &PaintContext<'_>,
 ) {
-    // Lucid card: cover square at 18dp margins, title/artist column
-    // under it, WaveSeek over the transport at the foot.
+
     let view = MediaView::resolve(ctx);
     let media = ctx.data.media.as_ref();
     let margin = canvas.u(18.0);
@@ -990,9 +963,7 @@ fn paint_media_row(
     style: &Style,
     ctx: &PaintContext<'_>,
 ) {
-    // Lucid row: cover square the height of the padded card at left,
-    // title/artist column beside it, a flat progress centred on the
-    // transport row at the right (transport big 38dp, prev shown).
+
     let view = MediaView::resolve(ctx);
     let media = ctx.data.media.as_ref();
     let margin = canvas.u(12.0);
@@ -1073,10 +1044,7 @@ fn paint_media_art(
     style: &Style,
     ctx: &PaintContext<'_>,
 ) {
-    // Lucid art: cover edge to edge, bottom-half scrim into the fill,
-    // title/artist over it at lower left, round play button lower right.
-    // DrawItem has no gradient, so the scrim is stepped alpha bands
-    // (the visual approximation of the QML Gradient).
+
     let view = MediaView::resolve(ctx);
     let corner = if canvas.radius > 0.0 {
         canvas.radius
@@ -1101,7 +1069,7 @@ fn paint_media_art(
         } else {
             [0.0; 4]
         };
-        // Always darken behind cover-overlay text so bright album art stays legible.
+
         canvas.rect_radii(
             0.0,
             band_y,
@@ -1136,7 +1104,7 @@ fn paint_media_art(
         inst.opts.scroll,
     );
     if inst.opts.scroll && text_width(&view.title, title_size, 600) > col_w {
-        // Subtle edge fade so scrolling marquee text dissolves cleanly at both ends.
+
         let fade_w = canvas.u(14.0).min(col_w * 0.2);
         let fade_steps = 6usize;
         let fy = title_cy - title_lh * 0.55;
@@ -1219,9 +1187,7 @@ fn paint_media_disc(
     style: &Style,
     ctx: &PaintContext<'_>,
 ) {
-    // Lucid disc: progress ring (always drawn) around a cookie12 record.
-    // The record's rotation animation has no DrawItem rotation, so the
-    // cover stays static; the fallback note does not turn in Lucid either.
+
     let view = MediaView::resolve(ctx);
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
@@ -1269,8 +1235,7 @@ fn paint_media_disc(
     } else {
         canvas.icon_centered("music_note", cx, cy, (rec * 0.34).round(), style.faint, 1.0);
     }
-    // Centre play button: faded/scaled in only when paused or hovered
-    // (Lucid opacity + scale behaviours, driven by hover_progress).
+
     let hovered_here = ctx.hovered_uid == Some(inst.uid.as_str());
     let shown = if view.playing {
         if hovered_here {
@@ -1326,8 +1291,7 @@ fn paint_media_pill(
     style: &Style,
     ctx: &PaintContext<'_>,
 ) {
-    // Lucid pill: progress ring (flat) around a round cover at the left
-    // end, title/artist column, PlayShape then a single next SkipShape.
+
     let view = MediaView::resolve(ctx);
     let cy = canvas.h * 0.5;
     let ring_d = (canvas.h - canvas.u(16.0)).max(1.0);
@@ -1437,9 +1401,7 @@ fn paint_media_orbit(
     style: &Style,
     ctx: &PaintContext<'_>,
 ) {
-    // Lucid orbit: round face, wavy progress ring just inside it, a
-    // title pill over a round cover at the heart, PlayShape on the
-    // cover's foot and the skips along the lower face.
+
     let view = MediaView::resolve(ctx);
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
@@ -1457,7 +1419,7 @@ fn paint_media_orbit(
             true,
         );
     }
-    // Title pill.
+
     let title_size = canvas.u(12.0);
     let pill_h = canvas.u(24.0);
     let pill_max_w = (d * 0.46).round();
@@ -1482,12 +1444,12 @@ fn paint_media_orbit(
         TextAnchor::Center,
         Some((pill_w - canvas.u(20.0)).max(1.0)),
     );
-    // Cover at the heart.
+
     let art = (d * 0.5).round().max(1.0);
     let art_x = cx - art * 0.5;
     let art_y = cy - d * 0.233;
     paint_cover(canvas, inst, style, ctx, art_x, art_y, art, art, art * 0.5);
-    // Play on the cover's foot.
+
     let play_size = (d * 0.22).round().max(1.0);
     paint_play_shape(
         canvas,
@@ -1499,7 +1461,7 @@ fn paint_media_orbit(
         style.accent,
         style.fg_accent,
     );
-    // Skips low on the face.
+
     let skip_size = (d * 0.158).round().max(1.0);
     let skip_cy = cy + d * 0.25;
     for (dir, can, name, action) in [
@@ -1568,11 +1530,7 @@ fn paint_media_capsule(
     style: &Style,
     ctx: &PaintContext<'_>,
 ) {
-    // Lucid capsule: round cover on top, the track column turned
-    // sideways in the middle, next then a big play at the foot.
-    // DrawItem text has no rotation, so the middle column is drawn
-    // horizontal (centred) instead of rotated -90 degrees; geometry
-    // and controls otherwise follow the QML.
+
     let view = MediaView::resolve(ctx);
     let media = ctx.data.media.as_ref();
     let cx = canvas.w * 0.5;
@@ -1719,15 +1677,13 @@ mod tests {
             .expect("wavy active stroke polygon")
     }
 
-    /// Every cap point sits on a radius-`half` circle around the endpoint,
-    /// and the arc bulges past the flat cut on both ends.
     fn assert_round_caps(points: &[(f32, f32)], half: f32, left: f32, right: f32) {
         let arcs = WAVE_CAP_STEPS - 1;
         let n = (points.len() - 2 * arcs) / 2;
-        // (top endpoint, bottom endpoint, first arc point) for each cap.
+
         let caps = [
-            (0, 2 * n + arcs - 1, 2 * n + arcs), // start cap
-            (n - 1, n + arcs, n),                // end cap
+            (0, 2 * n + arcs - 1, 2 * n + arcs),
+            (n - 1, n + arcs, n),
         ];
         for (top, bottom, arc) in caps {
             let (ex, ey) = points[top];
@@ -1758,7 +1714,7 @@ mod tests {
             &mut c, x, mid, width, 0.5, thickness, amplitude, 24.0, 0.3, [0.5; 4], [1.0; 4],
         );
         let points = wave(&c.items);
-        // 49 centres -> 98 straight-edge points + 7 arc points per end.
+
         assert_eq!(points.len(), 49 * 2 + 2 * (WAVE_CAP_STEPS - 1));
         assert_round_caps(points, thickness * 0.5, x, x + width * 0.5);
         for &(px, py) in points {
@@ -1781,11 +1737,11 @@ mod tests {
             let mut c = canvas();
             draw_linear_progress_ex(
                 &mut c, 10.0, 30.0, 200.0, progress, 4.0, 2.0, 24.0, 0.3, [0.5; 4], [1.0; 4],
-                true,  // envelope taper, used by orbit/WaveSeek callers
-                false, // no rail stop dot
+                true,
+                false,
             );
             let points = wave(&c.items);
-            // Envelope callers stop the wave 6dp before the active end.
+
             let end = 10.0 + 200.0 * progress - c.u(6.0);
             assert!(points.len() > 2 * (WAVE_CAP_STEPS - 1));
             assert_round_caps(points, 2.0, 10.0, end);

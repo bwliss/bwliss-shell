@@ -1,22 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the widget kinds beyond the original seven: progress,
-//! thermal, network, battery, toggles, lyrics, games, shortcuts, search,
-//! weather, sun, notes, todo, palette, phone, timer, photo and fetch.
-//! Layouts follow Lucid's QML faces; colours come from the resolved
-//! `Style` plus the live theme roles, so Bwliss branding is preserved.
+//! Painting for the widget kinds beyond the original seven.
 
 use super::*;
 use crate::shapes::MaterialShape;
-
-// ---------------------------------------------------------------------------
-// Shared little helpers
-// ---------------------------------------------------------------------------
 
 pub fn shape_from_id(name: &str) -> MaterialShape {
     MaterialShape::from_id(name).unwrap_or(MaterialShape::Cookie9Sided)
 }
 
-/// Filled Material shape centred at (cx, cy), optionally rotated (degrees).
 pub fn paint_shape(
     canvas: &mut Canvas,
     shape: MaterialShape,
@@ -68,8 +59,6 @@ pub fn paint_shape_morph(
     canvas.polygon(pts, fill, None);
 }
 
-/// Greedy word wrap by estimated advance width; mirrors Lucid's
-/// wrapping TextEdit/Text layout closely enough for card text.
 pub fn wrap_text(text: &str, size: f32, weight: u16, max_width: f32) -> Vec<String> {
     if max_width <= 0.0 {
         return Vec::new();
@@ -96,7 +85,7 @@ pub fn wrap_text(text: &str, size: f32, weight: u16, max_width: f32) -> Vec<Stri
         }
         lines.push(current);
     }
-    // Long single words still need clipping to the card.
+
     lines
         .iter()
         .map(|line| fit_text_clip(line, size, weight, max_width))
@@ -111,7 +100,6 @@ fn track_color(style: &Style) -> Rgba {
     with_alpha(style.ink, 0.12)
 }
 
-/// Elapsed-style label for a unix timestamp: `3 Dec 2026`.
 pub fn short_date_of(unix_secs: i64) -> String {
     if unix_secs <= 0 {
         return String::new();
@@ -120,7 +108,6 @@ pub fn short_date_of(unix_secs: i64) -> String {
     format!("{} {} {}", dt.day, dt.short_month_name(), dt.year)
 }
 
-// Widget-kind painting modules (one file per responsibility).
 mod battery;
 mod fetch;
 mod games;

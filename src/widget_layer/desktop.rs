@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Desktop interaction state and sheet geometry: the widget options sheet,
-//! the widget panel, the empty-desktop menu and the immersive toolbar.
-//! Pure layout/state only — routing lives in `input.rs`, painting in
-//! `sheet.rs`. All sizes are Lucid `Theme.dp` values at the shell's
-//! interface scale (`scale` == LookConfig.ui_scale).
+//! Desktop interaction state and sheet geometry: the widget.
 
 #![allow(dead_code)]
 
@@ -12,7 +8,6 @@ use bwliss_shell::widgets::{
     bounded_text, variant_matches_query, Tone, WidgetBoard, WidgetInstance, WidgetKind,
 };
 
-/// Cubic-bezier control points `[x1, y1, x2, y2]` (Lucid Theme curves).
 pub const CURVE_DEFAULT_SPATIAL: [f32; 4] = [0.38, 1.21, 0.22, 1.0];
 pub const CURVE_FAST_SPATIAL: [f32; 4] = [0.42, 1.67, 0.21, 0.9];
 pub const CURVE_EMPHASIZED_DECEL: [f32; 4] = [0.05, 0.7, 0.1, 1.0];
@@ -20,7 +15,6 @@ pub const CURVE_EMPHASIZED_ACCEL: [f32; 4] = [0.3, 0.0, 0.8, 0.15];
 pub const CURVE_OUT_CUBIC: [f32; 4] = [0.215, 0.61, 0.355, 1.0];
 pub const CURVE_IN_CUBIC: [f32; 4] = [0.55, 0.0, 1.0, 0.45];
 
-/// Durations in authored milliseconds (Lucid Theme.dur* at motionScale 1).
 pub const DUR_MENU_ENTER: f32 = 500.0;
 pub const DUR_MENU_EXIT: f32 = 150.0;
 pub const DUR_PANEL_ENTER: f32 = 400.0;
@@ -31,7 +25,6 @@ pub const DUR_SHADE: f32 = 280.0;
 pub const DUR_GHOST_LIFT: f32 = 350.0;
 pub const DUR_GHOST_OUT: f32 = 180.0;
 
-/// Eased 0..1 reveal with Lucid enter/exit durations and curves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reveal {
     pub value: f32,
@@ -72,8 +65,6 @@ impl Reveal {
         (self.value - self.to).abs() <= 1e-4 && self.elapsed >= self.duration
     }
 
-    /// Retargets the animation. `enter_ms`/`exit_ms` are authored
-    /// durations; `secs_per_ms` folds motion scale and reduced motion.
     pub fn retarget(&mut self, to: f32, enter_ms: f32, exit_ms: f32, secs_per_ms: f32) {
         if (self.to - to).abs() <= 1e-4 {
             return;
@@ -96,7 +87,6 @@ impl Reveal {
         self.duration = 0.0;
     }
 
-    /// Advances; returns true while still moving.
     pub fn step(&mut self, dt: f32, enter_curve: [f32; 4], exit_curve: [f32; 4]) -> bool {
         if self.duration <= 1e-5 || (self.value - self.to).abs() <= 1e-4 {
             self.value = self.to;
@@ -120,7 +110,6 @@ impl Reveal {
     }
 }
 
-/// One clickable target inside the widget options sheet.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuHit {
     Close,
@@ -137,13 +126,12 @@ pub enum MenuHit {
     Remove,
 }
 
-/// Open options-sheet state for one card.
 #[derive(Clone, Debug)]
 pub struct MenuState {
-    /// False while the sheet fades out (state drops at reveal 0).
+
     pub open: bool,
     pub uid: String,
-    /// Right-click point in screen coordinates.
+
     pub anchor: (f32, f32),
     pub reveal: Reveal,
     pub scroll: f32,
@@ -173,21 +161,20 @@ pub enum PanelTab {
     Layouts,
 }
 
-/// A card being carried out of the panel gallery (Lucid's ghost).
 #[derive(Clone, Debug)]
 pub struct Ghost {
     pub kind: WidgetKind,
     pub variant: String,
-    /// Natural (landed) size in screen pixels.
+
     pub nat_w: f32,
     pub nat_h: f32,
     pub grab_x: f32,
     pub grab_y: f32,
     pub x: f32,
     pub y: f32,
-    /// Preview size against landed size, where the ghost starts from.
+
     pub from_scale: f32,
-    /// 0 on the preview, 1 lifted at full size.
+
     pub lift: f32,
     pub fade: f32,
     pub carried: bool,
@@ -201,13 +188,12 @@ impl Ghost {
     }
 }
 
-/// One clickable target inside the widget panel.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelHit {
     Close,
     Tab(PanelTab),
     Chip(String),
-    /// Gallery tile press origin, for click-add vs drag-carry.
+
     Tile(WidgetKind, String),
     Row(String),
     RowLock(String),
@@ -223,68 +209,54 @@ pub enum PanelHit {
     LayoutDelete(String),
     LayoutDeleteKeep,
     LayoutDeleteDrop,
-    /// Pane scrollbar track/thumb (drag to scroll).
+
     Scrollbar,
 }
 
-/// Widget panel state (Lucid `WidgetPanel`).
 #[derive(Clone, Debug)]
 pub struct PanelState {
     pub open: bool,
     pub reveal: Reveal,
     pub tab: PanelTab,
-    /// Horizontal slide view over the three tab panes `[Add, Placed,
-    /// Layouts]` (Lucid StackLayout + Behavior on currentIndex). Drives the
-    /// sliding tab pill and the paged pane content; `switch_tab` retargets
-    /// it and `advance_desktop` steps it each frame.
+
     pub slides: glint::SlideView,
-    /// Active tab's scroll offset (mirror of `scrolls[tab]`; kept in sync
-    /// by `switch_tab` so paint/layouts read one field).
+
     pub scroll: f32,
-    /// Per-tab scroll offsets `[add, placed, layouts]` (Lucid keeps one
-    /// `contentY` per pane).
+
     pub scrolls: [f32; 3],
-    /// Wheel targets the current offset eases toward each tick
-    /// (Lucid `contentY` flick targets), so touchpad micro-events
-    /// arrive smooth instead of jumping per event.
+
     pub scroll_target: f32,
     pub scroll_targets: [f32; 3],
     pub chip_scroll: f32,
     pub chip_scroll_target: f32,
-    /// Lowercased, trimmed search text (applied immediately in Bwliss;
-    /// Lucid debounces by 140ms).
+
     pub query: String,
-    /// Shared edit caret/anchor byte indices into `query`.
+
     pub query_cursor: usize,
     pub query_anchor: usize,
-    /// Persisted undo/redo stacks for the search field.
+
     pub query_history: glint::text_input::TextEditHistory,
-    /// Category filter kind id, or `None` for All.
+
     pub category: Option<WidgetKind>,
-    /// Continuous category-chip index (`0` = All, then `WidgetKind::ALL`
-    /// order): drives the sliding chip pill like Configure System's nav
-    /// rail. Retargeted by `begin_chip_transition`, stepped each frame.
+
     pub chip_pos: glint::motion::Spring,
-    /// Gallery content enter progress for category changes (0 just
-    /// switched .. 1 settled); paired with `cat_dir` for the slide.
+
     pub cat_enter: glint::motion::Spring,
-    /// Content slide direction of the last category change (+1 next
-    /// category, -1 previous).
+
     pub cat_dir: f32,
     pub search_focus: bool,
-    /// Kept for compatibility; selection is represented by `query_anchor`.
+
     pub search_select_all: bool,
     pub clear_armed: bool,
     pub clear_timer: f32,
     pub hover: Option<PanelHit>,
     pub pressed: Option<PanelHit>,
-    /// Saved layout awaiting delete confirmation `(id, name)`.
+
     pub doomed: Option<(String, String)>,
     pub ghost: Option<Ghost>,
-    /// Tile press awaiting the carry threshold: `(kind, variant, press_x,
-    /// press_y, preview_rect)` in panel coordinates.
+
     pub tile_press: Option<(WidgetKind, String, f32, f32, Rect)>,
-    /// Extra top/bottom clearance so the sheet sits below/above the bar.
+
     pub top_inset: f32,
     pub bottom_inset: f32,
 }
@@ -334,7 +306,6 @@ impl PanelState {
         }
     }
 
-    /// Full chip-rail index of a category (`0` = All, then ALL order).
     pub fn chip_category_index(category: Option<WidgetKind>) -> usize {
         match category {
             None => 0,
@@ -345,7 +316,6 @@ impl PanelState {
         }
     }
 
-    /// Full chip-rail index of a chip id (`"all"` or a kind id).
     pub fn chip_id_index(id: &str) -> usize {
         if id == "all" {
             0
@@ -356,10 +326,6 @@ impl PanelState {
         }
     }
 
-    /// Starts the category-chip transition to `next`: the pill spring
-    /// retargets (continuing from its painted position if interrupted,
-    /// like `SettingsMotion::change_page`) and the gallery content
-    /// restarts its enter slide/fade from the travel direction.
     pub fn begin_chip_transition(&mut self, next: Option<WidgetKind>) {
         let from = Self::chip_category_index(self.category);
         let to = Self::chip_category_index(next);
@@ -373,8 +339,6 @@ impl PanelState {
         self.cat_enter.retarget(1.0);
     }
 
-    /// Switches tabs keeping each pane's scroll (Lucid `onTabChanged` also
-    /// disarms remove-all).
     pub fn switch_tab(&mut self, tab: PanelTab) {
         if tab == self.tab {
             return;
@@ -390,8 +354,6 @@ impl PanelState {
         self.clear_timer = 0.0;
     }
 
-    /// Slides back out while a card is carried, dragged, showing its sheet,
-    /// or being text-edited (Lucid `away`).
     pub fn away(&self, live_drag: bool, menu_open: bool, text_editing: bool) -> bool {
         self.open
             && (self.ghost.as_ref().is_some_and(|ghost| ghost.carried)
@@ -433,8 +395,6 @@ impl PanelState {
     }
 }
 
-/// One row of the empty-desktop menu. `id` is the shell action key the
-/// wayland glue interprets (`widgets`, `wallpaper`, ...).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DesktopRow {
     pub id: String,
@@ -473,19 +433,13 @@ impl DesktopRow {
     }
 }
 
-/// Empty-desktop menu state (single level; Bwliss has no desktop icons to
-/// cascade from). Painting goes through libglint's shared menu core
-/// (`DesktopContextMenu`): `rows` remain the routing model (indices the
-/// input layer activates), `menu` is their popup-menu projection.
 #[derive(Clone, Debug)]
 pub struct DesktopMenuState {
     pub open: bool,
     pub reveal: Reveal,
     pub anchor: (f32, f32),
     pub rows: Vec<DesktopRow>,
-    /// libglint popup projection of `rows` (separator entries inserted
-    /// for divider rows, so entry indices lead row indices by the
-    /// number of dividers above them).
+
     pub menu: glint::context_menu::DesktopContextMenu,
     pub lit: Option<usize>,
     pub pressed: Option<usize>,
@@ -506,7 +460,7 @@ impl Default for DesktopMenuState {
 }
 
 impl DesktopMenuState {
-    /// Rebuilds the libglint menu projection from `rows`.
+
     pub fn sync_menu(&mut self) {
         let mut entries = Vec::with_capacity(self.rows.len() + 2);
         for row in &self.rows {
@@ -522,9 +476,8 @@ impl DesktopMenuState {
         self.menu = glint::context_menu::DesktopContextMenu::new(entries);
     }
 
-    /// Menu-entry index for routing row `row_index`.
     pub fn entry_for_row(&self, row_index: usize) -> usize {
-        // sync_menu inserts each row's separator immediately before that row.
+
         row_index
             + self
                 .rows
@@ -535,7 +488,6 @@ impl DesktopMenuState {
     }
 }
 
-/// Live marquee box (press origin + current corner, screen coordinates).
 #[derive(Clone, Debug)]
 pub struct MarqueeState {
     pub ax: f32,
@@ -557,68 +509,58 @@ impl MarqueeState {
     }
 }
 
-/// Shell actions the desktop input routing asks the wayland glue to run.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiAction {
     OpenSettings(&'static str),
-    /// Open the bar or dock options without leaving desktop edit mode.
+
     SurfaceOptions(&'static str),
     SurfaceUndo,
     SurfaceRevert,
     Screenshot,
     LauncherQuery(&'static str),
-    /// A GitHub username was committed; refresh its contributions now.
+
     GithubUserCommitted(String),
-    /// Immersive edit toggled off (Done / Escape chain / desktop menu).
+
     ExitImmersive,
-    /// Behaviour preference toggled (`widgetsSnap` and friends): the glue
-    /// persists it and applies the live effect.
+
     BehaviorToggle(&'static str),
-    /// Open a desktop icon's path: files with their default app,
-    /// folders (and Home) in Files.
+
     OpenDesktopPath(std::path::PathBuf),
-    /// Open the Trash in Files.
+
     OpenDesktopTrash,
-    /// Copy a desktop icon's path to the clipboard.
+
     CopyDesktopPath(std::path::PathBuf),
-    /// Move a desktop icon's path to the Trash (recoverable).
+
     TrashDesktopPath(std::path::PathBuf),
-    /// Delete desktop paths for good (after the confirm dialog).
+
     DeleteDesktopForever(Vec<std::path::PathBuf>),
-    /// Move dragged files into a folder (drop target key for the
-    /// fly-to animation and gulp).
+
     MoveDesktopPaths(Vec<std::path::PathBuf>, std::path::PathBuf, String),
-    /// Open dragged files with an app launcher (drop onto an app icon).
+
     OpenDesktopWith(Vec<std::path::PathBuf>, std::path::PathBuf),
-    /// Empty the Trash for good (after the confirm dialog).
+
     EmptyDesktopTrash,
 }
 
-/// Result of one routed pointer/key event.
 #[derive(Clone, Debug, Default)]
 pub struct RouteResult {
     pub actions: Vec<UiAction>,
-    /// The board changed and must be saved.
+
     pub board_changed: bool,
-    /// A drag actually moved a card: suppress the click action that the
-    /// press would otherwise have fired on release.
+
     pub suppress_click: bool,
-    /// Open the empty-desktop menu here (rows supplied by the glue).
+
     pub desktop_menu_at: Option<(f32, f32)>,
-    /// Open the context menu for the hit desktop icon here (rows are
-    /// built by the glue for `WidgetInput::icon_menu_key`).
+
     pub icon_menu_at: Option<(f32, f32)>,
-    /// Consumed by the desktop layer (glue must not fall through).
+
     pub consumed: bool,
-    /// The press reached a card: the glue should also record it with the
-    /// calendar input (click-without-travel still selects days/pages).
+
     pub calendar_press: bool,
-    /// Text copied from an inline/widget-panel field (glue writes `wl-copy`).
+
     pub clipboard_copy: Option<String>,
 }
 
-/// Immersive toolbar tools, left to right after the lead block (Lucid
-/// order). Bar and Dock open their inline options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolbarTool {
     Bar,
@@ -674,9 +616,6 @@ pub struct ToolbarLayout {
     pub disabled: Vec<bool>,
 }
 
-/// Toolbar geometry: Lucid's floating 60dp pill on the edge away from the
-/// bar, clear of the dock. `top_clear`/`bottom_clear` are reserved strips
-/// in screen pixels.
 pub fn toolbar_layout(
     screen_w: f32,
     screen_h: f32,
@@ -688,9 +627,7 @@ pub fn toolbar_layout(
     changed: bool,
 ) -> ToolbarLayout {
     let dp = |px: f32| (px * scale).round();
-    // Lucid sizes the lead to its content (`lead.implicitWidth + dp(18)`):
-    // x offset 4 + 38dp circle + 12dp spacing + the wider of the title /
-    // subtext runs. A fixed width let the subtext run under the Bar tool.
+
     let sub_w = bwliss_shell::widget_paint::text_width(
         "Drag to move · right-click for options",
         dp(11.0).max(8.0),
@@ -715,7 +652,7 @@ pub fn toolbar_layout(
     let sep_w = dp(13.0);
     let pad_x = dp(10.0);
     let h = dp(60.0);
-    // Bar, Dock, Widgets, Wallpaper | Undo, Revert, Done (Lucid order).
+
     let tools_sum: f32 =
         tool_widths.iter().sum::<f32>() + tool_gap * (tool_widths.len().saturating_sub(1) as f32);
     let total = pad_x * 2.0 + lead_w + sep_w + tools_sum + sep_w;
@@ -764,8 +701,6 @@ pub fn toolbar_layout(
     }
 }
 
-/// Reserved strips for menu clamping, in the order `[left, top, right,
-/// bottom]` (Lucid's monitor `reserved`).
 pub fn reserved_strips(
     scale: f32,
     bar_bottom: bool,
@@ -780,7 +715,6 @@ pub fn reserved_strips(
     }
 }
 
-/// Computed widget-sheet geometry for one frame (hit-test and paint agree).
 #[derive(Clone, Debug)]
 pub struct MenuLayout {
     pub card: Rect,
@@ -809,7 +743,6 @@ pub struct MenuLayout {
 
 const ZOOM_STEPS: [f32; 4] = [0.75, 1.0, 1.25, 1.5];
 
-/// Options-sheet layout for `inst` opened at screen `anchor`.
 #[allow(clippy::too_many_arguments)]
 pub fn menu_layout(
     inst: &WidgetInstance,
@@ -841,7 +774,6 @@ pub fn menu_layout(
     let show_options = !options.is_empty();
     let show_screens = screens.len() > 1;
 
-    // Authored content height (Lucid Column of sections).
     let header_h = dp(44.0);
     let tile_w = (body_w - dp(12.0)) / 3.0;
     let tile_h = tile_w * 0.78 + dp(24.0);
@@ -922,7 +854,6 @@ pub fn menu_layout(
     let max_scroll = (content_h - visible_h).max(0.0);
     let scroll = scroll.clamp(0.0, max_scroll);
 
-    // Walk sections, shifting by scroll.
     let mut cursor = y + pad - scroll;
     let next_y = |cursor: &mut f32, h: f32| -> f32 {
         let top = *cursor;
@@ -1041,7 +972,7 @@ pub fn menu_layout(
             opt_cursor += dp(50.0) + dp(2.0);
         }
         if bool_count > 0 && (opt_cursor - dp(2.0)) > 0.0 {
-            // Last bool row spacing is swallowed by the next section top.
+
             opt_cursor -= dp(2.0);
         }
         for option in options.iter().filter(|option| !option.is_bool()) {
@@ -1137,7 +1068,6 @@ pub fn menu_layout(
     }
 }
 
-/// Hit at a point inside a computed menu layout.
 pub fn menu_hit(layout: &MenuLayout, x: f32, y: f32) -> Option<MenuHit> {
     if layout.close_btn.contains(x, y) {
         return Some(MenuHit::Close);
@@ -1192,8 +1122,6 @@ pub fn menu_hit(layout: &MenuLayout, x: f32, y: f32) -> Option<MenuHit> {
     None
 }
 
-/// Every activatable target in reading order, with its rect (keyboard
-/// navigation walks this list; the pointer path uses `menu_hit`).
 pub fn menu_hits(layout: &MenuLayout) -> Vec<(MenuHit, Rect)> {
     let mut hits = Vec::new();
     hits.push((MenuHit::Lock, layout.lock_btn));
@@ -1229,7 +1157,6 @@ pub fn menu_hits(layout: &MenuLayout) -> Vec<(MenuHit, Rect)> {
     hits
 }
 
-/// Computed panel geometry for one frame.
 #[derive(Clone, Debug)]
 pub struct PanelLayout {
     pub sheet: Rect,
@@ -1243,27 +1170,27 @@ pub struct PanelLayout {
     pub foot_h: f32,
     pub settings_btn: Rect,
     pub done_btn: Rect,
-    /// Scrollable panes area (between tabs and foot).
+
     pub panes: Rect,
-    /// Pane scrollbar track (hit area along the panes' right edge).
+
     pub scrollbar: Rect,
     pub content_h: f32,
     pub tile_w: f32,
     pub tile_h: f32,
-    /// Gallery tiles with scroll applied, `(kind, variant, rect)`.
+
     pub tiles: Vec<(WidgetKind, String, Rect)>,
-    /// Category chips with horizontal scroll applied.
+
     pub chips: Vec<(String, Rect)>,
-    /// Placed rows `(uid, row, lock, remove)`.
+
     pub rows: Vec<(String, Rect, Rect, Rect)>,
     pub remove_all: Option<Rect>,
-    /// Behaviour rows `(pref key, row, switch)`.
+
     pub behaviors: Vec<(String, Rect, Rect)>,
-    /// Layouts tab tiles `(preset id, rect)`; empty outside the tab.
+
     pub layouts: Vec<(String, Rect)>,
     pub layout_last: Option<Rect>,
     pub layout_save: Option<Rect>,
-    /// Delete-confirmation bar (layouts tab, while a saved layout is doomed).
+
     pub layout_confirm: Option<Rect>,
     pub tile_gap: f32,
 }
@@ -1286,8 +1213,6 @@ pub const PANEL_BEHAVIORS: [(&'static str, &'static str, &'static str); 3] = [
     ),
 ];
 
-/// Panel sheet geometry (position follows reveal; content follows tab,
-/// query, category and scroll).
 #[allow(clippy::too_many_arguments)]
 pub fn panel_layout(
     panel: &PanelState,
@@ -1314,7 +1239,7 @@ pub fn panel_layout(
     };
     let inner_w = (sheet_w - pad * 2.0).max(1.0);
     let tiles_x = sheet.x + pad;
-    // Header (48): cookie mark, titles, close.
+
     let close_btn = Rect {
         x: sheet.right() - pad - dp(40.0),
         y: sheet.y + pad + dp(4.0),
@@ -1385,9 +1310,7 @@ pub fn panel_layout(
         h: dp(40.0),
     };
     let tile_w = ((inner_w - dp(10.0)) / 2.0).floor().max(dp(80.0));
-    // 190dp: 10dp inset + 106dp preview stage + name + up to two blurb
-    // lines, with the last line's box still inside the card. (178 clipped
-    // the second blurb line over the card's bottom edge.)
+
     let tile_h = dp(190.0);
     let tile_gap = dp(10.0);
 
@@ -1413,7 +1336,7 @@ pub fn panel_layout(
 
     match panel.tab {
         PanelTab::Add => {
-            // Chips row (horizontal scroll).
+
             let chip_y = panes.y + dp(14.0);
             let mut chip_x = tiles_x - panel.chip_scroll;
             let mut chip_entries: Vec<(String, f32)> = vec![("all".to_string(), dp(52.0))];
@@ -1430,13 +1353,13 @@ pub fn panel_layout(
                     w,
                     h: dp(32.0),
                 };
-                // Keep chips strictly inside the panel's inner horizontal bounds.
+
                 if rect.x >= tiles_x - 0.5 && rect.right() <= tiles_x + inner_w + 0.5 {
                     chips.push((id, rect));
                 }
                 chip_x += w + dp(6.0);
             }
-            // Gallery groups.
+
             let mut cursor = chip_y + dp(32.0) + dp(10.0) + dp(8.0);
             let query = panel.query.as_str();
             for kind in WidgetKind::ALL {
@@ -1615,17 +1538,14 @@ pub fn panel_layout(
 }
 
 fn query_matches(inst: &WidgetInstance, query: &str) -> bool {
-    // Lucid `PanelRow.visible` / `cardMatches`: the row's own face must
-    // match (the variant haystack already carries the kind's keywords).
+
     variant_matches_query(inst.kind, &inst.kind.variant_info(&inst.variant), query)
 }
 
-/// Whether the stashed last layout can come back (Lucid `canRestore`).
 pub fn can_restore(board: &WidgetBoard) -> bool {
     !board.last.is_empty() && (!board.preset.is_empty() || board.instances.is_empty())
 }
 
-/// One saved user layout as the panel lists it.
 #[derive(Clone, Debug)]
 pub struct UserPreset {
     pub id: String,
@@ -1633,7 +1553,6 @@ pub struct UserPreset {
     pub saved_ms: i64,
 }
 
-/// User presets from the board's `saved` entries (Lucid shape).
 pub fn user_presets(board: &WidgetBoard) -> Vec<UserPreset> {
     board
         .saved
@@ -1659,7 +1578,6 @@ pub fn user_presets(board: &WidgetBoard) -> Vec<UserPreset> {
         .collect()
 }
 
-/// One card of a preset/layout entry.
 #[derive(Clone, Debug)]
 pub struct PresetCard {
     pub kind: WidgetKind,
@@ -1674,8 +1592,6 @@ pub struct PresetCard {
     pub stretch: bool,
 }
 
-/// Reads preset cards from a Lucid-shaped entry list. Unknown kinds are
-/// skipped so foreign boards degrade gracefully.
 pub fn preset_cards(entries: &[serde_json::Value]) -> Vec<PresetCard> {
     let mut out = Vec::new();
     for entry in entries {
@@ -1729,7 +1645,6 @@ pub fn preset_cards(entries: &[serde_json::Value]) -> Vec<PresetCard> {
     out
 }
 
-/// Snapshot of the primary-screen cards as preset entries.
 pub fn snapshot_cards(board: &WidgetBoard, primary_screen: &str) -> Vec<serde_json::Value> {
     board
         .instances
@@ -1751,9 +1666,6 @@ pub fn snapshot_cards(board: &WidgetBoard, primary_screen: &str) -> Vec<serde_js
         .collect()
 }
 
-/// A built-in layout the panel offers. Only layouts made entirely of
-/// kinds Bwliss paints are listed; the rest of Lucid's catalogue preset
-/// list is a documented gap.
 #[derive(Clone, Copy, Debug)]
 pub struct BuiltinPreset {
     pub id: &'static str,
@@ -1848,7 +1760,6 @@ pub fn builtin_preset(id: &str) -> Option<BuiltinPreset> {
     builtin_presets().into_iter().find(|preset| preset.id == id)
 }
 
-/// Saved-layout entry for the board's `saved` list.
 pub fn make_user_preset(
     id: &str,
     name: &str,
@@ -1863,8 +1774,6 @@ pub fn make_user_preset(
     })
 }
 
-/// Cards a preset carries that hold user content (Lucid holds them back in
-/// the stash rather than deleting them with the layout).
 pub fn holds_content(inst: &WidgetInstance) -> bool {
     match inst.kind {
         WidgetKind::Github => !inst.opts.user.trim().is_empty(),
@@ -1874,7 +1783,6 @@ pub fn holds_content(inst: &WidgetInstance) -> bool {
     }
 }
 
-/// Instance-shaped stash entry for a card a preset took off.
 pub fn stash_entry(inst: &WidgetInstance) -> serde_json::Value {
     serde_json::json!({
         "uid": inst.uid,
@@ -1892,10 +1800,6 @@ pub fn stash_entry(inst: &WidgetInstance) -> serde_json::Value {
     })
 }
 
-/// Applies a preset/layout to the primary screen: stashes held-content
-/// cards, removes the rest, then places the preset cards. Returns the
-/// number of cards placed. Board coordinates are Lucid's 1920 canvas, so
-/// preset `x`/`y` land directly (stretch cards fill the board width).
 pub fn apply_layout(
     board: &mut WidgetBoard,
     cards: &[PresetCard],
@@ -1936,7 +1840,7 @@ pub fn apply_layout(
         board.set_position(&uid, card.wx, card.wy);
         board.set_zoom(&uid, card.zoom);
         board.set_pinned(&uid, card.pinned);
-        // Merge preset options over defaults, key by key.
+
         let keys = [
             "tone",
             "showMonthName",
@@ -2004,12 +1908,10 @@ pub fn apply_layout(
     placed
 }
 
-/// Bounded text for preset/uid-ish strings coming from saved boards.
 pub fn preset_text(value: &str, max: usize) -> String {
     bounded_text(value, max)
 }
 
-/// Computed empty-desktop menu geometry.
 #[derive(Clone, Debug)]
 pub struct DesktopLayout {
     pub card: Rect,
@@ -2122,7 +2024,7 @@ mod tests {
     #[test]
     fn menu_flips_and_clamps_on_screen() {
         let card = inst(WidgetKind::Clock, "stack");
-        // Bottom-right anchor: sheet flips left/up, stays on screen.
+
         let layout = menu_layout(
             &card,
             (1800.0, 1000.0),
@@ -2137,7 +2039,7 @@ mod tests {
         assert!(layout.card.right() <= 1920.0 - 8.0 + 0.01);
         assert!(layout.card.bottom() <= 1080.0 - 8.0 + 0.01);
         assert!(layout.card.x < 1800.0);
-        // Top-left anchor: sheet hangs down-right of the click.
+
         let layout = menu_layout(
             &card,
             (10.0, 10.0),
@@ -2157,7 +2059,7 @@ mod tests {
 
     #[test]
     fn menu_sections_follow_kind() {
-        // Bare glance line: no Colour, no options.
+
         let glance = inst(WidgetKind::Glance, "line");
         let layout = menu_layout(
             &glance,
@@ -2174,7 +2076,7 @@ mod tests {
         assert!(layout.tones.is_empty());
         assert!(layout.bools.is_empty() && layout.choices.is_empty());
         assert_eq!(layout.zoom_buttons.len(), 4);
-        // Visualiser: resizable size section instead of zoom steps.
+
         let vis = inst(WidgetKind::Visualiser, "bars");
         let layout = menu_layout(
             &vis,
@@ -2190,7 +2092,7 @@ mod tests {
         assert!(layout.zoom_buttons.is_empty());
         assert!(layout.full_width.is_some() && layout.reset_size.is_some());
         assert!(!layout.bools.is_empty());
-        // Hit-testing agrees with painted rects.
+
         let (key, row, _) = &layout.bools[0];
         assert_eq!(
             menu_hit(&layout, row.cx(), row.cy()),
@@ -2222,16 +2124,16 @@ mod tests {
         let layout = panel_layout(&panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         assert_eq!(layout.behaviors.len(), 3);
         panel.tab = PanelTab::Add;
-        // Closed reveal slides the sheet off the left edge.
+
         panel.reveal.snap_to(0.0);
         let layout = panel_layout(&panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         assert!(layout.sheet.right() <= 12.0 + 1.0);
-        // Search filters tiles.
+
         panel.reveal.snap_to(1.0);
         panel.query = "banana".to_string();
         let layout = panel_layout(&panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
         assert!(layout.tiles.is_empty());
-        // Category filter keeps one kind.
+
         panel.query.clear();
         panel.category = Some(WidgetKind::Clock);
         let layout = panel_layout(&panel, &board, 1920.0, 1080.0, 1.0, "DP-1");
@@ -2253,7 +2155,7 @@ mod tests {
         let layout = desktop_layout(&state, 1920.0, 1080.0, 1.0, [0.0, 0.0, 0.0, 0.0]);
         assert!(layout.card.right() <= 1920.0 - 10.0 + 0.01);
         assert_eq!(layout.rows.len(), 2);
-        // Reserved top strip pushes the card below the bar.
+
         let layout = desktop_layout(&state, 1920.0, 1080.0, 1.0, [0.0, 120.0, 0.0, 0.0]);
         assert!(layout.card.y >= 130.0 - 0.01);
     }
@@ -2267,8 +2169,7 @@ mod tests {
         assert!(layout.disabled[4] && layout.disabled[5]);
         let layout = toolbar_layout(1920.0, 1080.0, 1.0, false, 0.0, 80.0, true, true);
         assert!(!layout.disabled[4] && !layout.disabled[5]);
-        // Lead is sized to its subtext (Lucid implicit width), so the
-        // hint fits before the Bar tool instead of running under it.
+
         let sub_w = bwliss_shell::widget_paint::text_width(
             "Drag to move · right-click for options",
             11.0,
@@ -2279,7 +2180,7 @@ mod tests {
             "lead {} sub {sub_w}",
             layout.lead.w
         );
-        // Bottom bar: pill drops from the top edge.
+
         let top = toolbar_layout(1920.0, 1080.0, 1.0, true, 100.0, 0.0, true, true);
         assert_eq!(top.pill.y, 120.0);
     }

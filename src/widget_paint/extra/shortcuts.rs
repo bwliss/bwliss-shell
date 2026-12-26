@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Shortcuts widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `ShortcutsWidget.qml`: expressive shapes straight
-//! on the wallpaper with mixed atTone fills (or the picked tone), a row
-//! of circular chips blooming into cookie9 under the pointer, and a
-//! folder grid with faint accent shapes and names. Hover rotation/scale
-//! use ctx.hover_progress (pressed states are not in the draw list).
+//! Painting for the Shortcuts widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Shortcuts
-// ---------------------------------------------------------------------------
 
 fn shortcut_slice(inst: &WidgetInstance, ctx: &PaintContext<'_>) -> Vec<ShortcutApp> {
     let start = inst.opts.shortcut_start as usize;
@@ -31,7 +21,6 @@ const SHORTCUT_SHAPES: [MaterialShape; 4] = [
     MaterialShape::Pentagon,
 ];
 
-/// Lucid mixed fills/inks per index, or the picked tone for every shape.
 fn shortcut_fill(
     i: usize,
     inst: &WidgetInstance,
@@ -107,8 +96,6 @@ fn paint_shortcuts_empty(canvas: &mut Canvas, style: &Style, bare_white: bool) {
     }
 }
 
-/// App glyph in a `box_d` square: themed image when the icon is a path,
-/// otherwise the initial letter (Lucid AppGlyph).
 fn paint_app_glyph(
     canvas: &mut Canvas,
     app: &ShortcutApp,

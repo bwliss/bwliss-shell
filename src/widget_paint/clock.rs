@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Clock widget painting.
-//!
-//! Transcribed from Lucid `lucidwidgets/ClockWidget.qml`: every variant
-//! paints its own geometry here (stack/digital were already native; the
-//! rest previously fell back to a centred `H:MM`). The shape face's
-//! per-second turn and the dial's hand/dot glides are derived from the
-//! sub-second frame fraction, matching Lucid's rotation behaviours.
-//! The poster face uses the sans family bold — Lucid's bundled
-//! `LucidPoster.ttf` is not part of the Bwliss assets.
 
 use super::*;
 
@@ -34,26 +26,20 @@ pub fn paint_clock(
     }
 }
 
-/// Clockwise-from-twelve direction for a hand angle in degrees.
 fn hand_dir(angle_deg: f32) -> (f32, f32) {
     let a = angle_deg.to_radians();
     (a.sin(), -a.cos())
 }
 
-/// Capsule hand polygon: rounded ends, a `width / 2` tail behind the
-/// centre and the tip at `len` from the centre. `angle_deg` is
-/// clockwise from twelve o'clock. (Lucid hands are radius-half-width
-/// rects anchored so the tail sits width/2 below centre.)
 fn hand_polygon(cx: f32, cy: f32, len: f32, width: f32, angle_deg: f32) -> Vec<(f32, f32)> {
     let (dx, dy) = hand_dir(angle_deg);
-    // Perpendicular to (dx, dy) is (-dy, dx).
+
     let (qx, qy) = (-dy, dx);
     let hw = (width * 0.5).max(0.5);
     let at = |u: f32, v: f32| (cx + dx * u + qx * v, cy + dy * u + qy * v);
     let tip_u = (len - hw).max(0.0);
     let mut pts = Vec::new();
-    // Left side from the tail centre to the tip centre, tip cap, right
-    // side back, tail cap.
+
     pts.push(at(0.0, hw));
     pts.push(at(tip_u, hw));
     for i in 1..7 {
@@ -143,8 +129,6 @@ pub fn paint_clock_stack(
     let group_y = ((canvas.h - group_h) / 2.0).round() - (unit * 0.02).round();
     let center_x = canvas.w * 0.5;
 
-    // Lucid stack: weight 620, tabular, letterSpacing -round(unit*0.03)
-    // with matching right padding so the tightened run stays centred.
     let tracking_em = -(unit * 0.03).round() / unit;
     let hour_text = clock_hour_text(now, use_24h);
     let minute_text = clock_minute_text(now);
@@ -203,9 +187,7 @@ pub fn paint_clock_digital(
     use_24h: bool,
     world_24h: bool,
 ) {
-    // Lucid digital: 74dp weight 620 tabular at (22, 10)dp; the side
-    // column (seconds titleMedium accent over AM/PM labelLarge dim,
-    // spacing 0) is pinned to the time's bottom edge less 16dp.
+
     let time_size = canvas.u(74.0);
     let time_text = format!(
         "{}:{}",
@@ -232,9 +214,7 @@ pub fn paint_clock_digital(
         0.0
     }) + (if use_24h { 0.0 } else { line_height(ampm_size) });
     if col_h > 0.0 {
-        // 7dp off the digits: the tabular estimate now matches the
-        // rendered advance within ~3px at 74dp, so this reads as a
-        // deliberate gap without the badge floating away from the time.
+
         let side_x = x + tabular_text_width(&time_text, time_size, 620, 0.0) + canvas.u(7.0);
         let col_bottom = time_cy + line_height(time_size) * 0.5 - canvas.u(16.0);
         let mut top = col_bottom - col_h;
@@ -289,9 +269,7 @@ pub fn paint_clock_analog(
     ctx: &PaintContext<'_>,
     now: DateTime,
 ) {
-    // Lucid analog: cookie12 face inset 12dp, ticks at r-16dp (7dp every
-    // third, 4dp else), chunky hands, accent seconds dot, and a date
-    // window standing in for the 3 given the date is shown.
+
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
     let r = (canvas.w.min(canvas.h) * 0.5 - canvas.u(12.0)).max(1.0);
@@ -348,15 +326,12 @@ pub fn paint_clock_analog(
             None,
         );
     }
-    // Smooth minute advance from the eased second hand (260ms OutBack,
-    // reduced-motion snaps), not a per-second step; the hour hand
-    // follows the eased minute angle so it glides across the hour too.
+
     let ms_into_second = (ctx.data.frame_ms % 1000) as u32;
     let second_angle = eased_second_angle_deg(now.second, ms_into_second, ctx.reduced_motion);
     let minute_angle = f32::from(now.minute) * 6.0 + second_angle / 60.0;
     let hour_angle = f32::from(now.hour % 12) * 30.0 + minute_angle / 12.0;
-    // Lucid rect heights 0.52r/0.8r anchored width/2 above centre, so
-    // the tips land at height - width/2 with a width/2 tail.
+
     canvas.polygon(
         hand_polygon(
             cx,
@@ -395,18 +370,13 @@ pub fn paint_clock_shape(
     now: DateTime,
     use_24h: bool,
 ) {
-    // Lucid shape: one big MaterialShape (the `shape` option, cookie9
-    // default) at min(w,h)-18dp, time 56dp/640 tabular in fgInkAccent
-    // over the date (labelLarge, 80% fg), column spacing -4dp. With
-    // seconds on, the shape turns one step per second (500ms spatial
-    // glide in QML); the text stays upright.
+
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
     let size = (canvas.w.min(canvas.h) - canvas.u(18.0)).max(1.0);
     let shape = MaterialShape::from_id(&inst.opts.shape).unwrap_or(MaterialShape::Cookie9Sided);
     let rotation = if inst.opts.seconds {
-        // Lucid: 500ms spatial glide to the next second step; snaps
-        // straight there under reduced motion (glint::motion::ease_step).
+
         let frac = (ctx.data.frame_ms % 1000) as f32 / 1000.0;
         let target = f32::from(now.second) * 6.0;
         glint::motion::ease_step(target - 6.0, target, frac, 0.5, ctx.reduced_motion)
@@ -466,10 +436,7 @@ pub fn paint_clock_minimal(
     now: DateTime,
     use_24h: bool,
 ) {
-    // Lucid minimal: white ShadowText on the wallpaper — time 58dp/600
-    // with AM/PM 18dp pinned low beside it, date 15dp/520 at 85% under,
-    // column spacing -6dp, left margin 6dp. ShadowText carries no
-    // tabular feature, so these stay plain shadow text.
+
     let time_size = canvas.u(58.0);
     let time_text = format!(
         "{}:{}",
@@ -500,9 +467,7 @@ pub fn paint_clock_minimal(
     );
     if !use_24h {
         let ampm_size = canvas.u(18.0);
-        // Anchored to the time row's bottom with a 12dp lift, 8dp clear of
-        // the digits' measured run (the proportional estimate now tracks
-        // the real advance within a pixel at 58dp).
+
         canvas.shadow_text(
             x + time_w + canvas.u(8.0),
             top + time_lh - canvas.u(12.0) - line_height(ampm_size) * 0.5,
@@ -539,23 +504,14 @@ pub fn paint_clock_oval(
     now: DateTime,
     use_24h: bool,
 ) {
-    // Lucid oval: round face of the tone fill, an accent band 84% x 38%
-    // across it with the time (0.2d, 640, tabular) in fgInkAccent, the
-    // weekday (titleSmall) over the band and the date under it.
+
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
     let d = canvas.w.min(canvas.h).max(1.0);
     let face_fill = with_alpha(style.card_fill, 1.0);
-    // The face is a rounded rect, not the circle polygon: the scene
-    // composites shapes after rects, so a polygon face painted over
-    // the rect band below and swallowed the pill entirely. A pill
-    // rect at radius d/2 is the same circle, in painter order.
+
     canvas.rect(cx - d * 0.5, cy - d * 0.5, d, d, d * 0.5, face_fill);
-    // Keep the band visibly off the face: a light scheme's primary sits
-    // at tone ~40 over the tone-30 face, and a punched/dark primary can
-    // land on the face tone entirely, swallowing the pill. Push the
-    // band tone at least 17 L* away from the face (Lucid direction:
-    // upward, toward its lighter accent) at the accent's own hue.
+
     let face_tone = lucid_tone_of(rgb8(face_fill));
     let accent_tone = lucid_tone_of(rgb8(style.accent));
     let band_tone = if (accent_tone - face_tone).abs() >= 17.0 {
@@ -575,8 +531,7 @@ pub fn paint_clock_oval(
         band_h * 0.5,
         band_fill,
     );
-    // On-fill ink follows the band actually painted: pale over a deep
-    // band, deep over a pale one (Lucid fgInkAccent = fgOnFill).
+
     let band_ink = rgba(
         lucid_at_tone(
             rgb8(style.fg_accent),
@@ -651,9 +606,7 @@ pub fn paint_clock_dial(
     ctx: &PaintContext<'_>,
     now: DateTime,
 ) {
-    // Lucid dial: cookie12 face of the tone fill, two bold hands
-    // (minute a tone-step off the accent, hour in ink), and — unless the
-    // `dot` option is off — a seconds dot riding at 0.72r.
+
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
     let d = canvas.w.min(canvas.h).max(1.0);
@@ -672,9 +625,7 @@ pub fn paint_clock_dial(
         1.0,
     );
     let hand_w = (r * 0.16).round().max(1.0);
-    // Lucid glides each minute step over 350ms (fast spatial) and the
-    // seconds dot over 180ms; derive the glide from the sub-second
-    // fraction of frame_ms so static paints land near the end angles.
+
     let frac = (ctx.data.frame_ms % 1000) as f32 / 1000.0;
     let elapsed_in_minute = f32::from(now.second) + frac;
     let minute_target = f32::from(now.minute) * 6.0;
@@ -693,8 +644,7 @@ pub fn paint_clock_dial(
         0.35,
         ctx.reduced_motion,
     );
-    // Rect heights 0.68r/0.42r + width/2 anchored width/2 above centre,
-    // so the tips land at 0.68r/0.42r with a width/2 tail.
+
     canvas.polygon(
         hand_polygon(cx, cy, (r * 0.68).round().max(1.0), hand_w, minute_angle),
         minute_ink,
@@ -732,10 +682,7 @@ pub fn paint_clock_poster(
     now: DateTime,
     use_24h: bool,
 ) {
-    // Lucid poster: hour over minute in huge figures on the wallpaper,
-    // sized so the 0.7em cap height pair plus the 0.056em gap fits the
-    // card. White unless an explicit tone says accent (see module note
-    // on the missing LucidPoster face).
+
     let px = (((canvas.h - canvas.u(16.0)) / (0.7 * 2.0 + 0.056))
         .min((canvas.w - canvas.u(16.0)) / 1.18))
     .round()
@@ -743,12 +690,7 @@ pub fn paint_clock_poster(
     let cap_h = px * 0.7;
     let gap = px * 0.056;
     let headroom = ((canvas.h - cap_h * 2.0 - gap) / 2.0).max(0.0);
-    // Centre by line box: Bwliss text centres on its line-height box,
-    // Lucid on tight ink; the 1.32 line factor overshoots, so shrink
-    // the effective centre span to the cap pair the QML lays out.
-    // Lucid: an explicit tone paints in that tone's accent ink
-    // (the minimal/poster style early-return would otherwise always
-    // hand back the primary accent).
+
     let figure = match inst.opts.tone {
         Tone::Secondary => style.secondary,
         Tone::Tertiary => style.tertiary,
@@ -756,8 +698,7 @@ pub fn paint_clock_poster(
         _ => WHITE,
     };
     let cx = canvas.w * 0.5;
-    // Baseline-ish placement: text_at centres on the line box, whose
-    // ink sits roughly centred for these lining figures.
+
     canvas.text_at(
         cx,
         headroom + cap_h * 0.5 + (line_height(px) - px) * 0.5,
@@ -780,8 +721,6 @@ pub fn paint_clock_poster(
     );
 }
 
-/// Zone presets for the world variant. Offsets are computed
-/// DST-aware per instant via `zone_offset_minutes` (Lucid asks `date`).
 const WORLD_ZONE_SETS: &[&[&str]; 3] = &[
     &["Europe/London", "Europe/Paris", "Europe/Moscow"],
     &["America/New_York", "America/Chicago", "America/Los_Angeles"],
@@ -810,17 +749,13 @@ pub fn paint_clock_world(
     now: DateTime,
     use_24h: bool,
 ) {
-    // Lucid world: three city rows (12dp margins, 3dp spacing), each a
-    // faint ink wash with city + day/offset at left and the time at
-    // right (first row in accent). `mine` needs the user's configured
-    // cities, which WidgetData does not carry; it falls back to eu.
+
     let zones: &[&str] = match inst.opts.zones.as_str() {
         "us" => WORLD_ZONE_SETS[1],
         "asia" => WORLD_ZONE_SETS[2],
         _ => WORLD_ZONE_SETS[0],
     };
-    // Recover the true unix instant from the local civil `now` with one
-    // refinement pass over the local offset.
+
     let naive = now.naive_unix_seconds();
     let local_off_1 = local_utc_offset_minutes(naive);
     let unix_now = naive - i64::from(local_off_1) * 60;

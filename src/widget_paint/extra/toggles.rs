@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Toggles widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `TogglesWidget.qml`: shapes morph circle→lit shape
-//! as they come on (static end-states here; the morph/spin-in needs
-//! toggle animation state), row buttons morph circle→square, and tiles
-//! are solid accent pills while on. Hover swell uses hover_progress.
+//! Painting for the Toggles widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Toggles
-// ---------------------------------------------------------------------------
 
 fn default_toggle_info(key: &str) -> ToggleInfo {
     let (icon, state) = match key {
@@ -98,7 +89,7 @@ fn paint_toggles_shapes(
 ) {
     let infos = resolved_toggles(inst, ctx);
     let gap = canvas.u(10.0);
-    // Lucid cell comes from the width only: floor((w - spacing) / 2).
+
     let cell = ((canvas.w - gap) * 0.5).floor().max(1.0);
     let grid_w = cell * 2.0 + gap;
     let ox = (canvas.w - grid_w) * 0.5;
@@ -141,7 +132,7 @@ fn paint_toggles_row(
     let infos = resolved_toggles(inst, ctx);
     let n = infos.len().max(1) as f32;
     let gap = canvas.u(10.0);
-    // Centred row of 60dp buttons (shrunk only if the card cannot fit them).
+
     let btn = canvas
         .u(60.0)
         .min(((canvas.w - gap * (n - 1.0)) / n).max(1.0));
@@ -194,7 +185,7 @@ fn paint_toggles_tiles(
             (with_alpha(style.ink, 0.08), tile_h * 0.5)
         };
         canvas.rect(x, y, tile_w, tile_h, radius.min(tile_h * 0.5), fill);
-        // Icon chip: 40dp circle, fg wash while on, ink wash while off.
+
         let chip = canvas.u(40.0);
         let chip_cx = x + canvas.u(12.0) + chip * 0.5;
         let chip_fill = if info.on {
@@ -205,7 +196,7 @@ fn paint_toggles_tiles(
         canvas.circle(chip_cx, cy, chip * 0.5, chip_fill);
         let ink = if info.on { style.fg_accent } else { style.ink };
         canvas.icon_centered(info.icon, chip_cx, cy, canvas.u(20.0), ink, 1.0);
-        // Label over state, vertically centred in the tile.
+
         let text_x = x + canvas.u(12.0) + chip + canvas.u(10.0);
         let text_w = (x + tile_w - canvas.u(12.0) - text_x).max(1.0);
         let label_size = canvas.u(14.0);

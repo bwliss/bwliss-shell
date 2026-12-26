@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Desktop visualiser consumer backed by `status::shared_visualizer()`.
+//! Desktop visualiser consumer backed by.
+
 use super::*;
 use bwliss_shell::status::{shared_visualizer, VisualizerFrame, VISUALIZER_CONSUMER_WIDGET};
 
-/// Lucid's cava config: raw ASCII bands 0..100, one line per frame.
 pub fn cava_conf_text(bands: usize) -> String {
     let bands = bands.clamp(CAVA_MIN_BANDS, VISUALISER_MAX_BANDS);
     format!(
@@ -15,8 +15,6 @@ pub fn cava_conf_text(bands: usize) -> String {
     )
 }
 
-/// Parses one cava frame, normalising 0..100 to 0..1 and applying Lucid's
-/// beat jump/ramp fall smoothing against the previous frame.
 pub fn parse_cava_frame(line: &str, previous: &[f32]) -> Vec<f32> {
     let mut out = Vec::new();
     for token in line.split_whitespace().take(VISUALISER_MAX_BANDS) {
@@ -42,17 +40,12 @@ pub fn parse_cava_frame(line: &str, previous: &[f32]) -> Vec<f32> {
     out
 }
 
-/// Exponential settle decay: bars glide to zero after the stream
-/// goes silent instead of vanishing in one frame. `from` is the
-/// level snapshot at settle start; `tau` is the decay time constant.
 pub fn settle_levels(from: &[f32], elapsed: Duration) -> Vec<f32> {
     const TAU_MS: f32 = 180.0;
     let k = (-(elapsed.as_secs_f32() * 1000.0) / TAU_MS).exp();
     from.iter().map(|v| (v * k).clamp(0.0, 1.0)).collect()
 }
 
-/// Widget-side consumer handle over the single process-wide visualiser
-/// sampler so the desktop widget and media dialog share one cava/parec stream.
 pub struct VisualiserSampler {
     bands: usize,
     running: bool,
@@ -60,7 +53,7 @@ pub struct VisualiserSampler {
     levels: Vec<f32>,
     last_motion: Option<Instant>,
     active: bool,
-    /// (start, snapshot) while bars decay to rest after silence.
+
     settling: Option<(Instant, Vec<f32>)>,
 }
 
@@ -101,8 +94,6 @@ impl VisualiserSampler {
         shared.is_running()
     }
 
-    /// Reads the newest shared frame and returns the visualiser snapshot.
-    /// `active` stays true for 500ms after the last movement, matching Cava.qml.
     pub fn poll(&mut self, now: Instant) -> Option<VisualiserData> {
         let mut changed = false;
         if self.running {
@@ -120,8 +111,7 @@ impl VisualiserSampler {
                     self.levels = frame.levels.to_vec();
                     changed = true;
                 } else if self.settling.is_none() {
-                    // Near-silent frame: keep the last visible levels
-                    // (the settle decay below glides them to rest).
+
                     self.levels = frame.levels.to_vec();
                     changed = true;
                 }
@@ -137,7 +127,7 @@ impl VisualiserSampler {
                 if self.levels.is_empty() {
                     self.active = false;
                 } else {
-                    // Begin the smooth settle instead of clearing.
+
                     self.settling = Some((now, self.levels.clone()));
                 }
             }

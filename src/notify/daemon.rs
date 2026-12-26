@@ -3,29 +3,25 @@
 
 use super::*;
 
-/// Events published by the D-Bus notification service.
 #[derive(Clone, Debug)]
 pub enum NotifyEvent {
-    /// The shared store changed; re-render popups/center from this snapshot.
+
     StoreChanged(Arc<NotificationStoreSnapshot>),
-    /// The shell invoked a notification action. The D-Bus `ActionInvoked`
-    /// signal has already been emitted.
+
     ActionInvoked {
-        /// Notification id.
+
         id: u32,
-        /// Action key that was invoked.
+
         key: String,
     },
-    /// A notification closed (expired, dismissed, or closed by a D-Bus call).
-    /// The D-Bus `NotificationClosed` signal has already been emitted.
+
     Closed {
-        /// Notification id.
+
         id: u32,
-        /// freedesktop close reason (see [`NotificationCloseReason`]).
+
         reason: u32,
     },
-    /// A deduplicated service error (for example the session bus was
-    /// unavailable when the service thread started).
+
     Error(String),
 }
 
@@ -33,11 +29,6 @@ pub enum ControlMessage {
     Shutdown,
 }
 
-/// Shell-side handle to the shared notification store and D-Bus service.
-///
-/// Clamp/expiry operations mutate the model immediately and publish events;
-/// call [`NotificationHandle::tick_expired`] periodically (or on a timer) to
-/// expire timeouts.
 pub struct NotificationHandle {
     state: Arc<Mutex<NotificationStore>>,
     events: Sender<NotifyEvent>,
@@ -47,15 +38,12 @@ pub struct NotificationHandle {
 }
 
 impl NotificationHandle {
-    /// Return the current store snapshot.
+
     pub fn snapshot(&self) -> NotificationStoreSnapshot {
         let store = lock_state(&self.state);
         store.snapshot()
     }
 
-    /// Submit a notification directly to the shared model (normally D-Bus
-    /// `Notify` drives this; exposed for local integrations/tests). Emits
-    /// `StoreChanged`.
     pub fn notify(&self, input: NotificationInput, now: u64) -> NotifyOutcome {
         let (outcome, snapshot) = {
             let mut store = lock_state(&self.state);
@@ -66,14 +54,10 @@ impl NotificationHandle {
         outcome
     }
 
-    /// Close notification `id` as dismissed by the user (reason `2`). Returns
-    /// `true` when an active notification was closed. Duplicate/unknown closes
-    /// are no-ops.
     pub fn close(&self, id: u32) -> bool {
         self.close_with_reason(id, NotificationCloseReason::DISMISSED)
     }
 
-    /// Hide a single popup without closing the notification (Lucid popupDrop).
     pub fn drop_popup(&self, id: u32) -> bool {
         let snapshot = {
             let mut store = lock_state(&self.state);
@@ -86,7 +70,6 @@ impl NotificationHandle {
         true
     }
 
-    /// Hide every visible popup while keeping notifications in history.
     pub fn hide_popups(&self) {
         let snapshot = {
             let mut store = lock_state(&self.state);
@@ -99,11 +82,6 @@ impl NotificationHandle {
         self.publish_store_changed(snapshot);
     }
 
-    /// Close notification `id` with an explicit freedesktop close reason.
-    /// Emits `NotificationClosed` on the bus plus `Closed` and `StoreChanged`
-    /// events on success. An entry whose popup already expired already
-    /// emitted `NotificationClosed(EXPIRED)`, so removing it from history
-    /// does not emit a second close signal/event.
     pub fn close_with_reason(&self, id: u32, reason: u32) -> bool {
         let now = now_ms();
         let (snapshot, emit_closed) = {
@@ -122,12 +100,6 @@ impl NotificationHandle {
         true
     }
 
-    /// Invoke action `key` on notification `id`.
-    ///
-    /// Only active notifications carrying that action key are accepted.
-    /// On success emits `ActionInvoked` on the bus and an `ActionInvoked`
-    /// event. Returns `false` for unknown/closed ids, unknown keys, or
-    /// duplicate invocations after the notification was closed.
     pub fn invoke_action(&self, id: u32, key: &str) -> bool {
         {
             let store = lock_state(&self.state);
@@ -143,8 +115,6 @@ impl NotificationHandle {
         true
     }
 
-    /// Enable or disable do-not-disturb. Emits `StoreChanged` when the flag
-    /// changes.
     pub fn set_dnd(&self, enabled: bool) {
         let snapshot = {
             let mut store = lock_state(&self.state);
@@ -157,7 +127,6 @@ impl NotificationHandle {
         self.publish_store_changed(snapshot);
     }
 
-    /// Apply shell-computed silencing from quiet hours or fullscreen DND.
     pub fn set_silenced(&self, silenced: bool) {
         let snapshot = {
             let mut store = lock_state(&self.state);
@@ -171,9 +140,6 @@ impl NotificationHandle {
         }
     }
 
-    /// Send an inline reply for notification `id`: invokes an available reply
-    /// action, emits the freedesktop-compatible `NotificationReplied` signal
-    /// and closes the notification's popup.
     pub fn reply(&self, id: u32, text: &str) -> bool {
         let text = text.trim();
         if text.is_empty() {
@@ -217,7 +183,6 @@ impl NotificationHandle {
         true
     }
 
-    /// Close every active notification from `app` (case-insensitive).
     pub fn close_app(&self, app: &str) -> usize {
         let app = app.trim().to_lowercase();
         if app.is_empty() {
@@ -244,8 +209,6 @@ impl NotificationHandle {
         closed
     }
 
-    /// Apply updated notification preferences to the shared store. Emits
-    /// `StoreChanged` when the resulting snapshot differs.
     pub fn apply_prefs(&self, prefs: &NotificationPrefs) {
         let (changed, snapshot) = {
             let mut store = lock_state(&self.state);
@@ -259,8 +222,6 @@ impl NotificationHandle {
         }
     }
 
-    /// Mark all notifications as read and emit `StoreChanged` if anything
-    /// changed.
     pub fn mark_seen(&self) {
         let snapshot = {
             let mut store = lock_state(&self.state);
@@ -273,8 +234,6 @@ impl NotificationHandle {
         self.publish_store_changed(snapshot);
     }
 
-    /// Clear notification history and popups, emitting `StoreChanged` when
-    /// anything was removed.
     pub fn clear(&self) {
         let snapshot = {
             let mut store = lock_state(&self.state);
@@ -287,17 +246,11 @@ impl NotificationHandle {
         self.publish_store_changed(snapshot);
     }
 
-    /// Freeze or resume active popup expiry clocks at `now`. Preserves the
-    /// remaining timeout for each popup and emits no snapshot change.
     pub fn set_popup_expiry_paused(&self, paused: bool, now: u64) {
         let mut store = lock_state(&self.state);
         store.set_popup_expiry_paused(paused, now);
     }
 
-    /// Expire timed-out popups at `now`. Each newly expired notification
-    /// emits D-Bus `NotificationClosed` plus `Closed { id, reason: 1 }` once,
-    /// then one `StoreChanged`; the entry stays in history and unread.
-    /// Returns the expired `(id, reason)` pairs oldest first.
     pub fn tick_expired(&self, now: u64) -> Vec<(u32, u32)> {
         let (expired, snapshot) = {
             let mut store = lock_state(&self.state);
@@ -370,33 +323,19 @@ impl NotificationHandle {
 
 impl Drop for NotificationHandle {
     fn drop(&mut self) {
-        // Best effort: never join the thread here. The service thread wakes
-        // from recv_timeout, closes its connection, and exits on its own.
+
         let _ = self.shutdown.send(ControlMessage::Shutdown);
     }
 }
 
-/// Entry point for spawning the native freedesktop notification daemon.
 pub struct NotificationService;
 
 impl NotificationService {
-    /// Spawn the background D-Bus service thread and return a shell handle
-    /// plus an event receiver.
-    ///
-    /// The thread owns the blocking zbus connection and requests the
-    /// `org.freedesktop.Notifications` name. If the session bus is
-    /// unavailable (or the name cannot be acquired), the thread emits a
-    /// single deduplicated [`NotifyEvent::Error`] and exits quietly without
-    /// panicking; the returned handle still drives the local model.
-    ///
-    /// Dropping the handle requests shutdown via the control channel without
-    /// joining/blocking.
+
     pub fn spawn() -> (NotificationHandle, Receiver<NotifyEvent>) {
         Self::spawn_with_store(NotificationStore::new())
     }
 
-    /// Spawn the daemon with effective notification preferences applied before
-    /// the D-Bus name is requested.
     pub fn spawn_with_prefs(
         prefs: impl std::borrow::Borrow<NotificationPrefs>,
     ) -> (NotificationHandle, Receiver<NotifyEvent>) {
@@ -469,8 +408,7 @@ pub fn run_service_thread(
                 &last_error,
                 format!("notification service unavailable: {error}"),
             );
-            // Keep the thread parked until shutdown/disconnect so no sender
-            // or receiver state is left dangling; waking is prompt.
+
             match control_rx.recv() {
                 Ok(ControlMessage::Shutdown) | Err(_) => return,
             }
@@ -541,7 +479,7 @@ pub struct NotificationsInterface {
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl NotificationsInterface {
-    /// Return the capabilities honestly implemented by this server.
+
     fn get_capabilities(&self) -> Vec<String> {
         vec![
             "actions".to_string(),
@@ -551,7 +489,6 @@ impl NotificationsInterface {
         ]
     }
 
-    /// freedesktop `Notify` method.
     #[allow(clippy::too_many_arguments)]
     fn notify(
         &self,
@@ -584,10 +521,6 @@ impl NotificationsInterface {
         outcome.id
     }
 
-    /// freedesktop `CloseNotification` method. Emits `NotificationClosed`
-    /// with reason 3 when an active notification was closed. An already
-    /// expired entry already emitted `NotificationClosed(EXPIRED)`, so it
-    /// is removed from history without a duplicate signal.
     async fn close_notification(&self, id: u32, #[zbus(connection)] connection: &zbus::Connection) {
         let now = now_ms();
         let (snapshot, emit_closed) = {
@@ -623,8 +556,6 @@ impl NotificationsInterface {
         let _ = self.events.send(NotifyEvent::StoreChanged(snapshot));
     }
 
-    /// freedesktop `GetServerInformation` method:
-    /// `(name, vendor, version, spec_version)`.
     fn get_server_information(&self) -> (String, String, String, String) {
         (
             "Bwliss".to_string(),
@@ -634,7 +565,6 @@ impl NotificationsInterface {
         )
     }
 
-    /// Signal: a notification closed with a freedesktop reason.
     #[zbus(signal)]
     async fn notification_closed(
         signal_emitter: &zbus::object_server::SignalEmitter<'_>,
@@ -642,7 +572,6 @@ impl NotificationsInterface {
         reason: u32,
     ) -> zbus::Result<()>;
 
-    /// Signal: a notification action was invoked.
     #[zbus(signal)]
     async fn action_invoked(
         signal_emitter: &zbus::object_server::SignalEmitter<'_>,
@@ -650,7 +579,6 @@ impl NotificationsInterface {
         action_key: String,
     ) -> zbus::Result<()>;
 
-    /// Signal: an inline reply was sent for a notification.
     #[zbus(signal)]
     async fn notification_replied(
         signal_emitter: &zbus::object_server::SignalEmitter<'_>,
@@ -696,7 +624,7 @@ mod tests {
             ),
             1_000,
         );
-        // Drain the arrival StoreChanged.
+
         while events_rx.try_recv().is_ok() {}
         assert_eq!(handle.tick_expired(1_749), Vec::new());
         assert_eq!(

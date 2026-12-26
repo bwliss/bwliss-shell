@@ -21,10 +21,10 @@ pub use systematics::{
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SystemStatus {
     pub audio: Option<AudioStatus>,
-    /// Default capture source volume/mute (`wpctl get-volume @DEFAULT_AUDIO_SOURCE@`).
+
     pub mic: Option<AudioStatus>,
     pub network: Option<NetworkStatus>,
-    /// Wi-Fi radio state parsed from `nmcli radio wifi`.
+
     pub wifi_enabled: Option<bool>,
     pub bluetooth: Option<BluetoothStatus>,
     pub battery: Option<BatteryStatus>,

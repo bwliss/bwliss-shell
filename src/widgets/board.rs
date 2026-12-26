@@ -38,8 +38,7 @@ impl WidgetBoard {
                     .and_then(Value::as_str)
                     .and_then(WidgetKind::parse)
                 else {
-                    // Unknown/future widget type: keep the entry verbatim
-                    // so saving never deletes the user's saved widget.
+
                     if unknown_instances.len() < 64 {
                         unknown_instances.push(Value::Object(entry.clone()));
                     }
@@ -143,7 +142,6 @@ impl WidgetBoard {
         Self::parse(&bytes)
     }
 
-    /// Reads the Bwliss copy if present, otherwise the read-only Lucid board.
     pub fn load_default() -> Result<Self, String> {
         let paths = widget_config_paths();
         if paths.is_empty() {
@@ -224,7 +222,6 @@ impl WidgetBoard {
         Ok(text)
     }
 
-    /// Writes the board atomically to `path`, creating parent directories.
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
         let text = self.to_json_string()?;
         let parent = path
@@ -285,8 +282,6 @@ impl WidgetBoard {
         Self::load_default()
     }
 
-    /// Persists to Bwliss's config file (`$XDG_CONFIG_HOME/bwliss/widgets.json`
-    /// or the `BWLISS_WIDGET_CONFIG` override), never to Lucid's read-only path.
     pub fn save_default(&self) -> Result<PathBuf, String> {
         let path = bwliss_config_path()
             .ok_or_else(|| "no home directory for widget config".to_string())?;
@@ -314,8 +309,6 @@ impl WidgetBoard {
             .saturating_add(1)
     }
 
-    /// Adds a widget with Lucid's default variant/size/options. Returns its uid,
-    /// or `None` when the board is at Lucid's 20-card capacity.
     pub fn add_widget(
         &mut self,
         kind: WidgetKind,
@@ -530,7 +523,7 @@ impl WidgetBoard {
                     opts.density = density;
                 }
             }
-            // Shared key: visualiser tint vs the legacy notes tint.
+
             "tint" => {
                 if is_notes {
                     opts.note_tint = bounded_text(value, 32);
@@ -546,7 +539,7 @@ impl WidgetBoard {
             "seconds" => opts.seconds = parse_bool(value, opts.seconds),
             "dot" => opts.dot = parse_bool(value, opts.dot),
             "showDate" => {
-                // Shared key: clock reads `show_date`, photo `photo_show_date`.
+
                 let v = parse_bool(value, opts.show_date);
                 opts.show_date = v;
                 opts.photo_show_date = v;
@@ -607,7 +600,7 @@ impl WidgetBoard {
             return false;
         };
         if inst.z_order == top.saturating_sub(1) && top > 1 {
-            // Already topmost.
+
             return false;
         }
         inst.z_order = top;
@@ -663,10 +656,7 @@ impl WidgetBoard {
         } else {
             LAYOUT_REF_H
         };
-        // Boards are authored on Lucid's 1920x1080 canvas. Scaling the whole
-        // arrangement with the output keeps spacing proportional and stops
-        // lower cards (GitHub under Media) from being clamped into an overlap
-        // on 1280x800 and similar smaller outputs.
+
         let fit = screen_fit_scale(screen_w, screen_h);
         let effective_zoom = zoom * fit;
         let size_scale = if instance.kind.is_resizable()
@@ -680,8 +670,7 @@ impl WidgetBoard {
         let body_h = (instance.bh * size_scale).round().max(1.0);
         let w = (body_w * effective_zoom).round().max(1.0);
         let h = (body_h * effective_zoom).round().max(1.0);
-        // Preserve the historical oversized-card clamp: a card at its stored
-        // zoom larger than the output pins to the top-left.
+
         let oversized_w = body_w * zoom >= screen_w;
         let oversized_h = body_h * zoom >= screen_h;
         let x = if oversized_w {
@@ -700,7 +689,7 @@ impl WidgetBoard {
             1.0
         };
         let radius = if instance.kind.pill_variant(&instance.variant) {
-            // Lucid draws pill faces with radius = half the short side.
+
             (w.min(h)) * 0.5
         } else {
             ((DESIGN_RADIUS_XL * laid * corner * effective_zoom).round())
@@ -747,7 +736,7 @@ pub struct WidgetLayout {
     pub body_w: f32,
     pub body_h: f32,
     pub zoom: f32,
-    /// Uniform scale from Lucid's 1920x1080 board to the current output.
+
     pub screen_scale: f32,
     pub z_order: i32,
     pub screen_name: String,

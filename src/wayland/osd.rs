@@ -13,10 +13,6 @@ fn osd_is_event(kind: OsdKind) -> bool {
     matches!(kind, OsdKind::Bluetooth | OsdKind::Wifi)
 }
 
-/// Decides how an incoming OSD interacts with the currently active one.
-/// Connection events (Bluetooth/Wi-Fi) preempt a control OSD such as volume
-/// or brightness that happened to be showing when the event settled, while
-/// control changes wait behind an active event and events queue in order.
 fn osd_arrival(active: bool, current: Option<OsdModel>, incoming: OsdModel) -> OsdArrival {
     if !active {
         return OsdArrival::Show;
@@ -95,9 +91,7 @@ impl App {
     }
 
     pub(super) fn show_osd(&mut self, model: OsdModel) {
-        // Connection events preempt a volume/brightness OSD (a headphone
-        // connect often flips the default sink and volume at the same time);
-        // once an event is showing, later control changes queue behind it.
+
         if let Some(surface) = self.osd.as_ref() {
             if surface.active && osd_arrival(true, Some(surface.model), model) == OsdArrival::Queue
             {
@@ -110,8 +104,7 @@ impl App {
                 return;
             }
         }
-        // Never let a stale status/brightness feedback echo cancel an active
-        // drag or overwrite the value the user is scrubbing right now.
+
         if let Some(surface) = self.osd.as_ref() {
             if surface.active
                 && surface.drag.is_some()
@@ -161,10 +154,6 @@ impl App {
         self.dirty_osd = true;
     }
 
-    /// Keep an active OSD above a launcher that has just been mapped.
-    /// KitWM draws surfaces in creation order within the Overlay band, so
-    /// remapping the OSD puts it back above the new launcher. An idle OSD is
-    /// discarded; its next trigger creates it at the correct stack position.
     pub(super) fn raise_osd_above_launcher(&mut self) {
         let action = launcher_osd_restack(self.osd.as_ref().map(|surface| surface.active));
         if action == LauncherOsdRestack::NoOsd {
@@ -207,8 +196,7 @@ impl App {
             surface.pulse_elapsed = pulse_elapsed;
             surface.hover = hover;
             surface.drag = drag;
-            // The new surface starts with an empty input region. Let the
-            // next render install the current OSD hit rectangle.
+
             surface.input_rect = None;
         }
         self.dirty_osd = true;
@@ -693,15 +681,10 @@ impl App {
         }
         self.osd_tracker.record_audio(kind, value, false);
         if send {
-            // Applying stays on the coalescing background workers
-            // (wpctl / brightnessctl); the widget itself updates here
-            // from the model, with no process work on this thread.
+
             self.send_osd_audio(kind, value, false);
         }
-        // No synchronous render: pointer frames can carry many motion
-        // events, and rendering per event starves dispatch so the
-        // thumb trails the cursor. dirty_osd renders once per tick
-        // (after the dispatch batch) with the latest value.
+
         self.dirty_osd = true;
     }
 
@@ -923,22 +906,21 @@ mod tests {
         let bt2 = OsdModel::new(OsdKind::Bluetooth, 100.0, false).with_custom_label("Phone");
         let wifi = OsdModel::new(OsdKind::Wifi, 100.0, false).with_custom_label("Home");
 
-        // An incoming connection event takes over from a volume/mic OSD.
         assert_eq!(
             osd_arrival(true, Some(volume), bt),
             OsdArrival::Show,
             "Bluetooth connect must preempt an active volume OSD"
         );
         assert_eq!(osd_arrival(true, Some(mic), bt), OsdArrival::Show);
-        // Later control changes wait behind a showing event.
+
         assert_eq!(osd_arrival(true, Some(bt), volume), OsdArrival::Queue);
-        // Multiple connection events queue in order.
+
         assert_eq!(osd_arrival(true, Some(bt), bt2), OsdArrival::Queue);
         assert_eq!(osd_arrival(true, Some(bt), wifi), OsdArrival::Queue);
-        // The same event refreshes in place, and no active OSD shows directly.
+
         assert_eq!(osd_arrival(true, Some(bt), bt), OsdArrival::Show);
         assert_eq!(osd_arrival(false, Some(volume), bt), OsdArrival::Show);
-        // Ordinary control updates still replace each other immediately.
+
         assert_eq!(osd_arrival(true, Some(volume), mic), OsdArrival::Show);
     }
 

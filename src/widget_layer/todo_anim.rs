@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Spring-driven animations for the To-do and Up next desktop widgets:
-//! - Per-task native `libglint::checkbox::ExpressiveCheckbox` state.
-//! - Smooth enter/exit springs for added and dismissed tasks.
-//! - Animated horizontal strikethrough draw across completed task text.
-//! - Smooth progress ring spring + celebratory completion pulse.
-//! - Spatial horizontal pager (chevrons + click-drag with rubber-band edges
-//!   and spring snap) for the Up next (`focus`) widget.
+//! Spring-driven animations for the To-do and Up next desktop.
 
 use glint::checkbox::ExpressiveCheckbox;
 use glint::motion::{MotionRole, MotionScheme, Spring};
@@ -123,7 +117,7 @@ impl Default for TodoWidgetAnim {
 }
 
 impl TodoWidgetAnim {
-    /// Reconciles live animation tracks with the widget's persisted `todo_items`.
+
     pub fn sync_items(&mut self, items: &[TodoItem], reduced: bool) {
         let done_count = TodoItem::done_count(items);
         let frac = if items.is_empty() {
@@ -145,14 +139,12 @@ impl TodoWidgetAnim {
             return;
         }
 
-        // Match previous tasks to incoming items by index/text so toggles,
-        // additions, and deletions animate smoothly instead of resetting.
         let old = std::mem::take(&mut self.tasks);
         let mut used = vec![false; old.len()];
         let mut next = Vec::with_capacity(items.len());
 
         for (idx, item) in items.iter().enumerate() {
-            // Prefer exact slot match with same text.
+
             let found = if idx < old.len() && !used[idx] && old[idx].text == item.text {
                 Some(idx)
             } else {
@@ -183,7 +175,6 @@ impl TodoWidgetAnim {
             }
         }
 
-        // Any unmatched old task plays a smooth exit collapse/slide.
         if !reduced {
             for (oi, anim) in old.into_iter().enumerate() {
                 if !used[oi] {
@@ -289,7 +280,7 @@ impl TodoWidgetAnim {
         }
         .min(open_count - 1);
         self.focus_index = target;
-        // Start spring from current dragged visual position for seamless handoff.
+
         let drag_offset = self.focus_offset.value
             + rubber_band_offset(shift, self.focus_offset.value, open_count);
         if reduced {

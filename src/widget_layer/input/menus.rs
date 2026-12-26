@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Options sheet, desktop menu, panel sheet and text-edit command execution.
+//! Options sheet, desktop menu, panel sheet and text-edit command.
 
 use super::*;
 
@@ -88,7 +88,7 @@ impl WidgetInput {
             self.edit.enter(board, w, h);
         }
         self.panel.open = true;
-        // Open settled on the current tab; paging animates only on switches.
+
         self.panel
             .slides
             .snap_to(super::super::desktop::PanelState::tab_index(self.panel.tab));
@@ -131,9 +131,6 @@ impl WidgetInput {
         self.desktop_menu.pressed = None;
     }
 
-    /// Queues a desktop-menu choice the way Lucid does: the cards fade
-    /// first (durQuick + 20ms), then the action runs. A second choice
-    /// before the fade flushes the first at once (`chooseLater`).
     pub(super) fn queue_desktop_action(&mut self, id: String) {
         if let Some((old, _)) = self.pending_desktop.replace((id, 140.0)) {
             self.pending_desktop_ready.push_back(old);
@@ -164,7 +161,6 @@ impl WidgetInput {
         self.edit.configure(None);
     }
 
-    /// Ends the live field edit without saving (discard).
     pub(super) fn end_text(&mut self) {
         if self.text_edit.take().is_some() {
             self.text_press = false;
@@ -178,7 +174,6 @@ impl WidgetInput {
         }
     }
 
-    /// Clicking away discards the typed name (Lucid clears `editUid`).
     pub(super) fn cancel_text(&mut self) {
         self.end_text();
     }
@@ -191,7 +186,6 @@ impl WidgetInput {
         }
     }
 
-    /// Saves the Notes buffer now (per keystroke; Lucid debounces 500ms).
     pub(super) fn commit_notes_keystroke(
         &mut self,
         board: &mut WidgetBoard,
@@ -209,7 +203,6 @@ impl WidgetInput {
         result.board_changed |= changed;
     }
 
-    /// Todo adder Enter: appends the trimmed draft, clears it, stays open.
     pub(super) fn add_todo_draft(&mut self, board: &mut WidgetBoard, result: &mut RouteResult) {
         let Some((uid, draft)) = self.text_edit.clone() else {
             return;
@@ -241,9 +234,6 @@ impl WidgetInput {
         }
     }
 
-    /// Press outside the live field, per Lucid field: GitHub discards,
-    /// Notes keeps what was typed, Todo keeps its session on card presses
-    /// (and drops the draft on bare-desktop presses).
     pub(super) fn text_press_outside(
         &mut self,
         board: &mut WidgetBoard,
@@ -533,7 +523,7 @@ impl WidgetInput {
         let before = board.clone();
         match hit {
             PanelHit::Scrollbar => {
-                // Drag already moved the scroll; release is a no-op.
+
                 self.panel.pressed = None;
             }
             PanelHit::Close | PanelHit::Done => {
@@ -1020,8 +1010,6 @@ impl WidgetInput {
         ))
     }
 
-    /// Keyboard navigation for the options sheet: moves the lit target
-    /// (shared with pointer hover, so paint highlights it) and reveals it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn menu_move(
         &mut self,
@@ -1123,7 +1111,6 @@ impl WidgetInput {
         }
     }
 
-    /// Discards any live text edit (used when immersive edit finishes).
     pub fn cancel_text_now(&mut self) -> RouteResult {
         self.cancel_text();
         RouteResult::default()

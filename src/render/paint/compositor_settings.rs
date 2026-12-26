@@ -1,10 +1,5 @@
-//! Configure System — KitWM compositor page head: hero card and the
-//! KitWM/Hyprland segment toggle. The declarative Compositor rows
-//! (effects, backdrop blur) are painted below this head by the
-//! settings scene on the KitWM tab; the Hyprland tab shows the
-//! compatibility notes instead. This paint must end at the segments
-//! so the rows below never overlap it.
 // SPDX-License-Identifier: MPL-2.0
+//! Configure System — KitWM compositor page head: hero card and.
 
 use super::{
     overlay_for, paint_hit_ripple, paint_section, text_vcenter, with_alpha, FontFamily, Palette,
@@ -80,7 +75,7 @@ pub fn paint(
         palette.with_blur(palette.container_low),
         with_alpha(palette.outline_variant, 0.7),
     );
-    // Sliding active tab indicator (spring animated via SettingsAnim choice_sel).
+
     if let (Some((_, r_kit)), Some((_, r_hyp))) = (
         layout.compositor_segments.iter().find(|(k, _)| !*k),
         layout.compositor_segments.iter().find(|(k, _)| *k),
@@ -164,9 +159,6 @@ pub fn paint(
         );
     }
 
-    // KitWM tab: nothing below the segments — the declarative
-    // Compositor rows (effects, backdrop blur) paint from there.
-    // Hyprland tab: compatibility notes take that place instead.
     if model.hyprland_tab {
         let _ = paint_section(
             scene,

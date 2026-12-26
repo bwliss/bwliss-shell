@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! PanelStudio: control-centre block grid, tile configuration and persistence.
+//! PanelStudio: control-centre block grid, tile configuration and.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -53,8 +53,6 @@ fn tile_config(key: &str, label: &str, icon: &str, big: bool) -> PanelTileConfig
     }
 }
 
-/// Lucid's fresh defaults (`Prefs.qml`): Wi-Fi/Bluetooth big, then the
-/// twelve small tiles in `systemTiles` order.
 fn default_tiles() -> Vec<PanelTileConfig> {
     vec![
         tile_config("wifi", "Wi-Fi", "wifi", true),
@@ -74,8 +72,6 @@ fn default_tiles() -> Vec<PanelTileConfig> {
     ]
 }
 
-/// The pre-parity built-in column (Wi-Fi/Bluetooth big; DND/Mic/Sound
-/// small). Configs saved by that layout keep its exact legacy painting.
 fn is_legacy_tiles(tiles: &[PanelTileConfig]) -> bool {
     let keys: Vec<(&str, bool)> = tiles.iter().map(|t| (t.key.as_str(), t.big)).collect();
     keys == [
@@ -198,7 +194,6 @@ impl PanelPreset {
     }
 }
 
-/// Active shelf tab inside PanelStudio.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StudioTab {
     #[default]
@@ -208,7 +203,6 @@ pub enum StudioTab {
     Gauges,
 }
 
-/// Editable text field inside the PanelStudio custom tile editor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CustomTileField {
     #[default]
@@ -259,7 +253,6 @@ impl CustomTileField {
     }
 }
 
-/// Live editing state for a custom tile in PanelStudio.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomTileEditorState {
     pub tile_index: usize,
@@ -281,7 +274,6 @@ impl CustomTileEditorState {
     }
 }
 
-/// Curated Material icon chips offered inside the custom tile editor.
 pub const STUDIO_QUICK_ICONS: &[&str] = &[
     "star",
     "bolt",
@@ -372,7 +364,6 @@ pub enum StudioAction {
     Preset(PanelPreset),
 }
 
-/// The panel stays in place until the pointer releases the block.
 #[derive(Clone, Debug)]
 pub struct StudioDrag {
     pub index: usize,
@@ -403,7 +394,6 @@ pub(super) fn studio_resize_grip(cell: Rect, look: &LookConfig) -> Rect {
     )
 }
 
-/// Floating circular remove (`×`) badge sitting at a widget's top-left corner in edit mode.
 pub(super) fn studio_remove_badge_sz(cell: Rect, sz: f32) -> Rect {
     super::views::rect(cell.x - sz * 0.36, cell.y - sz * 0.36, sz, sz)
 }
@@ -412,7 +402,6 @@ pub(super) fn studio_remove_badge(cell: Rect, look: &LookConfig) -> Rect {
     studio_remove_badge_sz(cell, look.dp(22.0).clamp(18.0, 26.0))
 }
 
-/// Floating circular customize (`edit`) badge sitting at a widget's top-right corner in edit mode.
 pub(super) fn studio_edit_badge_sz(cell: Rect, sz: f32) -> Rect {
     super::views::rect(cell.right() - sz * 0.64, cell.y - sz * 0.36, sz, sz)
 }
@@ -504,7 +493,7 @@ impl StudioDrag {
         look: &LookConfig,
     ) -> Option<StudioDrop> {
         let (x, y) = self.pointer;
-        // Allow the grabbed block to cross the drawer without treating it as a drop.
+
         let preview = studio.preview.panel;
         let margin = look.dp(8.0);
         if x < preview.x - margin
@@ -551,8 +540,7 @@ impl StudioDrag {
             if grid.is_some() && (slot.x >= col + spot.w || slot.x + slot.w <= col) {
                 continue;
             }
-            // Blocks in different columns can have different screen positions
-            // even when they share a saved row. Use their visible midpoints.
+
             if y < r.cy() {
                 if before.is_none_or(|(_, next)| r.cy() < next.cy()) {
                     before = Some((other, r));
@@ -588,7 +576,7 @@ impl super::ControlCentreModel {
             _ => StudioTab::Blocks,
         };
         if self.studio_tab == StudioTab::Tiles {
-            // Custom tiles are pinned at index 0, so always start scrolled to the top.
+
             self.studio_tile_scroll = 0;
             self.studio_tile_scroll_target = 0.0;
             self.studio_tile_scroll_px = 0.0;
@@ -739,8 +727,6 @@ impl PanelConfig {
         *self == Self::default()
     }
 
-    /// True for the old built-in column: the legacy block order with the
-    /// Wi-Fi/Bluetooth big tiles and the DND/Mic/Sound small tiles.
     pub fn is_legacy_layout(&self) -> bool {
         self.blocks == default_blocks()
             && is_legacy_tiles(&self.tiles)
@@ -751,7 +737,6 @@ impl PanelConfig {
             && self.block_styles.is_empty()
     }
 
-    /// The saved grid spot for a block, when the layout carries one.
     pub fn saved_spot(&self, kind: ControlCentreBlockKind) -> Option<PanelGridSpot> {
         self.grid
             .iter()
@@ -759,8 +744,6 @@ impl PanelConfig {
             .map(|entry| entry.spot)
     }
 
-    /// Lucid `systemGridColumnar`: every configured block sits six across
-    /// from the left edge, one row tall at most, sliders lying.
     pub fn grid_is_columnar(&self) -> bool {
         self.blocks.iter().all(|kind| {
             let Some(spot) = self.saved_spot(*kind) else {
@@ -773,14 +756,10 @@ impl PanelConfig {
         })
     }
 
-    /// Lucid `gridLaid`: a saved grid that is more than the single column.
     pub fn grid_laid_out(&self) -> bool {
         !self.grid.is_empty() && !self.grid_is_columnar()
     }
 
-    /// The columns the shown blocks cover, in order (the rest fold away).
-    /// A block with no saved spot is fitted six across by Lucid's placer,
-    /// so its columns count too.
     pub fn grid_used_cols(&self) -> Vec<u16> {
         let mut cols: Vec<u16> = Vec::new();
         for kind in &self.blocks {
@@ -842,7 +821,6 @@ impl PanelConfig {
         }
     }
 
-    /// Strict `(min_w, max_w, min_h, max_h)` grid bounds so widgets stay legible and stable.
     pub const fn size_limits(kind: ControlCentreBlockKind, lie: bool) -> (u16, u16, u16, u16) {
         use ControlCentreBlockKind::*;
         match kind {
@@ -897,7 +875,6 @@ impl PanelConfig {
         indexed.into_iter().map(|(_, kind, _)| kind).collect()
     }
 
-    /// Places visible blocks in the 16-column grid, nudging down overlaps.
     pub fn grid_placements(&self) -> Vec<(ControlCentreBlockKind, PanelGridSpot)> {
         let mut placed: Vec<(ControlCentreBlockKind, PanelGridSpot)> = Vec::new();
         let mut sorted: Vec<(usize, ControlCentreBlockKind, PanelGridSpot)> = self
@@ -1052,7 +1029,6 @@ impl PanelConfig {
         format!("own{}", max + 1)
     }
 
-    /// Adds a custom small tile and returns its key.
     pub fn add_custom_tile(&mut self) -> String {
         self.ensure_tile_block(false);
         let key = self.next_custom_tile_key();
@@ -1177,8 +1153,6 @@ impl PanelConfig {
         Self::size_limits(kind, true).0
     }
 
-    /// Places or resizes `blocks[index]` onto `(x, y, w, h)` and pushes any
-    /// colliding neighbor blocks smoothly downward via `glint::bento::resolve_overlaps`.
     pub fn place_block_with_reflow(
         &mut self,
         index: usize,
@@ -1284,10 +1258,6 @@ impl PanelConfig {
         }
     }
 
-    // -----------------------------------------------------------------
-    // Persistence
-    // -----------------------------------------------------------------
-
     pub fn config_dir() -> Option<PathBuf> {
         config_dir_from(
             env::var_os("XDG_CONFIG_HOME").as_deref(),
@@ -1319,8 +1289,6 @@ impl PanelConfig {
         Self::load_from_paths(config.as_deref(), prefs.as_deref(), lucid.as_deref())
     }
 
-    /// Loads the Bwliss panel JSON, then `preferences.json` extra keys, then
-    /// Lucid's prefs file read-only. Missing or malformed inputs fall back.
     pub fn load_from_paths(
         config_path: Option<&Path>,
         bwliss_prefs_path: Option<&Path>,
@@ -1390,8 +1358,6 @@ impl PanelConfig {
         }
     }
 
-    /// Read-only merge of Lucid prefs JSON (`systemBlocks`, `systemGrid`,
-    /// `systemTiles`, `systemOwnTiles`, `systemSliders`, `systemInfo`...).
     pub fn from_lucid_value(value: &Value) -> Self {
         let Some(object) = value.as_object() else {
             return Self::default();
@@ -1455,7 +1421,6 @@ impl PanelConfig {
             }
         }
 
-        // Tiles and own tiles
         let own_value = object
             .get("systemOwnTiles")
             .and_then(parse_json_string_or_value);
@@ -1770,8 +1735,6 @@ fn read_bounded(path: &Path) -> Option<Vec<u8>> {
     fs::read(path).ok()
 }
 
-/// Applies one studio editor action to the panel config. Returns true when
-/// something changed (so the caller can persist).
 pub fn apply_studio_action(
     panel: &mut PanelConfig,
     selected: &mut Option<usize>,
@@ -1984,7 +1947,7 @@ mod tests {
         assert!(panel.is_default_layout());
         assert!(!panel.is_legacy_layout());
         assert_eq!(panel.blocks, default_blocks());
-        // Wi-Fi/Bluetooth big, then Lucid's twelve small tiles in order.
+
         assert_eq!(panel.tiles.len(), 14);
         assert!(panel.tiles[0].big && panel.tiles[1].big);
         let small_keys: Vec<&str> = panel
@@ -2121,7 +2084,7 @@ mod tests {
             &StudioAction::Preset(PanelPreset::Wide),
         );
         assert!(!panel.spot(ControlCentreBlockKind::Sliders).lie);
-        // Out-of-bounds actions never panic.
+
         apply_studio_action(&mut panel, &mut selected, &StudioAction::RemoveBlock(99));
         apply_studio_action(
             &mut panel,
@@ -2203,7 +2166,7 @@ mod tests {
         );
         assert_eq!(loaded.tiles.len(), 1);
         assert_eq!(loaded.tiles[0].key, "mic");
-        // Lucid file must remain untouched.
+
         let before = fs::read(&lucid).unwrap();
         let mut changed = loaded.clone();
         changed.move_block_up(1);

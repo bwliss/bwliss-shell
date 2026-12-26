@@ -121,16 +121,12 @@ enum Action {
     Apply,
 }
 
-/// Anchored choice dropdown (libglint [`DropdownMenu`]: popup menu +
-/// animated chevron as one widget) for one row key. Retained after
-/// close so its chevron can turn back.
 struct Dropdown {
     key: &'static str,
     anchor: Rect,
     widget: DropdownMenu,
 }
 
-/// Anchored colour popup for the outline colour row.
 struct ColorPopup {
     editor: ColorEditor,
     anchor: Rect,
@@ -175,17 +171,15 @@ pub(super) struct SurfaceSheet {
     stack: Vec<(View, f32)>,
     reveal: Reveal,
     content: Reveal,
-    /// Horizontal slide pager for the three home tabs (Modules /
-    /// Appearance / Behaviour), driven by libglint `SlideView`.
+
     tab_slides: SlideView,
-    /// Horizontal slide pager between Home (page 0) and module/detail
-    /// views (page 1), driven by libglint `SlideView`.
+
     detail_slides: SlideView,
-    /// Retained detail view painted while sliding back from page 1 -> 0.
+
     detail_view: Option<View>,
-    /// Per-tab scroll positions, restored when a tab returns.
+
     scrolls: [f32; 3],
-    /// Direction of the current content transition (+1 pushed, -1 back).
+
     content_dir: f32,
     scroll: f32,
     scroll_target: f32,
@@ -195,11 +189,11 @@ pub(super) struct SurfaceSheet {
     hover: Option<Action>,
     focus: Option<Action>,
     switches: HashMap<&'static str, Reveal>,
-    /// Size-based spring corner-radius morph progress (0 = pill, 1 = pressed).
+
     press_radii: HashMap<String, (Spring, f32)>,
-    /// Trailing dropdown pill rects captured during paint so popups anchor flush below the pill.
+
     pill_rects: HashMap<&'static str, Rect>,
-    /// Smooth hero header transition (matching media dialog's slide+fade rhythm).
+
     header_last: Option<HeaderSnapshot>,
     header_tx: Option<HeaderTransition>,
     dropdown: Option<Dropdown>,
@@ -645,16 +639,13 @@ impl App {
             }
             View::Color(_) => ("Colour palette", "Mix a colour or pick one from your theme"),
         };
-        // Glass fill matching the widget panel (`sheet_alpha` clamp in
-        // widget_layer/sheet.rs): translucent enough for KitWM to frost
-        // the desktop behind on the Overlay sheets surface.
+
         let glass = if look.glass_alpha.is_finite() {
             look.glass_alpha.clamp(0.72, 0.90)
         } else {
             0.84
         };
-        // Popups sit on their own Overlay layer (`bwliss-widgets-popups`),
-        // so a lighter glass lets KitWM visibly frost the sheet behind them.
+
         let popup_glass = if look.glass_alpha.is_finite() {
             look.glass_alpha.clamp(0.55, 0.86)
         } else {
@@ -827,8 +818,7 @@ impl App {
                 Page::Bar => ["Modules", "Appearance", "Behaviour"],
                 Page::Dock => ["Dock", "Appearance", "Behaviour"],
             };
-            // Sliding selection pill driven by the tab SlideView's
-            // continuous position (Configure System nav-rail rhythm).
+
             let seg_w = tabs.w / 3.0;
             let pos = sheet.tab_slides.position().clamp(0.0, 2.0);
             let lo = (pos.floor() as usize).min(2);
@@ -930,7 +920,7 @@ impl App {
         for detail_idx in detail_pages {
             let outer_rect = sheet.detail_slides.page_rect(detail_idx, viewport);
             if detail_idx == 0 {
-                // Home tab pages slide inside page 0 of `detail_slides`.
+
                 let pages: Vec<usize> = sheet.tab_slides.visible_range().collect();
                 for page_idx in pages {
                     let page_rect = sheet.tab_slides.page_rect(page_idx, outer_rect);
@@ -1022,9 +1012,6 @@ impl App {
             sheet.scrolls[tab_index(sheet.tab)] = sheet.scroll_target;
         }
 
-        // Anchored popups (dropdown + colour) paint last on their own
-        // scene so they sit on `bwliss-widgets-popups` above the sheet
-        // and KitWM blurs the sheet behind them.
         if let Some(dropdown) = &mut sheet.dropdown {
             if dropdown.widget.is_open() {
                 if let Some(&pill) = sheet.pill_rects.get(dropdown.key) {
@@ -1040,7 +1027,7 @@ impl App {
                 let scale = look.dp(1.0);
                 let metrics = dropdown_metrics();
                 let (menu_w, _) = dropdown.widget.menu().measure(scale, &metrics);
-                // Right-align the compact popup flush below the pill trigger.
+
                 let anchor_x = (dropdown.anchor.right() - menu_w).max(bounds.x + dp(12.0));
                 dropdown.widget.reposition(
                     (anchor_x, dropdown.anchor.bottom() + dp(4.0)),
@@ -1193,9 +1180,7 @@ impl App {
             .find(|(r, _)| r.contains(x, y))
             .cloned();
         let action = target.as_ref().map(|(_, a)| a.clone());
-        // Dropdown is modal while open: pointer feeds the libglint
-        // DropdownMenu widget; an outside press dismisses it (chevron
-        // turns back via the retained widget).
+
         if sheet.dropdown.as_ref().is_some_and(|d| d.widget.is_open()) {
             let scale = self.look.dp(1.0);
             let metrics = dropdown_metrics();
@@ -1293,8 +1278,7 @@ impl App {
             PointerEventKind::Press {
                 button: BTN_LEFT, ..
             } if inside => {
-                // Colour popup is modal-ish: a press anywhere that is not
-                // a popup control dismisses it (and is consumed).
+
                 if sheet.color_popup.is_some()
                     && !matches!(
                         action,
@@ -1313,8 +1297,7 @@ impl App {
                     let toggle = action == Some(Action::OpenColor);
                     sheet.color_popup = None;
                     if toggle {
-                        // handled by activation below reopening logic:
-                        // fall through with pressed set so release closes.
+
                     }
                     self.mark_widgets_dirty();
                     return true;
@@ -1353,8 +1336,7 @@ impl App {
         let fx = ((x - r.x) / r.w).clamp(0.0, 1.0);
         match action {
             Action::Number(control @ PrefControl::Number { min, max, step, .. }) => {
-                // Canonical handle-centre mapping so pointer and thumb
-                // agree (libglint slider `fraction_at`).
+
                 let handle_w = self.look.dp(4.0);
                 let fraction = fraction_at(r, handle_w, x);
                 let fx = fraction;
@@ -1463,7 +1445,7 @@ impl App {
                         h: 1080.0,
                     });
                     let scale = self.look.dp(1.0);
-                    // Focus the current value in the popup.
+
                     let focused = widget.entries().iter().position(
                         |e| matches!(e, ContextMenuEntry::Item(item) if item.id == current),
                     );
@@ -1611,7 +1593,7 @@ impl App {
             .then(|| self.clipboard_read_text())
             .flatten();
         let sheet = &mut self.surface_edit.sheet;
-        // Dropdown keyboard navigation (libglint DropdownMenu).
+
         if sheet.dropdown.as_ref().is_some_and(|d| d.widget.is_open()) {
             let menu_key = match key {
                 Up => Some(ContextMenuKey::Up),
@@ -1845,11 +1827,11 @@ struct Form<'a> {
     switches: &'a mut HashMap<&'static str, Reveal>,
     press_radii: &'a HashMap<String, (Spring, f32)>,
     pill_rects: &'a mut HashMap<&'static str, Rect>,
-    /// (row key, chevron progress) of the live dropdown, if any.
+
     dropdown_chevron: Option<(&'static str, f32)>,
-    /// Key of the currently open dropdown, if any.
+
     dropdown_open_key: Option<&'static str>,
-    /// Current grouped card run `(index, total)` for cohesive section radii.
+
     group: Option<(usize, usize)>,
 }
 
@@ -1896,8 +1878,7 @@ impl Form<'_> {
     }
 
     fn interactive(&mut self, r: Rect, action: Action) {
-        // Clip on both axes so sliding pages never leave live hits in
-        // the off-screen strip (the chevron/hover misalignment source).
+
         let x = r.x.max(self.viewport.x);
         let right = r.right().min(self.viewport.right());
         let y = r.y.max(self.viewport.y);
@@ -1907,8 +1888,6 @@ impl Form<'_> {
         }
     }
 
-    /// Wrapped detail lines for a row of the given end reserve, plus the
-    /// row height they need (53dp empty, 65dp + 16dp per extra line).
     fn detail_layout(&self, detail: &str, symbol: &str, end: f32) -> (Vec<String>, f32) {
         if detail.is_empty() {
             return (Vec::new(), 52.0);
@@ -2122,7 +2101,7 @@ impl Form<'_> {
         let x = r.x + self.dp(left);
         let width = (r.w - self.dp(left + end)).max(1.0);
         let (lines, _) = self.detail_layout(detail, symbol, end);
-        // Title + wrapped detail block, centred as one unit.
+
         let block_h = self.dp(19.0) + self.dp(16.0) * lines.len() as f32;
         let title_cy = if lines.is_empty() {
             r.cy()
@@ -2308,10 +2287,7 @@ impl Form<'_> {
             self.dp(24.0),
         );
         let fraction = ((value - min) / (max - min)).clamp(0.0, 1.0);
-        // Canonical M3 slider (libglint `Slider`): the track splits
-        // with a clear gap around the tall handle, so the thumb
-        // occludes the track on both sides exactly like everywhere
-        // else in the shell (Configure System, media).
+
         let pressed = self.pressed == Some(&action);
         let hovered = self.hover == Some(&action);
         let handle_w = self.dp(if pressed {
@@ -2714,7 +2690,6 @@ impl Form<'_> {
     }
 }
 
-/// The shared colour editor hosted by the Settings window.
 pub(in crate::wayland) struct SettingsColour {
     editor: ColorEditor,
     card: Rect,

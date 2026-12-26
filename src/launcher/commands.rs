@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Built-in launcher commands and `.desktop` action parsing.
+//! Built-in launcher commands and `.
 
 use super::*;
 
-/// One `Desktop Action` parsed from a `.desktop` file's `Actions=` sections.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesktopAction {
     pub id: String,
     pub name: String,
-    /// Shell-quoted, field-code-resolved command line ready for `sh -c`.
+
     pub command: String,
     pub terminal: bool,
 }
@@ -141,8 +140,6 @@ pub fn shell_join_argv(argv: &[String]) -> String {
         .join(" ")
 }
 
-/// Parse `[Desktop Action <id>]` sections listed in `[Desktop Entry]`
-/// `Actions=`. Field codes are resolved against the host entry.
 #[must_use]
 pub fn parse_desktop_actions(text: &str, host: &DesktopEntry) -> Vec<DesktopAction> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);

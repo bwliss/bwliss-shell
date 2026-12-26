@@ -33,9 +33,7 @@ pub fn paint_custom_main(
                     | ControlCentreBlockKind::Power
                     | ControlCentreBlockKind::Agenda
             );
-        // The media card paints its own background (over the whole grid
-        // box when stretched); every other carded block gets CcBlock's
-        // card behind its padded content.
+
         if carded && block.kind != ControlCentreBlockKind::Media {
             scene.round_rect(
                 block.rect.x,
@@ -768,10 +766,6 @@ pub fn paint_tile(
     }
 }
 
-/// CcPower's buttons look: the profile in use and what it does on one
-/// head line, then a connected group of 48dp buttons — outer ends pill,
-/// inner corners tight, the one in use a pill. Names show only where a
-/// button has 92dp to spare; the icons look never has a head or names.
 pub fn paint_power_buttons(
     scene: &mut Scene,
     model: &ControlCentreModel,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Visual composition for the Bwliss bar and the Configure System window.
+//! Visual composition for the Bwliss bar and the Configure System.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -63,10 +63,8 @@ pub const RAIL_NARROW: f32 = 88.0;
 pub const PANE_INSET: f32 = 12.0;
 pub const PANE_RADIUS: f32 = SHAPE_XL;
 
-/// Shared conservative advance width used by layout estimates and text fitting.
 const TEXT_CHAR_WIDTH: f32 = 0.56;
-/// Spatial springs settle within 0.25 units, so 0..1 progress values are
-/// carried as 0..100 to keep sub-percent precision.
+
 const PROGRESS_SPRING_SCALE: f32 = 100.0;
 
 fn rgba(rgb: Rgb, alpha: f32) -> Rgba {
@@ -78,20 +76,17 @@ fn rgba(rgb: Rgb, alpha: f32) -> Rgba {
     ]
 }
 
-/// The active Material 3 colours resolved once per scene build. Alphas for
-/// state layers and translucent pills live here so palette changes only swap
-/// the RGB role values.
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     glass_alpha: f32,
     #[allow(dead_code)]
     surface: Rgba,
     container_lowest: Rgba,
-    /* Lucid Theme.withBlur(bgSunken): translucent glass alpha. */
+
     container_low: Rgba,
-    /* Lucid Theme.bg: surface_container at glass alpha. */
+
     container: Rgba,
-    /* Opaque bgTile / bgHigh roles. */
+
     container_high: Rgba,
     container_highest: Rgba,
     on_surface: Rgba,
@@ -102,7 +97,7 @@ pub struct Palette {
     primary: Rgba,
     primary_rgb: Rgb,
     on_primary: Rgba,
-    /* Lucid `fgOnFill`: tone 98 in light schemes, tone 20 in dark ones. */
+
     fg_on_fill: Rgba,
     secondary: Rgba,
     secondary_container: Rgba,
@@ -110,7 +105,7 @@ pub struct Palette {
     error: Rgba,
     error_rgb: Rgb,
     on_error_rgb: Rgb,
-    /* Lucid Theme.fs(): authored type sizes through fontScale * 0.9 * uiScale. */
+
     type_scale: f32,
     is_light: bool,
 }
@@ -162,12 +157,10 @@ impl Palette {
         }
     }
 
-    /// Lucid `Theme.fs(px)`: an authored size through the active type scale.
     pub fn fs(&self, authored_px: f32) -> f32 {
         js_round(authored_px * self.type_scale)
     }
 
-    /// An authored role through the active type scale.
     pub fn role_size(&self, role: bwliss_shell::typography::TypeRole) -> f32 {
         bwliss_shell::typography::role_size(role, self.type_scale)
     }
@@ -176,8 +169,6 @@ impl Palette {
         self.is_light
     }
 
-    /// Lucid `Theme.divider`: outline variant at a lower alpha in light
-    /// schemes so hairlines read as separators rather than borders.
     pub fn divider(&self) -> Rgba {
         with_alpha(self.outline_variant, if self.is_light { 0.7 } else { 0.55 })
     }
@@ -206,7 +197,7 @@ impl Palette {
 
     #[allow(dead_code)]
     fn state_layer(&self, content: Rgba, pressed: bool) -> Rgba {
-        // StateLayerTokens: HoverOpacity=0.08, PressedOpacity=0.10.
+
         with_alpha(content, if pressed { STATE_PRESSED } else { STATE_HOVER })
     }
 
@@ -224,10 +215,6 @@ impl Palette {
         with_alpha(content, STATE_FOCUS)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Configure System
-// ---------------------------------------------------------------------------
 
 pub mod keybinds_ui;
 mod notification_settings;

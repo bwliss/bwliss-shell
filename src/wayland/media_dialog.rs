@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Media dialog model, surface lifecycle, player actions, wheel and pointer input.
+//! Media dialog model, surface lifecycle, player actions, wheel.
 
 use super::*;
 
@@ -21,8 +21,7 @@ impl App {
             .unwrap_or(0);
         let now = Instant::now();
         if let Some(dialog) = self.media_dialog.as_mut() {
-            // If an optimistic seek/restart guard is active, ignore stale
-            // MPRIS poll values until the player catches up or the guard expires.
+
             if let Some(until) = dialog.seek_guard_until {
                 if now < until {
                     let projected = dialog.position_base_ms.saturating_add(
@@ -39,9 +38,7 @@ impl App {
                 now.checked_duration_since(dialog.position_base_at)
                     .map_or(0, |d| d.as_millis() as u64),
             );
-            // Going back (e.g. Previous restarting the same song to 0) or
-            // seeking backward by >= 350ms glides seamlessly instead of
-            // getting pinned to the old higher position_base_ms.
+
             if base + 350 < prev_projected {
                 dialog.seek_glide = true;
             }
@@ -62,10 +59,6 @@ impl App {
         self.dirty_media_dialog = true;
     }
 
-    /// Paint snapshot of the currently settled track, for track-change
-    /// transitions. Display strings mirror the player page's own fields
-    /// (identity override included); fraction/position come from the
-    /// interpolated model so progress starts from what was on screen.
     pub(super) fn track_snapshot_now(&self, now: Instant) -> Option<TrackSnapshot> {
         let dialog = self.media_dialog.as_ref()?;
         let media = self.status.media.as_ref()?;
@@ -136,9 +129,7 @@ impl App {
                     let elapsed = now
                         .checked_duration_since(dialog.position_base_at)
                         .map_or(0, |duration| duration.as_millis() as u64);
-                    // Always project from `position_base_ms` (updated in
-                    // `reset_media_dialog_position` without `.max(base)`),
-                    // so restarting the same song to 0 never gets stuck!
+
                     let position = dialog.position_base_ms.saturating_add(elapsed);
                     item.position_ms = Some(match item.length_ms {
                         Some(length) if length > 0 => position.min(length),
@@ -163,10 +154,7 @@ impl App {
         } else {
             None
         };
-        // Track-change wash: while a transition runs, the effective
-        // palette is the per-role lerp from the outgoing track's palette
-        // to the incoming one, so accents/containers/surfaces travel
-        // together instead of snapping hue.
+
         let track_transition = dialog.anim.track.clone();
         let art_palette = match &track_transition {
             Some(tr) if self.pref_bool("mediaArtTint", true) => {
@@ -360,7 +348,6 @@ impl App {
         self.media_dialog_error = None;
     }
 
-    /// Drains the shared lyrics fetcher into `lyrics_resolved`.
     pub(super) fn poll_lyrics_fetcher(&mut self) {
         let current_key = self
             .status
@@ -375,8 +362,6 @@ impl App {
         }
     }
 
-    /// Resolved lyrics for `key` as a positioned state, requesting an
-    /// off-thread resolution when none has finished for this key yet.
     pub(super) fn lyrics_for_key(
         &mut self,
         key: &str,
@@ -417,7 +402,7 @@ impl App {
         };
         self.poll_lyrics_fetcher();
         if !needs_lyrics {
-            // Apply a resolution that arrived for the current track.
+
             let arrived = match &self.lyrics_resolved {
                 Some((key, lyrics)) if *key == track_key => lyrics.clone(),
                 _ => None,
@@ -1031,9 +1016,7 @@ impl App {
                     return;
                 }
                 if let Some(dialog) = self.media_dialog.as_mut() {
-                    // Always glide when going back: if the player restarts the
-                    // same song at 0:00, both the waveform and timestamp slide
-                    // smoothly back to zero instead of snapping or stalling.
+
                     dialog.seek_glide = true;
                 }
                 let sent = self
@@ -1055,8 +1038,7 @@ impl App {
                 {
                     return;
                 }
-                // Snapshot exact displayed position so pause/resume stays locked
-                // with zero jump while waiting for MPRIS status feedback.
+
                 let now = Instant::now();
                 let current_pos = self
                     .media_dialog_model(now)
@@ -1429,9 +1411,7 @@ impl App {
                 .is_none_or(|state| state.lyrics.synced);
             if synced {
                 if let Some(dialog) = self.media_dialog.as_mut() {
-                    // Natural-scroll-aligned pixel scrolling for both wheel
-                    // and touchpad deltas on synced lyrics; auto-resumes
-                    // following playback after 4s of inactivity.
+
                     let delta_px = notches * self.look.dp(48.0);
                     if delta_px.abs() > 0.01 {
                         let base = dialog.lyrics_manual_px.unwrap_or(dialog.anim.lyrics_scroll);
@@ -1447,8 +1427,7 @@ impl App {
                     .as_ref()
                     .map_or(0, |state| state.lyrics.lines.len().saturating_sub(1));
                 if let Some(dialog) = self.media_dialog.as_mut() {
-                    // Accumulate fractional notches: touchpad micro-
-                    // events used to step a whole line each (or none).
+
                     let (steps, remainder) =
                         glint::scroll::accumulate_steps(dialog.lyrics_wheel_accum, notches);
                     dialog.lyrics_wheel_accum = remainder;
@@ -1690,9 +1669,7 @@ impl App {
         if !surface.configured {
             return;
         }
-        // Ignore input while closing or entering, matching the
-        // notification surface's `input_settled` gate. Toggling
-        // from the bar still interrupts either animation.
+
         if !panel_pointer_settled(
             surface.wave_start,
             surface.closing_at,
@@ -1707,7 +1684,7 @@ impl App {
             return;
         };
         let now = Instant::now();
-        // Centered OpenWith popup (triggered by clicking the album cover) takes priority.
+
         if let Some(ow) = self
             .media_dialog
             .as_ref()
@@ -2412,7 +2389,7 @@ impl App {
             }
         }
         let model = self.media_dialog_model(now);
-        // Smoothly ease per-line active weight for lyrics dim-out (white -> dimmed).
+
         if let Some(dialog) = self.media_dialog.as_mut() {
             if let (Some(lyrics), Some(media)) = (dialog.lyrics.as_ref(), model.media.as_ref()) {
                 if lyrics.lyrics.synced {
@@ -2444,8 +2421,7 @@ impl App {
             }
         }
         let mut extras = self.media_dialog_extras(now);
-        // Advance the baked press ripple by wall-clock delta; paint reads
-        // the same tween inside each parent element's rect.
+
         let mut ripple_active = false;
         if let Some(dialog) = self.media_dialog.as_mut() {
             let dt = now
@@ -2497,9 +2473,7 @@ impl App {
             &page_slides,
         );
         let slide_active = sliding.is_some();
-        // Backdrop style rides the same enter/exit transform as the
-        // panel content (persistent during animation, clipped to the
-        // panel shape) instead of popping in only once settled.
+
         let backdrop_raw = crate::media_dialog::media_dialog_backdrop_scene(
             &model,
             self.motion.theme(),
@@ -2507,14 +2481,7 @@ impl App {
         );
         let media_layout = crate::media_dialog::media_dialog_layout(&model, &self.look);
         let panel_face = media_layout.panel;
-        // Control-centre-style rect morph (shared with tray/clock):
-        // panel rect grows from the media pill, content unscaled and
-        // clipped to the morphing rect. Backdrop + overlay ride the
-        // same morph rect instead of a scene-scale transform. No
-        // entry overshoot here: the visible shape is clipped to the
-        // settled panel below, so an overshooting rect would
-        // saturate at full size mid-flight, freeze, and pop its
-        // border in at the end instead of settling smoothly.
+
         let morph = panel_rect_morph(
             panel_face,
             media_layout.radius,
@@ -2542,11 +2509,7 @@ impl App {
             self.destroy_media_dialog();
             return;
         }
-        // The visible panel shape during the morph is the morph rect
-        // intersected with the settled panel: the raw morph rect
-        // extends past the settled top on approach, where the dim
-        // overlay does not reach — leaving an undimmed strip along
-        // the top in mid-animation frames.
+
         let morph_clip_rect = {
             let x = morph.rect.x.max(panel_face.x);
             let y = morph.rect.y.max(panel_face.y);
@@ -2586,13 +2549,7 @@ impl App {
         }
         if entering {
             content_scene.clip = Some(morph_clip);
-            // The helper redraws the panel face (and its border) at
-            // the raw morph rect, whose top edge sits above the
-            // settled panel for most of the flight — clipped away
-            // by the intersection above, so the top border would
-            // pop in only at the end. Move the face onto the
-            // visible shape so the border tracks the panel edge
-            // throughout the morph.
+
             if let Some(face_rect) = content_scene.rects.iter_mut().find(|rect| {
                 (rect.x - morph.rect.x).abs() < 1.0
                     && (rect.y - morph.rect.y).abs() < 1.0
@@ -2607,11 +2564,7 @@ impl App {
             }
         }
         let backdrop_scene = backdrop_raw.map(|raw| {
-            // The cover counts as content: it fades with
-            // `content_alpha` exactly like the overlay rects and the
-            // panel content, instead of riding the morph clip at full
-            // alpha (which made it wipe/slide in ahead of the dim).
-            // Image alpha survives the blur layer premultiplied.
+
             let mut faded = Scene::new([0.0; 4]);
             faded.append_transformed(&raw, (0.0, 0.0), morph.content_alpha);
             faded.blurred_clipped(
@@ -2623,19 +2576,14 @@ impl App {
                 },
             )
         });
-        // Tint/vignette/dim overlay: unscaled, faded with the content,
-        // clipped to the morphing panel (rects would bury under the
-        // cover image if they shared its scene).
+
         let backdrop_overlay = crate::media_dialog::media_dialog_backdrop_overlay_scene(
             &model,
             self.motion.theme(),
             &self.look,
         )
         .map(|mut raw| {
-            // Draw the overlay at the morphing shape (not the settled
-            // rect) so the dim covers exactly the visible panel —
-            // no undimmed strip past the settled top edge, no
-            // floating sliver in the corner cutouts.
+
             for rect in &mut raw.rects {
                 rect.x = morph_clip_rect.x;
                 rect.y = morph_clip_rect.y;
@@ -2648,17 +2596,7 @@ impl App {
             scene.clip = Some(morph_clip);
             scene
         });
-        // With a backdrop layer carrying the transition, the panel
-        // content itself stays sharp (its own transition blur would
-        // be flattened away as a non-base layer anyway).
-        //
-        // During the morph the content is composited through the
-        // rounded morph-shape mask instead of the rectangular
-        // scissor clip: unscaled content at the settled corners
-        // (cover tile, corner buttons) otherwise leaks into the
-        // panel's corner cutouts. Skipped while a page slide is
-        // being appended into this same scene (its own panel clip
-        // applies then).
+
         let rounded_clip = entering
             && sliding.is_none()
             && self.look.bar.popup_mode
@@ -2679,16 +2617,13 @@ impl App {
         } else {
             content_scene.blurred(blur_radius)
         };
-        // Ripples are baked into the painted buttons (parent-bound); no
-        // overlay pass. `ripple_active` (advanced above) keeps the dirty
-        // loop alive while the tween runs.
+
         let use_layers = sliding.is_some() && !entering && closing_at.is_none();
         if sliding.is_some() && !use_layers {
             let content = sliding.as_ref().unwrap();
             scene.append_transformed(content, (0.0, 0.0), 1.0);
         }
-        // Bottom-sheet Equalizer overlay: slides smoothly up from the bottom
-        // edge of the panel with a soft scrim, clipped to the panel's rounded shape.
+
         let eq_sheet_t = extras.eq_sheet_t.clamp(0.0, 1.0);
         let eq_sheet_scene = (eq_sheet_t > 0.004 && !entering && closing_at.is_none()).then(|| {
             let eff_theme = model.art_palette.as_ref().unwrap_or(self.motion.theme());
@@ -2708,7 +2643,7 @@ impl App {
             let eased_t = if eq_opening {
                 1.0 - (1.0 - eq_sheet_t).powi(3)
             } else {
-                // Closing: accelerate smoothly down instead of stalling near t=1.
+
                 eq_sheet_t * eq_sheet_t * (3.0 - 2.0 * eq_sheet_t)
             };
             let y_off = (1.0 - eased_t) * (panel_face.h + self.look.dp(8.0));
@@ -2722,7 +2657,7 @@ impl App {
                 },
             )
         });
-        // Centered OpenWith popup (triggered by clicking the album cover).
+
         let ow_scene = {
             let Some(surface) = self.media_dialog.as_mut() else {
                 self.dirty_media_dialog = false;
@@ -2796,8 +2731,7 @@ impl App {
                 self.dirty_media_dialog = false;
                 return;
             };
-            // Layer order: clipped-blur backdrop (base), panel, sliding page,
-            // bottom-sheet Equalizer, then centered OpenWith popup.
+
             let mut layers: Vec<&Scene> = Vec::with_capacity(6);
             if let Some(backdrop) = &backdrop_scene {
                 layers.push(backdrop);

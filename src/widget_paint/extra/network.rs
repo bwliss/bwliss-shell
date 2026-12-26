@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Network widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `NetworkWidget.qml`: a shared head (16dp icon, bold
-//! title, shield-or-signal badge), DOWN/UP rate cells, edge-to-edge sparks
-//! on the graph face, right-aligned facts plus a foot rate row on detail,
-//! and two stacked rate cells on compact.
+//! Painting for the Network widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Network
-// ---------------------------------------------------------------------------
 
 fn up_tint(style: &Style) -> Rgba {
     if style.tonal {
@@ -31,7 +22,7 @@ fn paint_rate_cell(
     tint: Rgba,
     big: f32,
 ) {
-    // Label row: 11dp tinted arrow + 10dp letterspaced dim label.
+
     canvas.icon(icon, x, y, canvas.u(11.0), tint, 1.0);
     canvas.tracked_tabular_text_at(
         x + canvas.u(11.0) + canvas.u(3.0),
@@ -61,8 +52,6 @@ fn rate_cell_height(canvas: &Canvas, big: f32) -> f32 {
     canvas.u(11.0) + canvas.u(1.0) + line_height(big)
 }
 
-/// Lucid shared Head (20dp): icon 16, title 14 bold, badge at right
-/// (shield + VPN name in accent, else signal percent in dim).
 fn paint_network_head(canvas: &mut Canvas, style: &Style, ctx: &PaintContext<'_>, pad: f32) -> f32 {
     let net = ctx.data.network.as_ref();
     let online = net.is_some_and(|n| n.online());
@@ -84,7 +73,7 @@ fn paint_network_head(canvas: &mut Canvas, style: &Style, ctx: &PaintContext<'_>
         .map(|n| n.connection.clone())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Offline".to_string());
-    // Reserve room for the badge.
+
     let badge_w = match net {
         Some(n) if !n.vpn.is_empty() => {
             canvas.u(12.0) + canvas.u(4.0) + text_width(&n.vpn, canvas.u(11.0), 700)
@@ -261,7 +250,7 @@ fn paint_network_detail(
             facts.push(("Link".into(), n.link_label.clone()));
         }
     }
-    // VPN is always listed, Off when there is none (Lucid facts).
+
     facts.push((
         "VPN".into(),
         net.map(|n| n.vpn.clone())
@@ -302,7 +291,7 @@ fn paint_network_detail(
         );
         y += canvas.u(22.0);
     }
-    // Foot rate row, bottom-left.
+
     let bits = inst.opts.units_bits;
     let fy = canvas.h - pad;
     let down_text = format_network_rate(ctx.data.system.net_down_bps, bits);

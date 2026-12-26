@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+
 extern crate self as bwliss_shell;
 pub mod apps;
 pub mod render;

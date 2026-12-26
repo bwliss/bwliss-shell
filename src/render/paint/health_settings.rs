@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Health / Doctor tab directly above About in Settings. Uses cached checks
-//! populated asynchronously so painting and clicking fixes never block the shell.
+//! Health / Doctor tab directly above About in Settings.
 
 use bwliss_shell::health::{self, HealthFix, HealthStatus};
 use bwliss_shell::typography::TypeRole;
@@ -51,7 +50,6 @@ pub fn paint(
     let x = layout.content_x;
     let w = layout.content_w;
 
-    // Summary hero card
     scene.round_rect(x, top, w, 116.0, 24.0, palette.container_high);
     let busy = model.health_loading || model.health_fixing.is_some();
     let hero_col = if busy {
@@ -160,7 +158,6 @@ pub fn paint(
         TextAnchor::Center,
     );
 
-    // Check list
     let mut row_y = top + 136.0;
     for (idx, check) in checks.iter().enumerate() {
         let is_first = idx == 0;

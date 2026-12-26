@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Cinematic 3D wallpaper picker engine (true perspective ray-plane cards via
-//! `glint::render::Card3dItem`, concave theater tilt facing the hero wallpaper,
-//! isotropic depth-of-field blur, directional gradient dimming, and vertical/
-//! horizontal strip geometry helpers) shared by Settings and Launcher.
+//! Cinematic 3D wallpaper picker engine (true perspective.
 
 use std::sync::Arc;
 
@@ -11,14 +8,12 @@ use glint::render::Card3dItem;
 
 use super::{Rect, Rgba, Scene};
 
-/// True 16:9 tile dimensions for the vertical wallpaper strip in Settings.
 pub const VERTICAL_TILE_W_SETTINGS: f32 = 304.0;
 pub const VERTICAL_TILE_H_SETTINGS: f32 = 171.0;
 pub const VERTICAL_TILE_GAP: f32 = 16.0;
 pub const VERTICAL_STRIP_H_SETTINGS: f32 = 448.0;
 pub const VERTICAL_SCROLLBAR_MIN_THUMB: f32 = 36.0;
 
-/// Total scrollable height for `count` vertically stacked tiles.
 pub fn vertical_content_height(count: usize, tile_h: f32, gap: f32) -> f32 {
     if count == 0 {
         return 0.0;
@@ -26,14 +21,10 @@ pub fn vertical_content_height(count: usize, tile_h: f32, gap: f32) -> f32 {
     count as f32 * tile_h + count.saturating_sub(1) as f32 * gap
 }
 
-/// Max vertical scroll offset so both the first and last tiles can sit dead
-/// center inside the picker viewport.
 pub fn wallpaper_vertical_scroll_limit(count: usize, step: f32) -> f32 {
     count.saturating_sub(1) as f32 * step.max(0.0)
 }
 
-/// Vertical tile rect for `index` with index `0` centered at `scroll_y = 0`
-/// and index `count - 1` centered at `scroll_y = wallpaper_vertical_scroll_limit`.
 pub fn wallpaper_vertical_tile_rect(
     strip: Rect,
     index: usize,
@@ -46,22 +37,17 @@ pub fn wallpaper_vertical_tile_rect(
     Rect::new(strip.cx() - tile_w * 0.5, cy - tile_h * 0.5, tile_w, tile_h)
 }
 
-/// Computes the vertical scrollbar track rect placed cleanly along the far
-/// right edge of the wallpaper viewport strip.
 pub fn vertical_scrollbar_rect(strip: Rect, _tile_w: f32, track_w: f32) -> Rect {
     let x = (strip.right() - track_w - 8.0).max(strip.x + 4.0);
     Rect::new(x, strip.y + 8.0, track_w, (strip.h - 16.0).max(24.0))
 }
 
-/// Smoothstep helper (`0..=1`).
 #[inline]
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0).max(1e-5)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Computes the hero-vs-wing scale multiplier for a card at signed normalized
-/// distance `norm_abs` (`0.0` = center hero, `1.0+` = receding flanking wings).
 #[inline]
 pub fn cover_card_scale(norm_abs: f32, vertical: bool) -> f32 {
     let d = norm_abs.clamp(0.0, 1.5);
@@ -76,8 +62,6 @@ pub fn cover_card_scale(norm_abs: f32, vertical: bool) -> f32 {
     }
 }
 
-/// Computes the centred cover-crop UV rect `[u0, v0, u1, v1]` for an asset
-/// inside a box of size `(box_w, box_h)`.
 fn cover_uv(asset: &IconAsset, box_w: f32, box_h: f32) -> [f32; 4] {
     let aw = asset.width as f32;
     let ah = asset.height as f32;
@@ -97,20 +81,19 @@ fn cover_uv(asset: &IconAsset, box_w: f32, box_h: f32) -> [f32; 4] {
     }
 }
 
-/// Optional visual extras passed to [`paint_3d_cover_card_ex`].
 #[derive(Clone, Copy, Debug)]
 pub struct CoverCardStyle {
-    /// Shared stage vanishing point `[x, y]` (logical px).
+
     pub camera: Option<[f32; 2]>,
-    /// Analytical border width following the 3D card silhouette.
+
     pub border_width: f32,
-    /// Analytical border color.
+
     pub border_color: Rgba,
-    /// Hover/press veil blended directly on the 3D card face.
+
     pub overlay: Rgba,
-    /// Accent/light-spill color for the inner facing edge rim glow.
+
     pub rim_color: [f32; 3],
-    /// Extra blur override in logical px (`None` = depth-derived automatic blur).
+
     pub blur_override: Option<f32>,
 }
 
@@ -127,10 +110,6 @@ impl Default for CoverCardStyle {
     }
 }
 
-/// Paints a single wallpaper card through the true-perspective 3D pipeline
-/// (`Card3dItem`). Off-center wings curve inward to face the hero wallpaper
-/// (concave amphitheater), shrink, blur smoothly, desaturate slightly, and dim
-/// with a directional gradient from the near edge toward the far outer edge.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_3d_cover_card_ex(
     scene: &mut Scene,
@@ -153,8 +132,6 @@ pub fn paint_3d_cover_card_ex(
     let tilt_ramp = smoothstep(0.02, 0.34, abs_d);
     let tilt_curve = (abs_d.min(1.15) / 1.15).powf(0.82);
 
-    // Concave theater tilt: left/top wings rotate positively so their normal
-    // faces inward toward the centered wallpaper (+X / +Y) and viewer (-Z).
     let (rot_x, rot_y, grad_dir) = if abs_d < 0.02 {
         (0.0, 0.0, 0.0)
     } else if vertical {
@@ -165,7 +142,6 @@ pub fn paint_3d_cover_card_ex(
         (0.0, yaw.clamp(-0.68, 0.68), if sign < 0.0 { -1.0 } else { 1.0 })
     };
 
-    // Recede off-center cards in depth so the hero floats cleanly forward.
     let z = smoothstep(0.0, 1.25, abs_d) * 110.0;
     let focal = (if vertical { rect.h } else { rect.w } * 3.4).max(680.0);
     let camera = style.camera.unwrap_or([rect.cx(), rect.cy()]);
@@ -219,7 +195,6 @@ pub fn paint_3d_cover_card_ex(
     });
 }
 
-/// Convenience wrapper for callers that don't specify borders/overlays/camera.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_3d_cover_card(
     scene: &mut Scene,

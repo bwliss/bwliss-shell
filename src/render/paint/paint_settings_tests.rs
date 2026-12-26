@@ -112,9 +112,7 @@ fn wallpaper_buttons_are_hit_testable_and_do_not_steal_other_hits() {
         model.page = SettingsPage::General;
         let layout = settings_layout(width, height, SettingsPage::General);
         let wallpaper = layout.wallpaper.unwrap();
-        // At short heights the taller picker card extends below the pane
-        // fold; hit-test at the scroll offset that brings the buttons into
-        // view (the pane scrolls in the real UI).
+
         let hit_at = |model: &SettingsModel, rect: Rect| {
             let scroll = (rect.cy() - (layout.pane.bottom() - 20.0)).max(0.0);
             settings_hit_scrolled(model, rect.cx(), rect.cy() - scroll, height, scroll)
@@ -166,7 +164,6 @@ fn wallpaper_strip_hit_testing_paint_and_scroll() {
     let wallpaper = layout.wallpaper.as_ref().unwrap();
     let strip = wallpaper.strip;
 
-    // Tile hits follow the strip scroll offset.
     let model0 = model.clone();
     let t0 = wallpaper_tile_rect(strip, 0, 0.0);
     assert_eq!(
@@ -186,7 +183,7 @@ fn wallpaper_strip_hit_testing_paint_and_scroll() {
         Some(SettingsHit::WallpaperTile(1)),
         "scrolled tile keeps its index"
     );
-    // Bottom scrollbar hat when content overflows the strip viewport.
+
     assert_eq!(
         settings_hit(&model0, wallpaper.scrollbar.cx(), wallpaper.scrollbar.cy()),
         Some(SettingsHit::WallpaperScrollbar)
@@ -207,8 +204,6 @@ fn wallpaper_strip_hit_testing_paint_and_scroll() {
         "last tile centers at max scroll"
     );
 
-    // Paint: only the decoded thumb paints as a perspective 3D card, placeholders
-    // for the rest, and a selected ring on the current wallpaper's tile.
     let scene = settings_scene(&model0);
     assert!(
         !scene.card3ds.is_empty(),
@@ -242,7 +237,6 @@ fn wallpaper_3d_cards_face_center_and_vertical_scroll_uses_vertical_limit() {
         .map(|_| Some(std::sync::Arc::new(thumb.clone())))
         .collect();
 
-    // Horizontal: left card tilts positively (normal +X), right card negatively (normal -X).
     let layout_h = settings_layout(1180.0, 800.0, SettingsPage::General);
     let wp_h = layout_h.wallpaper.as_ref().unwrap();
     let mut anim_h = SettingsAnim::snap(&model);
@@ -257,7 +251,6 @@ fn wallpaper_3d_cards_face_center_and_vertical_scroll_uses_vertical_limit() {
     assert!(left.blur > 0.0 && right.blur > 0.0, "off-center wings must blur");
     assert!(left.dim_far > left.dim_near, "wings must dim gradiently outward");
 
-    // Vertical: index 0 centers at scroll 0 and index 7 centers at limit.
     model.pref_extra.insert(
         "wallpaperScrollAxis".to_owned(),
         serde_json::Value::String("vertical".to_owned()),
@@ -292,13 +285,7 @@ fn wallpaper_3d_cards_face_center_and_vertical_scroll_uses_vertical_limit() {
 
 #[test]
 fn wallpaper_content_layout_is_the_painted_strip_at_every_window_height() {
-    // Regression: drag/wheel geometry used to build the strip layout at
-    // the *window* height while painting used the content height
-    // (max(h, 900)). Tile height depends on that height, so at e.g.
-    // 1180x700 the drag track/limit did not match the painted thumb —
-    // grabbing it jumped the strip most of the way to the end. The
-    // strip is also full-width stacked at every height now (no shell
-    // column beside it), which this asserts directly below.
+
     for (w, h) in [
         (1180.0, 800.0),
         (1180.0, 700.0),
@@ -351,10 +338,9 @@ fn wallpaper_scrollbar_hit_pad_grabs_near_thumb_without_stealing_neighbours() {
     let wallpaper = layout.wallpaper.as_ref().unwrap();
     let sb = wallpaper.scrollbar;
     let hit = |x: f32, y: f32| settings_hit_scrolled(&model, x, y, content_height, 0.0);
-    // On the track itself.
+
     assert_eq!(hit(sb.cx(), sb.cy()), Some(SettingsHit::WallpaperScrollbar));
-    // A few px above/below the thin painted thumb still grab it (the
-    // reported "cursor far from the bar" miss), inside the layout gaps.
+
     assert_eq!(
         hit(sb.cx(), sb.y - 3.0),
         Some(SettingsHit::WallpaperScrollbar)
@@ -363,7 +349,7 @@ fn wallpaper_scrollbar_hit_pad_grabs_near_thumb_without_stealing_neighbours() {
         hit(sb.cx(), sb.bottom() + 7.0),
         Some(SettingsHit::WallpaperScrollbar)
     );
-    // Neighbours keep their hits: tiles above, buttons below.
+
     let tile = wallpaper_tile_rect(wallpaper.strip, 0, 0.0);
     assert_eq!(
         hit(tile.cx(), tile.cy()),
@@ -394,14 +380,13 @@ fn wallpaper_scrollbar_drag_preserves_the_grab_point() {
     let drag = |dx: f32| {
         wallpaper_scrollbar_drag_offset(1200.0, dx, metrics.track.w, metrics.thumb.w, limit)
     };
-    // Pressing the thumb and not moving must not jump the strip
-    // (re-centring the thumb on the pointer used to jump it).
+
     assert!(
         (drag(0.0) - 1200.0).abs() < 1e-3,
         "grab jumped to {}",
         drag(0.0)
     );
-    // Full travel in either direction reaches exactly the ends.
+
     let travel = metrics.track.w - metrics.thumb.w;
     assert!(
         (drag(travel) - limit).abs() < 1e-3,
@@ -409,7 +394,7 @@ fn wallpaper_scrollbar_drag_preserves_the_grab_point() {
         drag(travel)
     );
     assert_eq!(drag(-travel), 0.0);
-    // Delta scales linearly with pointer travel, clamped at the ends.
+
     let mid = drag(travel * 0.1);
     assert!((mid - (1200.0 + limit * 0.1)).abs() < 1e-3, "mid {mid}");
 }
@@ -449,7 +434,7 @@ fn wallpaper_strip_tiles_never_bleed_past_strip_edges() {
                 "3D card bounds {bounds:?} bleed past strip {strip:?} at scroll {scroll}"
             );
         }
-        // Tile backgrounds (strip-height rects starting at strip.y) stay inside.
+
         for rect in &scene.rects {
             if (rect.y - strip.y).abs() < 0.01 && (rect.h - strip.h).abs() < 0.01 {
                 assert!(
@@ -697,7 +682,6 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
     assert_eq!(settled.page_offset, 0.0);
     assert!((settled.nav.y - about_nav.y).abs() < 0.3);
 
-    // Backward navigation enters from the left.
     motion.change_page(SettingsPage::About, SettingsPage::Appearance);
     assert!(motion.snapshot().page_offset < 0.0);
     for _ in 0..1200 {
@@ -707,7 +691,6 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
         motion.advance(1.0 / 120.0);
     }
 
-    // Hover/press layer fades with an effects spring and paints partial alpha.
     model.page = SettingsPage::General;
     let wallpaper = settings_layout(model.width, model.height, model.page)
         .wallpaper
@@ -734,7 +717,6 @@ fn settings_motion_animates_pages_nav_switch_layers_and_chip_shape() {
             && rect.fill[3] < STATE_HOVER
     }));
 
-    // Logo chip selected indicator morphs radius via spatial spring.
     model.hover = None;
     model.pressed = None;
     model.logo_color = LogoColor::Secondary;
@@ -773,8 +755,6 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_last_page() {
     assert!(!motion.is_animating());
     let appearance_nav = motion.snapshot().nav;
 
-    // The scroll offset that brings the Shell group into the rail/centres
-    // About there. Once the user has scrolled, rail_scroll stays Some.
     let auto = settings_layout(model.width, model.height, SettingsPage::About);
     let scroll = auto.rail_scroll;
     assert!(
@@ -826,7 +806,6 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_last_page() {
         about_nav.y
     );
 
-    // Paint must use the animated pill even though rail_scroll is Some.
     model.page = SettingsPage::About;
     model.rail_scroll = Some(scroll);
     let pill_color = Palette::from_theme(&ThemePalette::default()).secondary_container;
@@ -858,8 +837,6 @@ fn settings_nav_pill_animates_on_scrolled_rail_to_last_page() {
         about_nav.y
     );
 
-    // A page outside the scrolled slice holds the springs instead of
-    // collapsing the pill to a zero rect.
     motion.sync_with_rail_scroll(
         model.width,
         model.height,

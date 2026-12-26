@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The Today page painter for the clock dialog.
-
 use super::*;
 use crate::render::icon_vcenter;
 
@@ -174,7 +172,6 @@ pub fn paint_today(
         );
     }
 
-    // Weather card.
     scene.round_rect(
         wcard.x,
         wcard.y,
@@ -224,7 +221,7 @@ pub fn paint_today(
             rgba(theme.on_surface, 1.0),
             FontFamily::Display,
         );
-        // Lucid ClockToday appends today's hi/lo to the condition.
+
         let label = if let Some(today) = w.days.first() {
             let (mx, mn) = if look.bar.units == "imperial" {
                 (today.max_f, today.min_f)
@@ -298,9 +295,7 @@ pub fn paint_today(
             );
             cx += cw + look.dp(8.0);
         }
-        // Forecast, following Lucid ClockToday: sampled next-hours
-        // columns over a divider, then the next five days. Each block
-        // paints only when the card has room for it.
+
         let imperial = look.bar.units == "imperial";
         let hours = w.sampled_hours();
         let days: Vec<_> = w.days.iter().skip(1).take(5).collect();
@@ -476,7 +471,6 @@ pub fn paint_today(
         );
     }
 
-    // Bottom upcoming reminder strip.
     let strip = Rect {
         x: vp.x,
         y: hero.bottom() + gap,

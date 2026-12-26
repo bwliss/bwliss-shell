@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Launcher constants, model types, layout computation and hit testing.
+//! Launcher constants, model types, layout computation and hit.
 
 use super::*;
 
@@ -13,7 +13,6 @@ pub const LAUNCHER_PAD: f32 = 18.0;
 pub(super) const LAUNCHER_EMPTY_MIN_H: f32 = 190.0;
 pub(super) const LAUNCHER_MORPH_BLUR: f32 = 28.0;
 
-/// Painted scrollbar geometry (panel-space rects) plus raw progress.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LauncherScrollbarRect {
     pub track: Rect,
@@ -22,18 +21,11 @@ pub struct LauncherScrollbarRect {
     pub max_offset: f32,
 }
 
-/// Wallpaper picker horizontal scrollbar dimensions, shared by the
-/// painter and the shell's pointer-drag hit testing so the grabbable
-/// band always matches the painted track/thumb.
 pub const WALLPAPER_SCROLLBAR_TRACK_H: f32 = 12.0;
 pub const WALLPAPER_SCROLLBAR_MIN_THUMB_W: f32 = 64.0;
-/// Interactive band height for the picker scrollbar: the thumb grows
-/// past the thin track line on hover/press (Settings-style), and the
-/// whole band is the grabbable/hoverable area.
+
 pub const WALLPAPER_SCROLLBAR_BAND_H: f32 = 18.0;
 
-/// Scrollbar band rect (panel space) shared by the painter and the
-/// shell's hover/drag hit-testing.
 #[must_use]
 pub fn wallpaper_scrollbar_band(
     area_w: f32,
@@ -55,7 +47,6 @@ pub fn wallpaper_scrollbar_band(
     }
 }
 
-/// Track width for the wallpaper picker scrollbar under the caption.
 #[must_use]
 pub fn wallpaper_scrollbar_track_w(area_w: f32, look: &LookConfig) -> f32 {
     let metrics = LauncherRowMetrics::from_look(look);
@@ -64,8 +55,6 @@ pub fn wallpaper_scrollbar_track_w(area_w: f32, look: &LookConfig) -> f32 {
     (area_w * 0.85).min(max_w).max(px(220.0).min(max_w))
 }
 
-/// Track top (panel space) for the wallpaper picker scrollbar: below
-/// the caption line under `area_bottom`.
 #[must_use]
 pub fn wallpaper_scrollbar_track_y(area_bottom: f32, look: &LookConfig) -> f32 {
     let metrics = LauncherRowMetrics::from_look(look);
@@ -73,9 +62,6 @@ pub fn wallpaper_scrollbar_track_y(area_bottom: f32, look: &LookConfig) -> f32 {
     area_bottom + px(12.0) + crate::render::line_height(look.dp(15.0)) + px(6.0)
 }
 
-/// Interactive vertical scrollbar band rect (panel space) placed at the far
-/// right side of the launcher panel when the wallpaper picker uses vertical
-/// scrolling.
 #[must_use]
 pub fn wallpaper_scrollbar_band_vertical(
     area: Rect,
@@ -96,8 +82,6 @@ pub fn wallpaper_scrollbar_band_vertical(
     }
 }
 
-/// Mixed-height scroll viewport for an arbitrary row slice. Offsets and
-/// visible rows are relative to the slice; the painter adds the list origin.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LauncherScrollView {
     pub offset: f32,
@@ -120,13 +104,12 @@ pub const LAUNCHER_POWER_CHIPS: [(PowerAction, &str); 5] = [
 
 #[derive(Clone, Debug)]
 pub struct LauncherRow {
-    /// Index into the launcher's current result list, stable across filtering.
+
     pub result_index: usize,
     pub name: String,
     pub comment: String,
     pub icon: Option<Arc<IconAsset>>,
-    /// Raster preview filling the badge (clipboard image entries). Painted
-    /// rounded and cover-cropped, unlike the square app-icon path.
+
     pub thumb: Option<Arc<IconAsset>>,
     pub glyph: Option<String>,
     pub emoji: Option<String>,
@@ -149,9 +132,6 @@ pub enum LauncherHit {
     PowerChip(PowerAction),
 }
 
-/// One wallpaper in the immersive picker: its result row, display name
-/// (filename stem, as Lucid's caption), decoded thumbnail when ready and
-/// whether it is the wallpaper currently applied.
 #[derive(Clone, Debug)]
 pub struct WallpaperPickerItem {
     pub result_index: usize,
@@ -160,19 +140,14 @@ pub struct WallpaperPickerItem {
     pub applied: bool,
 }
 
-/// The immersive wallpaper picker state carried by [`LauncherModel`]: the
-/// filtered wallpaper list in picker order, the selected position within
-/// it, and the layout configuration from Settings → Theme.
 #[derive(Clone, Debug)]
 pub struct WallpaperPickerModel {
     pub config: bwliss_shell::launcher::WallpaperPickerConfig,
     pub items: Vec<WallpaperPickerItem>,
-    /// Index into `items` of the selected wallpaper.
+
     pub current: usize,
 }
 
-/// One settled picker card: panel-space rect, corner radius and opacity
-/// (0 when parked off-stage, kept so transitions can grow it in).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WallpaperSlot {
     pub result_index: usize,
@@ -187,10 +162,10 @@ pub struct LauncherModel {
     pub width: f32,
     pub height: f32,
     pub query: String,
-    /// Caret/anchor byte indices into `query` (shared TextEdit state).
+
     pub query_cursor: usize,
     pub query_anchor: usize,
-    /// Blink phase of the focused query caret.
+
     pub caret_visible: bool,
     pub mode: LauncherMode,
     pub rows: Vec<LauncherRow>,
@@ -204,8 +179,7 @@ pub struct LauncherModel {
     pub empty_label: Option<String>,
     pub empty_hint: Option<String>,
     pub armed_power: Option<PowerAction>,
-    /// Immersive wallpaper picker, present in Wallpapers mode when the
-    /// filtered list is non-empty; the painter draws cards instead of rows.
+
     pub wallpaper_picker: Option<WallpaperPickerModel>,
 }
 
@@ -225,27 +199,24 @@ pub struct LauncherLayout {
     pub footer: Rect,
     pub row_capacity: usize,
     pub row_h: f32,
-    /// Pixel scroll offset applied to the result list (0 when everything fits).
+
     pub scroll_offset: f32,
     pub max_scroll: f32,
     pub content_height: f32,
     pub viewport_height: f32,
-    /// Indices into the supplied `row_entries` of the visible window.
+
     pub visible_start: usize,
     pub visible_end: usize,
     pub scrollbar: Option<LauncherScrollbarRect>,
-    /// Settled immersive-picker cards (panel-space), empty outside
-    /// Wallpapers mode. Mirrors `row_rects` for hit testing.
+
     pub picker_slots: Vec<WallpaperSlot>,
-    /// Picker stage/grid area in panel space (caption sits below it).
+
     pub picker_area: Rect,
-    /// Settled tiles-grid horizontal scroll offset.
+
     pub picker_scroll_x: f32,
-    /// Uniform fit scale applied to the whole mode-tab row (1 at normal
-    /// widths). Below 1 the glyph, label and paddings shrink with the tab
-    /// rects so every tab stays inside the bar on narrow windows.
+
     pub mode_tab_scale: f32,
-    /// Settled gap between mode tabs, already multiplied by `mode_tab_scale`.
+
     pub mode_tab_gap: f32,
 }
 
@@ -269,20 +240,17 @@ pub(super) fn launcher_home_rect(
     }
 }
 
-/// Natural (unscaled) mode-tab measurements shared by the settled layout,
-/// the animated tab rects and the painter, so all three agree on the glyph,
-/// label size and paddings of the expanded pill.
 pub(super) struct LauncherModeTabMetrics {
-    /// Height of the pill row (the home mark's size).
+
     pub pill_h: f32,
     pub glyph: f32,
     pub label_size: f32,
     pub leading: f32,
     pub label_gap: f32,
     pub trailing: f32,
-    /// Gap between neighbouring tabs (Lucid `4 * launcherScale`).
+
     pub gap: f32,
-    /// Margin between the home mark and the first tab.
+
     pub home_margin: f32,
 }
 
@@ -304,16 +272,10 @@ pub(super) fn launcher_mode_tab_metrics(
     }
 }
 
-/// Width of one tab's label at the tab label size. The per-glyph bar measure
-/// tracks the rendered advances (plus labelLarge tracking) far closer than a
-/// flat per-character estimate: "Commands" at weight 560 is ~12% wider than
-/// `chars * size * 0.56`, which left its pill short of the text.
 pub(super) fn launcher_tab_label_width(mode: LauncherMode, label_size: f32) -> f32 {
     full_text_width(mode.label(), label_size, 0.2)
 }
 
-/// Natural expanded width of `mode`'s tab: leading pad, glyph, label gap,
-/// measured label and trailing pad (Lucid `LauncherHead` item width).
 #[must_use]
 pub(super) fn launcher_tab_active_width(mode: LauncherMode, tab: &LauncherModeTabMetrics) -> f32 {
     (tab.leading
@@ -324,12 +286,6 @@ pub(super) fn launcher_tab_active_width(mode: LauncherMode, tab: &LauncherModeTa
         .max(tab.pill_h)
 }
 
-/// Settled mode-tab rects. `right_limit` is the rightmost x the row may
-/// reach (the bar's right edge minus the count readout's reservation). When
-/// the natural row does not fit, the whole row — margin, gaps, glyph and
-/// label — scales down uniformly (`mode_tab_scale` in the layout) so every
-/// tab stays inside the bar, non-overlapping and hittable at any content
-/// scale or window width.
 pub(super) fn launcher_mode_tabs(
     home: Rect,
     active: LauncherMode,
@@ -376,9 +332,6 @@ pub(super) fn launcher_mode_tabs(
     (tabs, scale, gap)
 }
 
-/// Width reserved at the bar's trailing edge for the count readout: its
-/// measured text, an 8px gap, and the 6px inset the painter anchors it at.
-/// With no matches only the inset is reserved.
 pub(super) fn launcher_mode_bar_count_reserve(
     total_matches: usize,
     mode: LauncherMode,
@@ -403,14 +356,6 @@ pub(super) fn launcher_mode_bar_count_reserve(
     inset + px(8.0) + full_text_width(&count, size, 0.2)
 }
 
-/// Per-frame tab rects for the sliding transition: each tab's width is
-/// interpolated between its collapsed pill and its natural expanded width by
-/// its expansion fraction (which may overshoot slightly), and neighbours are
-/// laid out cumulatively so they slide as a tab grows or shrinks. The first
-/// tab keeps its settled x. Painting draws these rects and
-/// [`launcher_hit_animated_look`] hit-tests them, so what is seen is what
-/// is clicked even mid-slide; the settled layout remains the fallback when
-/// no animation state is carried.
 pub fn launcher_animated_mode_tabs(
     layout: &LauncherLayout,
     look: &LookConfig,
@@ -489,7 +434,6 @@ pub(super) fn launcher_row_height_metrics(row: &LauncherRow, metrics: &LauncherR
     }
 }
 
-/// Tallest panel the launcher may occupy at an output height.
 #[must_use]
 pub fn launcher_max_panel_height(height: f32, look: &LookConfig) -> f32 {
     let height = height.max(1.0);
@@ -498,10 +442,6 @@ pub fn launcher_max_panel_height(height: f32, look: &LookConfig) -> f32 {
     (height - px(48.0)).min(px(LAUNCHER_MAX_H)).max(280.0)
 }
 
-/// Pixel height available to the scrolling result list at an output height.
-/// Pair with `Launcher::visible_results_window(&LauncherRowMetrics::from_look(look),
-/// launcher_list_viewport_height(height, look), 0)` to expose mixed-height
-/// rows and the scroll offset to the shell.
 #[must_use]
 pub fn launcher_list_viewport_height(height: f32, look: &LookConfig) -> f32 {
     let metrics = LauncherRowMetrics::from_look(look);
@@ -520,15 +460,12 @@ pub fn launcher_row_is_calc(row: &LauncherRow) -> bool {
     row.glyph.as_deref() == Some(CALC_GLYPH)
 }
 
-/// Mixed-height height of one painted row.
 #[must_use]
 pub fn launcher_row_height(row: &LauncherRow, look: &LookConfig) -> f32 {
     let metrics = LauncherRowMetrics::from_look(look);
     launcher_row_height_metrics(row, &metrics)
 }
 
-/// Pure mixed-height scroll viewport for a list of rows. `selected_entry` is a
-/// row `result_index`; `visible` rects are relative to the viewport origin.
 #[must_use]
 pub fn launcher_scroll_view(
     row_entries: &[LauncherRow],
@@ -585,9 +522,6 @@ pub fn launcher_scroll_view(
     }
 }
 
-/// Picker panel/content metrics (Lucid `Dock.qml` `wallHeroW`…`menuWidth`):
-/// hero card size, the panel width the style asks for, the content viewport
-/// height, and the tiles grid's tile/cell sizes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WallpaperPickerMetrics {
     pub hero_w: f32,
@@ -655,9 +589,7 @@ pub fn wallpaper_picker_metrics(
         .min((width - px(48.0)).max(280.0))
         .min(width)
         .max(1.0);
-    // Caption plus the thick picker scrollbar sit below the picker
-    // area inside this reservation (vertical mode moves the scrollbar to
-    // the right edge, so it only needs room for the caption line).
+
     let viewport_h = if config.is_tiles() {
         rows * tile + px(74.0)
     } else if config.scroll_axis == "vertical" {
@@ -675,8 +607,6 @@ pub fn wallpaper_picker_metrics(
     }
 }
 
-/// Settled horizontal scroll for the tiles grid: keep the current cell
-/// contained (`GridView.Contain`), centred while the grid fits.
 #[must_use]
 pub fn wallpaper_tiles_scroll(picker: &WallpaperPickerModel, area_w: f32, cell_w: f32) -> f32 {
     let rows = picker.config.tiles_rows_clamped() as usize;
@@ -691,15 +621,10 @@ pub fn wallpaper_tiles_scroll(picker: &WallpaperPickerModel, area_w: f32, cell_w
     }
     let col = (picker.current / rows) as f32;
     let cell_x = col * cell_w;
-    // Contain the current cell with the smallest move from rest at its
-    // column start; the painter's transition carries the scroll smoothly.
+
     cell_x.min((content_w - area_w).max(0.0))
 }
 
-/// One slot-style card's settled rect/radius/opacity for `offset` places
-/// from the selected wallpaper, relative to the stage's top-left. Ports
-/// Lucid `WallpaperBento.slotRect`, `WallpaperStrip` tiers and
-/// `WallpaperPills.slotRect`.
 #[allow(clippy::too_many_arguments)]
 fn wallpaper_slot_for_offset(
     config: &bwliss_shell::launcher::WallpaperPickerConfig,
@@ -847,8 +772,7 @@ fn wallpaper_slot_for_offset(
             )
         }
         _ => {
-            // Strip / 3D tiers, centred on the stage with breathing room
-            // so perspective-rotated flanking cards never overlap.
+
             let is_3d = config.style == "3d";
             let sides = config.strip_sides.clamp(2, 3) as i32;
             let gap = if is_3d { px(22.0) } else { px(10.0) };
@@ -866,8 +790,7 @@ fn wallpaper_slot_for_offset(
                 raw_total += raw_tier_w(o.abs()) + gap;
             }
             raw_total -= gap;
-            // Scale widths uniformly if the wings + gaps exceed stage_w so
-            // cards never pile up on the right edge.
+
             let fit = if raw_total > stage_w && raw_total > 1.0 {
                 let gaps_total = gap * (sides * 2) as f32;
                 let cards_total = (raw_total - gaps_total).max(1.0);
@@ -912,8 +835,7 @@ fn wallpaper_slot_for_offset(
             let start_x = (stage_w - total) * 0.5;
             let mut x = start_x;
             if !placed {
-                // Place exiting cards one step past the outermost wing so
-                // they glide smoothly along the flow as they fade out.
+
                 let extra = (offset.abs() - sides) as f32 * (w * 0.65 + gap);
                 x = if offset > 0 {
                     start_x + total + extra
@@ -937,9 +859,6 @@ fn wallpaper_slot_for_offset(
     }
 }
 
-/// Settled picker cards for every item, in panel space. Slot styles place
-/// cards by their offset from `current_override` (defaults to the picker's
-/// selected item); tiles lay out the grid at `scroll_x`.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn wallpaper_picker_slots(
@@ -981,8 +900,7 @@ pub fn wallpaper_picker_slots(
             if rect.right() <= area.x || rect.x >= area.right() {
                 continue;
             }
-            // Cut peeking columns cleanly at the inset viewport edge
-            // (the scene clip is the panel, so slots themselves clip).
+
             let rect = Rect {
                 x: rect.x.max(area.x),
                 y: rect.y,
@@ -1001,8 +919,7 @@ pub fn wallpaper_picker_slots(
     }
     if config.scroll_axis == "vertical" && !config.is_tiles() {
         let gap = px(16.0);
-        // Larger, cinematic hero card with peeking top/bottom wings (fewer
-        // visible at once so every card reads crisply).
+
         let tile_h = ((area.h - gap) / 1.75).clamp(px(140.0), px(252.0));
         let tile_w = (tile_h * (16.0 / 9.0)).min((area.w - px(80.0)).max(px(160.0)));
         let step = tile_h + gap;
@@ -1085,8 +1002,6 @@ pub fn launcher_layout(width: f32, height: f32, row_entries: &[LauncherRow]) -> 
     )
 }
 
-/// Layout with an explicit selected result and prior scroll offset, used by
-/// keyboard scroll-into-view and by the painter.
 #[allow(clippy::too_many_arguments)]
 pub fn launcher_layout_selected_look(
     width: f32,
@@ -1325,14 +1240,12 @@ pub fn launcher_layout_selected_look(
             }
         })
     };
-    // Immersive picker: settled cards replace row rects (hit testing and
-    // hover share the Entry path), and the list scrollbar goes away.
+
     let (picker_slots, picker_area, picker_scroll_x) = match (picker, picker_metrics) {
         (Some(picker_model), Some(pm)) => {
             let area = if picker_model.config.is_tiles() {
                 let rows = picker_model.config.tiles_rows_clamped() as f32;
-                // Lucid's grid view sits inside the panel with margins, so
-                // scrolling peeks never touch the panel edge.
+
                 Rect {
                     x: content_x + px(12.0),
                     y: list_top + px(6.0),
@@ -1430,7 +1343,7 @@ pub fn launcher_layout_look(
     query_empty: bool,
 ) -> LauncherLayout {
     let metrics = LauncherRowMetrics::from_look(look);
-    // No count text is known on this path; reserve only the trailing inset.
+
     let count_reserve = launcher_mode_bar_count_reserve(0, mode, query_empty, look, &metrics);
     launcher_layout_selected_look(
         width,
@@ -1446,12 +1359,9 @@ pub fn launcher_layout_look(
     )
 }
 
-/// Settled layout for a model, with the count readout's reservation applied
-/// to the tab row. Painting and hit testing both go through here so the
-/// rects a tab is drawn in are the rects it is clicked in.
 pub fn launcher_layout_for_model(model: &LauncherModel, look: &LookConfig) -> LauncherLayout {
     let metrics = LauncherRowMetrics::from_look(look);
-    // The picker mode shows no count readout (Lucid `countLabel`).
+
     let total = if model.wallpaper_picker.is_some() {
         0
     } else {
@@ -1473,9 +1383,6 @@ pub fn launcher_layout_for_model(model: &LauncherModel, look: &LookConfig) -> La
     )
 }
 
-/// Screen-space text origin, available text width and font size of the
-/// launcher query field. Shared by painting and pointer hit/caret placement
-/// so click selection, drag and the painted caret use one geometry.
 pub fn launcher_search_text_metrics(layout: &LauncherLayout, look: &LookConfig) -> (f32, f32, f32) {
     let metrics = LauncherRowMetrics::from_look(look);
     let scale = metrics.scale;
@@ -1563,12 +1470,6 @@ pub fn launcher_hit_look(model: &LauncherModel, x: f32, y: f32, look: &LookConfi
     }
 }
 
-/// Hit test against the tabs as currently drawn: expansion springs and the
-/// staggered entrance scale move the pills, so a point is tested against
-/// the animated (and entrance-scaled) rects first. Non-tab targets keep
-/// their settled rects; a point inside a settled tab rect but outside its
-/// animated rect is panel, not that tab. With a settled snapshot this
-/// agrees exactly with [`launcher_hit_look`].
 pub fn launcher_hit_animated_look(
     model: &LauncherModel,
     x: f32,

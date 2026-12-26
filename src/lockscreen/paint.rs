@@ -305,9 +305,6 @@ fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
     ]
 }
 
-/// Paints the password-echo beads (see `LockBead`) for a lockscreen state.
-/// Kept as a thin wrapper so existing lockscreen call sites/tests stay
-/// unchanged; shared input boxes call [`draw_password_beads_for`].
 #[allow(clippy::too_many_arguments)]
 pub fn draw_password_beads(
     scene: &mut Scene,
@@ -404,7 +401,6 @@ pub fn draw_auth_card(
     let card_radius = look.rad(28.0);
     scene.round_rect(x, y, width, card_h, card_radius, surface);
 
-    // Avatar with scalloped ring.
     let ax = x + (width - avatar) * 0.5;
     let mut cy = y + pad;
     let ring = avatar + look.dp(10.0);
@@ -448,7 +444,6 @@ pub fn draw_auth_card(
     );
     cy += avatar + spacing;
 
-    // Names.
     scene.text_anchored(
         x + width * 0.5,
         cy,
@@ -483,8 +478,6 @@ pub fn draw_auth_card(
     cy += spacer + spacing;
     let field_y = cy;
 
-    // Field pill (translated by the wrong-password shake), shared with
-    // polkit so both auth prompts use the same input box.
     let pill_x = x + pad + shake_x;
     let pill_w = width - pad * 2.0;
     let pill = Rect {
@@ -550,7 +543,6 @@ pub fn draw_auth_card(
         h: look.dp(44.0),
     });
 
-    // Status line.
     let status_y = field_y + field_h + spacing;
     let status = Rect {
         x: x + pad,
@@ -726,7 +718,6 @@ pub fn draw_media_card(
         );
     }
 
-    // Transport buttons right-aligned.
     let d_prev = look.dp(36.0);
     let d_play = look.dp(40.0);
     let d_next = look.dp(36.0);
@@ -777,7 +768,6 @@ pub fn draw_media_card(
         if media.can_next { subtext } else { dim },
     );
 
-    // Text column.
     let col_x = art.right() + look.dp(16.0);
     let col_w = (prev.x - look.dp(12.0) - col_x).max(1.0);
     let title_size = look.fs(15.0).max(11.0);
@@ -856,7 +846,6 @@ pub fn draw_media_card(
     (scene, card, [prev, play, next])
 }
 
-/// Computes the notification card height for the remaining column room.
 pub fn notif_card_height(state: &LockscreenState, look: &LookConfig, max_available: f32) -> f32 {
     let head = look.dp(52.0);
     let empty = state.notifications.is_empty();
@@ -971,7 +960,6 @@ pub fn draw_notifs_card(
         return (scene, card);
     }
 
-    // Compact read-only rows (no actions, no reply, no launch).
     let row_gap = look.dp(6.0);
     let row_h = look.dp(54.0);
     let inset = look.dp(14.0);
@@ -1101,8 +1089,6 @@ pub fn draw_power_bar(
         }
     };
 
-    // Confirm-pill morph: pending expands (380ms), a recanted pill
-    // shrinks back (300ms). `t` runs 0 (bar of buttons) -> 1 (pill).
     let morph: Option<(SessionAction, f32)> = if let Some(action) = state.power_pending {
         let t = bezier(
             EASE_EMPHASIZED_DECEL,
@@ -1128,9 +1114,7 @@ pub fn draw_power_bar(
             .iter()
             .position(|candidate| *candidate == action)
             .unwrap_or(0);
-        // Left-of-centre actions expand rightward from their left edge;
-        // right-of-centre actions (Shutdown) expand leftward from their
-        // right edge, the bar following the same anchor.
+
         let expand_right = index * 2 < count;
         let btn = btn_rect(index);
         let label_size = look.fs(15.0).max(11.0);
@@ -1163,7 +1147,6 @@ pub fn draw_power_bar(
         };
         scene.round_rect(bar_x, y, bar_w, bar_h, bar_radius, surface);
 
-        // Other buttons fade/slide away toward the pill anchor.
         let other_alpha = (1.0 - t).clamp(0.0, 1.0);
         if other_alpha > 0.01 {
             let slide = if expand_right {
@@ -1187,7 +1170,6 @@ pub fn draw_power_bar(
             }
         }
 
-        // The clicked glyph fades out as the pill takes its place.
         let glyph_alpha = (1.0 - t * 1.7).clamp(0.0, 1.0);
         if glyph_alpha > 0.01 {
             draw_glyph(
@@ -1200,7 +1182,6 @@ pub fn draw_power_bar(
             );
         }
 
-        // The red Confirm? pill (black label), hover-brightened.
         let hover_t = if state.power_pending.is_some() {
             state.hover_t(LockscreenTarget::PowerConfirm, now_ms, look)
         } else {
@@ -1247,8 +1228,7 @@ pub fn draw_power_bar(
     let mut buttons = Vec::with_capacity(count);
     for (i, action) in LOCK_POWER_ACTIONS.iter().enumerate() {
         let rect = btn_rect(i);
-        // Hover highlight: soft disc behind the glyph fading in over
-        // 180ms, glyph brightening toward the ink.
+
         let hover_t = state.hover_t(LockscreenTarget::Power(*action), now_ms, look);
         if hover_t > 0.01 {
             let inset = look.dp(2.0);
@@ -1281,22 +1261,17 @@ pub fn draw_power_bar(
     }
 }
 
-/// Shared vertical metrics for the big lock clock: the hour/minute stack
-/// (two 0.82·unit slots) shrinks by `k` under focus, then the date and
-/// greeting rows follow. Paint and every layout (two-column, compact,
-/// secondary) must agree on these numbers or the meta text drifts into
-/// the stack.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClockBlockMetrics {
-    /// Stack scale under focus (`1.0` unfocused, `0.52` focused).
+
     pub k: f32,
-    /// Scaled stack height (`1.64·unit·k`).
+
     pub stack_h: f32,
-    /// Gap between stack bottom and the date row.
+
     pub meta_gap: f32,
     pub date_size: f32,
     pub greet_size: f32,
-    /// Stack + gap + date + 4dp + greeting.
+
     pub total_h: f32,
 }
 
@@ -1347,9 +1322,7 @@ pub fn draw_clock_block(
         TextAnchor::Start
     };
     let hour_size = unit.round();
-    // Lucid centres each glyph box in its 0.82*unit slot (LockClock.qml);
-    // placing raw line-box tops 0.82*unit apart overlaps the hour/minute
-    // glyphs because the line height is 1.32*unit.
+
     stack.text_anchored(
         0.0,
         text_vcenter(unit * 0.41, hour_size),
@@ -1426,10 +1399,6 @@ pub fn draw_clock_block(
     );
 }
 
-/// Builds the complete lock-screen scene and hit targets for one output.
-/// `now` is the wall clock in Unix milliseconds: it drives the clock/date
-/// (via `/1000` plus `state.utc_offset_secs`), lockout countdown, shake,
-/// power-confirmation recant and enter/exit animation frames.
 pub fn build_lockscreen_ui(
     state: &LockscreenState,
     theme: &ThemePalette,
@@ -1441,9 +1410,6 @@ pub fn build_lockscreen_ui(
     build_lockscreen_ui_with_tone(state, theme, look, width, height, now, None)
 }
 
-/// Like [`build_lockscreen_ui`], with the wallpaper's sampled tone so the
-/// scrim can dim bright/vivid wallpapers more than dark ones (the same
-/// content-aware rule used by the media dialog backdrop).
 pub fn build_lockscreen_ui_with_tone(
     state: &LockscreenState,
     theme: &ThemePalette,
@@ -1487,8 +1453,6 @@ pub fn build_lockscreen_ui_with_tone(
         target: LockscreenTarget::Backdrop,
     });
 
-    // Backdrop: wallpaper is painted/blurred by the wayland layer underneath;
-    // this scene layers the Lucid scrim gradient and wallpaper accent tint.
     let shade = frame.shade.clamp(0.0, 1.0);
     let scrim = rgba(theme.scrim, 1.0);
     let focus_k = frame.focus_k;
@@ -1498,7 +1462,7 @@ pub fn build_lockscreen_ui_with_tone(
     };
     let top_shade = shade * scrim_alpha;
     scene.vignette(0.0, 0.0, width, height, color_alpha(scrim, top_shade), 0.80);
-    // Subtle reveal-style accent bloom as the lock lifts away.
+
     let exit_bloom = if frame.exit_u > 0.0 {
         (frame.exit_u * std::f32::consts::PI).sin().max(0.0) * 0.065
     } else {
@@ -1518,7 +1482,7 @@ pub fn build_lockscreen_ui_with_tone(
     let clock = clock_parts(now_secs, state.utc_offset_secs, state.clock_24h);
 
     if !state.primary {
-        // Secondary outputs: centred clock and a quiet lock mark only.
+
         let unit = (height * 0.17).min(look.dp(200.0).max(40.0));
         let clock_y = height * 0.5 - unit * 1.64 * 0.5 - look.dp(40.0);
         let ex_clock = frame.dismiss(0.10, 0.56);
@@ -1581,7 +1545,7 @@ pub fn build_lockscreen_ui_with_tone(
     layout.compact = !two_column;
 
     if two_column {
-        // Weather top-left.
+
         if let Some(weather) = &state.weather {
             let rv = frame.reveal(0.0);
             let rect = draw_weather(
@@ -1597,7 +1561,7 @@ pub fn build_lockscreen_ui_with_tone(
             );
             layout.weather_rect = Some(rect);
         }
-        // Chips top-right.
+
         let rv = frame.reveal(0.06);
         let chips = draw_chips(
             &mut scene,
@@ -1614,7 +1578,6 @@ pub fn build_lockscreen_ui_with_tone(
             layout.chips_rect = Some(chips);
         }
 
-        // Big clock, left, vertically centred.
         let unit = (height * 0.155).min(look.dp(178.0).max(48.0));
         let total_h = clock_block_metrics(unit, focus_k, look).total_h;
         let clock_top = (height * 0.5 - total_h * 0.5).max(pad + look.dp(72.0));
@@ -1644,7 +1607,6 @@ pub fn build_lockscreen_ui_with_tone(
             h: total_h,
         };
 
-        // Right column: auth card, optional media, optional notifications.
         let col_x = width - pad - right_width;
         let chips_h = layout.chips_rect.map(|r| r.h).unwrap_or(0.0);
         let col_top = pad + chips_h + look.dp(26.0);
@@ -1652,7 +1614,6 @@ pub fn build_lockscreen_ui_with_tone(
         let col_h = (col_bottom - col_top).max(1.0);
         let card_spacing = look.dp(18.0);
 
-        // Measure auth card without drawing by reusing layout math.
         let auth_probe = draw_auth_card(state, theme, look, col_x, 0.0, right_width, now_ms, 0.0);
         let auth_h = auth_probe.1.card.h;
         let media_h = if state.media.is_some() {
@@ -1681,8 +1642,6 @@ pub fn build_lockscreen_ui_with_tone(
         let col_y = col_top + ((col_h - column_h) * 0.5).max(0.0);
         let shake_x = state.shake_offset(now_ms, look);
 
-        // Auth card (rv 0.16, slide from right 44dp, scale 0.96→1;
-        // staggered exit glide right + subtle sink into depth).
         let rv_auth = frame.reveal(0.16);
         let ex_auth = frame.dismiss(0.06, 0.52);
         let alpha_auth = stages * rv_auth.max(0.001) * (1.0 - ex_auth);
@@ -1788,7 +1747,6 @@ pub fn build_lockscreen_ui_with_tone(
             layout.notif_card = Some(notif_card);
         }
 
-        // Power bar bottom-left.
         let rv_power = frame.reveal(0.5);
         let ex_power = frame.dismiss(0.0, 0.40);
         let alpha_power = stages * rv_power.max(0.001) * (1.0 - focus_k * 0.6) * (1.0 - ex_power);
@@ -1864,7 +1822,7 @@ pub fn build_lockscreen_ui_with_tone(
             });
         }
     } else {
-        // Compact single-column layout for narrow or short outputs.
+
         let side = look.dp(18.0).max(8.0).min(pad.max(look.dp(18.0)));
         let card_w = (width - side * 2.0).clamp(
             look.dp(260.0).min(width - side * 2.0).max(120.0),
@@ -1897,7 +1855,6 @@ pub fn build_lockscreen_ui_with_tone(
             h: clock_h,
         };
 
-        // Compact media height is a little shorter.
         let media_h = if state.media.is_some() {
             look.dp(112.0)
         } else {
@@ -1907,7 +1864,7 @@ pub fn build_lockscreen_ui_with_tone(
         let power_reserve = look.dp(76.0);
         let available_top = top + clock_h + look.dp(10.0);
         let available_bottom = height - side - power_reserve.max(look.dp(64.0));
-        // Probe auth height for fitting.
+
         let probe = draw_auth_card(state, theme, look, card_x, 0.0, card_w, now_ms, 0.0);
         let auth_h = probe.1.card.h;
         let desired_h = auth_h
@@ -1992,7 +1949,6 @@ pub fn build_lockscreen_ui_with_tone(
             }
         }
 
-        // Compact chips top-right if they fit beside the clock (skipped when crowded).
         if width >= look.dp(560.0) {
             let specs = chip_specs(&state.status_chips, theme, look, 1.0);
             let total_w: f32 = specs.iter().map(|s| s.width).sum::<f32>()
@@ -2014,7 +1970,6 @@ pub fn build_lockscreen_ui_with_tone(
             }
         }
 
-        // Power bar bottom-left (compact width).
         let rv_power = frame.reveal(0.4);
         let alpha_power = stages * rv_power.max(0.001) * (1.0 - focus_k * 0.6);
         let parts = draw_power_bar(state, theme, look, side, height - side, now_ms);

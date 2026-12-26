@@ -4,20 +4,10 @@
 use super::*;
 use crate::render::icon_vcenter;
 
-/// Lucid `Theme.outlineStrong` stand-in for a muted slider fill:
-/// the outline nudged toward the palette's accent hue (no theme mutation).
 pub fn outline_strong(theme: &ThemePalette) -> Rgba {
     mix_rgba(rgba(theme.outline, 1.0), rgba(theme.primary, 1.0), 0.22)
 }
 
-/// Paints a Lucid `lucidui/Slider.qml` (size `m`, plain look) horizontally.
-///
-/// Geometry and motion are taken straight from the QML: 38dp track growing to
-/// 40dp when hot, 50dp handle growing to 54dp, handle thickness 4dp → 6dp hot
-/// → 2dp pressed, 5dp gap, 12dp outer / 2dp inner radii, a 4dp stop dot at the
-/// end of the empty track, an inset icon that steps across the handle when
-/// the active fill is too short, and a value bubble that fades/scales in while
-/// dragging instead of a persistent inline percentage.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_lucid_horizontal_slider(
     scene: &mut Scene,
@@ -46,7 +36,7 @@ pub fn paint_lucid_horizontal_slider(
     );
     let bubble_alpha = anim.bubble_opacity.value().clamp(0.0, 1.0);
     let label = format!("{}%", pct.round().clamp(0.0, 100.0) as i32);
-    // Main-page bubbles are composited once above all controls.
+
     let bubble = (model.view != ControlCentreView::Main && bubble_alpha > 0.001).then_some(
         glint::sliders::LucidBubble {
             label: &label,
@@ -86,8 +76,7 @@ pub fn paint_lucid_horizontal_slider(
         stop_dot: true,
     };
     glint::sliders::paint_lucid_horizontal_slider(scene, &spec);
-    // Clickable inset icon state layer (CcLyingSlider's 32dp circle)
-    // rendered after the track; the shared icon text still composites last.
+
     if let Some(icon_slider) = icon_slider {
         let target = ControlCentreTarget::SliderIcon(icon_slider);
         if let Some(alpha) = super::views_paint::target_state(model, &target) {
@@ -117,7 +106,6 @@ pub fn paint_lucid_horizontal_slider(
     }
 }
 
-/// Paints the trailing picker/foot button (Lucid `CcLyingSlider` foot).
 pub fn paint_slider_foot(
     scene: &mut Scene,
     model: &ControlCentreModel,
@@ -215,8 +203,6 @@ pub fn draw_slider(
     }
 }
 
-/// Paints active slider percentage bubbles into a separate top overlay layer
-/// so the bubble circle always renders above every track and icon glyph.
 pub fn paint_slider_bubbles_overlay(
     overlay: &mut Scene,
     model: &ControlCentreModel,
@@ -613,7 +599,7 @@ pub fn draw_media(
     };
     let title_size = look.fs(12.5).max(10.0);
     let sub_size = look.fs(10.0).max(8.5);
-    // CcMedia's card look shows title and artist only.
+
     let lines: Vec<(String, f32, u16, Rgba)> = vec![
         (
             capped_text(&title, layout.text_w, title_size),
@@ -897,7 +883,6 @@ pub fn paint_gauge(
     );
 }
 
-/// Paints the complete control centre into a transparent full-output scene.
 #[allow(dead_code)]
 pub fn control_centre_scene(
     model: &ControlCentreModel,
@@ -907,8 +892,6 @@ pub fn control_centre_scene(
     control_centre_scene_animated(model, theme, look, &ControlCentreAnim::snap(model))
 }
 
-/// Each page keeps its own width. Their shared edge moves across the
-/// interpolated viewport, including when the anchor changes sides.
 pub(super) fn slide_geometry(from: Rect, to: Rect, t: f32, back: bool) -> (Rect, f32, f32) {
     let mix = |a: f32, b: f32| a + (b - a) * t;
     let panel = Rect {
@@ -979,12 +962,6 @@ fn sliding_content(
     (scene, panel)
 }
 
-/// Paints the in-flight press ripple into its parent element (Lucid
-/// `StateLayer`): the rect/radius are re-resolved from the current layout
-/// by (target, candidate index) every frame and the wave grows from the
-/// press point recorded local to that rect, so it tracks the parent
-/// through reflow and the panel morph instead of floating as an overlay.
-/// Suppressed mid-subview-slide, when the owning page is not at rest.
 fn paint_target_ripple(
     scene: &mut Scene,
     model: &ControlCentreModel,
@@ -1059,7 +1036,7 @@ pub(super) fn paint_main_header_title(
     layout: &ControlCentreLayout,
     actions_x: f32,
 ) {
-    // Header: title and uptime.
+
     let title_size = look.fs(16.0).max(12.5);
     let title = if model.date.is_empty() {
         "Control Centre"
@@ -1098,7 +1075,7 @@ pub(super) fn paint_main_header(
     layout: &ControlCentreLayout,
 ) {
     paint_main_header_title(scene, model, theme, look, layout, layout.actions.x);
-    // Lucid-style header action buttons (settings, lock, suspend, tonal power).
+
     let quick_icon_size = look.dp(19.0).max(15.0);
     for quick in &layout.quick {
         let is_power = quick.action == QuickAction::PowerOff;
@@ -1167,8 +1144,6 @@ pub(super) fn paint_main_header(
     }
 }
 
-/// Paints selected blocks with their normal geometry, including when the
-/// editor lifts a single block into a separate layer.
 pub(super) fn paint_main_blocks(
     scene: &mut Scene,
     model: &ControlCentreModel,
@@ -1184,8 +1159,7 @@ pub(super) fn paint_main_blocks(
     }
 
     if includes(ControlCentreBlockKind::Sliders) {
-        // Sliders sit directly on the panel glass, matching Lucid's CcLyingSlider:
-        // brightness first, then volume with its output-picker foot button.
+
         draw_slider(
             scene,
             model,
@@ -1211,7 +1185,7 @@ pub(super) fn paint_main_blocks(
     }
 
     if includes(ControlCentreBlockKind::BigTiles) {
-        // Big tiles: Wi-Fi and Bluetooth.
+
         let wifi_checked = model.wifi_checked();
         let wifi_glyph = if model.wifi_wired {
             "lan"
@@ -1270,7 +1244,7 @@ pub(super) fn paint_main_blocks(
     }
 
     if includes(ControlCentreBlockKind::Tiles) {
-        // Small tiles: DND, Mic, Sound.
+
         draw_small_tile(
             scene,
             model,
@@ -1321,12 +1295,12 @@ pub(super) fn paint_main_blocks(
     }
 
     if includes(ControlCentreBlockKind::Media) {
-        // Media block.
+
         draw_media(scene, model, anim, &layout.media, theme, look);
     }
 
     if includes(ControlCentreBlockKind::Gauges) {
-        // Gauges block.
+
         scene.round_rect(
             layout.gauges.x,
             layout.gauges.y,
@@ -1389,9 +1363,7 @@ pub fn paint_power_block(
     let count = layout.power_profile_buttons.len();
     for (index, (profile, rect)) in layout.power_profile_buttons.iter().enumerate() {
         let on = *profile == current;
-        // Corner radii morph with the selection blend: inner corners
-        // grow from tight to pill as a segment becomes current (and
-        // shrink back as it loses selection), fills/inks crossfade.
+
         let sel_t = anim.power_sel_for(*profile, on);
         let pill = rect.h * 0.5;
         let tight = look.dp(8.0);
@@ -1466,7 +1438,6 @@ pub fn paint_panel_shell(
     );
 }
 
-/// Paints the control centre with smooth slider and toggle tile animations.
 pub fn control_centre_scene_animated(
     model: &ControlCentreModel,
     theme: &ThemePalette,
@@ -1478,10 +1449,6 @@ pub fn control_centre_scene_animated(
     scene
 }
 
-/// Paints the control centre at a morph point, matching Lucid's System pill
-/// entrance/exit for both the full bar (unfolds from the strip) and floating
-/// island/notch bars (grows out of the pill). `elapsed` is seconds since the
-/// open or close began.
 pub fn control_centre_scene_morph(
     model: &ControlCentreModel,
     theme: &ThemePalette,
@@ -1503,8 +1470,7 @@ pub fn control_centre_scene_morph(
         page_content(model, theme, look, anim, &layout)
     };
     let mut frame = views::apply_morph_scene(content, &layout, theme, look, &morph);
-    // Lucid's panel shell has `clip: true`: content is always clipped to the
-    // panel, and during a slide that also keeps the pages inside its bounds.
+
     let rect = [morph.panel.x, morph.panel.y, morph.panel.w, morph.panel.h];
     frame.clip = Some(rect);
     if sliding && morph.blur <= 0.25 {
@@ -1521,7 +1487,6 @@ pub fn control_centre_scene_morph(
     }
 }
 
-/// Target-based pointer routing (main view + subviews + PanelStudio).
 pub fn hit_control_centre_target(
     model: &ControlCentreModel,
     layout: &ControlCentreLayout,
@@ -1531,8 +1496,6 @@ pub fn hit_control_centre_target(
     views::hit_target(model, layout, x, y)
 }
 
-/// Maps a pointer to 0..=100 for any slider, including vertical standing
-/// sliders and subview sliders (streams and night-light warmth).
 pub fn control_centre_slider_value_at(
     layout: &ControlCentreLayout,
     slider: ControlCentreSlider,

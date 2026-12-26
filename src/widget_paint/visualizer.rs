@@ -3,10 +3,6 @@
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Visualiser
-// ---------------------------------------------------------------------------
-
 pub fn paint_visualiser(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -34,8 +30,7 @@ pub fn paint_visualiser(
                 let t = index as f32 / (count.saturating_sub(1).max(1)) as f32;
                 let a = style.accent;
                 let b = style.tertiary;
-                // Lucid pins the gradient to the accent's tone so the
-                // ramp does not drift brighter/darker than the accent.
+
                 let mixed = mix(a, b, t);
                 let mixed_rgb: [u8; 3] = mixed[..3]
                     .iter()
@@ -48,7 +43,7 @@ pub fn paint_visualiser(
             VisualiserTint::Accent => style.accent,
         };
         if opts.frost {
-            // Lucid draws the bars at 0.55 opacity over the frost glass.
+
             mul_alpha(base, 0.55)
         } else {
             base
@@ -71,8 +66,7 @@ pub fn paint_visualiser(
         }
         if line.len() >= 2 {
             let edge = if opts.flip { -3.0 } else { canvas.h + 3.0 };
-            // Horizontal gradient fill (Lucid stops .34/.30/.20),
-            // approximated with 16 vertical slices under the curve.
+
             let y_at_x = |x: f32| -> f32 {
                 if x <= line[0].0 {
                     return line[0].1;

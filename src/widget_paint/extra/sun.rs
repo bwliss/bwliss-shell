@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Sun widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `SunWidget.qml`: dashed arc with a rotating sunny
-//! shape and three text blocks on arc; shape marks plus a centred wavy
-//! divider on times; shape plus two-line countdown on compact.
+//! Painting for the Sun widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Sun
-// ---------------------------------------------------------------------------
 
 fn sun_times(ctx: &PaintContext<'_>) -> Option<(u16, u16, u16)> {
     let w = ctx.data.weather.as_ref()?;
@@ -53,7 +45,7 @@ fn paint_sun_arc(
                 let a = std::f32::consts::PI * (1.0 + t);
                 (cx0 + a.cos() * rx, horizon + a.sin() * ry)
             };
-            // Dashed backdrop arc (2dp dash, 3dp gap, ink at 0.24).
+
             let r_avg = ((rx + ry) * 0.5).max(1.0);
             let dash = canvas.u(2.0) / r_avg / std::f32::consts::PI;
             let gap = canvas.u(3.0) / r_avg / std::f32::consts::PI;
@@ -83,7 +75,7 @@ fn paint_sun_arc(
                 0.5,
                 with_alpha(style.ink, 0.28),
             );
-            // Lit portion already travelled (4dp, round caps in Lucid).
+
             if pos.up && pos.day_pos > 0.005 {
                 let mut lit = Vec::new();
                 let steps = 40usize;
@@ -99,8 +91,7 @@ fn paint_sun_arc(
                     fallback: None,
                 });
             }
-            // The sun: a sunny shape turning with the day, half-sunk and
-            // faded when it is down.
+
             let (sx, sy) = if pos.up {
                 arc_point(pos.day_pos)
             } else {
@@ -117,7 +108,7 @@ fn paint_sun_arc(
                 pos.day_pos * 360.0,
                 with_alpha(style.accent, if pos.up { 1.0 } else { 0.55 }),
             );
-            // Centre countdown above the horizon, inside the arc.
+
             let next_label_size = canvas.u(12.0);
             let span_size = canvas.u(19.0);
             let col_h = line_height(next_label_size) - canvas.u(2.0) + line_height(span_size);
@@ -147,8 +138,7 @@ fn paint_sun_arc(
                 TextAnchor::Center,
                 None,
             );
-            // Sunrise/Sunset label+time pairs at both ends, daylight span
-            // centred, all under the horizon.
+
             let end_label = canvas.u(12.0);
             let end_time = canvas.u(16.0);
             let end_col_h = line_height(end_label) - canvas.u(1.0) + line_height(end_time);
@@ -302,7 +292,7 @@ fn paint_sun_times(
                     Some((canvas.w - pad - col_x).max(1.0)),
                 );
             }
-            // Centred wavy divider across the middle.
+
             draw_linear_progress(
                 canvas,
                 pad,

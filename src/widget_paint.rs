@@ -86,8 +86,6 @@ fn line_height(size: f32) -> f32 {
     size * LINE_HEIGHT_FACTOR
 }
 
-// Display-list commands live in `glint::desktop_widgets` (shared with
-// other Glint hosts); Bwliss painters keep using them via this path.
 pub use glint::desktop_widgets::{DrawItem, TextAnchor, WidgetBounds};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,7 +130,6 @@ pub struct CalendarTarget {
     pub bounds: WidgetBounds,
 }
 
-/// Per-tile / per-widget actions wired for pointer hit regions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SystemMetric {
     Cpu,
@@ -167,60 +164,60 @@ impl SystemMetric {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WidgetAction {
-    /// Whole-card press area (drag/select in edit mode, hover in normal mode).
+
     Card,
-    /// Clock widget: open the shell clock dialog.
+
     Clock,
-    /// Glance context row / whole At-a-glance card.
+
     Glance,
-    /// Weather portion of the Glance widget: refresh/open weather.
+
     Weather,
-    /// One system tile/column: open the matching system detail.
+
     SystemMetric(SystemMetric),
-    /// GitHub graph/username: open the profile in a browser.
+
     GithubProfile,
-    /// GitHub username header: begin editing the username.
+
     GithubEditUser,
-    /// One GitHub contribution cell, matching Lucid's hover day footer.
+
     GithubDay {
         year: i32,
         month: u8,
         day: u8,
     },
-    /// Quick-toggle switch (`wifi`, `dnd`, ...).
+
     Toggle(&'static str),
-    /// Todo row checkbox (index into the full item list).
+
     TodoToggle(usize),
-    /// Todo "later" (push the item to the back of the list).
+
     TodoLater(usize),
-    /// Launch the games-library entry at this ordered index.
+
     GameLaunch(usize),
-    /// Launch the dock app at this pinned index.
+
     ShortcutLaunch(usize),
-    /// Open the launcher in a mode (`emoji`, `clipboard`, ...; `""` plain).
+
     SearchMode(&'static str),
-    /// Copy a palette colour to the clipboard (role/stop id).
+
     PaletteCopy(usize),
     OpenPalette,
-    /// Phone quick action (`share`, `ring`, `clipboard`, `browse`).
+
     PhoneAction(&'static str),
-    /// Start a countdown preset (minutes).
+
     TimerPreset(u32),
-    /// Stopwatch control (`lap`, `reset`).
+
     TimerControl(&'static str),
-    /// Advance the photo frame.
+
     PhotoNext,
-    /// Notes body: begin inline text editing (Lucid `TextEdit` grab area).
+
     NotesEdit,
-    /// Todo adder pill: begin drafting a new item.
+
     TodoAdd,
-    /// Todo row delete button (index into the full item list).
+
     TodoDelete(usize),
-    /// Up next spatial carousel: previous open task.
+
     TodoFocusPrev,
-    /// Up next spatial carousel: next open task.
+
     TodoFocusNext,
-    /// Up next spatial carousel: horizontal click-drag track area.
+
     TodoFocusTrack,
 }
 
@@ -286,7 +283,6 @@ pub struct WidgetDrawList {
     pub items: Vec<DrawItem>,
 }
 
-/// Inputs shared by every widget in one board paint.
 pub(crate) fn clamp_text_index(text: &str, index: usize) -> usize {
     let mut i = index.min(text.len());
     while i > 0 && !text.is_char_boundary(i) {
@@ -295,8 +291,6 @@ pub(crate) fn clamp_text_index(text: &str, index: usize) -> usize {
     i
 }
 
-/// Caret x coordinate for an inline widget edit buffer using the same width
-/// estimator as the widget text painter.
 pub(crate) fn inline_caret_x(
     text: &str,
     cursor: usize,
@@ -308,7 +302,6 @@ pub(crate) fn inline_caret_x(
     origin_x + text_width(&text[..i], size, weight)
 }
 
-/// Selection band `(x, width)` for an inline widget edit buffer.
 pub(crate) fn inline_selection_band(
     text: &str,
     cursor: usize,
@@ -330,7 +323,6 @@ pub(crate) fn inline_selection_band(
     (ex - sx > 0.5).then_some((sx, ex - sx))
 }
 
-/// Animated per-task visual snapshot for the To-do list painter.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TodoTaskPaint {
     pub index: usize,
@@ -340,7 +332,6 @@ pub struct TodoTaskPaint {
     pub checkbox: glint::checkbox::CheckboxState,
 }
 
-/// Snapshot of a task playing its exit animation after deletion.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TodoExitingTask {
     pub text: String,
@@ -349,7 +340,6 @@ pub struct TodoExitingTask {
     pub strike: f32,
 }
 
-/// Animated state snapshot for one To-do / Up next widget instance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TodoPaintState {
     pub tasks: Vec<TodoTaskPaint>,
@@ -366,81 +356,69 @@ pub struct PaintContext<'a> {
     pub data: &'a WidgetData,
     pub screen_width: f32,
     pub screen_height: f32,
-    /// Opacity of the Material container fill. Lucid's `withBlur` uses the
-    /// compositor blur; native paint defaults to a mostly opaque glass card.
+
     pub surface_alpha: f32,
     pub corner_scale: f32,
-    /// Screen whose config bucket is being painted (`""` is the primary).
+
     pub screen_name: &'a str,
     pub primary_screen: bool,
-    /// Per-frame media motion (interpolated position, shape/play morph and
-    /// wave flow). `None` paints the static snapshot from [`WidgetData`].
+
     pub media_animation: Option<MediaAnimation>,
     pub buttons: &'a [(String, MediaControl, ButtonMotion)],
     pub calendar: CalendarView,
-    /// Uid currently under the pointer (for smooth card/tile hover states).
+
     pub hovered_uid: Option<&'a str>,
-    /// Action within `hovered_uid` under the pointer, if any.
+
     pub hovered_action: Option<WidgetAction>,
-    /// Eased 0..1 hover amount applied to `hovered_uid`.
+
     pub hover_progress: f32,
-    /// Per-toggle `0..=1` spring progress for smooth shape/color morphs.
+
     pub toggle_morphs: Vec<(String, f32)>,
-    /// Animated To-do / Up next widget snapshots keyed by instance uid.
+
     pub todo_states: Vec<(String, TodoPaintState)>,
-    /// Loading-indicator phase in shape steps (650ms per step).
+
     pub loading_t: f32,
-    /// Edit mode overlay state (selection outline, resize grips, snap guides).
+
     pub edit_active: bool,
     pub edit_selected: Option<&'a str>,
     pub edit_guides: Option<(Option<f32>, Option<f32>)>,
-    /// Uid whose options sheet is open (card tint + hot outline).
+
     pub edit_menu_uid: Option<&'a str>,
-    /// Uid being dragged or resized right now (card tint + hot outline).
+
     pub edit_drag_uid: Option<&'a str>,
-    /// The widget panel is up: every card carries its remove badge.
+
     pub edit_panel_open: bool,
-    /// Uid under the remove badge, for its error hover fill.
+
     pub badge_hover_uid: Option<&'a str>,
-    /// `widgetLockAll`: every card counts as locked for chrome and input.
+
     pub lock_all: bool,
-    /// Marquee multi-selection (Lucid `Widgets.selection`).
+
     pub edit_selection: &'a [String],
-    /// Card the widget panel's list is pointing at (spot outline).
+
     pub spot_uid: Option<&'a str>,
-    /// Live inline field edit `(uid, text)` while a field has focus; the
-    /// painter draws the typed text instead of the stored value.
+
     pub editing_user: Option<(&'a str, &'a str)>,
-    /// Caret/anchor byte indices into the live inline field buffer.
+
     pub editing_cursor: usize,
     pub editing_anchor: usize,
-    /// Per-widget photo frame overrides `(uid, index)` from PhotoNext
-    /// clicks (session state; Lucid keeps the frame index in the widget).
+
     pub photo_overrides: &'a [(String, usize)],
-    /// Whether the configured sans family is Lucid's bundled Flex brand.
-    /// `Canvas::shadow_text` (Lucid `ShadowText.qml`) resolves authored
-    /// weights through `Theme.axes` only for Flex; the live wiring sets
-    /// this from the persisted `fontFamily` (see `widget_layer`).
+
     pub shadow_text_flex: bool,
-    /// Raw `surfaceTint` preference (-1 = unset); `Style::resolve` applies
-    /// Lucid's resolution (light schemes default to 0.7, dark to 0).
+
     pub surface_tint: f32,
-    /// Continuous paint clock in seconds (rotating shapes, pulses).
+
     pub frame_seconds: f32,
-    /// Reduced-motion preference: step eases (analog-clock hands/dots,
-    /// shape turns) snap straight to their rest values. Defaults from
-    /// `glint::motion::reduced_motion_requested` in [`Self::new`]; the
-    /// live adapter may override it from the shell's motion state.
+
     pub reduced_motion: bool,
-    /// Raw `surfaceDarkness` preference (-1 = unset = 0 in Lucid).
+
     pub pill_darkness: f32,
-    /// `accentPunch` preference (1 = the palette primary untouched).
+
     pub accent_punch: f32,
 }
 
 impl<'a> PaintContext<'a> {
-    /// Returns the eased `0..=1` morph progress for toggle `key`, falling back
-    /// to its settled `on` endpoint when no animation state is supplied.
+
     pub fn todo_state(&self, uid: &str) -> Option<&TodoPaintState> {
         self.todo_states
             .iter()
@@ -511,8 +489,6 @@ impl<'a> PaintContext<'a> {
     }
 }
 
-/// Material shapes Lucid's media widget cycles through as tracks change.
-/// The order is significant: the track hash indexes this list.
 pub const MEDIA_TRACK_SHAPES: [MaterialShape; 8] = [
     MaterialShape::Cookie9Sided,
     MaterialShape::Clover4Leaf,
@@ -524,7 +500,6 @@ pub const MEDIA_TRACK_SHAPES: [MaterialShape; 8] = [
     MaterialShape::Clover8Leaf,
 ];
 
-/// The exact `title + "\u0001" + artist` key Lucid hashes for a track shape.
 pub fn media_track_key(media: Option<&MediaInfo>) -> String {
     let (title, artist) = match media {
         Some(media) => {
@@ -540,7 +515,6 @@ pub fn media_track_key(media: Option<&MediaInfo>) -> String {
     format!("{title}\u{0001}{artist}")
 }
 
-/// DJB2 over UTF-16 code units, matching Lucid's JavaScript hash.
 pub fn media_shape_index(key: &str) -> usize {
     let mut h: u32 = 5381;
     for unit in key.encode_utf16() {
@@ -549,35 +523,32 @@ pub fn media_shape_index(key: &str) -> usize {
     (h as usize) % MEDIA_TRACK_SHAPES.len()
 }
 
-/// The cover shape a track always gets, derived only from its title/artist.
 pub fn media_track_shape(key: &str) -> MaterialShape {
     MEDIA_TRACK_SHAPES[media_shape_index(key)]
 }
 
-/// Convenience wrapper over [`media_track_key`] and [`media_track_shape`].
 pub fn media_track_shape_for(media: Option<&MediaInfo>) -> MaterialShape {
     media_track_shape(&media_track_key(media))
 }
 
-/// Frame-driven media motion blended into the widget painter.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MediaAnimation {
-    /// Interpolated playback position in seconds, including any eased seek jump.
+
     pub live_position_secs: f64,
-    /// Shape the cover is morphing away from.
+
     pub shape_from: MaterialShape,
-    /// Shape the cover is morphing toward.
+
     pub shape_to: MaterialShape,
-    /// Eased morph progress in `0..=1`.
+
     pub shape_morph: f32,
-    /// Eased play-button morph in `0..=1` (circle to square).
+
     pub play_morph: f32,
-    /// Continuous time used by the flowing wave indicators.
+
     pub wave_time_secs: f32,
 }
 
 impl MediaAnimation {
-    /// Static snapshot with no transition in flight.
+
     pub fn at_rest(media: Option<&MediaInfo>) -> Self {
         let shape = media_track_shape_for(media);
         Self {
@@ -595,7 +566,6 @@ impl MediaAnimation {
     }
 }
 
-/// Paints every widget belonging to the context's screen in z-order.
 pub fn paint_board(board: &WidgetBoard, ctx: &PaintContext<'_>) -> Vec<WidgetDrawList> {
     let layouts = board.layouts(ctx.screen_width, ctx.screen_height, ctx.corner_scale);
     let mut out = Vec::new();
@@ -661,7 +631,6 @@ pub fn paint_board(board: &WidgetBoard, ctx: &PaintContext<'_>) -> Vec<WidgetDra
     out
 }
 
-/// Paints one widget using its board geometry.
 pub fn paint_widget(
     instance: &WidgetInstance,
     board: &WidgetBoard,
@@ -676,10 +645,6 @@ pub fn paint_widget(
     paint_with_layout(instance, &layout, board.laid_scale, ctx)
 }
 
-/// Paints one widget into a caller-supplied layout (menu style tiles,
-/// panel gallery previews, drag ghosts). The layout's `body_w`/`body_h`
-/// are the card's natural size and `effective_zoom()` the fit into the
-/// thumbnail, exactly as Lucid's `WidgetPreview` scales a live card.
 pub fn paint_preview_with_layout(
     instance: &WidgetInstance,
     layout: &WidgetLayout,
@@ -715,8 +680,7 @@ fn paint_with_layout(
         ctx.pill_darkness,
         ctx.accent_punch,
     );
-    // Lyrics without its card draws straight on the wallpaper (Lucid
-    // `bare: !cardOn`), on top of the catalogue bare variants.
+
     let effective_bare =
         layout.bare || (instance.kind == WidgetKind::Lyrics && !instance.opts.lyrics_card);
     let mut draw = WidgetDrawList {
@@ -760,7 +724,6 @@ fn paint_with_layout(
         });
     }
 
-    // The visualiser can fade out completely when the speakers are silent.
     if instance.kind == WidgetKind::Visualiser
         && instance.opts.idle_fade
         && !ctx.data.visualiser.active
@@ -770,8 +733,6 @@ fn paint_with_layout(
         return draw;
     }
 
-    // Lyrics fade out entirely when there is nothing to show (Lucid
-    // `hidden: idleFade && !showing`).
     if instance.kind == WidgetKind::Lyrics
         && instance.opts.idle_fade
         && !lyrics_showing(ctx, &instance.variant)
@@ -861,9 +822,7 @@ fn paint_with_layout(
     } else {
         0.0
     };
-    // Lucid card chrome: a faint tint while hovered, dragged or showing
-    // its sheet (never on a locked card), the marquee/spot overlay, the
-    // edit outline with corner dots, and the panel's remove badge.
+
     let locked = instance.pinned || ctx.lock_all;
     let dragging_here = ctx.edit_drag_uid == Some(instance.uid.as_str());
     let menu_here = ctx.edit_menu_uid == Some(instance.uid.as_str());

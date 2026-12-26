@@ -232,8 +232,6 @@ impl App {
         (look, hiding)
     }
 
-    /// Repaint the shell surfaces above the desktop edit scrim. The desktop
-    /// layer is raised during editing, so the originals otherwise blur behind it.
     pub(super) fn surface_edit_foreground(&self, width: f32, height: f32) -> Scene {
         let mut scene = Scene::new([0.0; 4]);
         if !self.surface_edit_active() {
@@ -371,7 +369,7 @@ impl App {
                         marks.drop_indicator = Some(*r);
                     }
                 }
-                // Ghost follows cursor anchored at original module rect.
+
                 let orig_layout = full_bar_layout_animated(
                     &self.bar_model(),
                     &{
@@ -511,8 +509,7 @@ impl App {
         if blocked {
             return false;
         }
-        // Fast path while dragging the dock handle: avoid rebuilding
-        // bar/join marks on every pointer motion event.
+
         if let PointerEventKind::Motion { .. } = event {
             match self.surface_edit.drag.as_mut() {
                 Some(Drag::DockItem) => {

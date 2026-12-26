@@ -17,11 +17,10 @@ use crate::kit::{GenieDone, GenieTarget, Kit, KitClient};
 
 use crate::workspaces::DispatchOutcome;
 
-/// How often the dock worker polls `get all-clients`.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(100);
-/// Upper bound for retry backoff after Kit IPC errors.
+
 pub const MAX_RETRY_INTERVAL: Duration = Duration::from_secs(2);
-/// Maximum pinned configuration file size accepted.
+
 pub const PINNED_FILE_MAX_BYTES: usize = 256 * 1024;
 
 const MAX_PINNED_APPS: usize = 512;
@@ -32,82 +31,74 @@ const MAX_COMMAND_BYTES: usize = 8 * 1024;
 const MAX_ARG_BYTES: usize = 4 * 1024;
 const MAX_COMMAND_ARGS: usize = 128;
 
-/// One pinned application loaded from Lucid-compatible `pinned.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinnedApp {
-    /// Stable pinned key (`appKey` in the config, falling back to `appId`).
+
     pub id: String,
-    /// Wayland application id (`appId` in the config, falling back to `appKey`).
+
     pub app_id: String,
-    /// Display name (`name`, falling back to `app_id`).
+
     pub name: String,
-    /// Icon name from `iconName`; may be empty.
+
     pub icon: String,
-    /// Tokenized argv for the launch command. Never executed through a shell.
+
     pub command: Vec<String>,
 }
 
-/// One merged dock entry: a pinned app and/or a group of running windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockItem {
-    /// Stable key used by `DockService::action_for` (app key for pinned apps,
-    /// normalized app id for running-only apps, `client:<id>` when no app id).
+
     pub key: String,
-    /// Display name.
+
     pub name: String,
-    /// Icon name/hint, if one can be derived (pinned icon or app id).
+
     pub icon: Option<String>,
-    /// Whether this entry comes from the pinned list.
+
     pub pinned: bool,
-    /// Whether at least one live Kit client belongs to this entry.
+
     pub running: bool,
-    /// Whether any live window in this entry is focused.
+
     pub focused: bool,
-    /// Live Kit clients in this entry, in Kit server order.
+
     pub windows: Vec<KitClient>,
 }
 
-/// What activating a dock item should do. The UI owns spawning/focusing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DockAction {
-    /// Focus an existing window (preferring a focused window, else the first).
+
     Focus(u64),
-    /// Launch this already-tokenized argv without a shell.
+
     Launch(Vec<String>),
 }
 
-/// Updates published by the dock worker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DockUpdate {
-    /// Latest merged dock items.
+
     Snapshot(Vec<DockItem>),
-    /// Kit/pinned configuration error, deduplicated while it persists.
+
     Error(String),
-    /// A genie flight landed in KitWM (`watch genie` done event).
+
     GenieDone(GenieDone),
 }
 
-/// Result of one asynchronous focus request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FocusOutcome {
-    /// Client id that was targeted.
+
     pub id: u64,
-    /// Whether Kit accepted the focus dispatch.
+
     pub result: Result<(), String>,
 }
 
-/// Result of one asynchronous genie restore request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestoreOutcome {
-    /// Client id that was targeted.
+
     pub id: u64,
-    /// Whether an explicit icon rect was sent with the restore.
+
     pub targeted: bool,
-    /// Whether Kit accepted the restore request.
+
     pub result: Result<(), String>,
 }
 
-/// Returns `$HOME/.config/quickshell/luciddocks/pinned.json` when `HOME` is set.
 pub fn default_pinned_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     if home.is_empty() {
@@ -116,8 +107,6 @@ pub fn default_pinned_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".config/quickshell/luciddocks/pinned.json"))
 }
 
-/// Loads the default pinned config. Missing file or missing `HOME` yields an
-/// empty list; invalid JSON or an unreadable/oversized file returns an error.
 pub fn load_pinned_default() -> io::Result<Vec<PinnedApp>> {
     match default_pinned_path() {
         Some(path) => load_pinned_from(&path),
@@ -125,14 +114,6 @@ pub fn load_pinned_default() -> io::Result<Vec<PinnedApp>> {
     }
 }
 
-/// Loads pinned apps from a Lucid-compatible `pinned.json`.
-///
-/// The file is read-only, bounded to [`PINNED_FILE_MAX_BYTES`], and never
-/// executed. A missing file returns `Ok(Vec::new())`. Invalid JSON or a wrong
-/// top-level shape returns `InvalidData`. Individual malformed entries
-/// (missing ids/command, non-string fields, unparseable command, overlong
-/// values) are skipped; duplicates by `appKey`/`appId` (case-insensitive) are
-/// dropped in favor of the first entry.
 pub fn load_pinned_from(path: &Path) -> io::Result<Vec<PinnedApp>> {
     let file = match File::open(path) {
         Ok(file) => file,
@@ -250,14 +231,6 @@ fn invalid_pinned(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-/// Tokenizes a command string into an argv vector without shell execution.
-///
-/// Supports shlex-style whitespace splitting, single quotes (literal),
-/// double quotes, and backslash escapes. There is no variable expansion,
-/// command substitution, globbing, or operator handling: every resulting
-/// token is passed literally to the process. Empty/whitespace-only commands,
-/// unterminated quotes, trailing backslashes, empty exec names, and
-/// oversized inputs are rejected with `InvalidInput`.
 pub fn tokenize_command(input: &str) -> io::Result<Vec<String>> {
     if input.len() > MAX_COMMAND_BYTES {
         return Err(invalid_command(format!(
@@ -369,15 +342,6 @@ fn normalized_app_id(client: &KitClient) -> Option<String> {
     }
 }
 
-/// Merges pinned apps with live Kit clients into dock items.
-///
-/// Running clients are matched to pinned entries by normalized `app_id`
-/// against the pinned `app_id` or `appKey`/`id` (case-insensitive). Pinned
-/// entries stay in config order even with no windows. Remaining clients are
-/// grouped by normalized `app_id` (or `client:<id>` when none) and appended
-/// sorted by display name and key. Display names use the pinned name for
-/// pinned entries and `app_id` (falling back to title/key) for running-only
-/// entries.
 pub fn build_dock_items(pinned: &[PinnedApp], clients: &[KitClient]) -> Vec<DockItem> {
     let mut used = vec![false; clients.len()];
     let mut items = Vec::new();
@@ -501,7 +465,6 @@ pub fn build_dock_items(pinned: &[PinnedApp], clients: &[KitClient]) -> Vec<Dock
     items
 }
 
-/// Owns the pinned snapshot, polling worker, and focus dispatch threads.
 pub struct DockService {
     kit: Option<Kit>,
     pinned: Vec<PinnedApp>,
@@ -513,8 +476,7 @@ pub struct DockService {
     restore_results: Receiver<RestoreOutcome>,
     restore_results_tx: Sender<RestoreOutcome>,
     pending_restore: HashSet<u64>,
-    /// Latest visible dock-icon rects, handed to the poll worker which
-    /// publishes changes to KitWM over IPC off the UI thread.
+
     genie_targets: Arc<Mutex<Vec<GenieTarget>>>,
     watch_stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
@@ -522,9 +484,7 @@ pub struct DockService {
 }
 
 impl DockService {
-    /// Loads the pinned config and Kit socket from the environment and starts
-    /// polling. Pinned load errors are reported as a [`DockUpdate::Error`]
-    /// while the dock continues with no pinned apps.
+
     pub fn from_env() -> Self {
         let kit = Kit::from_env().map_err(|err| err.to_string());
         let (mut pinned, pinned_error) = match load_pinned_default() {
@@ -545,8 +505,6 @@ impl DockService {
         Self::start_inner(kit, pinned, pinned_error, POLL_INTERVAL, MAX_RETRY_INTERVAL)
     }
 
-    /// Starts a service with explicit Kit/pinned inputs and intervals
-    /// (primarily useful for fixtures and tests).
     pub fn start_with(
         kit: Result<Kit, String>,
         pinned: Vec<PinnedApp>,
@@ -632,8 +590,6 @@ impl DockService {
         service
     }
 
-    /// Nonblocking poll for the next worker update. Snapshots also refresh
-    /// the cached items used by [`DockService::action_for`].
     pub fn try_next_update(&mut self) -> Option<DockUpdate> {
         match self.updates.try_recv() {
             Ok(update) => {
@@ -646,33 +602,24 @@ impl DockService {
         }
     }
 
-    /// Most recent snapshot received through `try_next_update`.
     #[must_use]
     pub fn items(&self) -> &[DockItem] {
         &self.items
     }
 
-    /// Pauses or resumes legacy Unix-socket polling when shared memory is live.
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
     }
 
-    /// Synchronizes the service's cached items with a shared-memory snapshot
-    /// so [`Self::action_for`] resolves windows without Unix-socket polling.
     pub fn sync_items(&mut self, items: Vec<DockItem>) {
         self.items = items;
     }
 
-    /// Pinned apps loaded for this service.
     #[must_use]
     pub fn pinned(&self) -> &[PinnedApp] {
         &self.pinned
     }
 
-    /// Resolves the current action for a dock item key.
-    ///
-    /// Running windows focus the focused window if any, otherwise the first
-    /// window. Pinned entries with no windows launch their tokenized command.
     #[must_use]
     pub fn action_for(&self, key: &str) -> Option<DockAction> {
         let item = self.items.iter().find(|item| item.key == key)?;
@@ -694,8 +641,6 @@ impl DockService {
         None
     }
 
-    /// Starts `Kit::focus_client` on a per-request worker thread. Repeated
-    /// requests for the same id while pending are ignored.
     pub fn focus_client(&mut self, id: u64) -> DispatchOutcome {
         if id == 0 {
             return DispatchOutcome::Failed;
@@ -720,20 +665,12 @@ impl DockService {
         }
     }
 
-    /// Hands the poll worker a fresh set of visible dock-icon rects to
-    /// publish to KitWM as genie targets. The worker sends only changes,
-    /// off the UI thread; an empty set means the dock is not visible and
-    /// nothing is sent (KitWM targets only upsert, they cannot be cleared).
     pub fn set_genie_targets(&self, targets: Vec<GenieTarget>) {
         if let Ok(mut shared) = self.genie_targets.lock() {
             *shared = targets;
         }
     }
 
-    /// Starts `Kit::genie_restore` on a per-request worker thread. Repeated
-    /// requests for the same id while pending are ignored. A `None` target
-    /// (or a zero-size one) sends the bare restore, so KitWM unfolds the
-    /// window from the icon captured when it minimized.
     pub fn restore_client(&mut self, id: u64, target: Option<GenieTarget>) -> DispatchOutcome {
         if id == 0 {
             return DispatchOutcome::Failed;
@@ -767,7 +704,6 @@ impl DockService {
         }
     }
 
-    /// Drains completed restore requests.
     pub fn poll_restore_results(&mut self) -> Vec<RestoreOutcome> {
         let mut results = Vec::new();
         loop {
@@ -782,7 +718,6 @@ impl DockService {
         results
     }
 
-    /// Drains completed focus requests.
     pub fn poll_focus_results(&mut self) -> Vec<FocusOutcome> {
         let mut results = Vec::new();
         loop {
@@ -842,11 +777,7 @@ fn poll_loop(
                     }
                     last_sent_snapshot = Some(items);
                 }
-                // Publish dock-icon rects KitWM genie animations fly to.
-                // Announcements only fire when the visible batch changed,
-                // and an empty batch (dock hidden) sends nothing: targets
-                // upsert over IPC and there is no clear, so the last
-                // visible rects stay in KitWM until the dock reappears.
+
                 let current_genie = genie_targets
                     .lock()
                     .map(|targets| targets.clone())
@@ -894,8 +825,6 @@ fn poll_loop(
     }
 }
 
-/// Forwards `watch genie` completions to the dock updates channel,
-/// reconnecting with backoff after drops until the service is dropped.
 fn genie_watch_loop(
     kit: Kit,
     updates: Sender<DockUpdate>,
@@ -1143,7 +1072,7 @@ mod tests {
             tokenize_command(r#"env FOO=1 cmd --x=a\ b "say \"hi\"" 'a\b'"#).unwrap(),
             vec!["env", "FOO=1", "cmd", "--x=a b", "say \"hi\"", "a\\b"]
         );
-        // No shell execution/expansion: operators and variables stay literal.
+
         assert_eq!(
             tokenize_command("foo ; bar && $HOME `id`").unwrap(),
             vec!["foo", ";", "bar", "&&", "$HOME", "`id`"]
@@ -1382,7 +1311,6 @@ mod tests {
         let items = build_dock_items(&pinned_apps, &clients);
         assert_eq!(items[0].windows.len(), 2);
 
-        // Build a service-like resolution check through the pure state.
         let mut service = DockService {
             kit: None,
             pinned: pinned_apps,
@@ -1483,8 +1411,7 @@ mod tests {
         let server = FixtureServer::spawn(move |mut stream| {
             let request = read_request_line(&mut stream);
             if request == "watch genie" {
-                // The service's genie watch is not a poll reply; hold it
-                // briefly without consuming a scripted response.
+
                 thread::sleep(Duration::from_millis(50));
                 return;
             }
@@ -1767,8 +1694,7 @@ mod tests {
             if request.starts_with("genie targets") {
                 write_response_line(&mut stream, r#"{"success":true}"#);
             } else if request == "watch genie" {
-                // Hold the watch open briefly so the accept loop can move
-                // on to poll connections queued behind it.
+
                 thread::sleep(Duration::from_millis(50));
             } else {
                 write_response_line(&mut stream, r#"{"clients":[]}"#);
@@ -1803,7 +1729,6 @@ mod tests {
         }
         assert!(saw_published, "poll worker never published genie targets");
 
-        // Re-setting the identical batch must not republish.
         service.set_genie_targets(targets);
         thread::sleep(Duration::from_millis(160));
         let mut republished = false;

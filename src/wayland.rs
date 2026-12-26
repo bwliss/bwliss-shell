@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Native Wayland shell process: layer-shell bar, overlays, Configure System and IPC.
+//! Native Wayland shell process: layer-shell bar, overlays.
 
 use std::collections::HashMap;
 mod files;
@@ -182,7 +182,7 @@ mod export_protocol;
 mod protocols;
 mod state;
 mod util;
-// responsibility modules for the App impl
+
 mod bar;
 mod capture;
 mod clock_dialog;
@@ -220,7 +220,6 @@ pub use protocols::*;
 pub use state::*;
 pub use util::*;
 
-/// Preference keys that feed the environment font payload.
 const FONT_PREFERENCE_KEYS: &[&str] = &[
     "fontFamily",
     "envFontSync",
@@ -235,11 +234,6 @@ const FONT_PREFERENCE_KEYS: &[&str] = &[
     "envThemeMode",
 ];
 
-/// Run envtool's font apply for the resolved settings through the
-/// serialized latest-wins queue, as Lucid's single restarted `applyProc`
-/// does: rapid saves coalesce and an older snapshot can never land
-/// after a newer one. Does nothing without a HOME to write the GTK/Qt
-/// files under.
 fn spawn_env_font_apply(look: &LookConfig, extra: &serde_json::Map<String, serde_json::Value>) {
     let Some(home) = env_fonts::home_dir() else {
         return;
@@ -338,8 +332,7 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     > = globals.bind(&qh, 1..=1, KitExportManagerData).ok();
     let wlr_manager: Option<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1> =
         globals.bind(&qh, 1..=3, ForeignToplevelManagerData).ok();
-    // Fractional scaling: buffers sized logical x preferred scale,
-    // presented through wp_viewport destinations (buffer_scale 1).
+
     let fractional_mgr: Option<WpFractionalScaleManagerV1> =
         globals.bind(&qh, 1..=1, ()).ok();
     let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
@@ -381,23 +374,17 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     let theme = ThemePalette::load();
     if !prefs_load_failed {
         if let Some(home) = env_fonts::home_dir() {
-            // Show the compositor's live values (titlebar/genie/windows/input)
-            // in Configure System instead of schema defaults until Bwliss
-            // overrides them.
+
             configure_system::kit_apply::seed_live_defaults(&home, &mut prefs.extra);
         }
     }
     let mut look = LookConfig::load_with_extra(&prefs.extra);
     if !prefs_load_failed {
         if env_fonts::is_adopted(&prefs.extra) {
-            // Lucid applies the adopted environment once on startup
-            // (Env.apply after the probe); the font slice goes on a
-            // thread, as envtool's apply is fire-and-forget there too.
+
             spawn_env_font_apply(&look, &prefs.extra);
         } else if env_fonts::adopt_fonts_in_prefs(&mut prefs, &look.font_family) {
-            // First run (or a reset that cleared envAdopted): adopt the
-            // machine's fonts into preferences and write nothing back
-            // out, exactly as Env.adopt suppresses its own apply.
+
             match prefs.save() {
                 Ok(()) => look = LookConfig::load_with_extra(&prefs.extra),
                 Err(err) => {
@@ -426,8 +413,7 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     let wl_surface = compositor_state.create_surface(&qh);
     let layer =
         layer_shell.create_layer_surface(&qh, wl_surface, Layer::Top, Some("bwliss-bar"), None);
-    // Track the bar for fractional scaling (later surfaces go through
-    // App::track_fractional_surface once the App exists).
+
     let surface_frac: HashMap<wayland_client::backend::ObjectId, f64> = HashMap::new();
     let mut surface_viewports: HashMap<wayland_client::backend::ObjectId, WpViewport> = HashMap::new();
     if let Some(manager) = &fractional_mgr {
@@ -853,9 +839,7 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
         app.dock.set_paused(true);
         app.poll_atomical_activity();
     }
-    // Startup loading layer: created before the dock/widgets so its
-    // enter animation plays while the rest of the shell finishes coming
-    // up. Failure is non-fatal (the shell just starts bare).
+
     match app.create_full_overlay_surface("bwliss-loading") {
         Ok(surface) => {
             surface
@@ -879,17 +863,14 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
                 onboarding_done: false,
             });
             app.dirty_loading = true;
-            // Pump one roundtrip and draw the loading layer right away so it
-            // appears on screen before dock, widgets, and caches spin up.
+
             if event_queue.roundtrip(&mut app).is_ok() {
                 app.render_loading();
             }
         }
         Err(err) => atomical::log_error!("Bwliss: could not create loading surface: {err}"),
     }
-    // The dock visualiser strip maps before the dock so the dock stacks
-    // directly above it in the Top band (Kit layer glass then frosts the
-    // bars behind the dock panel).
+
     if app.look.dock.visualiser.enabled {
         if let Err(err) = app.create_dock_visualiser_surface() {
             atomical::log_error!("Bwliss: could not create dock visualiser surface: {err}");
@@ -904,21 +885,14 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
         atomical::log_error!("Bwliss: could not pre-create OSD surface: {err}");
     }
     app.init_widgets();
-    // The strip was created above on the pref alone (before the board
-    // loaded); reconcile now that widgets exist so a desktop visualiser
-    // widget suppresses it from the first frame.
+
     app.sync_dock_visualiser();
-    // Push saved compositor-sided preferences and palette-derived titlebar
-    // colours into KitWM once at startup.
+
     app.apply_kit_preferences(false);
-    // Pre-cache desktop apps and wallpaper picker thumbnails on background
-    // workers right at startup while the loading overlay is visible.
+
     app.spawn_app_discovery();
     app.spawn_wallpaper_thumb_worker();
-    // Pre-cache the lazy first-open data while the loading overlay
-    // is still up: clipboard history + image thumbnails, the
-    // wallpaper candidate list, and the Wi-Fi/Bluetooth device
-    // lists the Control Centre would otherwise query on open.
+
     app.spawn_launcher_clipboard();
     app.spawn_launcher_wallpapers();
     app.spawn_net_prefetch();
@@ -1006,14 +980,11 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
         }
         app.tick();
     }
-    // Release wgpu presentation targets while the Wayland connection and
-    // surface proxies are still alive. Dropping them after a compositor
-    // disconnect otherwise calls into libwayland with freed proxies.
+
     app.release_gpu_surfaces();
     Ok(())
 }
 
-/// Destination for an eyedropper pick initiated from a colour editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::wayland) enum ColourPickTarget {
     SettingsColour,
@@ -1021,20 +992,15 @@ pub(in crate::wayland) enum ColourPickTarget {
 }
 
 pub struct App {
-    /// `wp_fractional_scale_manager_v1` global (fractional preferred
-    /// scales per surface), when the compositor advertises it.
+
     fractional_mgr: Option<WpFractionalScaleManagerV1>,
-    /// `wp_viewporter` global, when advertised; nil = integer
-    /// buffer-scale fallback everywhere.
+
     viewporter: Option<WpViewporter>,
-    /// Preferred fractional scale per tracked surface (from
-    /// `wp_fractional_scale_v1.preferred_scale` events), keyed by
-    /// wl_surface object id.
+
     surface_frac: HashMap<wayland_client::backend::ObjectId, f64>,
-    /// Live `wp_viewport` objects per tracked surface.
+
     surface_viewports: HashMap<wayland_client::backend::ObjectId, WpViewport>,
-    /// Last destination size applied per viewport (so unchanged
-    /// sizes don't re-issue `set_destination` on every scale call).
+
     viewport_applied: HashMap<wayland_client::backend::ObjectId, (u32, u32)>,
     registry_state: RegistryState,
     seat_state: SeatState,
@@ -1054,10 +1020,9 @@ pub struct App {
     renderer: Renderer,
     prefs: Preferences,
     look: LookConfig,
-    /// Preference corner scale; `look.corner_scale` animates toward it.
+
     corner_target: f32,
-    /// Set when a settled corner animation is retargeted, so the first
-    /// step does not consume time from before the preference was observed.
+
     corner_reset_dt: bool,
     ipc: Server,
     running: bool,
@@ -1086,7 +1051,7 @@ pub struct App {
     wallpaper_checked: atomical::PeriodicTimer,
     wallpaper_error: Option<String>,
     wallpaper_jobs: Vec<Box<dyn WallpaperJob>>,
-    /// Picker candidate list (refreshed on poll; worker fills thumbs).
+
     wallpaper_candidates: Vec<PathBuf>,
     wallpaper_thumbs: bwliss_shell::wallpaper::WallpaperThumbCache,
     wallpaper_thumb_worker: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1120,10 +1085,9 @@ pub struct App {
     weather: Option<WeatherInfo>,
     weather_checked: atomical::PeriodicTimer,
     weather_fetcher: WeatherFetcher,
-    /// Async lyrics resolver shared by the media dialog and lyrics widget.
+
     lyrics_fetcher: status::LyricsFetcher,
-    /// Last resolved lyrics by track key (`title␟artist`), `None` value
-    /// when the track genuinely has none.
+
     lyrics_resolved: Option<(String, Option<status::Lyrics>)>,
     keyboard_layout: Option<String>,
     keyboard_layout_rx: Option<Receiver<Option<String>>>,
@@ -1140,17 +1104,16 @@ pub struct App {
     launcher_clipboard_rx: Option<Receiver<Result<Vec<ClipboardEntry>, String>>>,
     launcher_clipboard_last_poll: Instant,
     launcher_emoji_rx: Option<Receiver<Result<Vec<EmojiEntry>, String>>>,
-    /// Startup prefetch of Wi-Fi/Bluetooth query results so the
-    /// Control Centre lists are instant on first open.
+
     net_prefetch_rx: Option<Receiver<(ControlCentreQuery, Option<String>)>>,
     net_prefetch_cache: HashMap<ControlCentreQuery, (String, Instant)>,
-    /// Bluetooth paint warmup (shaping + glyph rasterization) ran.
+
     bt_warmup_done: bool,
     launcher_seen_mode: LauncherMode,
     launcher_power_armed_until: Option<Instant>,
     launcher_focus: bool,
     launcher_text_drag: bool,
-    /// `(start_x, moved, scrollbar_mode)` while click-dragging the wallpaper picker.
+
     launcher_picker_drag: Option<(f32, bool, bool)>,
     launcher_last_click: Option<Instant>,
     dirty_launcher: bool,
@@ -1162,13 +1125,12 @@ pub struct App {
     dock: DockService,
     icons: IconCache,
     dock_items: Vec<DockItem>,
-    /// Latest visible icon rects by app id, for targeted genie restores.
+
     dock_genie_targets: Vec<GenieTarget>,
-    /// Last batch handed to the dock service for IPC publication.
+
     dock_genie_published: Vec<GenieTarget>,
     dock_genie_published_at: Option<Instant>,
-    /// In-flight dock restore awaiting its genie done event: `(client id,
-    /// requested at)`. Cleared by the done event or the 700 ms fallback.
+
     dock_restore_pending: Option<(u64, Instant)>,
     dock_icons: HashMap<String, CachedDockIcon>,
     dock_surface: Option<DockSurface>,
@@ -1214,7 +1176,7 @@ pub struct App {
     polkit_shake_at: Option<Instant>,
     polkit_progress: f32,
     polkit_closing: Option<PolkitSnapshot>,
-    /// Last polkit frame instant for advancing FoldTween/animation state.
+
     polkit_last_frame: Option<Instant>,
     polkit_pressed: Option<PolkitUiHit>,
     polkit_surface: Option<PolkitSurface>,
@@ -1299,8 +1261,7 @@ pub struct App {
     loading: Option<LoadingOverlay>,
     dirty_loading: bool,
     bar_presented_once: bool,
-    /// Last presented bar/dock scenes, kept for the loading-screen
-    /// desktop bake (see `capture_desktop_bake`).
+
     bar_scene_cache: Option<Scene>,
     dock_scene_cache: Option<Scene>,
     screenshot: Option<ScreenshotSurface>,
@@ -1342,12 +1303,10 @@ pub struct App {
     workspace_wheel_accum: i32,
     workspace_wheel_at: Option<Instant>,
     last_workspace_click: Option<(Instant, Option<u32>, f32, f32)>,
-    /// Fractional-notch remainder for discrete axis steppers
-    /// (CC sliders, clock calendar/timer), decayed like the
-    /// workspace accumulator.
+
     step_wheel_accum: f32,
     step_wheel_at: Option<Instant>,
-    /// Fractional-notch remainder for launcher list/picker stepping.
+
     launcher_wheel_accum: f32,
     launched_children: Vec<Child>,
     force_onboarding: bool,
@@ -1363,8 +1322,7 @@ pub struct App {
         )>,
     >,
     onboarding_gen: u64,
-    /// Kept last so every Wayland proxy and wgpu surface target is dropped
-    /// before the connection disconnects and frees the proxy objects.
+
     conn: Connection,
 }
 
@@ -1423,7 +1381,7 @@ mod tests {
         assert_eq!(kind_for(75, true), "snow");
         assert_eq!(kind_for(96, true), "storm");
         assert_eq!(kind_for(100, true), "cloud");
-        // Descriptions use the same Lucid threshold bands.
+
         let desc_for = |code: u16| {
             let info = WeatherInfo::parse_cache(
                 format!(r#"{{"tempC":8,"code":{code},"isDay":true}}"#).as_bytes(),
@@ -1593,8 +1551,6 @@ mod tests {
         assert!(!motion.is_animating());
         assert_eq!(tick_delay(motion.is_animating()), IDLE_TICK);
 
-        // Leaving keeps the last pointer coordinate as the fade anchor; the
-        // energy tween keeps the animation scheduler awake until it settles.
         model.hover = None;
         motion.sync_dock(&model, &look);
         assert!(motion.is_animating());
@@ -1605,7 +1561,6 @@ mod tests {
         assert!(motion.dock_energy().abs() < 1e-4);
         assert!(!motion.dock.is_animating());
 
-        // Reduced motion snaps the energy instead of scheduling frames.
         let mut reduced = MotionState::new(&theme, true);
         model.hover = Some(0);
         reduced.sync_dock(&model, &look);
@@ -1665,7 +1620,7 @@ mod tests {
         assert!(bounce_client_matches(&tokens, "org.example.My-App"));
         assert!(bounce_client_matches(&tokens, "myapp"));
         assert!(!bounce_client_matches(&tokens, "unrelated"));
-        // Rest -> apex -> rest over one 500ms hop.
+
         let (rest_y, _) = bounce_phase_shape(0.0);
         let (apex_y, _) = bounce_phase_shape(0.5);
         let (end_y, _) = bounce_phase_shape(0.999);
@@ -1804,7 +1759,6 @@ mod tests {
         assert_eq!(state.hover, Some(1));
         assert_eq!(state.pressed, Some(1));
 
-        // Dragging across icons keeps the original press target.
         let drag = apply_dock_pointer(&mut state, DockPointerEvent::Pointer(Some(2)));
         assert!(drag.changed);
         assert_eq!(state.hover, Some(2));

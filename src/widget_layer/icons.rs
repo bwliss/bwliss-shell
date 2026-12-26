@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Desktop icon painting on the widget (Bottom) surface, plus the
-//! permanent-delete confirmation dialog on the popup surface.
-//! Follows Lucid's `DesktopIcon.qml`: a tonal well that lights under
-//! the pointer or fills when selected, a subject glyph in a rounded
-//! card, and a two-line label whose ink/halo flip with the wallpaper
-//! lightness under it (`desktop_icons::label_style`). The selected
-//! label sits on an accent pill instead of the halo.
+//! Desktop icon painting on the widget (Bottom) surface, plus the.
 
 #![allow(dead_code)]
 
@@ -30,9 +24,6 @@ fn dp(scale: f32, px: f32) -> f32 {
     (px * scale).round()
 }
 
-/// Greedy word wrap to at most two lines of `max_w`; a remainder that
-/// still overflows is elided in the middle (both ends kept — Lucid's
-/// `ElideMiddle` for names).
 fn wrap_label(label: &str, size: f32, weight: u16, max_w: f32) -> Vec<String> {
     if text_width(label, size, weight) <= max_w {
         return vec![label.to_owned()];
@@ -85,7 +76,6 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// Per-tile animation inputs for `paint_icon_tile`.
 #[derive(Clone, Copy, Debug)]
 struct IconTileMotion {
     select: f32,
@@ -93,11 +83,10 @@ struct IconTileMotion {
     pressed: bool,
     pop: f32,
     alpha: f32,
-    /// Pointer is dragging over this tile as a drop target.
+
     drop_target: bool,
 }
 
-/// Ease-out-back (Lucid's wake overshoot): 0 at 0, 1 at 1, past 1 mid-way.
 fn ease_out_back(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     let s = 1.8f32;
@@ -121,9 +110,6 @@ impl WidgetAdapter {
         self.desktop_theme_icons = glint::icons::IconCache::new(preferred);
     }
 
-    /// Desktop icons as their own scene, spliced under the widget
-    /// board by `build_layers`. Hidden while immersive widget
-    /// editing is up (the grid would fight the cards for the press).
     #[allow(clippy::too_many_arguments)]
     pub fn paint_desktop_icons_scene(
         &mut self,
@@ -144,7 +130,7 @@ impl WidgetAdapter {
         let placements =
             self.input
                 .icon_placements(board, screen_w, screen_h, screen_name, primary_screen);
-        // Icons on their way out paint last, over everything.
+
         let leaving: Vec<IconLeaving> = self.input.icon_leaving.clone();
         let drop_preview = self.input.icon_drop_preview.clone();
         if placements.is_empty() && leaving.is_empty() && drop_preview.is_none() {
@@ -153,7 +139,7 @@ impl WidgetAdapter {
         let scale = look.ui_scale;
         let appear_dur = (look.ms(340.0) / 1000.0).max(0.01);
         let gulp_scale = |t: f32| -> f32 {
-            // The trash gulp: a quick dip and overshoot back (Lucid).
+
             let t = t.clamp(0.0, 1.0);
             1.0 - 0.20 * (std::f32::consts::PI * t).sin()
         };
@@ -184,7 +170,7 @@ impl WidgetAdapter {
             let (pop, alpha) = if self.input.icon_animate() {
                 let t = (anim.appear_elapsed / appear_dur).clamp(0.0, 1.0);
                 if anim.appear_elapsed < 0.0 {
-                    continue; // wave delay has not reached this tile yet
+                    continue;
                 }
                 (0.6 + 0.4 * ease_out_back(t), (t * 2.5).clamp(0.0, 1.0))
             } else {
@@ -200,8 +186,7 @@ impl WidgetAdapter {
             let drop_target = drag_target.as_deref() == Some(placed.key.as_str());
             let pressed =
                 self.input.icon_pressed.as_deref() == Some(placed.key.as_str()) && !dragged;
-            // A tile being carried ghosts where it was (Lucid
-            // `lifted`); the live copies paint after the loop.
+
             let (ghost_alpha, ghost_pop) = if dragged {
                 (alpha * 0.35, pop)
             } else {
@@ -235,8 +220,7 @@ impl WidgetAdapter {
                 },
             );
         }
-        // Live drag copies: carried tiles ride the pointer, lifted
-        // with a soft shadow (eased in over ~180ms from the grab).
+
         if let Some(drag) = self.input.icon_drag.clone() {
             if drag.started {
                 let lift_t = drag.started_at.map_or(1.0, |at| {
@@ -253,7 +237,7 @@ impl WidgetAdapter {
                     };
                     let lx = ox + drag.delta.0;
                     let ly = oy + drag.delta.1;
-                    // Cast shadow under the carried tile.
+
                     let shadow_pad = dp(scale, 6.0);
                     scene.soft_shadow_round_rect(
                         lx + (tile.w - m.well_size) / 2.0 - shadow_pad,
@@ -286,7 +270,7 @@ impl WidgetAdapter {
                         },
                     );
                 }
-                // Drop hint chip beside the pointer.
+
                 if let Some((glyph, text)) = self.input.drop_hint() {
                     self.paint_drop_hint(
                         &mut scene,
@@ -300,8 +284,7 @@ impl WidgetAdapter {
                 }
             }
         }
-        // Cross-app drop preview: a real tile for the dragged file once
-        // its URI list arrives, otherwise a soft landing target.
+
         if let Some(preview) = drop_preview {
             let m = tile_metrics(scale);
             let t = preview.appear.clamp(0.0, 1.0);
@@ -413,13 +396,13 @@ impl WidgetAdapter {
                 scene.icon_fill(1.0);
             }
         }
-        // Exits: fly to the target shrinking/fading, or fade in place.
+
         for leaving in &leaving {
             let t = leaving.progress.clamp(0.0, 1.0);
             let m = tile_metrics(scale);
             let (x, y) = match &leaving.target {
                 Some((tx, ty)) => {
-                    // Accelerating flight (Lucid emphasized accel).
+
                     let p = t * t * (3.0 - 2.0 * t) * 0.5 + t * t * 0.5;
                     let cx = leaving.x + leaving.w / 2.0;
                     let cy = leaving.y + m.well_top + m.well_size / 2.0;
@@ -454,11 +437,6 @@ impl WidgetAdapter {
         scene
     }
 
-    /// One desktop tile at rest geometry `(x, y, w)`, animated by
-    /// `motion` (selection/hover easing 0..1, `pop` scale about the
-    /// well centre, overall `alpha`). The picture rect is snapped to
-    /// the physical pixel grid and theme icons are rasterised at 2x,
-    /// so edges stay clean instead of shimmering at fractional spots.
     #[allow(clippy::too_many_arguments)]
     fn paint_icon_tile(
         &mut self,
@@ -515,15 +493,13 @@ impl WidgetAdapter {
             }
         };
 
-        // Well: neutral state layer easing into the accent container.
         let well_size = m.well_size * motion.pop;
         let (well_x, well_y) = stretch(x + (w - m.well_size) / 2.0, y + m.well_top);
         let well_radius = well_size * (0.26 + 0.06 * hov.max(sel));
         let well_base = (0.13 * hov).max(if motion.pressed { 0.20 } else { 0.0 });
         let well_alpha = mix(well_base, 0.55, sel) * alpha;
         if motion.drop_target {
-            // Taking the drop: accent fill with a 2px accent ring
-            // (Lucid `dropTarget` well).
+
             let mut fill = rgba(theme.primary, 0.42 * alpha);
             fill[3] *= alpha;
             let border = rgba(theme.primary, alpha);
@@ -553,11 +529,9 @@ impl WidgetAdapter {
             );
         }
 
-        // Subject card + glyph.
         let icon_box = m.icon_px * motion.pop;
         let box_x = snap(x + (w - icon_box) / 2.0);
-        // Picture top follows the pop stretch about the well centre,
-        // like the well itself (rest top stretched, snapped).
+
         let (_, box_y) = stretch(x, y + m.well_top + m.well_pad);
         let box_y = snap(box_y);
         let cx = x + w / 2.0;
@@ -567,8 +541,7 @@ impl WidgetAdapter {
         } else {
             self.thumbnails.request(&item.path)
         };
-        // 2x raster: the GPU minifies linearly, which is far smoother
-        // than sampling a 1x raster at (or above) display size.
+
         let raster = ((icon_box * buffer_scale * 2.0).ceil() as u32).clamp(1, 512);
         use bwliss_shell::desktop_icons::IconKind;
         let themed = if preview.is_some() {
@@ -613,8 +586,6 @@ impl WidgetAdapter {
             scene.icon_fill(1.0);
         }
 
-        // Label: accent pill while selected, halo otherwise; the ink
-        // cross-fades with the selection easing.
         if sel > 0.01 {
             let widest = lines
                 .iter()
@@ -662,8 +633,6 @@ impl WidgetAdapter {
         }
     }
 
-    /// The chip beside the pointer while dragging: what letting go
-    /// would do ("Move to Trash", "Open with …", a count).
     #[allow(clippy::too_many_arguments)]
     fn paint_drop_hint(
         &self,
@@ -721,8 +690,6 @@ impl WidgetAdapter {
         );
     }
 
-    /// The desktop-icon confirmation dialog on the popup surface.
-    /// Stores the painted layout back for press routing.
     pub fn paint_icon_confirm_scene(
         &mut self,
         scene: &mut Scene,

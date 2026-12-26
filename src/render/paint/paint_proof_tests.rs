@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Optional visual-proof PNG writer (set BWLISS_PROOF_DIR to enable).
+//! Optional visual-proof PNG writer (set BWLISS_PROOF_DIR to.
 
 use super::paint_test_support::*;
 use super::*;
@@ -194,7 +194,7 @@ fn write_easing_editor_proofs_when_requested() {
     let theme = ThemePalette::default();
     let look = LookConfig::default();
     let c = |rgb, a| glint::widgets::rgba(rgb, a);
-    // Direct editor widgets across the preview loop (frame-by-frame).
+
     for (name, t) in [
         ("000", 0.0f32),
         ("025", 0.25),
@@ -247,8 +247,7 @@ fn write_easing_editor_proofs_when_requested() {
             .expect("easing editor offscreen render");
         let _ = image.save_png(dir.join(format!("easing-editors-{name}.png")));
     }
-    // The full Windows settings page with live easing rows + dim
-    // controls, scrolled to the animation-easing section.
+
     let mut model = SettingsModel::new("adapter".to_owned());
     model.page = SettingsPage::Windows;
     model.width = 1180.0;

@@ -3,16 +3,10 @@
 
 use super::*;
 
-/// One press ripple on a mode tab, in tab-local coordinates. Timings are
-/// Lucid `StateLayer`'s, already scaled by the caller's motion settings:
-/// the wave grows over `grow_secs`, holds, then fades over `fade_secs`
-/// starting at `fade_delay_secs`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LauncherTabRipple {
     pub mode: LauncherMode,
-    /// Press point relative to the tab rect's top-left at press time. The
-    /// painter re-anchors it to the tab's current (sliding) rect, matching
-    /// Lucid's ripple living inside the moving pill item.
+
     pub dx: f32,
     pub dy: f32,
     pub elapsed: f32,
@@ -22,14 +16,13 @@ pub struct LauncherTabRipple {
 }
 
 impl LauncherTabRipple {
-    /// Wave radius factor: 0.1 growing to 1 with OutCubic over `grow_secs`.
+
     #[must_use]
     pub fn grow(&self) -> f32 {
         let progress = (self.elapsed / self.grow_secs.max(0.001)).clamp(0.0, 1.0);
         1.0 - 0.9 * (1.0 - progress).powi(3)
     }
 
-    /// Fade factor 0..1 across the fade window (1 = gone).
     #[must_use]
     pub fn fade(&self) -> f32 {
         ((self.elapsed - self.fade_delay_secs) / self.fade_secs.max(0.001)).clamp(0.0, 1.0)
@@ -41,9 +34,6 @@ impl LauncherTabRipple {
     }
 }
 
-/// The previous mode's body, preserved through a tab switch so it can
-/// slide/fade out while the incoming body slides/fades in (Lucid's
-/// `modeFade` content area, with directional travel added).
 #[derive(Clone, Debug)]
 pub struct LauncherOutgoingAnim {
     pub model: LauncherModel,
@@ -51,57 +41,48 @@ pub struct LauncherOutgoingAnim {
     pub fade: f32,
 }
 
-/// Animated values consumed by the launcher painter.
 #[derive(Clone, Debug)]
 pub struct LauncherAnim {
-    /// Spatial entrance progress 0..1 (panel rise + subtle scale).
+
     pub open: f32,
     pub morph: f32,
-    /// Panel content fade progress 0..1 (fast effects).
+
     pub content: f32,
-    /// Selected-row highlight y position (fast spatial).
+
     pub selection_y: f32,
-    /// Selected-row highlight visibility 0..1 (fast effects).
+
     pub selection_alpha: f32,
-    /// Per-row hover/pressed state-layer opacity keyed by result index.
+
     pub layers: Vec<(usize, f32)>,
-    /// Loading-indicator phase in shape steps (650ms per step).
+
     pub loading_t: f32,
-    /// Per-tab expansion fraction (collapsed pill 0 .. labelled pill 1,
-    /// with slight spring overshoot). Tabs slide as these cross-fade.
+
     pub tab_expansions: Vec<(LauncherMode, f32)>,
-    /// Per-tab active fade 0..1 driving pill fill, content colour and the
-    /// label opacity (Lucid's fast-effects behaviours).
+
     pub tab_alphas: Vec<(LauncherMode, f32)>,
-    /// Body (search + results) entry offset in pixels on a mode switch:
-    /// the new mode's content slides in from the direction of travel.
+
     pub content_slide_x: f32,
-    /// Body entry fade 0..1 on a mode switch.
+
     pub content_fade: f32,
-    /// Press ripple on a mode tab, while it is still running.
+
     pub tab_ripple: Option<LauncherTabRipple>,
-    /// Per-tab staggered entrance (scale, alpha) while the tab row
-    /// assembles on open; empty once settled (painter falls back to 1,1).
+
     pub tab_entrance: Vec<(LauncherMode, f32, f32)>,
-    /// Outgoing body preserved across a mode switch, while it slides out.
+
     pub outgoing: Option<LauncherOutgoingAnim>,
-    /// Wallpaper-picker transition: settled rects of every card before the
-    /// last selection step, keyed by result index, lerped toward the
-    /// layout's settled slots by `picker_t` (Lucid `WallpaperSlots`
-    /// 300ms emphasized-decel behaviours on x/y/width/height/radius).
+
     pub picker_from: Vec<(usize, Rect, f32, f32)>,
-    /// Eased picker transition progress 0..1 (1 = settled).
+
     pub picker_t: f32,
-    /// Animated panel size while a mode/content change resizes the
-    /// launcher; `None` when settled (painter uses the layout's size).
+
     pub panel_w: Option<f32>,
     pub panel_h: Option<f32>,
-    /// Picker scrollbar hover/press progress (Settings-style thumb).
+
     pub picker_sb_hover: f32,
     pub picker_sb_press: f32,
-    /// Animated picker scrollbar thumb fraction 0..1 (`None` = snap to index).
+
     pub picker_sb_pos: Option<f32>,
-    /// Per-row entrance progress 0..1 for newly arrived clipboard entries.
+
     pub clip_enter: Vec<(usize, f32)>,
 }
 
@@ -154,8 +135,6 @@ impl LauncherAnim {
             .map(|(_, alpha)| *alpha)
     }
 
-    /// Expansion fraction for `mode`; `None` when this snapshot carries no
-    /// tab state (the painter then falls back to the model's active tab).
     pub fn tab_expansion(&self, mode: LauncherMode) -> Option<f32> {
         self.tab_expansions
             .iter()
@@ -163,7 +142,6 @@ impl LauncherAnim {
             .map(|(_, value)| *value)
     }
 
-    /// Active fade for `mode`; see [`Self::tab_expansion`].
     pub fn tab_alpha(&self, mode: LauncherMode) -> Option<f32> {
         self.tab_alphas
             .iter()
@@ -171,7 +149,6 @@ impl LauncherAnim {
             .map(|(_, value)| *value)
     }
 
-    /// Entrance (scale, alpha) for `mode`; `None` once settled.
     pub fn tab_entrance(&self, mode: LauncherMode) -> Option<(f32, f32)> {
         self.tab_entrance
             .iter()
@@ -179,7 +156,6 @@ impl LauncherAnim {
             .map(|(_, scale, alpha)| (*scale, *alpha))
     }
 
-    /// Eased entrance progress 0..1 for a newly arrived clipboard row.
     pub fn clip_enter(&self, entry: usize) -> f32 {
         self.clip_enter
             .iter()
@@ -188,9 +164,6 @@ impl LauncherAnim {
     }
 }
 
-/// Persistent spring state for launcher entrance, selection highlight and
-/// per-row state layers. Closing is intentionally immediate so the overlay
-/// surface is released promptly; only opening is animated.
 #[derive(Clone, Debug)]
 pub struct LauncherMotion {
     open: Spring,
@@ -206,39 +179,30 @@ pub struct LauncherMotion {
     morph_active: bool,
     closing: bool,
     loading_t: f32,
-    /// Per-tab width springs (fraction × `PROGRESS_SPRING_SCALE`), retargeted
-    /// on every mode change; retargeting preserves value and velocity so a
-    /// tab tapped mid-slide reverses smoothly.
+
     tab_width: Vec<(LauncherMode, Spring)>,
-    /// Per-tab active-fade springs (pill fill + label opacity).
+
     tab_alpha: Vec<(LauncherMode, Spring)>,
-    /// False until the first `sync` after an open: tab springs snap to that
-    /// mode instead of animating in from the previous session's mode.
+
     tab_initialized: bool,
-    /// Mode last synced, for direction detection on a switch.
+
     tab_mode: Option<LauncherMode>,
-    /// Body entry slide (pixels) and fade on a mode switch.
+
     mode_slide: Spring,
     mode_fade: Spring,
     tab_ripple: Option<LauncherTabRipple>,
-    /// Lucid motion scale (1 = authored durations): tab/body springs step
-    /// with `dt / motion_scale` so a smaller scale runs proportionally
-    /// faster, like `look.ms` durations elsewhere. Morph is already scaled
-    /// through its timings and the ripple carries pre-scaled durations.
+
     motion_scale: f32,
-    /// Staggered tab entrance on open (Lucid `arrive`): per-tab delay and
-    /// duration in seconds, already scaled by `look.ms` at start.
+
     entrance_pending: bool,
     entrance_elapsed: f32,
     entrance_tabs: Vec<(LauncherMode, f32, f32)>,
-    /// Last synced model, captured as the outgoing body on a switch.
+
     last_model: Option<LauncherModel>,
     outgoing_model: Option<LauncherModel>,
     out_slide: Spring,
     out_fade: Spring,
-    /// Picker transition (see `LauncherAnim::picker_from`): elapsed and
-    /// pre-scaled duration in seconds, the last synced picker selection
-    /// (item index), style and item count for snap detection.
+
     picker_from: Vec<(usize, Rect, f32, f32)>,
     picker_elapsed: f32,
     picker_duration: f32,
@@ -246,26 +210,21 @@ pub struct LauncherMotion {
     picker_style: String,
     picker_count: usize,
     picker_scroll_to: f32,
-    /// Panel size springs (px), retargeted at the settled layout size on
-    /// every sync so mode/content switches morph the panel instead of
-    /// jumping. Retargeting preserves value+velocity (smooth reversal).
+
     panel_w: Spring,
     panel_h: Spring,
     panel_initialized: bool,
-    /// Wallpaper-picker scrollbar hover/press springs + pointer state.
+
     picker_sb: glint::widgets::ScrollbarMotion,
     picker_sb_hovered: bool,
     picker_sb_pressed: bool,
     picker_sb_pos: Spring,
     picker_sb_pos_initialized: bool,
     picker_sb_drag_frac: Option<f32>,
-    /// Newly arrived clipboard rows animating in (`(result_index, progress 0..1)`).
+
     clip_enter: Vec<(usize, f32)>,
 }
 
-/// Direction (+1 enters from the right, -1 from the left) for a switch from
-/// `prev` to `next`, taking the short way round the tab cycle: Tab from the
-/// last tab wraps forward, Ctrl+digit jumps the short way.
 fn launcher_tab_direction(prev: LauncherMode, next: LauncherMode) -> f32 {
     let prev_at = LauncherMode::TABS.iter().position(|mode| *mode == prev);
     let next_at = LauncherMode::TABS.iter().position(|mode| *mode == next);
@@ -292,13 +251,7 @@ impl Default for LauncherMotion {
 
 impl LauncherMotion {
     pub fn new() -> Self {
-        // Body cross-slide spring: deliberately calmer than the
-        // expressive default (ζ=0.8, k=380) — higher damping and lower
-        // stiffness make the travel slower with well under 1%
-        // overshoot, still perceptible as a soft settle rather than a
-        // bounce. (Simulated with libglint's integrator: old spec
-        // ζ=.812/k=380 overshot ~1.4% of travel and settled in ~0.45s;
-        // this spec overshoots ~0.5% and settles in ~0.51s.)
+
         let slide_spec = bwliss_shell::motion::SpringSpec {
             damping: 0.86,
             stiffness: 290.0,
@@ -370,8 +323,6 @@ impl LauncherMotion {
         }
     }
 
-    /// Sets picker-scrollbar hover/press targets from pointer state;
-    /// true when either changed (caller should repaint).
     pub fn set_picker_scrollbar(&mut self, hovered: bool, pressed: bool) -> bool {
         let changed = self.picker_sb_hovered != hovered || self.picker_sb_pressed != pressed;
         self.picker_sb_hovered = hovered;
@@ -379,8 +330,6 @@ impl LauncherMotion {
         changed
     }
 
-    /// Tracks continuous scrollbar drag progress (0..1) so the thumb glides
-    /// smoothly under the pointer instead of snapping to discrete indices.
     pub fn set_picker_scrollbar_drag_frac(&mut self, frac: Option<f32>) {
         self.picker_sb_drag_frac = frac.map(|f| f.clamp(0.0, 1.0));
         if let Some(f) = self.picker_sb_drag_frac {
@@ -403,10 +352,6 @@ impl LauncherMotion {
         }
     }
 
-    /// True while tab geometry is moving (expansion/alpha springs, the
-    /// staggered entrance, or an outgoing body): hover must be re-hit
-    /// tested against the animated rects, as stationary pointers otherwise
-    /// keep a stale tab under sliding pills.
     pub fn tab_animating(&self) -> bool {
         !self.entrance_tabs.is_empty()
             || self
@@ -421,9 +366,6 @@ impl LauncherMotion {
                 && (!self.out_slide.is_settled() || !self.out_fade.is_settled()))
     }
 
-    /// Starts a press ripple on `mode` at tab-local point `(dx, dy)`.
-    /// Durations are seconds already scaled by the caller's motion
-    /// settings (Lucid `StateLayer`: 420ms grow, 160ms hold, 300ms fade).
     pub fn start_tab_ripple(
         &mut self,
         mode: LauncherMode,
@@ -447,7 +389,6 @@ impl LauncherMotion {
         });
     }
 
-    /// Whether a tab ripple is still running.
     pub fn tab_ripple_active(&self) -> bool {
         self.tab_ripple
             .as_ref()
@@ -531,8 +472,7 @@ impl LauncherMotion {
     }
 
     pub fn start_open(&mut self) {
-        // Reversing a close mid-flight keeps the morph position and spring
-        // momentum; only a fresh open starts from zero.
+
         let reversing = self.closing;
         self.closing = false;
         if reversing {
@@ -540,8 +480,7 @@ impl LauncherMotion {
                 self.morph_duration > 0.0 && self.morph_elapsed < self.morph_duration;
             self.open.retarget(PROGRESS_SPRING_SCALE);
             self.content.retarget(1.0);
-            // The head reassembles as the panel reopens (Lucid bumps its
-            // entrance whenever the face becomes visible again).
+
             self.entrance_pending = true;
             return;
         }
@@ -558,8 +497,7 @@ impl LauncherMotion {
         self.selection_y.velocity = 0.0;
         self.layers.clear();
         self.selection_initialized = false;
-        // Tabs snap to the opening mode on the first sync (no carry-over
-        // slide or body entry from the previous session), then stagger in.
+
         self.tab_initialized = false;
         self.tab_mode = None;
         self.tab_ripple = None;
@@ -626,8 +564,7 @@ impl LauncherMotion {
 
     pub fn sync(&mut self, model: &LauncherModel, look: &LookConfig) {
         let layout = launcher_layout_for_model(model, look);
-        // Panel size morph: chase the settled layout size (mode switches
-        // and content changes both resize through here).
+
         if !self.panel_initialized {
             self.panel_w.value = layout.panel.w;
             self.panel_w.velocity = 0.0;
@@ -709,10 +646,6 @@ impl LauncherMotion {
                 .collect();
         }
 
-        // Bodies cross-slide like clock-dialog pages: travel is 18% of
-        // the panel width so outgoing and incoming text do not ghost
-        // over each other at the crossing point, without the calmer
-        // slide reading as a long throw.
         let travel = (layout.panel.w * 0.18).max(look.dp(18.0));
         self.picker_sb
             .sync(self.picker_sb_hovered, self.picker_sb_pressed);
@@ -721,9 +654,6 @@ impl LauncherMotion {
         self.last_model = Some(model.clone());
     }
 
-    /// Capture the picker's pre-step card rects when the selection moves so
-    /// the painter can glide every card into its new slot. A style change,
-    /// a changed item list (search filter) or the first picker sync snaps.
     fn sync_picker(&mut self, model: &LauncherModel, look: &LookConfig, layout: &LauncherLayout) {
         let Some(picker) = model.wallpaper_picker.as_ref() else {
             self.picker_current = None;
@@ -793,10 +723,6 @@ impl LauncherMotion {
         cubic_bezier_ease(p, 0.05, 0.7, 0.1, 1.0)
     }
 
-    /// Retargets the tab springs at the model's mode and, on an actual
-    /// switch, enters the new body from the direction of travel. Springs
-    /// keep their value and velocity across a retarget, so tapping another
-    /// tab mid-slide reverses from the current expansion.
     fn sync_tabs(&mut self, model: &LauncherModel, look: &LookConfig, travel: f32) {
         self.motion_scale = Self::scaled_motion_scale(look);
         if !self.tab_initialized {
@@ -832,11 +758,7 @@ impl LauncherMotion {
             let prev = self.tab_mode.unwrap_or(LauncherMode::Apps);
             let direction = launcher_tab_direction(prev, model.mode);
             let distance = travel.max(1.0);
-            // Preserve the outgoing body: it starts from the incoming
-            // body's current rendered offset/fade (settled, or wherever an
-            // interrupted entry had reached) and slides/fades out the way
-            // the new body enters. A still-outgoing older body is dropped,
-            // as in a two-page cross-slide.
+
             if let Some(previous) = self.last_model.clone() {
                 let mut outgoing = previous;
                 outgoing.hover = None;
@@ -850,9 +772,7 @@ impl LauncherMotion {
                 self.out_fade.retarget(0.0);
             }
             self.mode_slide.value = direction * distance;
-            // Entry velocity: enough to feel like travel, reduced from
-            // the old 160 factor so the body arrives gently instead of
-            // shooting past the resting point (the perceived "bounce").
+
             self.mode_slide.velocity = -direction * 105.0 * (distance / 18.0).max(0.25);
             self.mode_slide.retarget(0.0);
             self.mode_fade.value = 0.0;
@@ -938,8 +858,7 @@ impl LauncherMotion {
             for (_, spring) in &mut self.layers {
                 spring.step(dt);
             }
-            // Tab/body springs run on motion-scaled time; entrance delays
-            // and the ripple carry pre-scaled durations, so they use raw dt.
+
             let tab_dt = dt / self.motion_scale.max(0.05);
             for (_, spring) in &mut self.tab_width {
                 spring.step(tab_dt);
@@ -1003,7 +922,7 @@ impl LauncherMotion {
     }
 
     pub fn snap(&mut self) {
-        // Reduced-motion: an open snaps to its settled frame, a close to gone.
+
         if self.closing {
             self.morph_elapsed = 0.0;
         } else {
@@ -1143,17 +1062,14 @@ pub fn launcher_scene_animated_with_look(
     launcher_scene_in(model, &palette, anim, look)
 }
 
-/// Where a launcher morph starts: the dock slab, a bar strip, or a hidden-dock
-/// edge sliver. The caller supplies the screen-space rect and its corner data.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LauncherMorphOrigin {
     pub rect: Rect,
     pub radius: f32,
-    /// Square bottom corners, as on a notch dock or a bottom-edge origin.
+
     pub square_bottom: bool,
 }
 
-/// Interpolate the morphing panel bounds between origin and settled panel.
 #[must_use]
 pub fn launcher_morph_rect(origin: Rect, end: Rect, progress: f32) -> Rect {
     let progress = progress.clamp(0.0, 1.0);
@@ -1166,7 +1082,6 @@ pub fn launcher_morph_rect(origin: Rect, end: Rect, progress: f32) -> Rect {
     }
 }
 
-/// Per-corner interpolated radius for the morphing panel.
 #[must_use]
 pub fn launcher_morph_radii(
     origin_radius: f32,
@@ -1190,8 +1105,6 @@ pub(super) fn launcher_panel_radius(look: &LookConfig) -> f32 {
     look.rad(28.0).max(0.0)
 }
 
-/// Paints the preserved outgoing body (previous mode's search + results)
-/// into `scene`, or does nothing when no switch is in flight.
 fn paint_launcher_outgoing(
     scene: &mut Scene,
     palette: &Palette,
@@ -1221,7 +1134,6 @@ pub fn docked_launcher_origin(dock: Rect, look: &LookConfig) -> LauncherMorphOri
     }
 }
 
-/// Settled panel rect relative to a dock origin: bottom-aligned to the dock.
 #[must_use]
 pub fn docked_launcher_end_rect(model: &LauncherModel, look: &LookConfig, dock: Rect) -> Rect {
     let layout = launcher_layout_for_model(model, look);
@@ -1239,10 +1151,6 @@ pub fn docked_launcher_offset(model: &LauncherModel, dock: Rect, look: &LookConf
     dock.bottom() - panel.bottom()
 }
 
-/// Morph scene for an arbitrary origin rect (bottom dock, top/bottom bar or
-/// hidden-dock slit) to a settled panel rect. This is the general form used by
-/// [`docked_launcher_scene`]; integrations can choose `end_panel` to anchor the
-/// settled launcher to a bar or screen edge.
 pub fn launcher_morph_scene(
     model: &LauncherModel,
     theme: &ThemePalette,
@@ -1254,9 +1162,7 @@ pub fn launcher_morph_scene(
     let palette = Palette::from_theme_with_glass(theme, look.glass_alpha);
     let layout = launcher_layout_for_model(model, look);
     let progress = anim.morph.clamp(0.0, 1.0);
-    // Mode-switch size morph rides the dock morph's end rect: the panel
-    // springs between settled sizes, anchored to the end rect's bottom
-    // edge so it stays seated on the dock/bar while it resizes.
+
     let end_panel = match (anim.panel_w, anim.panel_h) {
         (Some(w), Some(h)) => Rect {
             x: end_panel.cx() - w.max(1.0) * 0.5,
@@ -1290,8 +1196,7 @@ pub fn launcher_morph_scene(
     });
     let content_alpha = anim.content.clamp(0.0, 1.0);
     if content_alpha > 0.0005 {
-        // The head (tab row) stays put while the body slides/fades in on a
-        // mode switch, so the two are composed separately.
+
         let mut head = Scene::new([0.0; 4]);
         paint_launcher_mode_bar(&mut head, &palette, model, &layout, anim, look);
         let mut body = Scene::new([0.0; 4]);
@@ -1373,9 +1278,7 @@ pub(super) fn launcher_scene_in(
     let open_t = anim.open.clamp(0.0, 1.0);
     let rise = (1.0 - open_t) * 12.0;
     let scale = (0.96 + 0.04 * open_t).clamp(0.94, 1.04);
-    // Mode/content size morph: the panel springs between settled sizes,
-    // centred on the settled panel centre; the clip below follows it, so
-    // incoming content is revealed as the panel grows into its new mode.
+
     let (panel_w, panel_h) = match (anim.panel_w, anim.panel_h) {
         (Some(w), Some(h)) => (w.max(1.0), h.max(1.0)),
         _ => (layout.panel.w, layout.panel.h),
@@ -1432,7 +1335,7 @@ pub(super) fn launcher_scene_in(
         scene.append_transformed(&outgoing_scene, outgoing_offset, outgoing_alpha);
         scene.append_transformed(&body, body_offset, body_alpha);
     }
-    // The sliding body enters from outside the panel edge; clip it there.
+
     scene.clip = Some([panel.x, panel.y, panel.w, panel.h]);
     scene
 }

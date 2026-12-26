@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Progress widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `ProgressWidget.qml`: a wavy ring filling the card
-//! minus 14dp with a centred pct/of/remaining stack, four static wavy
-//! bars, and a year of dots with a maximum-pitch column choice. The
-//! bars never animate: hover used to flow them (phase from the frame
-//! clock), which made mere pointer movement crawl across the card.
+//! Painting for the Progress widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Progress
-// ---------------------------------------------------------------------------
 
 fn paint_progress_ring(
     canvas: &mut Canvas,
@@ -21,7 +11,7 @@ fn paint_progress_ring(
 ) {
     let now = ctx.data.now;
     let frac = progress_fraction(now, inst.opts.span, ctx.data.week_starts_monday);
-    // Lucid: CircularProgress fills the card with 14dp margins.
+
     let d = (canvas.w.min(canvas.h) - canvas.u(28.0)).max(canvas.u(40.0));
     let cx = canvas.w * 0.5;
     let cy = canvas.h * 0.5;
@@ -35,10 +25,10 @@ fn paint_progress_ring(
         with_alpha(style.ink, 0.12),
         true,
     );
-    // Centre column, spacing -2dp: pct 44/640, of-label, remaining.
+
     let pct_size = canvas.u(44.0);
-    let of_size = canvas.u(14.0); // labelLarge
-    let rem_size = canvas.u(12.0); // labelMedium
+    let of_size = canvas.u(14.0);
+    let rem_size = canvas.u(12.0);
     let pct_lh = line_height(pct_size);
     let of_lh = line_height(of_size);
     let rem_lh = line_height(rem_size);
@@ -91,16 +81,14 @@ fn paint_progress_bars(
         ProgressSpan::Year,
     ];
     let pad = canvas.u(18.0);
-    let title_size = canvas.u(14.0); // titleSmall
+    let title_size = canvas.u(14.0);
     let title_lh = line_height(title_size);
     let bar_h = canvas.u(5.0);
-    // Column spacing 10, per-bar spacing 4: four (title + 4 + bar) blocks.
+
     let block_h = title_lh + canvas.u(4.0) + bar_h;
     let total_h = block_h * 4.0 + canvas.u(10.0) * 3.0;
     let mut y = ((canvas.h - total_h) * 0.5).max(pad);
-    // Always static: the wave phase is pinned at 0 regardless of
-    // hover or the frame clock, so resting and hovered paints are
-    // byte-identical.
+
     let phase = 0.0;
     for span in spans.iter() {
         let frac = progress_fraction(ctx.data.now, *span, ctx.data.week_starts_monday);
@@ -152,9 +140,9 @@ fn paint_progress_dots(
     let now = ctx.data.now;
     let (doy, total) = year_day_index(now);
     let pad = canvas.u(18.0);
-    let title_size = canvas.u(19.0); // titleLarge
+    let title_size = canvas.u(19.0);
     let title_lh = line_height(title_size);
-    let sub_size = canvas.u(12.0); // bodySmall
+    let sub_size = canvas.u(12.0);
     let sub_lh = line_height(sub_size);
     canvas.tabular_text_at(
         pad,
@@ -195,7 +183,7 @@ fn paint_progress_dots(
     let field_y = sub_y + sub_lh + canvas.u(10.0);
     let field_h = (canvas.h - field_y - pad).max(1.0);
     let field_w = canvas.w - pad * 2.0;
-    // Column count that leaves the biggest dots (7..=60 search).
+
     let mut cols = 7usize;
     let mut best_pitch = 0.0f32;
     for c in 7..=60usize {

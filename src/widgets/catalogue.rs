@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Display catalogue for every widget kind: names, blurbs, variant faces
-//! and option descriptors, mirroring Lucid's `Widgets.qml` catalogue.
-//! Storage sizes stay in `config.rs`; this module is presentation metadata
-//! for the widget menu and panel.
+//! Display catalogue for every widget kind: names, blurbs, variant.
 
 use super::*;
 
-/// One face of a widget kind (Lucid `variants[]` entry).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VariantInfo {
     pub id: &'static str,
@@ -14,21 +10,18 @@ pub struct VariantInfo {
     pub blurb: &'static str,
 }
 
-/// A `choice` option's pickable value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChoiceInfo {
     pub key: &'static str,
     pub label: &'static str,
 }
 
-/// One editable option of a widget (Lucid `options[]` entry, `tone` handled
-/// separately by the menu's Colour section and `hidden` options omitted).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OptionInfo {
     pub key: &'static str,
     pub label: &'static str,
     pub choices: Option<&'static [ChoiceInfo]>,
-    /// Variants honouring this option; `None` means every variant.
+
     pub variants: Option<&'static [&'static str]>,
 }
 
@@ -43,7 +36,6 @@ impl OptionInfo {
     }
 }
 
-/// Current value of an option on an instance, for menu rendering.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OptionValue {
     Bool(bool),
@@ -51,10 +43,7 @@ pub enum OptionValue {
 }
 
 impl WidgetInstance {
-    /// Reads `key` through the Lucid option vocabulary (`hourMode`, `tint`,
-    /// `span`, ...). Returns `None` for keys the kind does not honour.
-    /// `showDate` is shared by clock and photo faces, whose stored fields
-    /// differ, so that key resolves through the instance kind.
+
     pub fn option_value(&self, key: &str) -> Option<OptionValue> {
         let opts = &self.opts;
         let choice = |text: &str| Some(OptionValue::Choice(text.to_string()));
@@ -868,8 +857,6 @@ impl WidgetKind {
         }
     }
 
-    /// Material symbol drawn for this kind in menus and the panel list.
-    /// GitHub has no Material symbol; the widget head uses `code` too.
     pub fn glyph(self) -> &'static str {
         match self {
             Self::Clock => "schedule",
@@ -930,7 +917,6 @@ impl WidgetKind {
         }
     }
 
-    /// Variant metadata, falling back to the kind's first face.
     pub fn variant_info(self, variant: &str) -> VariantInfo {
         self.variants()
             .iter()
@@ -939,8 +925,6 @@ impl WidgetKind {
             .unwrap_or_else(|| self.variants()[0])
     }
 
-    /// Options the menu lists for a face: hidden entries omitted, `tone`
-    /// excluded (the menu's Colour section owns it).
     pub fn options_for(self, variant: &str) -> Vec<OptionInfo> {
         let all: &[OptionInfo] = match self {
             Self::Clock => CLOCK_OPTIONS,
@@ -975,7 +959,6 @@ impl WidgetKind {
             .collect()
     }
 
-    /// Search keywords beyond names and blurbs, for the panel search field.
     pub fn keywords(self) -> &'static str {
         match self {
             Self::Clock => "time watch hours",
@@ -1006,8 +989,6 @@ impl WidgetKind {
         }
     }
 
-    /// Whether lowercase `query` turns up in this kind's searchable text.
-    /// Every word must match somewhere; an empty query matches everything.
     pub fn matches_query(self, query: &str) -> bool {
         if query.is_empty() {
             return true;
@@ -1029,7 +1010,6 @@ fn kind_search_text(kind: WidgetKind) -> String {
     .to_ascii_lowercase()
 }
 
-/// Whether every word of `query` turns up in one variant's searchable text.
 pub fn variant_matches_query(kind: WidgetKind, variant: &VariantInfo, query: &str) -> bool {
     if query.is_empty() {
         return true;

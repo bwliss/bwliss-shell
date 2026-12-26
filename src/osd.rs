@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Native Lucid-style on-screen display matching `Osd.qml` and `OsdFace.qml`.
+//! Native Lucid-style on-screen display matching `Osd.
 
 use std::fs;
 use std::path::Path;
@@ -105,7 +105,6 @@ impl OsdKind {
         }
     }
 
-    /// `(off_text, on_text)` for toggle-style OSD faces.
     pub fn toggle_texts(self) -> (&'static str, &'static str) {
         match self {
             Self::Microphone => ("Muted", "Unmuted"),
@@ -124,12 +123,12 @@ pub struct OsdModel {
     pub kind: OsdKind,
     pub value: f32,
     pub muted: bool,
-    /// Keyboard backlight steps for the segmented face (`0` = level slider).
+
     pub kbd_max: u8,
-    /// Inline UTF-8 label for layout OSDs, kept fixed-size so `OsdModel` stays `Copy`.
+
     pub label_buf: [u8; 32],
     pub label_len: u8,
-    /// Optional per-model icon override (e.g. Bluetooth device glyphs).
+
     pub icon_buf: [u8; 24],
     pub icon_len: u8,
 }
@@ -152,8 +151,6 @@ impl OsdModel {
         }
     }
 
-    /// Sets the big state-line text (device/network name), truncated to
-    /// the fixed buffer on a char boundary.
     pub fn with_custom_label(mut self, label: &str) -> Self {
         let bytes = label.trim().as_bytes();
         let len = bytes.len().min(self.label_buf.len());
@@ -166,7 +163,6 @@ impl OsdModel {
         self
     }
 
-    /// Overrides the badge glyph (Material Symbols name).
     pub fn with_icon(mut self, icon: &str) -> Self {
         let bytes = icon.trim().as_bytes();
         let len = bytes.len().min(self.icon_buf.len());
@@ -175,7 +171,6 @@ impl OsdModel {
         self
     }
 
-    /// Per-model icon when set, otherwise the kind's default glyph.
     pub fn icon_name(&self) -> &str {
         let len = usize::from(self.icon_len).min(self.icon_buf.len());
         if len == 0 {
@@ -221,7 +216,6 @@ impl OsdModel {
         self.kind == OsdKind::KbdBacklight && self.kbd_max > 1
     }
 
-    /// Active state for toggle OSDs (`true` = unmuted mic / lock active).
     pub fn toggle_active(self) -> bool {
         match self.kind {
             OsdKind::Microphone => !self.muted,
@@ -240,7 +234,6 @@ pub struct KbdBacklight {
     pub level: u8,
 }
 
-/// Reads the first `*kbd_backlight` LED under `/sys/class/leds`.
 pub fn read_kbd_backlight() -> Option<KbdBacklight> {
     read_kbd_backlight_from(Path::new("/sys/class/leds"))
 }
@@ -275,12 +268,10 @@ pub fn read_kbd_backlight_from(leds_dir: &Path) -> Option<KbdBacklight> {
     None
 }
 
-/// Writes an integer brightness level to a `kbd_backlight` file.
 pub fn write_kbd_backlight(path: &Path, level: u8) -> bool {
     fs::write(path, format!("{level}\n")).is_ok()
 }
 
-/// Maps a pointer percent onto keyboard backlight integer steps.
 pub fn kbd_level_for_percent(percent: u8, max: u8) -> u8 {
     if max == 0 {
         return 0;
@@ -373,7 +364,6 @@ impl OsdFrame {
     }
 }
 
-/// Live animated visual state driven by the Wayland loop at 60 fps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OsdVisualState {
     pub hover_t: f32,
@@ -449,7 +439,6 @@ fn osd_card_origin(
     (x.round(), y.round())
 }
 
-/// Card geometry for a full model (toggle width follows its custom label).
 pub fn osd_card_rect_for_model(
     model: &OsdModel,
     screen_w: f32,
@@ -470,7 +459,6 @@ pub fn osd_card_rect_for_model(
     }
 }
 
-/// Card geometry for a specific OSD kind, screen size and look.
 pub fn osd_card_rect_for(
     kind: OsdKind,
     screen_w: f32,
@@ -493,7 +481,6 @@ pub fn osd_card_rect_for(
     }
 }
 
-/// Card geometry for the default level OSD card.
 #[allow(dead_code)]
 pub fn osd_card_rect(
     screen_w: f32,
@@ -503,7 +490,6 @@ pub fn osd_card_rect(
     osd_card_rect_for(OsdKind::Volume, screen_w, screen_h, look)
 }
 
-/// Slider track geometry inside the OSD card.
 fn osd_track_rect(
     screen_w: f32,
     screen_h: f32,
@@ -520,7 +506,6 @@ fn osd_track_rect(
     }
 }
 
-/// Maps a pointer x coordinate on the OSD card to an integer percentage.
 pub fn osd_track_value_at(x: f32, screen_w: f32, screen_h: f32, look: &LookConfig) -> u8 {
     let track = osd_track_rect(screen_w, screen_h, look, 0.0);
     let raw = crate::render::slider::fraction_at(track, look.dp(4.0), x);
@@ -530,7 +515,6 @@ pub fn osd_track_value_at(x: f32, screen_w: f32, screen_h: f32, look: &LookConfi
     (raw.clamp(0.0, 1.0) * 100.0).round().clamp(0.0, 100.0) as u8
 }
 
-/// Reads Caps Lock and Num Lock LED states from `/sys/class/leds`.
 pub fn read_lock_leds() -> (Option<bool>, Option<bool>) {
     read_lock_leds_from(Path::new("/sys/class/leds"))
 }
@@ -580,9 +564,6 @@ fn brightness_bus() -> &'static BrightnessBus {
     })
 }
 
-/// Queues a display-brightness write through `atomical::KeyedCoalescer` so the
-/// render thread never blocks in `brightnessctl`; rapid changes coalesce to the
-/// latest percentage. 0 is a real level, not clamped to 1.
 pub fn send_brightness_percent(percent: u8) -> bool {
     let clamped = percent.clamp(0, 100);
     let bus = brightness_bus();
@@ -596,7 +577,6 @@ pub fn send_brightness_percent(percent: u8) -> bool {
     true
 }
 
-/// Settled Wi-Fi state worth announcing (Lucid `ToastEvents`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum WifiAnnounced {
     Connected(String),
@@ -604,7 +584,6 @@ enum WifiAnnounced {
     Off,
 }
 
-/// Bluetooth device identity kept for disconnect announcements.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BtDeviceSnap {
     mac: String,
@@ -612,8 +591,6 @@ struct BtDeviceSnap {
     icon: String,
 }
 
-/// Tracks status transitions so only real changes after the initial snapshot
-/// trigger the OSD.
 #[derive(Clone, Debug)]
 pub struct OsdStatusTracker {
     audio_seen: bool,
@@ -621,16 +598,13 @@ pub struct OsdStatusTracker {
     mic: Option<(u8, bool)>,
     brightness_seen: bool,
     brightness: Option<u8>,
-    /// Idle dim/undim writes brightness itself; observations matching
-    /// the expected percent (within 1%, sysfs quantisation) are its
-    /// echo and must not pop the brightness OSD. `(expected, polls left)`
-    /// bounds the suppression so a failed apply can't mute real changes.
+
     brightness_suppress: Option<(u8, u8)>,
     brightness_delta_at: Option<std::time::Instant>,
     locks_seen: bool,
     capslock: Option<bool>,
     numlock: Option<bool>,
-    /// Preference gates (Lucid `toastOnBluetooth` / `toastOnWifi`).
+
     pub toast_bluetooth: bool,
     pub toast_wifi: bool,
     bt_seeded_at_ms: Option<u64>,
@@ -669,7 +643,7 @@ impl Default for OsdStatusTracker {
 }
 
 impl OsdStatusTracker {
-    /// Returns the last observed `(percent, muted)` pair for `kind`.
+
     pub fn current_audio(&self, kind: OsdKind) -> Option<(u8, bool)> {
         match kind {
             OsdKind::Volume => self.audio,
@@ -712,11 +686,8 @@ impl OsdStatusTracker {
         trigger
     }
 
-    /// Swallow brightness observations until `percent` (within 1%) is
-    /// seen: the idle dimmer/undimmer announcing its own writes.
     pub fn suppress_brightness(&mut self, percent: u8) {
-        // ~8 changed observations max (~2s at the 250ms poll cadence),
-        // so a failed apply cannot suppress real changes for long.
+
         self.brightness_suppress = Some((percent.min(100), 8));
     }
 
@@ -749,11 +720,9 @@ impl OsdStatusTracker {
             if polls_left <= 1 {
                 self.brightness_suppress = None;
                 self.brightness = brightness;
-                // Expired without seeing our echo: fall through and
-                // report this as the real change it likely is.
+
             } else {
-                // Keep the optimistic `self.brightness` intact while suppressed
-                // so a lagging sysfs poll cannot yank the next keybind delta backwards.
+
                 self.brightness_suppress = Some((expected, polls_left - 1));
                 return None;
             }
@@ -802,12 +771,6 @@ impl OsdStatusTracker {
         trigger
     }
 
-    /// Bluetooth connect/disconnect announcements, Lucid-style: changes
-    /// settle for 1500ms (a connection's battery/profile lands in that
-    /// window), then each joined/left device announces once. Nothing is
-    /// announced until 4s after the first observation (startup state is
-    /// the baseline, not news), and turning the radio off drops every
-    /// device at once — one action, not news.
     pub fn observe_bluetooth(
         &mut self,
         status: Option<&BluetoothStatus>,
@@ -845,9 +808,7 @@ impl OsdStatusTracker {
                     .zip(b.iter())
                     .all(|(left, right)| left.mac == right.mac)
         };
-        // The tracker is polled every UI tick so a settled event can mature
-        // without waiting for an unrelated status snapshot. Once announced,
-        // an unchanged device set must not schedule a fresh settle every tick.
+
         if self.bt_pending.is_none() && same_macs(&self.bt_announced, &current) {
             return Vec::new();
         }
@@ -892,9 +853,6 @@ impl OsdStatusTracker {
         models
     }
 
-    /// Wi-Fi connect/disconnect announcements: waking from sleep or
-    /// roaming drops and rejoins within seconds, so only the network
-    /// settled on after 4000ms counts (Lucid `wifiSettle`).
     pub fn observe_wifi(
         &mut self,
         network: Option<&NetworkStatus>,
@@ -956,8 +914,6 @@ impl OsdStatusTracker {
         vec![model]
     }
 
-    /// Records an optimistic audio value we just sent to wpctl so the next
-    /// status snapshot does not trigger a duplicate OSD.
     pub fn record_audio(&mut self, kind: OsdKind, percent: u8, muted: bool) {
         let entry = Some((percent.min(100), muted));
         match kind {
@@ -1015,7 +971,6 @@ fn bt_osd_model(device: &BtDeviceSnap, connected: bool) -> OsdModel {
     }
 }
 
-/// Device glyph from its name, mirroring Lucid's `DeviceGlyph` kinds.
 fn bt_glyph_for(name: &str) -> &'static str {
     let haystack = name.to_ascii_lowercase();
     if haystack.contains("headphone") || haystack.contains("headset") || haystack.contains("earbud")
@@ -1077,7 +1032,6 @@ fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
     ]
 }
 
-/// Builds the animated OSD overlay scene, or `None` once the timeline finishes.
 #[allow(dead_code)]
 pub fn osd_scene(
     model: &OsdModel,
@@ -1094,7 +1048,6 @@ pub fn osd_scene(
     osd_scene_with_state(model, theme, look, elapsed, screen_w, screen_h, &visual)
 }
 
-/// Builds the animated OSD overlay scene using live interactive visual state.
 pub fn osd_scene_with_state(
     model: &OsdModel,
     theme: &ThemePalette,
@@ -1106,8 +1059,7 @@ pub fn osd_scene_with_state(
 ) -> Option<Scene> {
     let card = osd_card_rect_for_model(model, screen_w, screen_h, look);
     let frame = OsdFrame::at_for_height(elapsed, look, card.h)?;
-    // Never return None during the enter phase even at elapsed == 0; callers
-    // rely on None to detect end-of-lifecycle and dismiss the OSD.
+
     if frame.opacity <= 0.0005 {
         return Some(Scene::new([0.0; 4]));
     }
@@ -1133,8 +1085,7 @@ pub fn osd_scene_with_state(
             theme.outline_variant,
             look.bar.outline_opacity.clamp(0.15, 0.6),
         );
-        // Draw the fill and border in one antialiased primitive so their
-        // partially covered edge pixels aren't blended twice.
+
         local.outlined_round_rect_radii(
             card.x,
             card.y,
@@ -1220,13 +1171,11 @@ fn paint_level_face(
     let inactive_left = (thumb_cx + handle_w * 0.5 + gap).min(track.right());
     let inactive_w = (track.right() - inactive_left).max(0.0);
 
-    // Right end stop dot on the inactive track (Slider.qml).
     if inactive_w > look.dp(14.0) {
         let dot_r = look.dp(2.0).max(1.5);
         scene.circle(track.right() - look.dp(7.0), track.cy(), dot_r, active);
     }
 
-    // Hover state layer on the inactive track.
     if visual.hover_t > 0.01 && inactive_w > 2.0 {
         let r_out = look.pill(track.h);
         scene.round_rect_radii(
@@ -1239,7 +1188,6 @@ fn paint_level_face(
         );
     }
 
-    // Inset icon: sits inside active fill when wide enough, else steps onto inactive side.
     let icon_size = look.dp(18.0).max(12.0);
     let icon_in_active = !model.muted && active_w >= track.h + look.dp(8.0);
     let (icon_x, icon_ink) = if icon_in_active {
@@ -1269,7 +1217,6 @@ fn paint_level_face(
         last.symbol_filled = true;
     }
 
-    // Inline percentage readout: rides right edge of active track if it fits, else inactive side.
     let label = if model.muted {
         "Off".to_owned()
     } else {
@@ -1566,8 +1513,7 @@ mod tests {
 
         let theme = ThemePalette::default();
         let model = OsdModel::new(OsdKind::Volume, 50.0, false);
-        // Frame 0 returns Some(empty scene) rather than None so render_osd never
-        // prematurely tears down the OSD on its first configure tick.
+
         assert!(osd_scene(&model, &theme, &look, 0.0, 960.0, 600.0).is_some());
         assert!(osd_scene(&model, &theme, &look, timing.enter * 0.5, 960.0, 600.0).is_some());
         assert!(osd_scene(&model, &theme, &look, timing.total(), 960.0, 600.0).is_none());
@@ -1606,23 +1552,19 @@ mod tests {
     fn idle_dim_and_undim_echoes_do_not_pop_brightness_osd() {
         let mut tracker = OsdStatusTracker::default();
         assert!(tracker.observe_brightness(Some(80)).is_none());
-        // A real change still announces.
+
         let model = tracker.observe_brightness(Some(70)).unwrap();
         assert_eq!(model.kind, OsdKind::Brightness);
         assert_eq!(model.value, 70.0);
 
-        // Idle dim to 10%: the poll seeing it must stay silent.
         tracker.suppress_brightness(10);
         assert!(tracker.observe_brightness(Some(10)).is_none());
-        // Settled dim level: no change, no OSD.
+
         assert!(tracker.observe_brightness(Some(10)).is_none());
 
-        // Undim restores 70 (sysfs may quantise to 69): also silent,
-        // and suppression is consumed by the match.
         tracker.suppress_brightness(70);
         assert!(tracker.observe_brightness(Some(69)).is_none());
 
-        // The next real change announces again.
         let model = tracker.observe_brightness(Some(75)).unwrap();
         assert_eq!(model.value, 75.0);
     }
@@ -1632,8 +1574,7 @@ mod tests {
         let mut tracker = OsdStatusTracker::default();
         assert!(tracker.observe_brightness(Some(80)).is_none());
         tracker.suppress_brightness(10);
-        // Values keep changing away from the expected echo; once the
-        // bounded suppression lapses the change must surface.
+
         let mut announced = None;
         for value in [60u8, 55, 50, 45, 40, 35, 30, 25, 20] {
             announced = tracker.observe_brightness(Some(value));
@@ -1663,7 +1604,7 @@ mod tests {
         let vol = OsdModel::new(OsdKind::Volume, 64.0, false);
         let scene = osd_scene(&vol, &theme, &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
         assert!(scene.texts.iter().any(|text| text.text == "64%"));
-        // OSD read-outs use the interface font, never monospace.
+
         assert!(scene
             .texts
             .iter()
@@ -1688,7 +1629,6 @@ mod tests {
         let theme = ThemePalette::default();
         let timing = OsdTiming::for_look(&look);
 
-        // Toggle OSD: the existing badge_active_t tween drives the icon FILL axis.
         let mic = OsdModel::new(OsdKind::Microphone, 50.0, false);
         let mid = OsdVisualState {
             badge_active_t: 0.42,
@@ -1701,7 +1641,6 @@ mod tests {
         assert!((icon.icon_fill.unwrap() - 0.42).abs() < 1e-4);
         assert!(!icon.symbol_filled);
 
-        // Static/settled toggle remains exactly filled, muted exactly outlined.
         let on = OsdVisualState {
             badge_active_t: 1.0,
             ..OsdVisualState::default()
@@ -1740,7 +1679,6 @@ mod tests {
             Some(0.0)
         );
 
-        // Keyboard-backlight segment face shares the same lit tween.
         let kbd = OsdModel::new(OsdKind::KbdBacklight, 50.0, false).with_kbd_max(3);
         let mid = OsdVisualState {
             badge_active_t: 0.5,
@@ -1756,7 +1694,6 @@ mod tests {
             .unwrap();
         assert!((icon.icon_fill.unwrap() - 0.5).abs() < 1e-4);
 
-        // The slider-face main icon stays a static filled icon (unchanged).
         let vol = OsdModel::new(OsdKind::Volume, 64.0, false);
         let scene = osd_scene(&vol, &theme, &look, timing.enter + 0.1, 960.0, 600.0).unwrap();
         let icon = scene
@@ -1858,9 +1795,9 @@ mod tests {
             devices: devs,
         };
         let mut tracker = OsdStatusTracker::default();
-        // Seed at t=0: startup state is baseline, never announced.
+
         assert!(tracker.observe_bluetooth(Some(&st(vec![])), 0).is_empty());
-        // Connect after arming: settles 1500ms, then announces once.
+
         assert!(tracker
             .observe_bluetooth(Some(&st(vec![dev("Headphones", "AA:BB")])), 5_000)
             .is_empty());
@@ -1873,7 +1810,7 @@ mod tests {
         assert_eq!(joined[0].custom_label(), Some("Headphones"));
         assert_eq!(joined[0].icon_name(), "headphones");
         assert!(joined[0].toggle_active());
-        // Disconnect announces with the remembered name, inactive badge.
+
         assert!(tracker
             .observe_bluetooth(Some(&st(vec![])), 8_000)
             .is_empty());
@@ -1881,7 +1818,7 @@ mod tests {
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].custom_label(), Some("Headphones"));
         assert!(!left[0].toggle_active());
-        // Radio off drops everything at once: not news.
+
         tracker.observe_bluetooth(Some(&st(vec![dev("Mouse", "CC:DD")])), 11_000);
         assert_eq!(
             tracker
@@ -1897,7 +1834,6 @@ mod tests {
         tracker.observe_bluetooth(Some(&off), 13_000);
         assert!(tracker.observe_bluetooth(Some(&off), 14_600).is_empty());
 
-        // Wi-Fi: 4000ms settle on the network it ends up on.
         let net = |label: &str, connected: bool| NetworkStatus {
             connected,
             label: label.to_owned(),

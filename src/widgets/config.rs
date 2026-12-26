@@ -3,10 +3,6 @@
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Bounded files
-// ---------------------------------------------------------------------------
-
 pub fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     let file = File::open(path).map_err(|err| format!("{}: {err}", path.display()))?;
     let meta = file
@@ -61,13 +57,10 @@ pub fn cache_home() -> Option<PathBuf> {
     home_dir().map(|home| home.join(".cache"))
 }
 
-/// Read-only Lucid config path: `~/.config/quickshell/lucidwidgets/widgets.json`.
 pub fn default_config_path() -> Option<PathBuf> {
     config_home().map(|home| home.join("quickshell/lucidwidgets/widgets.json"))
 }
 
-/// The path Bwliss owns for widget persistence. Unlike preferences, this never
-/// writes into Lucid's `~/.config/quickshell` tree.
 pub fn bwliss_config_path() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("BWLISS_WIDGET_CONFIG") {
         let path = PathBuf::from(explicit);
@@ -90,8 +83,6 @@ pub fn bwliss_config_path() -> Option<PathBuf> {
     config_home().map(|home| home.join("bwliss/widgets.json"))
 }
 
-/// Ordered widget config read paths: Bwliss's own config first, then Lucid's
-/// read-only board. Missing paths are simply skipped.
 pub fn widget_config_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Some(path) = bwliss_config_path() {
@@ -105,9 +96,6 @@ pub fn widget_config_paths() -> Vec<PathBuf> {
     paths
 }
 
-/// Locale-independent helper used by layout, painting, edit hit-testing and
-/// tests: cards in a config are authored on Lucid's 1920x1080 canvas and scale
-/// uniformly to the current output, exactly like Lucid's preset `layoutOf`.
 pub fn screen_fit_scale(screen_w: f32, screen_h: f32) -> f32 {
     let w = if screen_w.is_finite() && screen_w > 0.0 {
         screen_w
@@ -122,14 +110,9 @@ pub fn screen_fit_scale(screen_w: f32, screen_h: f32) -> f32 {
     (w / LAYOUT_REF_W).min(h / LAYOUT_REF_H).clamp(0.02, 16.0)
 }
 
-/// `~/.cache/quickshell/lucid-weather.json`.
 pub fn default_weather_path() -> Option<PathBuf> {
     cache_home().map(|home| home.join("quickshell/lucid-weather.json"))
 }
-
-// ---------------------------------------------------------------------------
-// Widget kinds, options and board schema
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WidgetKind {
@@ -250,7 +233,6 @@ impl WidgetKind {
         }
     }
 
-    /// Every catalogue variant of this kind, in Lucid's catalogue order.
     pub fn variant_ids(self) -> &'static [&'static str] {
         match self {
             Self::Clock => &[
@@ -286,8 +268,7 @@ impl WidgetKind {
     }
 
     pub fn default_variant(self) -> &'static str {
-        // The original seven keep their historical defaults (saved boards
-        // and tests rely on them); new kinds take Lucid's first variant.
+
         match self {
             Self::Calendar => "month",
             Self::System => "tiles",
@@ -304,16 +285,10 @@ impl WidgetKind {
         self.variant_ids().contains(&variant)
     }
 
-    /// Only the visualiser is hand-resizable in Lucid; every other variant is
-    /// a catalogue size and therefore follows `laidScale`.
     pub fn is_resizable(self) -> bool {
         matches!(self, Self::Visualiser)
     }
 
-    /// Variant-level hand-resizing for the kinds Lucid makes resizable
-    /// beyond the visualiser (lyrics faces, the games shelf). GitHub's
-    /// `year` is resizable in Lucid too, but Bwliss has always laid it out
-    /// at `laidScale`; that behaviour is preserved deliberately.
     pub fn is_resizable_variant(self, variant: &str) -> bool {
         match self {
             Self::Visualiser => true,
@@ -336,7 +311,6 @@ impl WidgetKind {
         }
     }
 
-    /// Variants Lucid draws as a full pill (radius = half the short side).
     pub fn pill_variant(self, variant: &str) -> bool {
         match self {
             Self::Media => matches!(variant, "pill" | "capsule"),
@@ -359,7 +333,6 @@ impl WidgetKind {
         }
     }
 
-    /// Variant-aware default tone (Lucid `defaultTone` per widget body).
     pub fn default_tone_for(self, variant: &str, opts: &WidgetOptions) -> Tone {
         match self {
             Self::Progress => {
@@ -389,7 +362,6 @@ impl WidgetKind {
         }
     }
 
-    /// Catalogue storage size for a variant, matching Lucid's `catalogue`.
     pub fn default_size(self, variant: &str) -> (f32, f32) {
         match self {
             Self::Calendar => match variant {
@@ -531,7 +503,6 @@ impl WidgetKind {
         }
     }
 
-    /// `(min_w, min_h, max_w, max_h)` for hand-resizing/editing.
     pub fn size_limits(self, variant: &str) -> (f32, f32, f32, f32) {
         match (self, variant) {
             (Self::Visualiser, "mirror") => (120.0, 40.0, 5120.0, 900.0),
@@ -546,9 +517,6 @@ impl WidgetKind {
         }
     }
 
-    /// Stored body size for a freshly added widget. Catalogue cards keep their
-    /// authored size (painting applies `laidScale`); hand-resizable cards are
-    /// born at the interface scale like Lucid's `freshSize`.
     pub fn fresh_size(self, variant: &str, laid_scale: f32) -> (f32, f32) {
         let (w, h) = self.default_size(variant);
         if self.is_resizable() || self.is_resizable_variant(variant) {
@@ -725,51 +693,50 @@ pub struct WidgetOptions {
     pub zones: String,
     pub months: bool,
     pub user: String,
-    // progress
+
     pub span: ProgressSpan,
-    // battery
+
     pub show_time: bool,
     pub warn_low: bool,
-    // toggles
+
     pub toggle_set: String,
-    // thermal
+
     pub show_fans: bool,
     pub show_controls: bool,
-    // network
+
     pub units_bits: bool,
     pub show_address: bool,
-    // lyrics
+
     pub lyrics_card: bool,
     pub lyrics_outline: bool,
     pub lyrics_two_lines: bool,
-    // games
+
     pub games_by_name: bool,
     pub game_mode_on_launch: bool,
-    // shortcuts
+
     pub shortcut_start: u32,
-    // todo
+
     pub hide_done: bool,
     pub todo_items: Vec<TodoItem>,
-    // palette
+
     pub show_hex: bool,
-    // kdeconnect / phone
+
     pub show_share: bool,
     pub show_ring: bool,
     pub show_clipboard: bool,
     pub show_browse: bool,
     pub device_id: String,
-    // timer
+
     pub presets: String,
-    // photo
+
     pub photo_source: String,
     pub photo_every_mins: u32,
     pub photo_show_date: bool,
-    // notes (user content: must round-trip verbatim)
+
     pub note_text: String,
     pub note_tint: String,
     pub note_edited_ms: u64,
-    /// Option keys this build does not consume, kept verbatim so a
-    /// save/load round-trip never drops saved user data.
+
     pub extra: serde_json::Map<String, Value>,
 }
 
@@ -835,9 +802,6 @@ impl Default for WidgetOptions {
     }
 }
 
-/// Option keys each kind consumes (plus `tone`, consumed for every kind).
-/// Anything else in a saved `opts` object is preserved verbatim in
-/// [`WidgetOptions::extra`].
 pub fn known_option_keys(kind: WidgetKind) -> &'static [&'static str] {
     match kind {
         WidgetKind::Calendar => &["showMonthName"],
@@ -1074,7 +1038,7 @@ impl WidgetOptions {
                 out.zones = Self::opt_text(&value, "zones", "eu", 16);
             }
         }
-        // Preserve any keys this build does not consume, verbatim.
+
         let known = known_option_keys(kind);
         for (key, val) in opts.iter() {
             if key != "tone" && !known.contains(&key.as_str()) {
@@ -1084,9 +1048,8 @@ impl WidgetOptions {
         out
     }
 
-    /// Serialises the options in the same keyed shape Lucid's widgets.json uses.
     pub fn to_value(&self, kind: WidgetKind) -> Value {
-        // Unconsumed saved keys first; known keys below overwrite them.
+
         let mut map = self.extra.clone();
         map.insert("tone".into(), Value::String(self.tone.as_str().into()));
         match kind {
@@ -1233,7 +1196,6 @@ impl WidgetOptions {
     }
 }
 
-/// Like [`bounded_text`] but keeps line breaks (note bodies).
 pub fn bounded_note_text(value: &str, max_chars: usize) -> String {
     value
         .chars()
@@ -1281,14 +1243,13 @@ pub struct WidgetBoard {
     pub board_full: bool,
     pub laid_scale: f32,
     pub instances: Vec<WidgetInstance>,
-    /// Monotonic uid counter persisted as `nextId`.
+
     pub next_id: u32,
     pub preset: String,
     pub saved: Vec<Value>,
     pub last: Vec<Value>,
     pub stash: Vec<Value>,
-    /// Instances whose `type` this build does not know, kept verbatim so a
-    /// save round-trip never deletes a user's saved widgets.
+
     pub unknown_instances: Vec<Value>,
 }
 

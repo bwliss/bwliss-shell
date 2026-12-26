@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Native system-tray panel and DBusMenu card painted into a Bwliss scene.
+//! Native system-tray panel and DBusMenu card painted into a.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -61,13 +61,11 @@ impl TrayBox {
     }
 }
 
-/// Pointer actions produced by the tray overlay. Both left/right/middle
-/// routing and the hover/pressed comparisons share these identities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayHit {
-    /// Outside the panel/card: dismiss the overlay.
+
     Close,
-    /// Panel/card surface with no widget underneath.
+
     Panel,
     Settings,
     Row {
@@ -94,29 +92,29 @@ pub enum TrayHit {
     MenuBareOpen {
         item_key: String,
     },
-    /// Disabled entry or decorative area: swallow the click without closing.
+
     Noop,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrayUiState {
-    /// Item whose row menu is grown (or animating closed) inside the panel.
+
     pub open_row: Option<String>,
-    /// 0..1 reveal factor for the inline row menu and neighbor detachment.
+
     pub row_reveal: f32,
-    /// Current DBusMenu submenu path (entry ids from the root).
+
     pub menu_path: Vec<i32>,
-    /// Previous submenu path while sliding between pages.
+
     pub prev_menu_path: Option<Vec<i32>>,
-    /// 0..1 horizontal slide progress between `prev_menu_path` and `menu_path`.
+
     pub menu_slide: f32,
-    /// +1 when pushing into a submenu, -1 when popping back.
+
     pub menu_slide_dir: f32,
-    /// Number of tray items hidden via `trayHidden`.
+
     pub hidden_count: usize,
-    /// Vertical scroll offset for the panel list / standalone menu page.
+
     pub scroll: f32,
-    /// Fractional-notch remainder for per-item wheel stepping.
+
     pub axis_accum: f32,
     pub hover: Option<TrayHit>,
     pub pressed: Option<TrayHit>,
@@ -133,8 +131,7 @@ pub struct TrayUi {
 }
 
 impl TrayUi {
-    /// Topmost hit at `(x, y)`; later-pushed widget regions win over the
-    /// background panel/card and full-screen dismiss region.
+
     pub fn hit(&self, x: f32, y: f32) -> Option<TrayHit> {
         self.hits
             .iter()
@@ -173,8 +170,7 @@ fn glass_alpha(look: &LookConfig) -> f32 {
 }
 
 fn panel_surface(theme: &ThemePalette, look: &LookConfig) -> Rgba {
-    // Match the control centre panel shell (surface_container at the
-    // shared glass level) so tray panels don't read lighter/different.
+
     rgba(theme.surface_container, glass_alpha(look))
 }
 
@@ -715,8 +711,6 @@ fn row_menu_box_height(
     1.0 + look.dp(4.0) + menu_h + look.dp(4.0)
 }
 
-/// Build the tray panel scene anchored to the bar. Returns the exact applied
-/// vertical scroll so the host can clamp its state.
 #[allow(clippy::too_many_arguments)]
 pub fn build_tray_panel(
     items: &[TrayItem],
@@ -844,7 +838,6 @@ pub fn build_tray_panel(
     hits.push((TrayBox::new(0.0, 0.0, width, height), TrayHit::Close));
     hits.push((panel_box, TrayHit::Panel));
 
-    // Header: title, count/attention summary, settings sheet button.
     let inner_x = panel_x + pad;
     let inner_w = (panel_w - 2.0 * pad).max(1.0);
     let header_cy = panel_y + pad + header_h * 0.5;
@@ -1270,8 +1263,6 @@ pub fn build_tray_panel(
         );
     }
 
-    // Keep the list scrollable with the wheel; the last row may end exactly at
-    // the bottom padding.
     let _ = row_inner_gap;
     TrayUi {
         scene,
@@ -1283,7 +1274,6 @@ pub fn build_tray_panel(
     }
 }
 
-/// Build the menu card that hangs off a bar slot for one item.
 #[allow(clippy::too_many_arguments)]
 pub fn build_tray_menu_card(
     item: &TrayItem,
@@ -1399,7 +1389,6 @@ pub fn build_tray_menu_card(
     hits.push((TrayBox::new(0.0, 0.0, width, height), TrayHit::Close));
     hits.push((card_box, TrayHit::Panel));
 
-    // Header: item icon, name, detail.
     let head_cy = card_y + head_h * 0.5;
     let icon_x = card_x + look.dp(13.0);
     let icon_y = head_cy - icon_size * 0.5;
@@ -1650,7 +1639,7 @@ mod tests {
         assert!(ui.scene.texts.iter().any(|text| text.text == "Alpha"));
         assert!(ui.scene.texts.iter().any(|text| text.text == "Beta"));
         assert!(ui.scene.texts.iter().any(|text| text.text == "Zeta"));
-        // Attention sorts first, active second, passive third.
+
         let alpha = ui
             .hit_boxes()
             .find(|(_, hit)| matches!(hit, TrayHit::Row { item_key } if item_key == ":1.2/StatusNotifierItem"))
@@ -1681,7 +1670,7 @@ mod tests {
         let settings = TrayHit::Settings;
         let (sx, sy) = hit_center(&ui, &settings);
         assert_eq!(ui.hit(sx, sy), Some(settings));
-        // Clicking outside the panel dismisses.
+
         assert_eq!(ui.hit(4.0, 790.0), Some(TrayHit::Close));
     }
 
@@ -1737,12 +1726,12 @@ mod tests {
         };
         let (sub_x, sub_y) = hit_center(&ui, &sub_hit);
         assert_eq!(ui.hit(sub_x, sub_y), Some(sub_hit));
-        // Disabled rows are swallowed by the panel surface rather than fired.
+
         let disabled = ui
             .hit_boxes()
             .find(|(_, hit)| matches!(hit, TrayHit::RowMenuEntry { entry_id: 4, .. }));
         assert!(disabled.is_none());
-        // Submenu page shows back row and the child entry.
+
         state.menu_path.push(2);
         let sub_ui = build_tray_panel(
             &[item.clone()],
@@ -1799,7 +1788,6 @@ mod tests {
         assert!(ui.max_scroll > 0.0);
         assert!(ui.scene.texts.iter().any(|text| text.text == "App"));
 
-        // No menu data still presents the single Open row.
         item.menu = None;
         let bare = build_tray_menu_card(
             &item,
@@ -1855,7 +1843,7 @@ mod tests {
         );
         assert!(ui.scene.texts.iter().any(|text| text.text == "Play"));
         assert!(ui.scene.texts.iter().any(|text| text.text == "Mute"));
-        // A checkmark icon is drawn for the checked entry.
+
         assert!(ui
             .scene
             .texts

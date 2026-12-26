@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Notification service polling, popup surface lifecycle and notification-center UI.
+//! Notification service polling, popup surface lifecycle and.
 
 use super::*;
 
-/// Whether popup expiry clocks should be frozen: only on the settled popup
-/// stack, never while the shade owns the surface or the stack is closing.
-/// Opening an inline reply clears `hover`, so the reply state pauses expiry
-/// on its own and typed text cannot be lost to a timeout.
 fn popup_expiry_pause(
     notifications_open: bool,
     closing: bool,
@@ -17,9 +13,6 @@ fn popup_expiry_pause(
     !notifications_open && !closing && input_settled && (has_hover || reply_open)
 }
 
-/// Whether the notification an inline reply targets is still retained
-/// (active in history/popups). A closed/replaced notification must not keep
-/// reply state alive and freeze popup expiry indefinitely.
 fn reply_target_present(snapshot: &NotificationStoreSnapshot, id: u32) -> bool {
     snapshot
         .history
@@ -31,9 +24,6 @@ fn reply_target_present(snapshot: &NotificationStoreSnapshot, id: u32) -> bool {
             .any(|notification| notification.id == id)
 }
 
-/// Popup and shade lifetime is independent from overlays stacked above it.
-/// A screenshot or launcher only changes which surface receives input; it
-/// does not make notification content unnecessary.
 fn notification_overlay_needed(
     notifications_open: bool,
     control_centre_open: bool,
@@ -43,9 +33,6 @@ fn notification_overlay_needed(
     notifications_open || (!control_centre_open && (has_popups || has_exiting_popups))
 }
 
-/// A screenshot temporarily takes keyboard focus without dismissing the
-/// notification shade or clearing an inline reply. Other focus loss keeps
-/// the existing shade-dismiss and reply-clear behavior.
 pub(super) fn should_close_notifications_on_focus_loss(
     screenshot_active: bool,
     closing: bool,
@@ -53,11 +40,6 @@ pub(super) fn should_close_notifications_on_focus_loss(
     !screenshot_active && !closing
 }
 
-/// Hit-test the retained pointer position against the freshly built UI when
-/// the surface entry animation finishes accepting input. Pointer events are
-/// ignored for activation during entry, but their position is kept so a
-/// stationary pointer still becomes a hover (and pauses popup expiry)
-/// without needing another motion event.
 fn settle_entry_hover_hit(
     pointer_pos: Option<(f32, f32)>,
     ui: Option<&NotificationsUi>,
@@ -357,7 +339,7 @@ impl App {
             self.sync_notify_surface_lifecycle();
         }
         if self.notifications_open && !self.notify_snapshot.popups.is_empty() {
-            // Popups are suspended while the shade owns the surface.
+
             self.notifications.hide_popups();
         }
     }
@@ -371,8 +353,7 @@ impl App {
             if surface.closing_at.is_some() {
                 return;
             }
-            // Re-committing the same interactivity can churn keyboard
-            // focus (leave/enter) on some compositors; only send changes.
+
             if surface.keyboard_exclusive == exclusive {
                 return;
             }
@@ -387,9 +368,7 @@ impl App {
     }
 
     pub(super) fn sync_notify_surface_lifecycle(&mut self) {
-        // The screenshot is another Overlay surface, created after this one.
-        // Keep notifications mapped underneath it so the frozen capture sees
-        // the current shell state and closing capture restores live popups.
+
         let has_exiting_popups = !self.motion.reduced
             && self.notification_prefs.toast_enabled
             && self.notify_surface.as_ref().is_some_and(|surface| {
@@ -840,7 +819,7 @@ impl App {
                 surface
                     .layer
                     .set_keyboard_interactivity(KeyboardInteractivity::None);
-                // Pass input through while the blur-out animation runs.
+
                 if let Ok(region) = Region::new(&self.compositor_state) {
                     surface
                         .layer
@@ -872,8 +851,7 @@ impl App {
             surface.state.clear_reply();
         }
         if was_open && self.notify_surface.is_some() {
-            // `close_notify_surface` clears `notifications_open` after
-            // capturing the shade exit mode from it.
+
             self.close_notify_surface();
         } else {
             self.notifications_open = false;
@@ -955,9 +933,6 @@ impl App {
         }
     }
 
-    /// Drop inline-reply state when its notification is no longer retained
-    /// by the store (dismissed from another surface, closed via D-Bus, or
-    /// replaced/trimmed), so reply_open cannot freeze popup expiry forever.
     fn prune_notify_reply_state(&mut self) {
         let Some(reply_id) = self
             .notify_surface
@@ -1114,7 +1089,7 @@ impl App {
             NotifyHit::ClearGroup(key) => {
                 let closed = self.notifications.close_app(&key);
                 if closed == 0 {
-                    // Fall back to closing items whose app matches case-insensitively.
+
                     let ids: Vec<u32> = self
                         .notify_snapshot
                         .history
@@ -1347,8 +1322,7 @@ impl App {
         }
         let input_settled = surface.input_settled;
         let (x, y) = (position.0 as f32, position.1 as f32);
-        // Retain pointer position even during the surface entry animation
-        // (when input is ignored) so settling can re-hit-test it.
+
         match kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 if let Some(surface) = self.notify_surface.as_mut() {
@@ -1588,8 +1562,7 @@ impl App {
                     pressed = surface.state.pressed.take();
                     drag = surface.drag.take();
                     if hit.is_none() && surface.ui.is_none() {
-                        // Press invalidates the cached UI; a fast click can
-                        // release before the next frame rebuilds it.
+
                         hit = pressed.clone();
                     }
                     surface.state.hover = hit.clone();
@@ -1748,11 +1721,7 @@ impl App {
         }
         let now = Instant::now();
         let open = self.notifications_open;
-        // While closing, `notifications_open` is already false, but an
-        // invalidated UI cache must rebuild the mode that is exiting
-        // (shade vs popup stack), not the settled popup mode. Rebuilding
-        // as popups after the shade suspended them yields an empty scene
-        // whose exit frame is `None`, snapping the surface shut.
+
         let build_open = open
             || self
                 .notify_surface
@@ -2075,7 +2044,7 @@ impl App {
                         atomical::log_prod!("Bwliss: notification overlay presented");
                     }
                 }
-                // Reflow and arrival can move a hit under a stationary pointer.
+
                 if !entering && !closing {
                     let hit = {
                         let surface = self.notify_surface.as_ref();
@@ -2138,15 +2107,15 @@ mod tests {
 
     #[test]
     fn popup_expiry_pauses_for_hover_and_inline_reply_only_when_settled() {
-        // Hover pauses the popup stack.
+
         assert!(popup_expiry_pause(false, false, true, true, false));
-        // Opening a reply clears hover; reply state must pause on its own.
+
         assert!(popup_expiry_pause(false, false, true, false, true));
         assert!(popup_expiry_pause(false, false, true, true, true));
-        // No interaction or not yet settled -> clocks keep running.
+
         assert!(!popup_expiry_pause(false, false, true, false, false));
         assert!(!popup_expiry_pause(false, false, false, false, true));
-        // The shade owns the surface and closing stack must not hold timers.
+
         assert!(!popup_expiry_pause(true, false, true, true, true));
         assert!(!popup_expiry_pause(false, true, true, true, true));
     }
@@ -2260,7 +2229,7 @@ mod tests {
         let hit = settle_entry_hover_hit(Some(inside), Some(&ui));
         assert!(hit.is_some(), "stored pointer over settled card must hit");
         assert!(popup_expiry_pause(false, false, true, hit.is_some(), false));
-        // Pointer left during entry (stored cleared) or is outside the card.
+
         assert_eq!(settle_entry_hover_hit(None, Some(&ui)), None);
         assert_eq!(
             settle_entry_hover_hit(Some((card.x - 30.0, card.y - 30.0)), Some(&ui)),
@@ -2276,15 +2245,15 @@ mod tests {
         let max_w = 300.0;
         let mut edit = glint::text_input::TextEdit::with_text("hello world");
         let world_start = text_x + crate::render::paint::full_text_width("hello ", size, 0.0);
-        // Click at the start of "world" without a double click places the caret.
+
         place_reply_click(&mut edit, world_start, text_x, max_w, size, false, false);
         assert!(!edit.has_selection());
         assert_eq!(edit.cursor(), 6);
-        // Dragging extends the selection from the original anchor.
+
         let end_x = text_x + crate::render::paint::full_text_width("hello world", size, 0.0);
         place_reply_click(&mut edit, end_x, text_x, max_w, size, true, false);
         assert_eq!(edit.selected_text(), "world");
-        // Double click selects the word under the pointer.
+
         let mut doubled = glint::text_input::TextEdit::with_text("hello world");
         place_reply_click(
             &mut doubled,
@@ -2296,7 +2265,7 @@ mod tests {
             true,
         );
         assert_eq!(doubled.selected_text(), "world");
-        // Clicks outside the text clamp to the start/end and keep the selection.
+
         let mut clamped = glint::text_input::TextEdit::with_text("abc");
         place_reply_click(&mut clamped, -50.0, text_x, max_w, size, false, false);
         assert_eq!(clamped.cursor(), 0);

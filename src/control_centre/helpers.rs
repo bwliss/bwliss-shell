@@ -51,8 +51,7 @@ pub fn capped_text(text: &str, max_width: f32, size: f32) -> String {
 }
 
 pub fn build_slider(row: Rect, look: &LookConfig, with_foot: bool) -> SliderLayout {
-    // Lucid's CcLyingSlider (plain look): one Slider track spanning the row,
-    // the icon inset inside it, and a foot button after it for volume.
+
     let spacing = look.dp(8.0).max(5.0);
     let bar_h = look.dp(38.0).max(16.0).min(row.h);
     let icon = Rect {
@@ -104,9 +103,6 @@ pub fn build_slider(row: Rect, look: &LookConfig, with_foot: bool) -> SliderLayo
     }
 }
 
-/// CcMedia's card look: 64dp cover inset 10dp, controls at the top right
-/// (filled play between the skips), text beside the cover, and the wavy
-/// progress under the text, 14dp up from the card's foot.
 pub fn build_media_card(card: Rect, look: &LookConfig, enabled: bool) -> MediaLayout {
     let art_size = look
         .dp(64.0)
@@ -166,7 +162,7 @@ pub fn build_media_card(card: Rect, look: &LookConfig, enabled: bool) -> MediaLa
 }
 
 pub fn build_big_tile(rect: Rect, look: &LookConfig) -> BigTileLayout {
-    // Match CcBigTile.qml: 44dp bubble inset 10dp from the left, 22dp icon.
+
     let bubble_size = look.dp(44.0).max(28.0).min(rect.h - look.dp(16.0).max(8.0));
     let bubble = Rect {
         x: rect.x + look.dp(10.0).max(6.0),
@@ -214,9 +210,6 @@ pub fn build_small_tile(cell: Rect, box_size: f32, look: &LookConfig) -> SmallTi
     }
 }
 
-/// Computes the panel and every block's geometry. The panel hangs below the
-/// System pill, centers on it, clamps inside the output and caps its width at
-/// Lucid's 400 dp panel size.
 pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> ControlCentreLayout {
     layout_at(model, look, model.view, None)
 }
@@ -225,8 +218,7 @@ pub(super) fn main_page_width(model: &ControlCentreModel, look: &LookConfig) -> 
     let screen_w = finite_positive(model.screen_w).unwrap_or(1280.0);
     let side = look.dp(17.0).max(8.0);
     let pad_x = look.dp(16.0).max(10.0);
-    // Lucid's laid-out grid sizes the panel to the columns in use
-    // (`gridPanelWidth`); the single column is capped at 400dp.
+
     let grid_cols = if model.panel.grid_laid_out() {
         let used = model.panel.grid_used_cols().len() as f32;
         let grid_w = used * look.dp(52.0) + (used - 1.0).max(0.0) * look.dp(12.0);
@@ -241,8 +233,6 @@ pub(super) fn main_page_width(model: &ControlCentreModel, look: &LookConfig) -> 
         .max(200.0)
 }
 
-/// Studio embeds the same main page at its own origin. The enclosing
-/// viewport handles overflow, so the embedded page keeps its full height.
 pub(super) fn layout_at(
     model: &ControlCentreModel,
     look: &LookConfig,
@@ -277,12 +267,12 @@ pub(super) fn layout_at(
     let slider_row_h = look.dp(50.0).max(36.0);
     let sliders_pad = look.dp(2.0).max(0.0);
     let sliders_h = sliders_pad * 2.0 + slider_row_h * 2.0 + inner_gap;
-    // Match CcBigTile.qml (64dp) and CcSmallTile.qml proportions.
+
     let big_h = look.dp(64.0).max(48.0);
     let small_box = look.dp(52.0).max(38.0);
     let small_label_size = look.fs(11.0).max(8.5);
     let small_tile_h = small_box + look.dp(4.0).max(2.0) + line_height(small_label_size);
-    // CcMedia's card look is 84dp tall.
+
     let media_h = look.dp(84.0).max(72.0);
     let gauge_pad = look.dp(8.0).max(6.0);
     let gauge_gap = look.dp(6.0).max(4.0);
@@ -294,8 +284,6 @@ pub(super) fn layout_at(
     let gauge_inner_h = ring + look.dp(3.0).max(2.0) + gauge_text_h;
     let gauges_h = gauge_pad * 2.0 + gauge_inner_h;
 
-    // Only the old built-in column keeps the legacy painting; every other
-    // configuration (Lucid defaults included) uses the configurable layout.
     let default_main = view == ControlCentreView::Main && model.panel.is_legacy_layout();
     let power_profiles = model.active_power_profiles();
     let power_block_h = if default_main && power_profiles.len() > 1 {
@@ -371,7 +359,7 @@ pub(super) fn layout_at(
     };
     let hdr_btn = look.dp(34.0).min(header_h);
     let hdr_gap = look.dp(2.0);
-    // Header buttons follow Lucid's systemHeaderButtons order.
+
     let mut quick_actions: Vec<QuickAction> = look
         .system_header_buttons
         .split(',')
@@ -407,7 +395,7 @@ pub(super) fn layout_at(
             },
         })
         .collect::<Vec<_>>();
-    // Lucid dismisses the panel via outside click or Escape rather than a close button.
+
     let close = Rect {
         x: actions.x,
         y: header.cy(),
@@ -632,7 +620,6 @@ pub(super) fn layout_at(
     }
 }
 
-/// Routes a pointer in output logical pixels to a control-centre target.
 pub fn hit_control_centre(layout: &ControlCentreLayout, x: f32, y: f32) -> ControlCentreHit {
     if !layout.panel.contains(x, y) {
         return ControlCentreHit::Outside;
@@ -694,7 +681,6 @@ pub fn hit_control_centre(layout: &ControlCentreLayout, x: f32, y: f32) -> Contr
     }
 }
 
-/// Maps an x coordinate over a slider's bar to a 0..=100 percentage.
 pub fn slider_value_at(layout: &ControlCentreLayout, kind: SliderKind, x: f32) -> u8 {
     let slider = match kind {
         SliderKind::Brightness => &layout.brightness,

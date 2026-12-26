@@ -282,9 +282,7 @@ pub fn paint_network_stats(
     let spark_top = area.y + line_height(label_size) + line_height(value_size) + look.dp(6.0);
     let spark_h = (area.bottom() - spark_top).max(10.0);
     let spark_bottom = spark_top + spark_h;
-    // CcNetwork's graph look draws both rates as curves on one shared
-    // scale (down filled under its line, up as a line), peaking at 1.15x
-    // the busiest sample with a 64KiB/s floor.
+
     let down_history: &[u64] = stats.map(|s| s.down_history.as_slice()).unwrap_or(&[]);
     let up_history: &[u64] = stats.map(|s| s.up_history.as_slice()).unwrap_or(&[]);
     fn recent64(history: &[u64]) -> &[u64] {
@@ -335,8 +333,7 @@ pub fn paint_network_stats(
             },
         );
     }
-    // The interface name rides along in the wide network view only; in a
-    // half-width block it would collide with the Up rate.
+
     if area.w >= look.dp(300.0).max(200.0) {
         if let Some(interface) = stats.map(|s| s.interface.trim()).filter(|s| !s.is_empty()) {
             scene.text_anchored(

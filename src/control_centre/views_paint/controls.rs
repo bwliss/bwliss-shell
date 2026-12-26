@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Shared small controls (buttons, chips, icons) built from Glint widgets.
+//! Shared small controls (buttons, chips, icons) built from Glint.
 
 use super::super::capped_text;
 use super::*;

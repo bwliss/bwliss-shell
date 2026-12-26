@@ -11,8 +11,6 @@ fn desktop_keyboard_mode(layer: &LayerSurface) -> KeyboardInteractivity {
     }
 }
 
-/// Moves a file or folder tree: rename when possible, recursive
-/// copy + remove across filesystems.
 fn move_path(src: &Path, dst: &Path) -> std::io::Result<()> {
     if std::fs::rename(src, dst).is_ok() {
         return Ok(());
@@ -26,7 +24,7 @@ fn move_path(src: &Path, dst: &Path) -> std::io::Result<()> {
     } else {
         std::fs::copy(src, dst)?;
     }
-    // Remove the source only once the copy landed.
+
     if meta.is_dir() && !meta.file_type().is_symlink() {
         std::fs::remove_dir_all(src)
     } else {
@@ -63,7 +61,6 @@ fn which_program(name: &str) -> bool {
     false
 }
 
-/// `Name=` of an installed `.desktop` entry, for Open With rows.
 fn desktop_entry_name(id: &str) -> Option<String> {
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     for root in [
@@ -139,9 +136,7 @@ impl App {
             animator.paint_animation(),
         );
         if !has_visible_draws(&probe) {
-            // The desktop field still exists with nothing placed: the
-            // empty-desktop menu and widget panel need a surface to open
-            // from even on an empty board (Lucid's Desktop layer).
+
             atomical::log_prod!(
                 "Bwliss: widgets: {count} configured, none visible on this screen; desktop field only"
             );
@@ -150,8 +145,7 @@ impl App {
         let poll = WidgetPollState::new(now, init_unix, any_seconds, widget_weather_stamp());
         let mut sampler = SystemSampler::new();
         data.system = sampler.sample();
-        // One-shot fills for the newer kinds (scans are not repeated on the
-        // poll tick; they refresh next launch).
+
         data.thermal = widgets::ThermalInfo::from_system(&data.system);
         let wifi_hide_name = self
             .prefs
@@ -270,8 +264,7 @@ impl App {
         layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
         layer.set_size(0, 0);
         layer.set_margin(0, 0, 0, 0);
-        // Lucid's ExclusionMode.Ignore maps to -1: full-screen layer that
-        // reserves nothing and never shrinks other layers into bar/dock strips.
+
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer
@@ -314,18 +307,14 @@ impl App {
     }
 
     pub(super) fn create_widget_surface(&mut self) -> Result<(), String> {
-        // Desktop widgets on Bottom; sheets (panel/menus/toolbar) on
-        // their own Overlay surface so KitWM frosts the widgets behind
-        // them instead of them compositing sharp-on-sharp in one buffer.
+
         let widgets = self.make_widget_surface(WIDGET_LAYER_NAMESPACE, Layer::Bottom)?;
         self.widget_surface = Some(widgets);
         let sheets = self.make_widget_surface(WIDGET_SHEETS_LAYER_NAMESPACE, Layer::Overlay)?;
         self.widget_sheets_surface = Some(sheets);
         let popups = self.make_widget_surface(WIDGET_POPUP_LAYER_NAMESPACE, Layer::Overlay)?;
         self.widget_popup_surface = Some(popups);
-        // Marquee-only surface; KitWM hardcodes this namespace no-blur.
-        // Mapped last on Overlay so it stacks above the sheets, and its
-        // input region stays empty (make_widget_surface sets none).
+
         let selection =
             self.make_widget_surface(WIDGET_SELECTION_LAYER_NAMESPACE, Layer::Overlay)?;
         self.widget_selection_surface = Some(selection);
@@ -359,8 +348,7 @@ impl App {
                 }
             }
             WidgetAction::GithubEditUser => {
-                // The inline field normally takes focus at press time; this
-                // is only a fallback for clicks that slip past routing.
+
                 if let Some(anchor) = self.widget_card_center(&uid) {
                     let route = if let Some(widgets) = self.widgets.as_mut() {
                         widgets
@@ -419,8 +407,7 @@ impl App {
                 self.mark_widgets_dirty();
             }
             WidgetAction::TodoFocusTrack => {}
-            // Inline fields take focus at press time in routing; a release
-            // that slips past simply keeps the stored text/draft as-is.
+
             WidgetAction::NotesEdit | WidgetAction::TodoAdd => {}
             WidgetAction::GameLaunch(index) => {
                 self.widget_game_launch(&uid, index);
@@ -903,8 +890,7 @@ impl App {
             let cancelled = widgets.adapter.input.cancel_text_now();
             route.board_changed |= cancelled.board_changed;
             route.actions.extend(cancelled.actions);
-            // The panel is its own sheet: Done ends edit mode, the panel
-            // stays for its own Done/close (Lucid `Edit.exit`).
+
             widgets.adapter.input.close_menu();
             widgets.adapter.input.close_desktop_menu();
             widgets.adapter.disable_edit_mode(&mut widgets.board);
@@ -941,8 +927,6 @@ impl App {
             .unwrap_or(default)
     }
 
-    /// Pushes the persisted widget behaviour preferences into the input
-    /// state (snap and pin-all take live effect only when they change).
     pub(super) fn sync_widget_behaviors(&mut self) {
         let values = [
             self.pref_bool("widgetsSnap", true),
@@ -978,7 +962,6 @@ impl App {
         })
     }
 
-    /// Fullscreen + Hide-for-fullscreen hides the board (sheets aside).
     pub(super) fn widget_fs_hidden(&self) -> bool {
         let hide = self
             .widgets
@@ -987,9 +970,6 @@ impl App {
         hide && self.fullscreen_active && !self.widget_sheets_open()
     }
 
-    /// Lifts the widget surface to the overlay (and grabs keys) while any
-    /// sheet, the panel, text editing or immersive edit is up; otherwise
-    /// it rests at Bottom, below ordinary windows.
     pub(super) fn sync_widget_surface_mode(&mut self) {
         let (want_lifted, has_icon_focus) = match self.widgets.as_ref() {
             Some(widgets) => {
@@ -1038,11 +1018,7 @@ impl App {
         surface.layer.set_keyboard_interactivity(keyboard);
         surface.keyboard_mode = keyboard;
         if lifting {
-            // Some compositors (KitWM) hand focus to an Exclusive layer on
-            // configure ack, not merely on a keyboard-interactivity commit.
-            // Nudge the computed size by 1px so a configure is issued; the
-            // configure handler ignores the transient size and restores the
-            // margin, keeping the surface's real geometry unchanged.
+
             surface.layer.set_margin(0, 1, 0, 0);
             surface.focus_nudge = true;
         } else if !want_lifted && surface.focus_nudge {
@@ -1062,10 +1038,7 @@ impl App {
                     atomical::log_error!("Bwliss: could not save widget layout: {err}");
                 }
             }
-            // Board edits are the lifecycle signal for the dock
-            // visualiser strip: adding a desktop visualiser widget
-            // suppresses the strip, removing the last one brings it
-            // back (when its pref is on) — immediately, no polling.
+
             self.sync_dock_visualiser();
         }
         for action in &route.actions {
@@ -1375,8 +1348,6 @@ impl App {
         }
     }
 
-    /// The icon a context menu was opened for, cloned out of the
-    /// widget input so menu execution can act without borrowing.
     fn desktop_icon_menu_item(&self) -> Option<bwliss_shell::desktop_icons::DesktopIconItem> {
         let key = self
             .widgets
@@ -1387,9 +1358,6 @@ impl App {
             .and_then(|widgets| widgets.adapter.input.icon_item(&key).cloned())
     }
 
-    /// Context-menu rows for a desktop icon (Lucid `DesktopMenu` for
-    /// files): open, copy path, trash/delete; the Trash special gets
-    /// open/empty instead.
     pub(super) fn icon_menu_rows(&self) -> Vec<crate::widget_layer::DesktopRow> {
         use crate::widget_layer::DesktopRow;
         use bwliss_shell::desktop_icons::IconKind;
@@ -1432,8 +1400,6 @@ impl App {
         }
     }
 
-    /// "Open With <app>" rows for a file, from `gio mime` handlers of
-    /// its content type (flat rows; the desktop menu has no cascades).
     fn mime_handler_rows(&self, path: &Path) -> Vec<crate::widget_layer::DesktopRow> {
         use crate::widget_layer::DesktopRow;
         let run = |args: &[&str]| -> Option<String> {
@@ -1492,8 +1458,6 @@ impl App {
         rows
     }
 
-    /// Spawns a terminal in `dir` (xdg-terminal-exec, else ghostty,
-    /// else $TERMINAL), detached like `xdg-open` launches.
     fn open_terminal_at(&self, dir: &Path) {
         let dir = if dir.is_dir() {
             dir.to_path_buf()
@@ -1533,8 +1497,6 @@ impl App {
             });
     }
 
-    /// Opens a desktop icon: folders (and Home) in Files, the Trash
-    /// in Files' Trash view, files with their default app.
     fn open_desktop_icon(&mut self, item: &bwliss_shell::desktop_icons::DesktopIconItem) {
         use bwliss_shell::desktop_icons::IconKind;
         match item.kind {
@@ -1550,8 +1512,6 @@ impl App {
         }
     }
 
-    /// Spawns the sibling `bwliss-files` at `path` (detached, tracked
-    /// for reaping like the launcher's own Files entry point).
     fn open_files_at(&mut self, path: &Path) {
         let sibling = std::env::current_exe()
             .ok()
@@ -1570,8 +1530,6 @@ impl App {
         }
     }
 
-    /// Snapshots desktop tiles about to leave so they can fly/fade
-    /// out (Lucid `flyTo`) instead of vanishing with the rescan.
     fn capture_desktop_leaving(&mut self, paths: &[PathBuf], target_key: Option<&str>) {
         let Some((w, h)) = self
             .widget_surface
@@ -1593,10 +1551,6 @@ impl App {
         }
     }
 
-    /// Moves dragged files into a folder they were dropped on: the
-    /// tiles fly into it, then the move happens (rename, with a
-    /// copy+remove fallback across filesystems). Existing names in
-    /// the destination are left alone, never overwritten.
     fn move_desktop_paths(&mut self, paths: &[PathBuf], dest: &Path, dest_key: &str) {
         if paths.is_empty() {
             return;
@@ -1625,8 +1579,6 @@ impl App {
         self.mark_widgets_dirty();
     }
 
-    /// Opens dragged files with the app they were dropped on; the
-    /// app tile gulps and the files themselves stay put.
     fn open_desktop_with(&mut self, paths: &[PathBuf], launcher: &Path) {
         if paths.is_empty() {
             return;
@@ -1644,7 +1596,7 @@ impl App {
                     .stderr(Stdio::null())
                     .status();
             });
-        // Gulp the app tile that took the drop.
+
         let key = self.widgets.as_ref().and_then(|widgets| {
             widgets
                 .adapter
@@ -1660,8 +1612,6 @@ impl App {
         self.mark_widgets_dirty();
     }
 
-    /// Moves desktop paths to the Trash via `gio trash` (GVFS picks
-    /// the right per-mount trash), then refreshes the icons.
     fn trash_desktop_paths(&mut self, paths: &[PathBuf]) {
         if paths.is_empty() {
             return;
@@ -1689,7 +1639,6 @@ impl App {
         self.mark_widgets_dirty();
     }
 
-    /// Deletes paths for good (symlinks unlinked, never followed).
     fn remove_desktop_paths(&mut self, paths: &[PathBuf]) {
         self.capture_desktop_leaving(paths, None);
         for path in paths {
@@ -1714,9 +1663,8 @@ impl App {
         self.mark_widgets_dirty();
     }
 
-    /// Empties the home Trash (`Trash/files` + `Trash/info` contents).
     fn empty_desktop_trash(&mut self) {
-        // The Trash tile gulps as its contents go.
+
         if let Some(widgets) = self.widgets.as_mut() {
             widgets.adapter.input.begin_trash_gulp();
         }
@@ -1749,8 +1697,6 @@ impl App {
         self.mark_widgets_dirty();
     }
 
-    /// Maps a key event onto the desktop input and runs its route.
-    /// Returns true when the desktop layer consumed the key.
     pub(super) fn widget_key(&mut self, event: &KeyEvent) -> bool {
         use crate::widget_layer::DesktopKey;
         let Some((w, h)) = self
@@ -2006,9 +1952,7 @@ impl App {
                     horizontal,
                     ..
                 } => {
-                    // Fractional notches (route_wheel converts with
-                    // each container's viewport); touchpad micro-
-                    // events stay fractional instead of truncating.
+
                     let delta = f64::from(glint::scroll::axis_notches(
                         vertical.absolute,
                         vertical.discrete,
@@ -2151,7 +2095,7 @@ impl App {
                 || widgets.adapter.input.icon_hide_trash != hide_trash
             {
                 if let Some((iw, ih)) = icon_dims {
-                    // Stow animation for a special going away.
+
                     if hide_home && !widgets.adapter.input.icon_hide_home {
                         widgets.adapter.input.capture_special_leaving(
                             &widgets.board,
@@ -2173,8 +2117,7 @@ impl App {
                 }
                 widgets.adapter.input.icon_hide_home = hide_home;
                 widgets.adapter.input.icon_hide_trash = hide_trash;
-                // Rescan so the specials filter applies; reappearing
-                // icons get the wake wave from a fresh anim entry.
+
                 widgets.adapter.input.invalidate_icons();
                 changed = true;
             }
@@ -2189,9 +2132,7 @@ impl App {
             reduced_motion,
             progress_enabled,
         );
-        // Sampler band demand follows the widest visualiser card, like
-        // Lucid's Cava singleton (width / density slot period, 8..320 after
-        // the sampler clamp) instead of a fixed chunky count.
+
         let visualiser_bands = widgets
             .board
             .instances
@@ -2235,9 +2176,7 @@ impl App {
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0);
             if widgets.data.frame_ms != frame_ms {
-                // Sub-second stamp for stopwatch/photo painters; rides
-                // along with the next scheduled repaint instead of
-                // forcing one every tick.
+
                 widgets.data.frame_ms = frame_ms;
             }
         }
@@ -2272,7 +2211,7 @@ impl App {
             widgets.scene_valid = false;
             self.dirty_widgets = true;
         }
-        // Last uses of the widgets borrow are above; run deferred actions.
+
         if let Some(id) = pending_desktop {
             self.execute_desktop_action(&id);
         }
@@ -2307,7 +2246,7 @@ impl App {
             false,
             wifi_hide_name,
         );
-        // Timer snapshot from the shared clock-dialog state.
+
         let timer = {
             let cs = &self.clock_state;
             let item = cs
@@ -2341,9 +2280,7 @@ impl App {
             bwliss_shell::widget_paint::media_track_key(w.data.media.as_ref())
                 != bwliss_shell::widget_paint::media_track_key(media.as_ref())
         });
-        // Lyrics resolve off-thread through the shared fetcher (local
-        // file, shared cache, provider chain): request on track change,
-        // apply whenever a result for the current track has landed.
+
         let mut lyrics_update: Option<(Option<status::Lyrics>, bool)> = None;
         if has_lyrics {
             self.poll_lyrics_fetcher();
@@ -2450,10 +2387,7 @@ impl App {
             widgets.adapter.set_screens(screens);
             widgets.adapter.board_hidden = board_hidden;
             widgets.adapter.input.desktop_field = !hide_fs;
-            // Fullscreen input regions are sized from the edit
-            // screen dims; sync them from the surface here so the
-            // desktop-field grab works from the first frame instead
-            // of only after some pointer event lands on a card.
+
             widgets
                 .adapter
                 .input
@@ -2497,8 +2431,7 @@ impl App {
                     }
                 }
             }
-            // Fall through: the (now empty) scene presents below and the
-            // input region stays clear while hidden.
+
         }
         if self.surface_edit_active() {
             self.begin_surface_edit();
@@ -2615,10 +2548,7 @@ impl App {
                 }
             }
         }
-        // Desktop widgets render on the Bottom surface; toolbar + sheets
-        // on their own Overlay surface so the compositor frosts the
-        // widgets behind the sheets (same-surface content cannot be
-        // backdrop-blurred).
+
         let outcome = {
             let Some(widgets) = self.widgets.as_ref() else {
                 self.dirty_widgets = false;
@@ -2648,12 +2578,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|sheets| sheets.configured)
             {
-                // Bottom-to-top: panel chrome, scissored sliding pages,
-                // footer band, then the edit-mode bar/dock foreground +
-                // toolbar above them so the bar is never washed out under
-                // the widgets panel. Popup menus render on
-                // `widget_popup_surface` above so KitWM blurs the sheet
-                // behind them.
+
                 let mut layers: Vec<&Scene> = Vec::new();
                 for layer in [
                     overlay,
@@ -2704,8 +2629,7 @@ impl App {
             } else {
                 None
             };
-            // Marquee on its own surface: KitWM never frosts
-            // `bwliss-widgets-selection`, so the box stays sharp.
+
             let selection_outcome = if self
                 .widget_selection_surface
                 .as_ref()

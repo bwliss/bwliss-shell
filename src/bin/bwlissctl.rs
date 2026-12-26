@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! `bwlissctl`: send one canonical command to the running Bwliss shell.
+//! `bwlissctl`: send one canonical command to the running Bwliss.
 
 use std::env;
 use std::ffi::OsString;

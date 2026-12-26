@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Target regions, media/widget hit regions and pointer press/release handling.
+//! Target regions, media/widget hit regions and pointer.
 
 use super::*;
 
@@ -39,8 +39,6 @@ impl WidgetInput {
         }
     }
 
-    /// Input region rectangles for the layer surface. In edit mode the whole
-    /// board grabs the pointer (matching Lucid's full-screen mask).
     pub fn regions(&self) -> Vec<[i32; 4]> {
         let full = self.edit.is_active()
             || self.desktop_field
@@ -71,14 +69,8 @@ impl WidgetInput {
         out
     }
 
-    /// Input regions for the sheets surface (panel/menus/toolbar/drag):
-    /// fullscreen while any sheet is open (modal grab), empty otherwise
-    /// so pointer falls through to the widgets surface below.
     pub fn sheet_regions(&self) -> Vec<[i32; 4]> {
-        // NOTE: `desktop_field` must NOT be in this list — it is true in
-        // normal operation, and this surface sits in Overlay above all
-        // windows: a fullscreen region here swallows every pointer
-        // event session-wide.
+
         let open = self.edit.is_active()
             || self.menu.is_some()
             || self.panel.open
@@ -168,8 +160,7 @@ impl WidgetInput {
         self.cancel();
         self.motion(x, y);
         self.pressed = self.hover.clone();
-        // Media controls layered over a widget card win the press; otherwise the
-        // topmost widget action (tile/day/username) takes it.
+
         if self.pressed.is_none() {
             self.pressed_widget = self.hover_widget.clone();
         }
@@ -209,9 +200,6 @@ impl WidgetInput {
         self.release_common(x, y).media
     }
 
-    /// Additive release entry point for new wayland glue: returns both the
-    /// media control and any widget action (Clock, Weather, SystemMetric,
-    /// GithubProfile/GithubEditUser/GithubDay, …).
     pub fn release_pointer(&mut self, x: f32, y: f32) -> WidgetRelease {
         self.release_common(x, y)
     }
@@ -236,7 +224,6 @@ impl WidgetInput {
         self.pending_widget_action.clone()
     }
 
-    /// Right-click / context action under the pointer.
     pub fn context_target(&self, x: f32, y: f32) -> Option<(String, WidgetAction)> {
         self.widget_targets
             .iter()

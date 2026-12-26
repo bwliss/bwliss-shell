@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Dock surface, pin preferences, icon cache, menu and pointer handling.
+//! Dock surface, pin preferences, icon cache, menu and pointer.
 
 use super::*;
 
-/// Dock strip visibility decision: the strip shows only when its pref is
-/// on AND no desktop visualiser widget owns the bottom edge. Pure so the
-/// lifecycle wiring (`sync_dock_visualiser` call sites) is testable
-/// without a live App.
 pub(super) fn dock_visualiser_should_show(enabled: bool, has_desktop_widget: bool) -> bool {
     enabled && !has_desktop_widget
 }
 
-/// Lucid `DockItem.qml` tooltip detail / dock-menu subtitle: the item's
-/// window count with singular/plural ("1 window" / "N windows"), `None`
-/// when the app has no windows.
 pub(super) fn dock_window_count_detail(window_count: usize) -> Option<String> {
     match window_count {
         0 => None,
@@ -22,8 +15,6 @@ pub(super) fn dock_window_count_detail(window_count: usize) -> Option<String> {
     }
 }
 
-/// Lucid `DockItem.qml` tooltip delay (450 ms hover timer), scaled by the
-/// motion preference; reduced motion shows the tooltip immediately.
 pub(super) fn dock_tooltip_delay_ms(look: &LookConfig, reduced: bool) -> f32 {
     if reduced {
         0.0
@@ -32,26 +23,19 @@ pub(super) fn dock_tooltip_delay_ms(look: &LookConfig, reduced: bool) -> f32 {
     }
 }
 
-/// Whether the tooltip delay has elapsed for a hover that started
-/// `elapsed_ms` ago.
 pub(super) fn dock_tooltip_delay_ready(elapsed_ms: f32, delay_ms: f32) -> bool {
     elapsed_ms >= delay_ms.max(0.0)
 }
 
-/// Remap the generic tracker scale ramp (0.75 -> 1) onto Lucid
-/// `DockTooltip.qml`'s 0.92 -> 1 about the bottom edge, no overshoot.
 pub(super) fn dock_tooltip_scale(tracker_scale: f32) -> f32 {
     let t = ((tracker_scale - 0.75) / 0.25).clamp(0.0, 1.0);
     0.92 + 0.08 * t
 }
 
-/// Lucid `DockTooltip.qml` lift: `dp(4)` while hovered, settling back as
-/// the tooltip fades out (driven by the tracker alpha here).
 pub(super) fn dock_tooltip_lift_px(look: &LookConfig, alpha: f32) -> f32 {
     look.dp(4.0) * alpha.clamp(0.0, 1.0)
 }
 
-/// Lucid `ContextMenu.qml` `actionGlyph` for a `.desktop` action name.
 pub(super) fn dock_desktop_action_glyph(name: &str) -> &'static str {
     let lowered = name.to_lowercase();
     if lowered.contains("settings") || lowered.contains("preferences") {
@@ -63,9 +47,6 @@ pub(super) fn dock_desktop_action_glyph(name: &str) -> &'static str {
     }
 }
 
-/// Finds the `AppIndex` entry for a dock item: by desktop id (`.desktop`
-/// suffix-insensitive, case-insensitive) against the candidate ids (item
-/// key, live window app id, pin app id), falling back to the display name.
 pub(super) fn dock_desktop_entry_index(
     index: &bwliss_shell::apps::AppIndex,
     candidates: &[String],
@@ -101,24 +82,16 @@ pub(super) fn dock_desktop_entry_index(
     None
 }
 
-/// Lucid dock context-menu enter duration (`Theme.durEnter`, motion-scaled).
 pub(super) fn dock_menu_enter_ms(look: &LookConfig) -> f32 {
     look.ms(320.0)
 }
 
-/// Lucid dock context-menu exit duration (`Theme.durExit`, motion-scaled).
 pub(super) fn dock_menu_exit_ms(look: &LookConfig) -> f32 {
     look.ms(190.0)
 }
 
-/// Scale a fully closed Lucid `ContextMenu.qml` card rests at.
 pub(super) const DOCK_MENU_CLOSED_SCALE: f32 = 0.9;
 
-/// One reversible menu segment: interpolate `(alpha, scale)` from the
-/// segment's start values toward the open `(1, 1)` or closed `(0, 0.9)`
-/// state at time-normalized `t`, on Lucid's emphasized decel (enter) /
-/// accel (exit) bezier curves. Starting a segment from the current values
-/// makes mid-flight reversals continuous, like QML `Behavior` retargeting.
 pub(super) fn dock_menu_segment_transform(
     from_alpha: f32,
     from_scale: f32,
@@ -232,7 +205,6 @@ impl App {
         Ok(())
     }
 
-    /// Strip height in surface logical pixels for the current look.
     pub(super) fn dock_visualiser_height_px(&self) -> u32 {
         self.look
             .dp(self.look.dock.visualiser.height)
@@ -249,9 +221,7 @@ impl App {
             .map_err(|err| format!("empty visualiser input region: {err}"))?;
         let wl_surface = self.compositor_state.create_surface(&self.qh);
         self.track_fractional_surface(&wl_surface);
-        // Top band, mapped before the dock: same-band stacking puts the
-        // strip directly beneath the dock panel, so Kit's layer glass
-        // captures these bars as the dock's frosted backdrop.
+
         let layer = self._layer_shell.create_layer_surface(
             &self.qh,
             wl_surface,
@@ -306,15 +276,6 @@ impl App {
         }
     }
 
-    /// Live-reload sync for the strip (mirrors `sync_dock_visibility`):
-    /// create/destroy on the enable toggle, resize on height change. A
-    /// strip created after the dock would stack *above* it in the Top
-    /// band, so creation while a dock surface exists remaps the dock
-    /// afterwards to restore strip-below-dock order.
-    /// Whether a desktop visualiser widget instance is on the board. Its
-    /// bars own the bottom edge, so the dock strip must not draw too:
-    /// with both live, the wide widget bars and the fine strip bars
-    /// merge into one doubled-up visualiser (seen in live captures).
     pub(super) fn has_desktop_visualiser_widget(&self) -> bool {
         self.widgets.as_ref().is_some_and(|widgets| {
             widgets
@@ -363,14 +324,8 @@ impl App {
         }
     }
 
-    /// Drives the dock visualiser strip sampler and idle fade. Runs every
-    /// tick while the strip exists; a fresh cava frame (or fade motion)
-    /// marks the strip dirty. Silence stops commits entirely once faded.
     pub(super) fn poll_dock_visualiser(&mut self, dt: f32) {
-        // Strip/widget exclusivity is lifecycle-driven, not polled here:
-        // `sync_dock_visualiser` runs on look reloads, once after widget
-        // init, and on every `RouteResult::board_changed` (widget
-        // add/remove), so this loop only drives the sampler and fade.
+
         let (width, density) = {
             let Some(strip) = self.dock_visualiser_surface.as_ref() else {
                 return;
@@ -384,14 +339,13 @@ impl App {
         let mut changed = false;
         if let Some(strip) = self.dock_visualiser_surface.as_mut() {
             if strip.sampler.ensure_running(bands) {
-                // Running at demand (or just spawned); drain below.
+
             }
             if let Some(frame) = strip.sampler.poll(now) {
                 if !frame.levels.is_empty() {
                     strip.levels = frame.levels;
                 }
-                // Expiry frames carry cleared levels + active=false; keep
-                // the last levels so the fade can dissolve them.
+
                 strip.active = frame.active;
                 changed = true;
             }
@@ -447,9 +401,6 @@ impl App {
         self.tick_genie_targets_periodic();
     }
 
-    /// The `app_id` KitWM matches genie flights by, for one dock item:
-    /// a live window's app id first, then its pin (extra pin or service
-    /// pinned config), then the item key itself.
     pub(super) fn dock_genie_app_id(&self, item: &DockItem) -> Option<String> {
         if let Some(app_id) = item.windows.iter().find_map(|window| {
             window
@@ -486,9 +437,6 @@ impl App {
         (!key.is_empty() && !key.starts_with("client:")).then(|| key.to_owned())
     }
 
-    /// Top-left corner of the dock's output in global compositor
-    /// coordinates. Bwliss binds one dock surface (the first output), so
-    /// genie targets are published for that output only.
     fn dock_output_origin(&self) -> (i32, i32) {
         for output in self.output_state.outputs() {
             if let Some(info) = self.output_state.info(&output) {
@@ -498,9 +446,6 @@ impl App {
         (0, 0)
     }
 
-    /// Whether the dock icons are actually on screen right now: surface
-    /// exists and configured, dock enabled, not slid away, and not covered
-    /// by the launcher growing out of it.
     fn dock_genie_visible(&self) -> bool {
         if !self.look.dock.enabled {
             return false;
@@ -521,10 +466,6 @@ impl App {
         true
     }
 
-    /// Visible icon rects in global compositor coordinates for the current
-    /// layout, mirroring the painter's per-icon box (magnification, hover
-    /// swell/lift, launch bounce, genie pulse) plus the hide slide, then
-    /// clipped to the dock output. One entry per app id.
     fn collect_genie_targets(
         &self,
         model: &DockModel,
@@ -540,8 +481,7 @@ impl App {
         };
         let (out_x, out_y) = self.dock_output_origin();
         let surface_origin_y = out_y + screen_h as i32 - dock_h as i32;
-        // Mirror render_dock's hide transform: content scales toward the
-        // top-left origin while translating down out of the surface.
+
         let progress = hide_progress.clamp(0.0, 1.0);
         let y_scale = 1.0 - 0.15 * progress;
         let shift_y = if progress > 0.001 {
@@ -606,10 +546,6 @@ impl App {
         targets
     }
 
-    /// Recomputes the visible target batch from a laid-out model, caches it
-    /// for restore lookups, and hands changes to the dock service for IPC
-    /// publication. A hidden dock publishes an empty batch (nothing sent;
-    /// restores fall back to KitWM's captured icon).
     fn update_genie_targets(&mut self, model: &DockModel, layout: &DockLayout, anim: &DockAnim) {
         let hide_progress = self
             .dock_surface
@@ -644,8 +580,6 @@ impl App {
         self.dock_genie_published_at = Some(Instant::now());
     }
 
-    /// Periodic (500 ms, like Lucid) target refresh for the frames where
-    /// the dock is idle and render_dock does not run.
     fn tick_genie_targets_periodic(&mut self) {
         let due = self
             .dock_genie_published_at
@@ -682,12 +616,6 @@ impl App {
         }
     }
 
-    /// Restores a minimized client through the genie, targeted at its
-    /// currently published icon rect when one is known and bare otherwise
-    /// (KitWM then uses the icon captured at minimize time). Arms the
-    /// 700 ms fallback: if no done event lands and the window is still
-    /// minimized, a bare restore is re-issued once, since a plain focus
-    /// would leave it minimized.
     pub(super) fn request_genie_restore(&mut self, id: u64, app_id: Option<&str>) {
         let target = app_id.and_then(|want| {
             self.dock_genie_targets
@@ -772,10 +700,6 @@ impl App {
         }
     }
 
-    /// A genie flight landed: pulse the app's dock icon, and for a restore
-    /// clear the fallback and focus the window (KitWM's finalize already
-    /// unminimizes and focuses; the focus dispatch also reveals its
-    /// workspace, which a bare unminimize would not).
     pub(super) fn handle_genie_done(&mut self, done: &GenieDone) {
         atomical::log_prod!(
             "Bwliss: genie done client {} app {} restore {}",
@@ -1070,7 +994,7 @@ impl App {
                     .collect(),
             ),
         );
-        // Reflect the new order immediately in the current snapshot.
+
         let mut pinned_items: Vec<DockItem> = Vec::new();
         let mut rest: Vec<DockItem> = Vec::new();
         for item in self.dock_items.drain(..) {
@@ -1363,10 +1287,9 @@ impl App {
                     label: label.to_owned(),
                     detail: detail.map(str::to_owned),
                     alpha: motion.alpha,
-                    // Lucid `DockTooltip.qml` scales 0.92 -> 1 about the bottom
-                    // edge (the tracker authors the generic 0.75 -> 1 ramp).
+
                     scale: dock_tooltip_scale(motion.scale),
-                    // Lucid lift: `dp(4)` while hovered, animated with the fade.
+
                     y_offset: motion.y_offset - dock_tooltip_lift_px(&self.look, motion.alpha),
                 })
         });
@@ -1381,8 +1304,6 @@ impl App {
         })
     }
 
-    /// Window count for a dock model entry index (0 for the launcher
-    /// entry), mirroring `dock_model`'s entry filter.
     pub(super) fn dock_window_count_for_entry(&self, index: usize) -> usize {
         let offset = usize::from(!self.look.dock.hide_launcher);
         if index < offset {
@@ -1395,13 +1316,6 @@ impl App {
             .map_or(0, |item| item.windows.len())
     }
 
-    /// Advance the dock tooltip tracker from the current hover
-    /// target once per tick. Mirrors Lucid `DockItem.qml`: the tooltip
-    /// only opens after a 450 ms hover delay (restarted per entry, cleared
-    /// on leave), its detail is the window count ("1 window" /
-    /// "N windows"), fade/scale come from the tracker (durShort enter /
-    /// durQuick exit, motion-scaled; snapped under reduced motion), and
-    /// the lift is applied in `dock_model`.
     pub(super) fn sync_dock_tooltip(&mut self, now: Instant) {
         if !self.look.dock.show_tooltips {
             if let Some(dock) = self.dock_surface.as_mut() {
@@ -1554,8 +1468,7 @@ impl App {
             .dock_surface
             .as_ref()
             .map_or(0.0, |dock| 1.0 - dock.enabled_spring.value.clamp(0.0, 1.0));
-        // Publish the icons exactly as painted this frame (magnification,
-        // bounce, pulse and hide slide included) for KitWM genie flights.
+
         self.update_genie_targets(&model, &layout, &anim);
         let scene = if self
             .launcher
@@ -1616,8 +1529,7 @@ impl App {
                     }
                 }
             }
-            // Omit the dragged slot from the row so it moves as one item
-            // without leaving a copy or a monogram fallback behind.
+
             let saved_drag_icon = dragged_entry_idx
                 .and_then(|idx| render_model.entries.get(idx))
                 .and_then(|e| e.icon.clone());
@@ -1745,7 +1657,7 @@ impl App {
         let quantized: Vec<[i32; 4]> = if !self.look.dock.enabled {
             Vec::new()
         } else if self.look.dock.auto_hide && hide_progress >= 0.99 {
-            // Keep a slim 4dp bottom-edge trigger strip interactive while hidden.
+
             let trigger_h = self.look.dp(4.0).ceil().max(3.0) as i32;
             let surface_h = layout.surface.h.ceil() as i32;
             let x = layout.panel.x.floor() as i32;
@@ -1767,9 +1679,7 @@ impl App {
                 })
                 .collect::<Vec<_>>();
             if self.look.dock.auto_hide && hide_progress < 0.99 {
-                // Keep the bottom margin trigger gap interactive while the dock
-                // is revealed or sliding so a stationary pointer at the screen
-                // edge never receives a spurious Leave and retracts the dock.
+
                 let x = layout.panel.x.floor() as i32;
                 let y = layout.panel.bottom().floor() as i32;
                 let right = layout.panel.right().ceil() as i32;
@@ -1814,7 +1724,7 @@ impl App {
         let menu = self.dock_menu.as_ref()?;
         let screen_w = menu.surface.logical_w as f32;
         let screen_h = menu.surface.logical_h as f32;
-        // Lucid ContextMenu geometry: prefs card min-width/rows, dp8 margins.
+
         let pad = self.look.dp(8.0);
         let row_h = self.look.dp(self.look.context_menu.row_height);
         let divider_h = self.look.dp(9.0);
@@ -1884,10 +1794,6 @@ impl App {
         self.dock_menu_error = None;
     }
 
-    /// Current `(alpha, scale)` of a dock menu's animation segment, whether
-    /// it is still animating, and whether a closing segment has finished
-    /// (the surface should be destroyed then). Reduced motion and zero
-    /// durations settle instantly.
     pub(super) fn dock_menu_transform(
         menu: &DockMenuSurface,
         now: Instant,
@@ -1923,13 +1829,6 @@ impl App {
         )
     }
 
-    /// Starts the Lucid `ContextMenu.qml` exit segment (190 ms emphasized
-    /// accel, scale -> 0.9, about the card's bottom-center origin) from the
-    /// menu's current animated values, so closing mid-enter reverses
-    /// smoothly. Input is disabled immediately (empty input region, clicks
-    /// fall through) and the surface is destroyed by `render_dock_menu`
-    /// when the segment completes. Reduced motion / zero motion scale
-    /// destroys the surface at once. Idempotent while already closing.
     pub(super) fn close_dock_menu(&mut self) {
         let exit_ms = dock_menu_exit_ms(&self.look);
         if self.motion.reduced || exit_ms <= 0.0 {
@@ -1962,8 +1861,6 @@ impl App {
         self.dirty_dock_menu = true;
     }
 
-    /// `.desktop` actions for a dock item from the launcher `AppIndex`,
-    /// gated by `launcher.app_actions` (mirrors the launcher's own gate).
     pub(super) fn dock_desktop_actions(
         &self,
         item: &DockItem,
@@ -2014,8 +1911,7 @@ impl App {
         let menu_key;
         let options = if !self.look.dock.hide_launcher && display_index == 0 {
             menu_key = DOCK_LAUNCHER_KEY.to_owned();
-            // Inline dock editing (Lucid): common dock prefs toggle
-            // right here instead of directing to the Settings window.
+
             let toggle = |label: &str,
                           key: &'static str,
                           on: bool,
@@ -2082,7 +1978,7 @@ impl App {
                 return;
             };
             menu_key = item.key.clone();
-            // Header subtitle: window count instead of a bare "Running".
+
             let window_count = item.windows.len();
             if let Some(subtitle) = dock_window_count_detail(window_count) {
                 menu_title = Some((item.name.clone(), subtitle));
@@ -2105,7 +2001,7 @@ impl App {
                     divider_before: false,
                 });
             }
-            // New Window when the pin has a launch command (Lucid).
+
             let command = self
                 .dock
                 .pinned()
@@ -2144,9 +2040,7 @@ impl App {
                     divider_before: false,
                 });
             }
-            // The app's own `.desktop` actions (Lucid `ContextMenu.qml`
-            // appends them after the window controls), gated by
-            // `launcher.app_actions` exactly like the launcher results.
+
             if self.look.launcher.app_actions {
                 for (action_index, action) in self.dock_desktop_actions(&item).iter().enumerate() {
                     options.push(DockMenuChoice {
@@ -2158,8 +2052,7 @@ impl App {
                         },
                         danger: false,
                         icon: dock_desktop_action_glyph(&action.name),
-                        // Lucid: divider above the first desktop action only
-                        // when there are no window controls above it.
+
                         divider_before: action_index == 0 && window_count == 0,
                     });
                 }
@@ -2176,9 +2069,6 @@ impl App {
         self.present_dock_menu(options, menu_title, menu_key, x, anchor_y);
     }
 
-    /// Shows (or re-targets) the shared context-menu surface with the
-    /// given choices. Used by the dock item/launcher menus and the
-    /// inline bar editor (right-click on empty bar space).
     pub(super) fn present_dock_menu(
         &mut self,
         options: Vec<DockMenuChoice>,
@@ -2187,8 +2077,7 @@ impl App {
         x: f32,
         anchor_y: f32,
     ) {
-        // Lucid `openAt` toggles: a second open for the same app while the
-        // menu is showing closes it (animated) instead of restarting it.
+
         let toggle_close = self
             .dock_menu
             .as_ref()
@@ -2228,9 +2117,7 @@ impl App {
                 }
             }
         } else if let Some(menu) = self.dock_menu.as_mut() {
-            // Re-open (new target, or reversing a closing menu): start the
-            // enter segment from the `current` animated values and restore
-            // input, which the closing segment disabled.
+
             let ((alpha, scale), _, _) = Self::dock_menu_transform(menu, now, self.motion.reduced);
             menu.options = options;
             menu.hover = None;
@@ -2343,7 +2230,7 @@ impl App {
             theme_rgba(theme.surface_container_high, fill_alpha),
             theme_rgba(theme.outline_variant, 0.45 * fill_alpha),
         );
-        // Header: app name + window-count subtitle.
+
         if let Some((name, subtitle)) = &menu.title {
             let name_size = look.fs(13.0).max(10.0);
             let sub_size = look.fs(10.5).max(9.0);
@@ -2413,7 +2300,7 @@ impl App {
             } else {
                 theme.on_surface
             };
-            // Word-based glyph (Lucid DockIcons), danger in error red.
+
             let glyph_size = look.dp(18.0).max(12.0);
             let glyph_cx = row.x + look.dp(10.0) + glyph_size * 0.5;
             scene.text_anchored(
@@ -2443,10 +2330,7 @@ impl App {
                 FontFamily::Sans,
             );
         }
-        // Lucid `ContextMenu.qml` reversible segment: enter 320 ms
-        // emphasized-decel scale 0.9->1 + fade, exit 190 ms emphasized-
-        // accel back to 0.9/0, both about the card's bottom-center origin
-        // (motion-scaled durations; settled instantly under reduced motion).
+
         let ((anim_alpha, anim_scale), animating, done_closing) =
             Self::dock_menu_transform(menu, Instant::now(), self.motion.reduced);
         if done_closing {
@@ -2490,8 +2374,7 @@ impl App {
     }
 
     pub(super) fn dock_menu_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
-        // Input is disabled while the exit segment runs (empty input region
-        // on the surface; this guard covers events already in flight).
+
         if self.dock_menu.as_ref().is_some_and(|menu| menu.closing) {
             return;
         }
@@ -2552,9 +2435,7 @@ impl App {
             .dock_surface
             .as_ref()
             .map_or(0.0, |dock| dock.hide_progress);
-        // While the dock is still sliding in from the bottom edge, hold off
-        // hover and magnification until the icons have risen into pointer
-        // range; otherwise the lobe snaps under a stationary trigger pointer.
+
         let sliding = self.look.dock.auto_hide && hide_progress > 0.15;
         let current_x = if leaves || sliding {
             pointer_x
@@ -2590,10 +2471,7 @@ impl App {
                             current_x,
                             rows,
                         );
-                        // Anchor to the panel top, not the (possibly
-                        // magnified) icon top: Lucid anchors the menu to
-                        // the item's rest top, so magnification must not
-                        // float the menu higher.
+
                         layout
                             .slots
                             .iter()
@@ -2608,7 +2486,7 @@ impl App {
         if matches!(kind, PointerEventKind::Press { button, .. } if *button == BTN_LEFT) {
             self.dismiss_dock_preview_for_dock_click(hit);
         }
-        // Drag-to-reorder pinned dock items.
+
         if matches!(kind, PointerEventKind::Press { button, .. } if *button == BTN_LEFT) {
             let launcher_offset = usize::from(!self.look.dock.hide_launcher);
             if let Some(display_index) = hit {
@@ -2769,8 +2647,7 @@ impl App {
                 return;
             }
         }
-        // Multiple running instances follow `dockMultiClick` (`"previews"` by
-        // default; `"cycle"` walks through each window instance in order).
+
         if item.windows.len() > 1 {
             let mode = self
                 .prefs
@@ -2796,9 +2673,7 @@ impl App {
             }
             return;
         }
-        // A minimized window rides the genie back out of its icon: the
-        // most recent one (last in client order) first, repeated clicks
-        // walking back the rest. A plain focus would leave it minimized.
+
         if let Some(window) = item.windows.iter().rev().find(|window| window.minimized) {
             let app_id = self.dock_genie_app_id(&item);
             let id = window.id;
@@ -2962,13 +2837,11 @@ mod dock_visualiser_gate_tests {
 
     #[test]
     fn strip_shows_only_when_enabled_and_no_desktop_widget() {
-        // Pref on, no desktop visualiser widget: strip owns the edge.
+
         assert!(dock_visualiser_should_show(true, false));
-        // Widget added (board_changed lifecycle sync): strip suppressed
-        // so the two bar styles never composite into one.
+
         assert!(!dock_visualiser_should_show(true, true));
-        // Pref off: never shown, whichever widgets exist. Widget removal
-        // (board_changed) with the pref off must not resurrect it.
+
         assert!(!dock_visualiser_should_show(false, false));
         assert!(!dock_visualiser_should_show(false, true));
     }
@@ -3024,7 +2897,7 @@ mod dock_tooltip_menu_tests {
         assert!((dock_tooltip_scale(1.0) - 1.0).abs() < 1e-6);
         let mid = dock_tooltip_scale(0.875);
         assert!(mid > 0.92 && mid < 1.0, "{mid}");
-        // Out-of-range tracker values clamp instead of overshooting.
+
         assert!((dock_tooltip_scale(0.0) - 0.92).abs() < 1e-6);
         assert!((dock_tooltip_scale(2.0) - 1.0).abs() < 1e-6);
         let look = LookConfig::default();
@@ -3035,14 +2908,14 @@ mod dock_tooltip_menu_tests {
 
     #[test]
     fn menu_segment_enter_and_exit_hit_lucid_endpoints() {
-        // Enter: closed (0, 0.9) -> open (1, 1), monotonic.
+
         let (a0, s0) = dock_menu_segment_transform(0.0, DOCK_MENU_CLOSED_SCALE, true, 0.0);
         assert_eq!((a0, s0), (0.0, DOCK_MENU_CLOSED_SCALE));
         let (a1, s1) = dock_menu_segment_transform(0.0, DOCK_MENU_CLOSED_SCALE, true, 1.0);
         assert_eq!((a1, s1), (1.0, 1.0));
         let (am, sm) = dock_menu_segment_transform(0.0, DOCK_MENU_CLOSED_SCALE, true, 0.5);
         assert!(am > 0.0 && am < 1.0 && sm > DOCK_MENU_CLOSED_SCALE && sm < 1.0);
-        // Exit: open -> closed, no overshoot past either end.
+
         let (a1, s1) = dock_menu_segment_transform(1.0, 1.0, false, 1.0);
         assert_eq!((a1, s1), (0.0, DOCK_MENU_CLOSED_SCALE));
         let (am, sm) = dock_menu_segment_transform(1.0, 1.0, false, 0.5);
@@ -3051,15 +2924,14 @@ mod dock_tooltip_menu_tests {
 
     #[test]
     fn menu_segment_reversal_starts_from_current_values() {
-        // Closing mid-enter (half-faded) starts where the enter segment
-        // currently is and still lands exactly on the closed state.
+
         let (from_alpha, from_scale) =
             dock_menu_segment_transform(0.0, DOCK_MENU_CLOSED_SCALE, true, 0.4);
         let (a0, s0) = dock_menu_segment_transform(from_alpha, from_scale, false, 0.0);
         assert_eq!((a0, s0), (from_alpha, from_scale));
         let (a1, s1) = dock_menu_segment_transform(from_alpha, from_scale, false, 1.0);
         assert_eq!((a1, s1), (0.0, DOCK_MENU_CLOSED_SCALE));
-        // Re-opening mid-exit likewise lands on the open state.
+
         let (a1, s1) = dock_menu_segment_transform(from_alpha, from_scale, true, 1.0);
         assert_eq!((a1, s1), (1.0, 1.0));
     }
@@ -3083,7 +2955,7 @@ mod dock_tooltip_menu_tests {
             .iter()
             .position(|e| e.id == "org.example.Zen.desktop")
             .unwrap();
-        // Candidate ids: dock key / window app id / pin app id / icon name.
+
         assert_eq!(
             dock_desktop_entry_index(&index, &["org.example.zen".to_owned()], "Other"),
             Some(zen)
@@ -3096,7 +2968,7 @@ mod dock_tooltip_menu_tests {
             dock_desktop_entry_index(&index, &["nope".to_owned()], "Missing"),
             None
         );
-        // `client:<id>` keys never match an entry id.
+
         assert_eq!(
             dock_desktop_entry_index(&index, &["client:3".to_owned()], "Missing"),
             None

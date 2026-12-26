@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Panel, page and hit-test geometry for the media dialog.
-
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,10 +167,7 @@ fn lyrics_metrics(area: Rect, state: &LyricsState, look: &LookConfig) -> LyricsM
             continue;
         }
         let mut raw_words = status::lyric_line_words(line);
-        // If a provider split a word into syllable tokens (e.g. "Chris" +
-        // "tensen", "nekro" + "man" + "tik") while flagging `space_after: true`,
-        // reconcile case-insensitively against `line.text` so joined syllables
-        // never get a word gap.
+
         if !line.text.is_empty() && raw_words.len() > 1 {
             let lower_line = line.text.to_lowercase();
             let mut search_from = 0usize;
@@ -274,9 +269,7 @@ fn lyrics_scroll_for_metrics(
         let index = state
             .current_index
             .or_else(|| {
-                // Avoid snapping back to line 0 during brief gaps right after
-                // an interlude/pause ends: hold the nearest line at or before
-                // `position_ms`, or the first upcoming line.
+
                 let pos = state.position_ms;
                 state
                     .lyrics
@@ -381,9 +374,7 @@ fn row_word_boxes(
     let mut boxes = Vec::with_capacity(words.len());
     let mut i = 0;
     while i < words.len() {
-        // Measure contiguous syllable runs (`space_after == false`) as a
-        // single string prefix diff so kerning matches Mixtapes with zero
-        // extra gap between syllables.
+
         let run_start = i;
         while i + 1 < words.len() && !words[i].space_after {
             i += 1;
@@ -410,9 +401,7 @@ fn row_word_boxes(
             let last_idx = run_end - run_start;
             for (idx, word) in words[run_start..=run_end].iter().enumerate() {
                 joined.push_str(&word.text);
-                // The lightweight `desktop_widgets::text_width` estimate runs
-                // slightly wide on Google Sans Flex; tighten inter-syllable
-                // splits slightly so joined syllables never show a gap.
+
                 let raw_next = text_width_weighted(&joined, font_size, weight);
                 let next_w = if idx < last_idx {
                     raw_next * 0.96
@@ -610,7 +599,6 @@ pub fn lyrics_view_geometry_with_scroll(
     }
 }
 
-/// Pure geometry for the queue/player switcher page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QueueViewLayout {
     pub area: Rect,
@@ -671,7 +659,6 @@ pub fn queue_view_layout(
     }
 }
 
-/// Folds arbitrary visualiser bands into `count` evenly spaced bar rects.
 pub fn visualizer_bar_rects(area: Rect, levels: &[f32], count: usize) -> Vec<Rect> {
     if count == 0 || area.w <= 0.0 || area.h <= 0.0 || levels.is_empty() {
         return Vec::new();
@@ -702,8 +689,6 @@ pub fn visualizer_bar_rects(area: Rect, levels: &[f32], count: usize) -> Vec<Rec
     bars
 }
 
-/// Vertically centered dots/bars for the Lucid viz strip. Silent bands render
-/// as `bar_w × bar_w` dots so the strip reads cleanly at rest.
 pub fn visualizer_centered_bar_rects(
     area: Rect,
     levels: &[f32],
@@ -745,7 +730,6 @@ pub fn visualizer_centered_bar_rects(
     bars
 }
 
-/// Evenly spaced progress-ring dots with a minimum gap at any scale.
 pub fn vinyl_ring_dots(area: Rect, look: &LookConfig) -> Vec<(f32, f32, f32)> {
     let dot = look.dp(2.0).max(0.5);
     let gap = look.dp(1.5).max(0.5);
@@ -753,7 +737,7 @@ pub fn vinyl_ring_dots(area: Rect, look: &LookConfig) -> Vec<(f32, f32, f32)> {
     if radius <= dot {
         return Vec::new();
     }
-    // Chord distance, rather than arc length, guarantees the visible gap.
+
     let minimum = 2.0 * dot + gap;
     let angle = 2.0 * (minimum / (2.0 * radius)).clamp(0.0, 1.0).asin();
     let count = (std::f32::consts::TAU / angle).floor().clamp(1.0, 120.0) as usize;
@@ -769,8 +753,6 @@ pub fn vinyl_ring_dots(area: Rect, look: &LookConfig) -> Vec<(f32, f32, f32)> {
         .collect()
 }
 
-/// Page-switch buttons stacked vertically below the close button along the
-/// right edge (matching Lucid's Mpris header so titles keep full width).
 pub fn player_page_buttons(layout: &MediaDialogLayout, look: &LookConfig) -> (Rect, Rect) {
     let size = layout.close.w;
     let gap = look.dp(4.0);
@@ -837,8 +819,6 @@ pub fn page_body_rect(layout: &MediaDialogLayout, look: &LookConfig) -> Rect {
     }
 }
 
-/// Routes clicks on the additive lyrics/queue pages. Player-page clicks keep
-/// using [`hit_media_dialog`].
 #[allow(dead_code)]
 pub fn hit_media_dialog_extras(
     layout: &MediaDialogLayout,
@@ -944,8 +924,6 @@ pub fn hit_media_dialog_extras(
     }
 }
 
-/// Shared geometry for the Material 3 Expressive Equalizer bottom sheet
-/// (drag handle, "Go back" breadcrumb, 10 vertical sliders, 2×4 presets, preamp).
 #[derive(Clone, Debug)]
 pub struct EqViewLayout {
     pub sheet: Rect,
@@ -1132,7 +1110,6 @@ pub fn eq_view_layout(layout: &MediaDialogLayout, look: &LookConfig) -> EqViewLa
     }
 }
 
-/// Hit-tests the open Equalizer bottom sheet.
 pub fn hit_eq_sheet(
     layout: &MediaDialogLayout,
     look: &LookConfig,
@@ -1168,7 +1145,6 @@ pub fn hit_eq_sheet(
     MediaDialogExtraAction::None
 }
 
-/// Converts a pointer y inside `track` to an EQ gain in `-12..=+12 dB`.
 pub fn eq_db_at_y(track: Rect, y: f32) -> f32 {
     if track.h <= 1.0 {
         return 0.0;
@@ -1176,7 +1152,7 @@ pub fn eq_db_at_y(track: Rect, y: f32) -> f32 {
     let t = ((track.bottom() - y) / track.h).clamp(0.0, 1.0);
     let raw = status::equalizer::EQ_MIN_DB
         + t * (status::equalizer::EQ_MAX_DB - status::equalizer::EQ_MIN_DB);
-    // Subtle magnetic detent right around 0 dB so centering by hand feels effortless.
+
     if raw.abs() < 0.35 {
         0.0
     } else {
@@ -1184,7 +1160,6 @@ pub fn eq_db_at_y(track: Rect, y: f32) -> f32 {
     }
 }
 
-/// Converts an EQ gain in `-12..=+12 dB` to a y coordinate on `track`.
 pub fn eq_y_for_db(track: Rect, db: f32) -> f32 {
     let t = ((db - status::equalizer::EQ_MIN_DB)
         / (status::equalizer::EQ_MAX_DB - status::equalizer::EQ_MIN_DB))
@@ -1192,7 +1167,6 @@ pub fn eq_y_for_db(track: Rect, db: f32) -> f32 {
     track.bottom() - t * track.h
 }
 
-/// Converts a pointer x inside `track` to preamp gain in `-12..=+12 dB`.
 pub fn eq_preamp_at_x(track: Rect, x: f32) -> f32 {
     if track.w <= 1.0 {
         return 0.0;
@@ -1207,7 +1181,6 @@ pub fn eq_preamp_at_x(track: Rect, x: f32) -> f32 {
     }
 }
 
-/// Resolved dialog geometry in output logical pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaDialogLayout {
     pub panel: Rect,
@@ -1234,15 +1207,12 @@ pub struct MediaDialogLayout {
     pub volume_mute: Rect,
     pub volume_slider: Rect,
     pub remaining_label: Rect,
-    /// Source-player chip under the track header; clicking cycles player.
+
     pub source_chip: Rect,
-    /// Lucid viz strip between header and progress, when shown.
+
     pub viz_strip: Option<Rect>,
 }
 
-/// Computes the dialog panel and controls from the bar pill anchor. The panel
-/// hangs below the pill, centered on it and clamped inside the output; on
-/// narrow outputs its width shrinks to fit the side margin.
 pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> MediaDialogLayout {
     let screen_w = finite_positive(model.screen_w).unwrap_or(1280.0);
     let screen_h = finite_positive(model.screen_h).unwrap_or(800.0);
@@ -1300,9 +1270,7 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
     let panel_h = pad * 2.0 + content_header_h + viz_h + gap + progress_h + gap + transport_h;
 
     let metrics = crate::render::paint::bar_surface_metrics(look);
-    // The panel hangs off the pill by the configured pop-up gap (flush in
-    // inline-expand and notched pop-up modes); on a bottom bar it stands
-    // above the pill instead of below it.
+
     let popup_gap = look.bar_popup_gap_px();
     let (anchor_cx, anchor_edge) = match model.anchor {
         Some(rect) => (
@@ -1324,9 +1292,7 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
     };
     let max_x = (screen_w - side - panel_w).max(side);
     let panel_x = match model.anchor {
-        // Left-aligned to the pill's left edge (Lucid's default popup
-        // alignment), so a track-change width spring on the pill does
-        // not drag the panel sideways.
+
         Some(rect) => rect.x.clamp(side, max_x.max(side)),
         None => (anchor_cx - panel_w * 0.5).clamp(side, max_x.max(side)),
     };
@@ -1431,8 +1397,7 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
         h: transport_h,
     };
     let base_play_h = look.dp(52.0).min(transport_h).max(36.0);
-    // Lucid `Mpris.qml`: bare `IconButton` size "s" (36dp) with 8dp gap around the wide play pill,
-    // and `xs` (30dp) shuffle/repeat anchored to the outer edges with -6dp bleed.
+
     let base_side = look.dp(36.0).max(30.0);
     let base_gap = look.dp(8.0).max(4.0);
     let base_outer = look.dp(30.0).max(24.0);
@@ -1610,7 +1575,6 @@ pub fn media_dialog_layout(model: &MediaDialogModel, look: &LookConfig) -> Media
     }
 }
 
-/// Routes a pointer in output logical pixels to a media dialog action.
 pub fn hit_media_dialog(layout: &MediaDialogLayout, x: f32, y: f32) -> MediaDialogAction {
     if !layout.panel.contains(x, y) {
         return MediaDialogAction::Outside;
@@ -1637,8 +1601,6 @@ pub fn hit_media_dialog(layout: &MediaDialogLayout, x: f32, y: f32) -> MediaDial
     MediaDialogAction::Noop
 }
 
-/// Capability-aware hit-testing matching `Mpris.qml`: disabled or unsupported
-/// controls fall through to `Noop` instead of triggering actions.
 pub fn hit_media_dialog_with_controls(
     layout: &MediaDialogLayout,
     controls: &MediaControls,
@@ -1736,8 +1698,6 @@ pub fn hit_media_dialog_with_controls(
     MediaDialogAction::Noop
 }
 
-/// Playback hit regions for the bar media module. Controls are always
-/// present in the transport style and precede the track title.
 pub fn full_bar_media_play_rect(media_pill: Rect, look: &LookConfig) -> Option<Rect> {
     let transport = look.bar.media_style == "controls";
     if !look.bar.media_play_button && !transport {

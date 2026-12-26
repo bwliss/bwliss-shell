@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Shared text-edit cursor/selection/clipboard operations for widget panel
-//! search and inline widget fields.
+//! Shared text-edit cursor/selection/clipboard operations for.
 
 use super::*;
 use glint::text_input::TextEdit;
 
-/// Maximum length of the widget-panel search query.
 pub(super) const MAX_PANEL_QUERY_CHARS: usize = 512;
 pub(super) const MAX_NOTES_CHARS: usize = 16384;
 pub(super) const MAX_GITHUB_USER_CHARS: usize = 39;
@@ -42,8 +40,6 @@ fn clamp_insert_text(
         .collect()
 }
 
-/// The key operations shared by all widget text fields. Returns
-/// `Some((handled, text_changed))` when `key` is a text-editing action.
 fn apply_edit_key(
     edit: &mut TextEdit,
     key: &DesktopKey,
@@ -176,8 +172,6 @@ impl WidgetInput {
         )
     }
 
-    /// Stores the panel query edit state (lowercasing ASCII like Lucid's
-    /// search input). Returns whether the query text changed.
     pub fn store_panel_query_edit(&mut self, edit: TextEdit) -> bool {
         let history = edit.history();
         let (text, cursor, anchor) = edit.into_parts();
@@ -272,7 +266,6 @@ impl WidgetInput {
         Some((outcome.0, changed || outcome.1))
     }
 
-    /// Inserts a newline into the multi-line Notes editor at its cursor.
     pub(super) fn insert_inline_newline(&mut self) -> bool {
         let Some(mut edit) = self.inline_text_edit() else {
             return false;
@@ -287,8 +280,6 @@ impl WidgetInput {
     }
 }
 
-/// Text origin, available width and font size for the widget-panel search
-/// field, matching `sheet.rs` painting.
 pub(super) fn panel_search_text_metrics(
     layout: &super::super::desktop::PanelLayout,
     scale: f32,
@@ -327,8 +318,6 @@ impl WidgetInput {
         true
     }
 
-    /// Places the active inline field's caret/selection from screen `(x, y)`
-    /// using the same layout and metrics as the widget painter.
     pub(super) fn place_inline_caret_at(
         &mut self,
         board: &WidgetBoard,

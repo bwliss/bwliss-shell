@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Native Lucid-style Control Centre painted into a transparent overlay.
+//! Native Lucid-style Control Centre painted into a transparent.
 
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
@@ -505,7 +505,7 @@ mod tests {
         assert!(layout.close.x >= layout.header.x);
         assert!(layout.close.right() <= layout.header.right() + 0.01);
         assert!(layout.volume.track.w > 20.0);
-        // The icon is inset in the track (Lucid Slider), not a separate column.
+
         assert!(layout.volume.icon.x >= layout.volume.track.x);
         assert!(layout.volume.icon.right() > layout.volume.track.x);
         assert!(layout.volume.track.right() <= layout.volume.value.x + 0.01);
@@ -687,8 +687,7 @@ mod tests {
         ] {
             assert!(texts.contains(&expected), "missing scene text {expected:?}");
         }
-        // Plain Lucid sliders show no persistent percentage; the value
-        // appears in the drag bubble while pressed (CcLyingSlider).
+
         assert!(
             !texts.contains(&"0%"),
             "plain sliders must not paint a persistent percentage"
@@ -827,7 +826,6 @@ mod tests {
         );
         assert!(model.wifi_scanning);
 
-        // Secured unknown network opens the password prompt instead of connecting.
         let row_secret = layout.subview.rows[1];
         assert_eq!(
             hit_control_centre_target(
@@ -875,7 +873,6 @@ mod tests {
         );
         assert!(model.wifi_password.is_none());
 
-        // Connected network: tap disconnects, secondary forgets.
         let layout = control_centre_layout(&model, &look);
         let row_home = layout.subview.rows[0];
         assert_eq!(
@@ -1199,14 +1196,12 @@ mod tests {
         connected.connected = true;
         model.wifi_networks = vec![connected];
 
-        // Home tile: SSID hidden behind the bare status.
         let home = control_centre_scene(&model, &theme, &look);
         assert!(
             !home.texts.iter().any(|t| t.text == "HomeNet"),
             "home tile must not show the SSID when hide-name is on"
         );
 
-        // Wi-Fi tab: the connected network's name is always visible.
         model.open_view(ControlCentreView::Wifi);
         let tab = control_centre_scene(&model, &theme, &look);
         assert!(
@@ -1314,7 +1309,7 @@ mod tests {
         );
         let out = model.handle_key(ControlCentreKey::Tab, &layout);
         assert!(out.handled && out.changed);
-        // The configurable column focuses in block order: brightness first.
+
         assert_eq!(
             model.focus,
             Some(ControlCentreTarget::Slider(ControlCentreSlider::Brightness))
@@ -1436,8 +1431,7 @@ mod tests {
             texts.iter().any(|t| t.contains("Lamp")),
             "custom tile painted"
         );
-        // Standing sliders show their value only in the drag bubble
-        // (CcStandingSlider), never as a persistent readout.
+
         assert!(
             !texts.contains(&"40%"),
             "standing sliders must not paint a persistent percentage"
@@ -1449,9 +1443,8 @@ mod tests {
             "dragging the standing slider must show its value bubble"
         );
         model.dragging_ext = None;
-        assert!(texts.contains(&"Silence")); // block order moved tiles upward
+        assert!(texts.contains(&"Silence"));
 
-        // Toggle the custom tile and confirm a command is produced.
         let cmd = model.activate_target(ControlCentreTarget::CustomTile(custom_index));
         assert_eq!(
             cmd,
@@ -1466,8 +1459,7 @@ mod tests {
     fn lucid_live_grid_places_network_and_power_side_by_side() {
         let look = LookConfig::default();
         let mut model = sample_model();
-        // The live Lucid prefs shape: network and power three columns
-        // wide at the foot, everything else six across.
+
         model.panel = PanelConfig::from_lucid_value(&serde_json::json!({
             "systemBlocks": "sliders,bigtiles,tiles,media,network,power",
             "systemSliders": "brightness,volume",
@@ -1501,14 +1493,14 @@ mod tests {
         };
         let power = block(ControlCentreBlockKind::Power);
         let network = block(ControlCentreBlockKind::Network);
-        // Side by side at the foot: same top, same height, power left.
+
         assert!((power.rect.y - network.rect.y).abs() < 0.01);
         assert!((power.rect.h - network.rect.h).abs() < 0.01);
         assert!(power.rect.right() <= network.rect.x);
         assert!((power.rect.w - network.rect.w).abs() < 0.01);
         let media = block(ControlCentreBlockKind::Media);
         assert!(media.rect.bottom() <= power.rect.y);
-        // Six small tiles to a row on the six-wide tiles block.
+
         let tiles = block(ControlCentreBlockKind::Tiles);
         assert_eq!(tiles.small_tiles.len(), 12);
         let first_row_y = tiles.small_tiles[0].1.shape_rect.y;
@@ -1518,7 +1510,7 @@ mod tests {
             .filter(|(_, s)| (s.shape_rect.y - first_row_y).abs() < 0.01)
             .count();
         assert_eq!(first_row, 6);
-        // Power buttons: three across inside the left foot card.
+
         assert_eq!(power.power_buttons.len(), 3);
         for (_, btn) in &power.power_buttons {
             assert!(btn.x >= power.rect.x && btn.right() <= power.rect.right());
@@ -1630,7 +1622,7 @@ mod tests {
             ControlCentreTarget::Studio(StudioAction::AddCustomTile)
         );
         model.close_studio_tools();
-        // Back button returns to main.
+
         assert_eq!(
             hit_control_centre_target(
                 &model,
@@ -1727,7 +1719,6 @@ mod tests {
         let custom_idx = model.panel.tile_index(&custom_key).unwrap();
         model.panel.tiles[custom_idx].label = "VPN Toggle".into();
 
-        // Size limits clamp absurd widths/heights.
         let clamped = PanelConfig::clamp_spot(
             ControlCentreBlockKind::Media,
             PanelGridSpot {
@@ -1751,7 +1742,6 @@ mod tests {
         );
         assert_eq!((min_clamped.w, min_clamped.h), (2, 2));
 
-        // Opening the gallery and switching to Tiles pins custom tiles at the top.
         model.activate_target(ControlCentreTarget::Studio(StudioAction::ToggleLibrary));
         model.activate_target(ControlCentreTarget::Studio(StudioAction::SetTab(
             StudioTab::Tiles,
@@ -1768,7 +1758,6 @@ mod tests {
         assert_eq!(ctx.tab_buttons.len(), 4);
         assert_eq!(ctx.tile_rows[0].index, custom_idx);
 
-        // Hovering a widget exposes both the `×` remove badge and `edit` badge.
         model.close_studio_tools();
         model.hover_target = Some(ControlCentreTarget::Studio(StudioAction::SelectBlock(0)));
         let layout = control_centre_layout(&model, &look);
@@ -1785,8 +1774,6 @@ mod tests {
             ControlCentreTarget::Studio(StudioAction::OpenProperties(0))
         );
 
-        // Opening Widget properties on Tiles with custom tiles must keep scroll at 0
-        // and show the custom tile first.
         let tiles_block_idx = model
             .panel
             .block_index(ControlCentreBlockKind::Tiles)
@@ -1847,8 +1834,7 @@ mod tests {
         let full_layout = control_centre_layout(&model, &full_look);
         let full_start = control_centre_morph(&model, &full_layout, &full_look, 0.0, false, false);
         let full_end = control_centre_morph(&model, &full_layout, &full_look, 5.0, false, false);
-        // Full bar morphs from the anchor pill too (right-pinned),
-        // like the notifications shade — not a full-width unfold.
+
         assert!((full_start.panel.w - anchor.w).abs() < 0.01);
         assert!((full_start.panel.x + full_start.panel.w - (anchor.x + anchor.w)).abs() < 0.01);
         assert!(full_start.panel.h < full_end.panel.h);
@@ -1866,8 +1852,7 @@ mod tests {
         let anim = ControlCentreAnim::snap(&model);
         let mid_morph = control_centre_morph(&model, &layout, &look, 0.08, false, false);
         assert!(mid_morph.progress > 0.0 && mid_morph.progress < 1.0);
-        // Content fade: held at zero through the 70ms delay, then
-        // 180ms cubic-out (snappier than the shade's by design).
+
         let delay_s = look.bar_ms(70.0) / 1000.0;
         let at_delay = control_centre_morph(&model, &layout, &look, delay_s, false, false);
         assert_eq!(at_delay.content_alpha, 0.0);
@@ -1884,7 +1869,7 @@ mod tests {
             "cubic-out fade midpoint: {}",
             fade_mid.content_alpha
         );
-        // Exit mirrors the shade: (1-e)^1.4 fade on the accel curve.
+
         let exit_mid = control_centre_morph(
             &model,
             &layout,
@@ -1927,7 +1912,7 @@ mod tests {
         assert!(anim.is_settled());
         let snapped = ControlCentreAnim::snap(&model);
         assert_eq!(snapped.view_progress(), 1.0);
-        // Reduced motion settles immediately.
+
         model.open_view(ControlCentreView::NightLight);
         let mut reduced = ControlCentreAnim::snap(&model);
         let active = reduced.advance(&model, 0.016, &look, true);
@@ -1979,7 +1964,6 @@ mod tests {
         assert!(anim.ripple_active());
         assert!(!anim.is_settled());
 
-        // Settled morph: ripple rect sits on the wifi tile bubble.
         let scene = control_centre_scene_morph(&model, &theme, &look, &anim, 5.0, false, false);
         let ripple = scene
             .rects
@@ -2001,7 +1985,6 @@ mod tests {
             "ripple {ripple:?} must sit on parent {rect:?}"
         );
 
-        // Tween advances with the anim tick and clears; reduced snaps all.
         assert!(anim.advance(&model, 0.05, &look, false));
         assert!(anim.ripple_active());
         let _ = anim.advance(&model, 0.05, &look, true);
@@ -2009,7 +1992,7 @@ mod tests {
             !anim.ripple_active(),
             "reduced advance must snap the ripple off"
         );
-        // Candidate resolution is stable/priority-ordered for press reuse.
+
         let via_point = ripple_rect_for_target(
             &model,
             &layout,
@@ -2050,7 +2033,7 @@ mod tests {
         assert_eq!(model.wifi_password.as_ref().unwrap().input, "x");
         assert_eq!(model.wifi_password.as_ref().unwrap().input_cursor, 1);
         assert!(model.wifi_password.as_ref().unwrap().error.is_none());
-        // Clearing / setting input keeps cursor at the end.
+
         assert!(model.set_password_input("abc"));
         assert_eq!(model.password_edit().unwrap().cursor(), 3);
         assert!(model.push_password_char('d'));

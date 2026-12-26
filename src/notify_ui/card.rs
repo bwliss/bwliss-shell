@@ -3,8 +3,6 @@
 
 use super::*;
 
-/// Largest `(w, h)` with the asset's aspect ratio that fits inside
-/// `(max_w, max_h)` — the app avatar is contain-fitted, never stretched.
 pub(super) fn fit_within(asset_w: u32, asset_h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
     if asset_w == 0 || asset_h == 0 || max_w <= 0.0 || max_h <= 0.0 {
         return (max_w.max(0.0), max_h.max(0.0));
@@ -17,8 +15,6 @@ pub(super) fn fit_within(asset_w: u32, asset_h: u32, max_w: f32, max_h: f32) -> 
     }
 }
 
-/// Shared card corner radius matching Lucid (`radiusLg` popups, `shapeLg` shade)
-/// while clamping against capsule bloat on short cards at high `cornerScale`.
 pub(super) fn card_corner_radius(look: &LookConfig, shade: bool, height: f32) -> f32 {
     if shade {
         look.rad(16.0)
@@ -39,8 +35,6 @@ struct PlacedChip {
     is_reply: bool,
 }
 
-/// Measured wrapping flow layout for action chips so buttons wrap cleanly
-/// onto a second row instead of silently disappearing on narrow cards.
 #[allow(clippy::too_many_arguments)]
 fn layout_action_chips(
     notification_id: u32,
@@ -192,8 +186,6 @@ pub fn draw_card(
         0.0
     };
 
-    // Inside expanded groups with timestamps off, let the summary sit beside
-    // the close button instead of leaving an empty header strip above it.
     let summary_first_w = if !has_header && has_trailing_ctrl {
         (text_col_w - trailing_reserve).max(40.0)
     } else {
@@ -226,8 +218,6 @@ pub fn draw_card(
     };
     let body_h = body_lines.len() as f32 * line_height(body_size);
 
-    // Rich `image-data` / `image-path` payloads have no card slot: only the
-    // small circular app avatar is rendered so profile pics never inflate height.
     let show_progress = prefs.notif_progress && notification.progress.is_some();
     let progress_gap = if show_progress { look.dp(7.0) } else { 0.0 };
     let progress_h = if show_progress {
@@ -295,8 +285,7 @@ pub fn draw_card(
     let radius = card_corner_radius(look, shade, height);
     let hover_t = card_hover_t(&options, notification.id);
     let mut fill = card_surface(theme, look, shade);
-    // A collapsed group has decorative sheets behind its front card.
-    // Keep their edges from showing through the text and icon surface.
+
     if group_trailing {
         fill[3] = 1.0;
     }

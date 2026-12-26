@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! GIF picker provider (Tenor public web catalog), URL verification, caching and async fetching.
+//! GIF picker provider (Tenor public web catalog), URL.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -358,9 +358,6 @@ pub fn extract_host(url: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
-/// Validates that a URL is safe and useful to copy as a shareable/embeddable
-/// GIF link: must be HTTPS, contain no whitespace/control chars, never point
-/// at a JSON API endpoint, and never point at tiny preview thumbnails.
 #[must_use]
 pub fn is_valid_share_url(url: &str) -> bool {
     let trimmed = url.trim();
@@ -386,7 +383,7 @@ pub fn is_valid_share_url(url: &str) -> bool {
     {
         return false;
     }
-    // Reject obvious thumbnail/nano assets when checking shareability.
+
     if lower.contains("tinygif")
         || lower.contains("nanogif")
         || lower.contains("microgif")

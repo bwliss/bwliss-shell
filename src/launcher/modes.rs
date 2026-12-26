@@ -3,7 +3,6 @@
 
 use super::*;
 
-/// The launcher's tabs, in the order the mode bar and Ctrl+1..6 present them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LauncherMode {
     #[default]
@@ -16,8 +15,7 @@ pub enum LauncherMode {
     Web,
     Run,
     Emoji,
-    /// Open-window switcher reached with the `>windows` prefix. It is not one
-    /// of Lucid's six head tabs, so `TABS` and `CYCLE` keep their length.
+
     Windows,
 }
 
@@ -30,8 +28,7 @@ impl LauncherMode {
         Self::Themes,
         Self::Power,
     ];
-    /// Modes Tab and Shift+Tab walk. Power leaves for the session screen in
-    /// Lucid, so it is skipped by the cycle while Ctrl+6 still reaches it.
+
     pub const CYCLE: [Self; 5] = [
         Self::Apps,
         Self::Commands,
@@ -139,7 +136,6 @@ impl LauncherMode {
         Self::TABS.get(index).copied()
     }
 
-    /// Lucid's mode prefix table, checked most specific first.
     #[must_use]
     pub fn for_query(raw: &str) -> Self {
         let lower = raw.to_ascii_lowercase();
@@ -168,8 +164,6 @@ impl LauncherMode {
         }
     }
 
-    /// The prefix actually present on the raw query. `>live` maps to the
-    /// wallpaper tab while still stripping the characters typed after it.
     pub fn matched_prefix(raw: &str) -> &'static str {
         let lower = raw.to_ascii_lowercase();
         if lower.starts_with(">windows") {
@@ -198,7 +192,6 @@ impl LauncherMode {
     }
 }
 
-/// Trimmed text after the active mode prefix.
 #[must_use]
 pub fn query_for(raw: &str) -> &str {
     let prefix = LauncherMode::matched_prefix(raw);
@@ -299,7 +292,7 @@ pub enum LauncherAction {
     App(usize),
     Mode(LauncherMode),
     OpenSettings,
-    /// Open Configure System on a specific page slug.
+
     OpenSettingsPage(String),
     Wallpaper(PathBuf),
     WallpaperCycle(i32),
@@ -316,13 +309,13 @@ pub enum LauncherAction {
         terminal: bool,
     },
     Emoji(String),
-    /// Open the centered emoji/GIF picker popup, optionally on a specific tab.
+
     OpenEmoji(Option<String>),
-    /// Copy a plain string (a calculated result) to the clipboard.
+
     CopyText(String),
-    /// Focus an open KitWM/KIT window by its stable id.
+
     FocusWindow(String),
-    /// Run one Desktop Entry `Actions=` action.
+
     AppAction {
         entry_index: usize,
         action_id: String,
@@ -363,15 +356,15 @@ pub struct LauncherResult {
     pub selectable: bool,
     pub app_entry: Option<usize>,
     pub action: Option<LauncherAction>,
-    /// Structured result kind for integrations and height/scroll math.
+
     pub kind: LauncherResultKind,
-    /// Configure System page slug for settings results.
+
     pub settings_page: Option<String>,
-    /// Configure System control key for settings control results.
+
     pub settings_key: Option<String>,
-    /// Stable KitWM window id for window results.
+
     pub window_id: Option<String>,
-    /// Text copied by a CopyText action (or the calculated value).
+
     pub copy_text: Option<String>,
 }
 
@@ -379,7 +372,6 @@ pub fn hint_trailing(hint: &str) -> Option<String> {
     (!hint.is_empty()).then(|| format!("{TRAILING_HINT_PREFIX}{hint}"))
 }
 
-/// Action label carried in `trailing` (e.g. `hint:Copy`), if any.
 #[must_use]
 pub fn trailing_action_hint(trailing: Option<&str>) -> Option<&str> {
     trailing.and_then(|value| value.strip_prefix(TRAILING_HINT_PREFIX))

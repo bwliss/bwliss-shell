@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Folded "Keybinds" editor inside Configure System -> Input.
-//! Single-source-of-truth layout shared between painting and hit-testing,
-//! with spring-driven fold drawer, height morphing, sliding segmented pills,
-//! animated composer reveal, switch springs, and expressive press morphs.
 
 use std::collections::HashMap;
 
@@ -104,7 +101,7 @@ pub struct KeybindsUiModel {
     pub filter_category: Option<KeybindCategory>,
     pub filter_focused: bool,
     pub draft: Option<KeybindDraft>,
-    /// Last draft kept alive while the composer collapses away.
+
     pub closing_draft: Option<KeybindDraft>,
     pub draft_focus: KeybindDraftFocus,
     pub capturing: Option<KeybindCaptureTarget>,
@@ -112,7 +109,7 @@ pub struct KeybindsUiModel {
     pub reset_armed: bool,
     pub caret_visible: bool,
     pub notice: Option<String>,
-    // Spring animation states (ticked inside `App::tick_keybinds_fold`).
+
     pub composer_t: f32,
     pub animated_body_h: f32,
     pub target_body_h: f32,
@@ -243,7 +240,6 @@ fn composer_full_height(kb: &KeybindsUiModel, draft: &KeybindDraft, cw: f32) -> 
     16.0 + 44.0 + conflict_h + FILTER_SEG_H + 12.0 + extra_h + CONTROL_H + 16.0
 }
 
-/// Computes the natural (unfolded) body height for smooth drawer & tab morphing.
 pub fn compute_natural_body_h(kb: &KeybindsUiModel, w: f32) -> f32 {
     let inner_w = (w - ROW_PAD * 2.0).max(180.0);
     let mut h = 14.0 + CONTROL_H + 12.0 + FILTER_SEG_H + 14.0;
@@ -283,7 +279,6 @@ fn build_layout(kb: &KeybindsUiModel, x: f32, top: f32, w: f32) -> (Vec<HitRect>
     let body_y = header.bottom() + 4.0;
     let mut y = body_y + 14.0;
 
-    // Toolbar: filter input + Reset + Add keybind
     let add_w = 118.0;
     let reset_w = 64.0;
     let gap = 8.0;
@@ -313,7 +308,6 @@ fn build_layout(kb: &KeybindsUiModel, x: f32, top: f32, w: f32) -> (Vec<HitRect>
     });
     y += CONTROL_H + 12.0;
 
-    // Category filter segmented control
     let cats: [Option<KeybindCategory>; 6] = [
         None,
         Some(KeybindCategory::Command),
@@ -331,7 +325,6 @@ fn build_layout(kb: &KeybindsUiModel, x: f32, top: f32, w: f32) -> (Vec<HitRect>
     }
     y += FILTER_SEG_H + 14.0;
 
-    // Inline Add / Edit composer (hits active while open)
     if let Some((draft, is_live)) = active_draft(kb) {
         let pad = 16.0;
         let cx = inner_x + pad;
@@ -670,7 +663,6 @@ pub fn paint(
     let top = section_top(layout);
     let (_, bottom, header) = build_layout(kb, x, top, w);
 
-    // Header card with smooth hover/press overlay and rotating chevron.
     let fold_t = kb.fold_t.clamp(0.0, 1.0);
     let bottom_r = 16.0 - 10.0 * fold_t;
     let header_radii = [SECTION_RADIUS, SECTION_RADIUS, bottom_r, bottom_r];
@@ -733,7 +725,7 @@ pub fn paint(
     let clip_bottom = body_y + body_h;
     let body_radii = [6.0, 6.0, SECTION_RADIUS, SECTION_RADIUS];
     let body_alpha = (fold_t * 1.15).clamp(0.0, 1.0);
-    // Reserve exact animated height in `content.rects` so scroll_limit tracks smoothly.
+
     scene.round_rect_radii(
         x,
         body_y,
@@ -753,7 +745,6 @@ pub fn paint(
     let slide_y = (1.0 - fold_t) * -10.0;
     let mut y = body_y + 14.0 + slide_y;
 
-    // Toolbar
     let tb_alpha = edge_alpha(y, CONTROL_H);
     if tb_alpha > 0.02 {
         let mut tb = Scene::new([0.0; 4]);
@@ -900,7 +891,6 @@ pub fn paint(
     }
     y += CONTROL_H + 12.0;
 
-    // Sliding category filter strip
     let seg_alpha = edge_alpha(y, FILTER_SEG_H);
     if seg_alpha > 0.02 {
         let mut segs = Scene::new([0.0; 4]);
@@ -958,7 +948,6 @@ pub fn paint(
     }
     y += FILTER_SEG_H + 14.0;
 
-    // Animated inline composer reveal/collapse
     if let Some((draft, _)) = active_draft(kb) {
         let pad = 16.0;
         let cx = inner_x + pad;
@@ -1087,7 +1076,6 @@ pub fn paint(
                     cy += 14.0;
                 }
 
-                // Sliding action category selector inside composer
                 ci.round_rect(
                     cx,
                     cy,
@@ -1125,7 +1113,6 @@ pub fn paint(
                 }
                 cy += FILTER_SEG_H + 12.0;
 
-                // Crossfading target body (Command fields or preset grid)
                 let mut target_scene = Scene::new([0.0; 4]);
                 if draft.category == KeybindCategory::Command {
                     let cmd_w = (cw * 0.62 - 5.0).max(100.0);
@@ -1300,7 +1287,6 @@ pub fn paint(
                     .clamp(0.05, 1.0);
                 ci.append_transformed(&target_scene, (draft_dx, 0.0), draft_a);
 
-                // Footer buttons with spring hover/press radius morphing
                 let save_w = 124.0;
                 let cancel_w = 76.0;
                 let del_w = 76.0;
@@ -1408,7 +1394,6 @@ pub fn paint(
         y += (full_h + 12.0) * ct;
     }
 
-    // Bind rows with SlideView horizontal tab slide, switches, and expressive buttons
     let list_cat = filter_cat_index(kb.filter_category);
     let list_slide_x = kb.filter_slide.offset(list_cat, w * 0.16);
     let list_fade = (kb.tab_fade * (1.0 - (list_slide_x.abs() / (w * 0.16).max(1.0)) * 0.65))

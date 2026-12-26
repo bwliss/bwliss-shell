@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Startup loading layer: a full-screen dim + blur wash with the
-//! "Loading Bwliss..." title and Lucid's morphing loading indicator,
-//! shown while the shell builds its first frame. The phase machine is
-//! driven purely by wall-clock stamps, so the enter/hold/exit always
-//! play in full no matter how fast (or slow) startup happens to be.
+//! Startup loading layer: a full-screen dim + blur wash with the.
 
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::theme::ThemePalette;
@@ -14,30 +10,19 @@ use crate::render::{with_alpha, Rgba, Scene};
 
 pub const LOADING_ENTER_MS: f32 = 450.0;
 pub const LOADING_EXIT_MS: f32 = 420.0;
-/// Brief opaque-black stillness between loading fade-out and desktop reveal.
+
 pub const LOADING_BLACK_HOLD_MS: f32 = 90.0;
-/// Unhurried 3D multi-plane reveal from black driven by time-dilated Material
-/// 3 Expressive springs (damping strictly in `SlowSpatial..=FastSpatial`,
-/// critically damped `SlowEffects` for opacity, focus blur and lift shadow).
+
 pub const LOADING_BAKE_MS: f32 = 1850.0;
-/// Quick crossfade from the baked reveal into the real desktop.
+
 pub const LOADING_DESKTOP_FADE_MS: f32 = 340.0;
-/// Simulated spring seconds mapped onto `LOADING_BAKE_MS`.
+
 const REVEAL_SPRING_SECS: f32 = 1.95;
-/// Damping-ratio steps loosened off every reveal spatial spring (M3
-/// Expressive tokens sit at 0.6..=0.8; this moves them ~5 points softer
-/// while never passing `FastSpatial - one step`, so the reveal keeps its
-/// unhurried character with a slightly deeper swing past rest.
+
 const REVEAL_SPRING_SOFTNESS: f32 = 0.05;
-/// Shared camera focal distance in logical dp for calm architectural depth.
+
 pub const REVEAL_FOCAL_DP: f32 = 1400.0;
 
-/// Interpolates between M3 Expressive `SlowSpatial` and `FastSpatial` and
-/// dilates time uniformly by `pace`, keeping exact M3 Expressive damping ratio
-/// and curve shape while slowing the settle to an unhurried reveal pace.
-/// `REVEAL_SPRING_SOFTNESS` then loosens the ratio a fixed step below the
-/// token blend: at full token damping the reveal read as stiff — this lets
-/// every layer swing a touch past rest without turning the boot bouncy.
 fn expressive_spatial(mix_fast: f32, pace: f32) -> SpringSpec {
     let slow = motion::spec(MotionScheme::Expressive, MotionRole::SlowSpatial);
     let fast = motion::spec(MotionScheme::Expressive, MotionRole::FastSpatial);
@@ -50,8 +35,6 @@ fn expressive_spatial(mix_fast: f32, pace: f32) -> SpringSpec {
     }
 }
 
-/// Evaluates normalized reveal progress `(bake_t, bake_done)` from monotonic
-/// sub-millisecond elapsed seconds since capture finished.
 pub fn reveal_progress_at(elapsed_secs: f32, look: &LookConfig) -> (f32, bool) {
     let hold_secs = (look.ms(LOADING_BLACK_HOLD_MS).max(0.0)) / 1000.0;
     let dur_secs = (look.ms(LOADING_BAKE_MS).max(1.0)) / 1000.0;
@@ -59,8 +42,7 @@ pub fn reveal_progress_at(elapsed_secs: f32, look: &LookConfig) -> (f32, bool) {
     let t = clamp01(active / dur_secs);
     (t, t >= 1.0)
 }
-/// Evaluates the reveal-overlay opacity and completion for the quick
-/// crossfade into the real desktop after the bake finishes.
+
 pub fn reveal_fade_at(elapsed_secs: f32, look: &LookConfig) -> (f32, bool) {
     let hold_secs = (look.ms(LOADING_BLACK_HOLD_MS).max(0.0)) / 1000.0;
     let bake_secs = (look.ms(LOADING_BAKE_MS).max(1.0)) / 1000.0;
@@ -70,7 +52,6 @@ pub fn reveal_fade_at(elapsed_secs: f32, look: &LookConfig) -> (f32, bool) {
     (1.0 - smoothstep(t), t >= 1.0)
 }
 
-/// Brief minimum hold after entrance before exit may start once ready.
 pub const LOADING_MIN_HOLD_MS: f32 = 350.0;
 pub const LOADING_WORD_STAGGER_MS: f32 = 120.0;
 pub const LOADING_WORD_MS: f32 = 380.0;
@@ -85,8 +66,6 @@ fn smoothstep(t: f32) -> f32 {
     c * c * (3.0 - 2.0 * c)
 }
 
-/// Quintic smootherstep (C2 continuous) so the final settle tail introduces
-/// zero velocity or acceleration kink on handoff.
 fn smootherstep(t: f32) -> f32 {
     let c = clamp01(t);
     c * c * c * (c * (6.0 * c - 15.0) + 10.0)
@@ -101,7 +80,7 @@ fn back_out(t: f32) -> f32 {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LoadingWordFrame {
-    /// Raw 0..1 progress of this word's entrance (before easing).
+
     pub u_raw: f32,
     pub opacity: f32,
     pub y_off: f32,
@@ -112,22 +91,16 @@ pub struct LoadingWordFrame {
 pub struct LoadingFrame {
     pub dim: f32,
     pub words: [LoadingWordFrame; 2],
-    /// Loading-indicator morph time, in 650ms steps.
+
     pub indicator_t: f32,
     pub indicator_scale: f32,
     pub indicator_alpha: f32,
     pub done: bool,
-    /// 0..1 progress of the post-exit bake zoom-out (0 before the
-    /// bake starts; the caller stamps `mark_bake_started` once the
-    /// desktop snapshot exists).
+
     pub bake_t: f32,
     pub bake_done: bool,
 }
 
-/// Startup phase state. `started_ms` stamps when the loading surface is
-/// created; `ready_ms` stamps when the first bar frame has presented
-/// and the startup prefetch (apps, wallpapers, clipboard, network
-/// lists) has drained — or the safety cap elapsed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LoadingState {
     pub started_ms: Option<u64>,
@@ -160,16 +133,12 @@ impl LoadingState {
         }
     }
 
-    /// Stamps the start of the bake zoom-out (called by the shell
-    /// once the desktop snapshot has been captured).
     pub fn mark_bake_started(&mut self, now_ms: u64) {
         if self.bake_started_ms.is_none() {
             self.bake_started_ms = Some(now_ms);
         }
     }
 
-    /// Exit cannot start before the enter finished plus the minimum
-    /// hold, even when the shell was ready instantly.
     pub fn exit_start_ms(&self, look: &LookConfig) -> Option<u64> {
         let started = self.started_ms?;
         let ready = self.ready_ms?;
@@ -208,7 +177,7 @@ impl LoadingState {
             let delay = look.ms(LOADING_WORD_STAGGER_MS * index as f32);
             let u_raw = clamp01((elapsed - delay) / look.ms(LOADING_WORD_MS).max(1.0));
             let eased = back_out(u_raw);
-            // Exit runs the stagger in reverse order.
+
             let exit_delay = look.ms(LOADING_WORD_STAGGER_MS * (1 - index) as f32);
             let exit_elapsed = self.exit_start_ms(look).map_or(0.0, |exit_start| {
                 now_ms.saturating_sub(exit_start + exit_delay as u64) as f32
@@ -249,7 +218,6 @@ fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
     ]
 }
 
-/// Per-layer 3D reveal transform computed from `glint::motion::SpringSpec`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RevealMotionLayer {
     pub z_dp: f32,
@@ -262,14 +230,13 @@ pub struct RevealMotionLayer {
 }
 
 impl RevealMotionLayer {
-    /// Apparent scale factor at the layer pivot (`focal / (focal + z)`).
+
     #[cfg(test)]
     pub fn pivot_scale(self, focal_dp: f32) -> f32 {
         focal_dp / (focal_dp + self.z_dp).max(100.0)
     }
 }
 
-/// Complete 3D multi-plane desktop reveal pose at one instant.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RevealMotionFrame {
     pub focal_dp: f32,
@@ -283,7 +250,6 @@ pub struct RevealMotionFrame {
     pub glass_blur_dp: f32,
 }
 
-/// Per-window reveal motion with depth-coupled floating shadow.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RevealWindowMotion {
     pub layer: RevealMotionLayer,
@@ -291,8 +257,6 @@ pub struct RevealWindowMotion {
     pub shadow_spread_dp: f32,
 }
 
-/// Evaluates an M3 Expressive spring over `bake_t` with a C2 quintic tail
-/// over the final 12% (after natural decay is already ~99.9%) for exact zero.
 fn spring_disp(spec: SpringSpec, bake_t: f32, delay_secs: f32) -> f32 {
     let secs = (clamp01(bake_t) * REVEAL_SPRING_SECS - delay_secs).max(0.0);
     if bake_t <= 0.0 || secs <= 0.0 {
@@ -332,7 +296,7 @@ fn reveal_layer(
     let local_rx = rot_x_deg.to_radians() * disp_tilt;
     let rot_x = cam_pitch + local_rx;
     let rot_y = cam_yaw;
-    // Soft C-infinity magnitude avoids a specular flicker when tilt crosses 0.
+
     let soft_tilt = (local_rx * local_rx + cam_yaw * cam_yaw * 0.25 + 0.0004).sqrt() - 0.02;
     let tilt_energy = (soft_tilt / 0.16).clamp(0.0, 1.0);
     RevealMotionLayer {
@@ -346,8 +310,6 @@ fn reveal_layer(
     }
 }
 
-/// Evaluates one running app window's staggered Z-ordered reveal pose.
-/// `index = 0` is bottommost and emerges first behind closer windows.
 pub fn reveal_window_motion(
     bake_t: f32,
     index: usize,
@@ -363,8 +325,7 @@ pub fn reveal_window_motion(
     let layer = reveal_layer(
         bake_t, delay, z_spec, z_start, tilt_spec, rot_x, cam_pitch, cam_yaw, 12.0, 8.0, 0.12,
     );
-    // Critically damped SlowEffects decay keeps the extra lift shadow strictly
-    // monotonic into KitWM's exact settled shadow (no overshoot pulse).
+
     let effects = motion::spec(MotionScheme::Expressive, MotionRole::SlowEffects);
     let lift = (1.0 - clamp01(effect_progress(effects, bake_t, delay, 0.28))).clamp(0.0, 1.0);
     RevealWindowMotion {
@@ -374,9 +335,6 @@ pub fn reveal_window_motion(
     }
 }
 
-/// Evaluates the unhurried, staggered 3D reveal choreography from black using
-/// time-dilated Material 3 Expressive springs. Wallpaper moves the least in Z
-/// and softly cushions past `Z = 0` into motion-tiled, gradient-blurred edges.
 pub fn reveal_motion_at(bake_t: f32, bar_bottom: bool) -> RevealMotionFrame {
     let t = clamp01(bake_t);
     let bar_dir = if bar_bottom { 1.0 } else { -1.0 };
@@ -458,15 +416,10 @@ pub fn reveal_motion_at(bake_t: f32, bar_bottom: bool) -> RevealMotionFrame {
     }
 }
 
-/// Opaque pure-black frame used between loading exit and desktop reveal.
 pub fn build_black_scene() -> Scene {
     Scene::new([0.0, 0.0, 0.0, 1.0])
 }
 
-/// Builds the full-screen loading scene for one output. The background stays
-/// forced opaque (pure black in dark mode, almost-white neutral gray in light
-/// mode) throughout enter, hold and exit so the live desktop is never exposed
-/// before the post-exit reveal begins.
 pub fn build_loading_scene(
     state: &LoadingState,
     theme: &ThemePalette,
@@ -533,20 +486,20 @@ mod tests {
     fn fast_load_still_plays_enter_and_exit_in_full() {
         let lk = look();
         let mut state = LoadingState::new(1_000);
-        state.mark_ready(1_050); // ready almost instantly
+        state.mark_ready(1_050);
         let earliest_exit = state.exit_start_ms(&lk).unwrap();
         let expect = 1_000 + lk.ms(LOADING_ENTER_MS) as u64 + lk.ms(LOADING_MIN_HOLD_MS) as u64;
         assert_eq!(earliest_exit, expect);
-        // Not done before the exit window elapses.
+
         let before = state.frame_at(expect + lk.ms(LOADING_EXIT_MS) as u64 - 1, &lk);
         assert!(!before.done);
         let done = state.frame_at(expect + lk.ms(LOADING_EXIT_MS) as u64 + 1, &lk);
         assert!(done.done);
-        // Mid-enter: second word still arriving, first mostly in.
+
         let mid = state.frame_at(1_000 + lk.ms(200.0) as u64, &lk);
         assert!(mid.words[0].opacity > mid.words[1].opacity);
         assert!(mid.dim > 0.0 && mid.dim < 1.0);
-        // During hold the dim is full.
+
         let hold = state.frame_at(expect - 1, &lk);
         assert!((hold.dim - 1.0).abs() < 1e-4);
     }
@@ -579,7 +532,7 @@ mod tests {
         state.mark_ready(2_000);
         let start = state.exit_start_ms(&lk).unwrap();
         let early = state.frame_at(start + lk.ms(80.0) as u64, &lk);
-        // "Bwliss..." (index 1) leaves first.
+
         assert!(early.words[1].opacity < early.words[0].opacity);
     }
 
@@ -640,9 +593,7 @@ mod tests {
             min_dock_scale = min_dock_scale.min(frame.dock.pivot_scale(f));
             min_dock_rx = min_dock_rx.min(frame.dock.rot_x);
         }
-        // Bands hold the springy calibration (softness in
-        // `expressive_spatial`): each layer must cushion measurably past
-        // rest, but never into bouncy territory.
+
         assert!(
             min_wall_scale < 0.995 && min_wall_scale > 0.985,
             "wallpaper uses M3 expressive cushion: {min_wall_scale}"

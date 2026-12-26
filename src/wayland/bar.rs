@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Bar surface geometry, auto-hide, model, spotlight input region and pointer handling.
+//! Bar surface geometry, auto-hide, model, spotlight input region.
 
 use super::*;
 
@@ -172,8 +172,7 @@ impl App {
                         .and_then(|cached| cached.asset.clone())
                 });
         } else if compositor_alive {
-            // Compositor explicitly reports no focused window; don't fall back
-            // to stale `kit_windows` where the dock icon may already be gone.
+
             model.active_window = None;
             model.active_window_icon = None;
         } else {
@@ -230,8 +229,6 @@ impl App {
         model
     }
 
-    /// Advance the tray tooltip tracker from the current bar hover
-    /// once per tick (full-bar only, mirroring the paint gate).
     pub(super) fn sync_bar_tooltip(&mut self, now: Instant) {
         let tip_info: Option<(String, Option<String>)> = if self.look.bar_full() {
             match self.bar.hover {
@@ -280,10 +277,6 @@ impl App {
         format!("{} ({:?})", summary.name, summary.device_type)
     }
 
-    /// The first output's integer scale factor, for seeding a surface's
-    /// buffer scale before its `enter`/`preferred_buffer_scale` event
-    /// arrives. Without this a HiDPI surface's first presented frame is a
-    /// logical-size buffer the compositor must upscale.
     pub(super) fn screen_scale(&self) -> f64 {
         for output in self.output_state.outputs() {
             if let Some(info) = self.output_state.info(&output) {
@@ -318,8 +311,6 @@ impl App {
         None
     }
 
-    /// Nominal 1180×800, shrunk to the output work area when the display is
-    /// smaller; the 720×520 minimum stays the floor.
     pub(super) fn initial_settings_size(&self) -> (u32, u32) {
         let Some((screen_w, screen_h)) = self.screen_logical_size() else {
             return (SETTINGS_DEFAULT_W, SETTINGS_DEFAULT_H);
@@ -376,10 +367,7 @@ impl App {
         if self.surface_edit_active() {
             self.mark_widgets_dirty();
         }
-        // Layer surfaces must not attach a buffer until the configure that
-        // follows the initial commit or any set_size commit has arrived.
-        // Exception: a disabled bar must still present its (empty)
-        // frame to clear a stale presented bar immediately.
+
         if !self.bar.configured && (self.look.bar.enabled || !self.bar_presented_once) {
             return;
         }
@@ -446,8 +434,6 @@ impl App {
         }
     }
 
-    /// Only the visible bar pills accept input; gaps between islands pass
-    /// clicks to windows behind the bar.
     pub(super) fn update_bar_input_region(&mut self, anim: &BarAnim) {
         let Ok(region) = Region::new(&self.compositor_state) else {
             return;
@@ -532,9 +518,6 @@ impl App {
         self.dirty_bar = true;
     }
 
-    /// Inline bar editor (Lucid): right-clicking empty bar space or
-    /// the workspaces opens the shared context menu with module
-    /// visibility toggles, instead of directing to Settings.
     pub(super) fn open_bar_menu(&mut self, x: f32) {
         let toggle =
             |label: &str, key: &'static str, on: bool, divider_before: bool| DockMenuChoice {
@@ -723,17 +706,13 @@ impl App {
                     }
                 }
             }
-            // Wheel handling (workspace switching, tray scroll) is
-            // style-independent: it runs on the bar surface in every
-            // bar style, not just the full-width strip.
+
             PointerEventKind::Axis {
                 vertical,
                 horizontal,
                 ..
             } => {
-                // v120 units (the workspace accumulator below works
-                // in them); fractional touchpad notches round into
-                // the same accumulator instead of truncating to 0.
+
                 let vertical_delta = (glint::scroll::axis_notches(
                     vertical.absolute,
                     vertical.discrete,

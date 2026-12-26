@@ -1,18 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Weather widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `WeatherWidget.qml`: place over a big bottom-left
-//! reading with a rotating sunny backdrop on current, a cookie9 chip on
-//! compact, place/icon/temp/desc beside a wavy divider on detail, a
-//! header plus next-five-days ranges on forecast, and a smooth unfilled
-//! curve in a fixed band on hourly. Condition glyphs use Lucid's
-//! WeatherIcon symbol names (clear_day/clear_night included).
+//! Painting for the Weather widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Weather
-// ---------------------------------------------------------------------------
 
 fn weather_condition_name(kind: WeatherKind) -> &'static str {
     match kind {
@@ -27,10 +16,6 @@ fn weather_condition_name(kind: WeatherKind) -> &'static str {
     }
 }
 
-/// Lucid `WeatherIcon` symbol for a condition (the bar's mapping keeps
-/// its own bedtime glyph; widget faces use these names). The segmented
-/// per-part animation (rain fall, cloud drift, sun spin) needs path
-/// parts the Icon draw item cannot express, so glyphs stay static here.
 fn weather_glyph(kind: WeatherKind, night: bool) -> &'static str {
     match kind {
         WeatherKind::Clear if night => "clear_night",
@@ -89,7 +74,7 @@ fn paint_weather_current(
         TextAnchor::Start,
         Some(canvas.w - canvas.u(40.0)),
     );
-    // Desc column anchored to the bottom (16dp), temp above it.
+
     let desc_size = canvas.u(14.0);
     let sub_size = canvas.u(12.0);
     let desc_h = line_height(desc_size) + line_height(sub_size);
@@ -138,7 +123,7 @@ fn paint_weather_current(
         TextAnchor::Start,
         None,
     );
-    // Rotating sunny backdrop (96dp box, right/top 12dp) + 72dp icon.
+
     let cx = canvas.w - canvas.u(60.0);
     let cy = canvas.u(60.0);
     let rotation = (ctx.frame_seconds * 360.0 / 90.0) % 360.0;
@@ -170,7 +155,7 @@ fn paint_weather_forecast(
 ) {
     let _ = inst;
     let pad = canvas.u(16.0);
-    // Header: icon 46 + display temp + desc/place column.
+
     let icon_d = canvas.u(46.0);
     let icon_cx = pad + icon_d * 0.5;
     let head_cy = pad + icon_d * 0.5;
@@ -182,7 +167,7 @@ fn paint_weather_forecast(
         style.accent,
         1.0,
     );
-    let temp_size = canvas.u(36.0); // displaySmall
+    let temp_size = canvas.u(36.0);
     let temp_x = pad + icon_d + canvas.u(10.0);
     canvas.tabular_text_at(
         temp_x,
@@ -224,7 +209,7 @@ fn paint_weather_forecast(
         TextAnchor::Start,
         Some(canvas.w - pad - col_x),
     );
-    // Rows: the next five days (days[1..6]), 26dp each, 2dp spacing.
+
     let days: Vec<&WeatherDay> = w.days.iter().skip(1).take(5).collect();
     if days.is_empty() {
         return;
@@ -397,7 +382,7 @@ fn paint_weather_hourly(
     }
     let _ = inst;
     let pad = canvas.u(16.0);
-    // Header: desc · temp left, place right, both at 14dp.
+
     let head_size = canvas.u(14.0);
     let head_cy = canvas.u(14.0) + line_height(head_size) * 0.5;
     canvas.text_at(
@@ -444,7 +429,7 @@ fn paint_weather_hourly(
     let lo = *temps.iter().min().unwrap_or(&0) as f32;
     let hi = *temps.iter().max().unwrap_or(&1) as f32;
     let span = (hi - lo).max(1.0);
-    // Lucid band: y in [62, 96]dp regardless of card height.
+
     let y_at = |t: i16| canvas.u(62.0) + (1.0 - (t as f32 - lo) / span) * canvas.u(34.0);
     let x_at = |i: usize| pad + col_w * (i as f32 + 0.5);
     let pts: Vec<(f32, f32)> = temps
@@ -452,7 +437,7 @@ fn paint_weather_hourly(
         .enumerate()
         .map(|(i, t)| (x_at(i), y_at(*t)))
         .collect();
-    // Smooth cubic through the points (Lucid PathSvg control points).
+
     if pts.len() >= 2 {
         let mut smooth: Vec<(f32, f32)> = Vec::new();
         for seg in 0..pts.len() - 1 {
@@ -552,7 +537,7 @@ fn paint_weather_detail(
     let _ = inst;
     let pad = canvas.u(20.0);
     let split = canvas.u(140.0);
-    // Left column, vertically centred: place, icon 54, temp 44, desc.
+
     let place_size = canvas.u(14.0);
     let temp_size = canvas.u(44.0);
     let desc_size = canvas.u(14.0);
@@ -606,7 +591,7 @@ fn paint_weather_detail(
         TextAnchor::Start,
         Some(col_w),
     );
-    // Vertical wavy divider at the split (Lucid LinearProgress rotated).
+
     canvas.wavy_vertical(
         split,
         canvas.u(20.0),
@@ -616,7 +601,7 @@ fn paint_weather_detail(
         canvas.u(18.0),
         with_alpha(style.ink, 0.22),
     );
-    // Facts column, vertically centred, 5dp spacing.
+
     let hi_lo = if let Some(d) = w.days.first() {
         let (mx, mn) = if ctx.data.use_celsius {
             (d.max_c, d.min_c)

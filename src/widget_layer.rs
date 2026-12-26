@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Translate widget display lists into scenes and pointer targets.
+
 #![allow(dead_code)]
 
 use std::io::Read;
@@ -56,18 +57,11 @@ mod visualiser;
 mod weather_fetch;
 
 pub const WIDGET_LAYER_NAMESPACE: &str = "bwliss-widgets";
-/// Sheets surface (panel/toolbar) on its own Overlay layer so the
-/// compositor frosts the desktop widgets beneath it (same-surface
-/// content can't be backdrop-blurred by the compositor).
+
 pub const WIDGET_SHEETS_LAYER_NAMESPACE: &str = "bwliss-widgets-sheets";
-/// Popup menu surface (desktop menu, widget menu, inline editor
-/// dropdowns and colour popup) mapped above the sheets surface so the
-/// compositor blurs the sheets and widgets behind every menu.
+
 pub const WIDGET_POPUP_LAYER_NAMESPACE: &str = "bwliss-widgets-popups";
-/// Desktop marquee (click-drag selection box) on its own Overlay layer.
-/// KitWM hardcodes this namespace as never-blurred: the box must stay a
-/// crisp translucent fill, not a frosted patch like the sheets. It also
-/// keeps an empty input region, so it never steals the drag itself.
+
 pub const WIDGET_SELECTION_LAYER_NAMESPACE: &str = "bwliss-widgets-selection";
 pub const WIDGET_WEATHER_INTERVAL: Duration = Duration::from_secs(10);
 pub const WIDGET_SYSTEM_INTERVAL: Duration = Duration::from_secs(2);
@@ -86,16 +80,12 @@ fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
 }
 const CAVA_MIN_BANDS: usize = 8;
 
-/// Translates widget paint output into Bwliss scenes and owns the bounded icon
-/// cache used for widget glyphs. Scene creation happens only on dirty frames.
 pub struct WidgetAdapter {
     pub input: input::WidgetInput,
     pub calendar: calendar::CalendarInput,
-    /// Output names for the options sheet's Screen section, set by the
-    /// wayland glue before each build.
+
     pub screens: Vec<String>,
-    /// Cards are not painted (widgets disabled or fullscreen-hidden);
-    /// sheets above an empty board still paint.
+
     pub board_hidden: bool,
     media_art: MediaArtResolver,
     covers: cover::CoverCache,
@@ -133,13 +123,10 @@ impl WidgetAdapter {
         }
     }
 
-    /// Records the output names for sheet geometry beside the primary.
     pub fn set_screens(&mut self, screens: Vec<String>) {
         self.screens = screens;
     }
 
-    /// Paints the board for one screen using Lucid's glass alpha and corner
-    /// scale from the active look configuration.
     #[allow(clippy::too_many_arguments)]
     pub fn paint_draw_lists(
         &mut self,
@@ -165,7 +152,6 @@ impl WidgetAdapter {
         )
     }
 
-    /// Paints the board with a frame of media motion supplied by the caller.
     #[allow(clippy::too_many_arguments)]
     pub fn paint_draw_lists_animated(
         &mut self,
@@ -245,10 +231,7 @@ impl WidgetAdapter {
         };
         ctx.screen_name = screen_name;
         ctx.primary_screen = primary_screen;
-        // Lucid `ShadowText` weights only apply as Flex variable axes:
-        // resolve the persisted family the way the renderer does. The
-        // brand bundle is always loaded by the renderer, so it counts
-        // as loaded here.
+
         let resolved_family =
             bwliss_shell::typography::resolve_sans_family(&look.font_family, true);
         ctx.shadow_text_flex = bwliss_shell::typography::is_flex_family(&resolved_family, true);
@@ -286,8 +269,6 @@ impl WidgetAdapter {
         }
     }
 
-    /// Paints and translates a board in one call. Palette/glass/corner changes
-    /// are inputs to this call; callers invoke it only when dirty.
     #[allow(dead_code, clippy::too_many_arguments)]
     pub fn build_scene(
         &mut self,
@@ -315,8 +296,6 @@ impl WidgetAdapter {
         )
     }
 
-    /// Paints and translates a board using `media_animation` for the current
-    /// frame of track/transport/progress motion.
     #[allow(clippy::too_many_arguments)]
     pub fn build_scene_animated(
         &mut self,
@@ -343,9 +322,7 @@ impl WidgetAdapter {
             scale,
             media_animation,
         );
-        // Single-scene merge for off-GPU callers: layer order is kept
-        // within each primitive batch (real scissor layering needs
-        // `build_layers_animated` + `render_layers`).
+
         for overlay in overlays {
             base.rects.extend(overlay.rects);
             base.shapes.extend(overlay.shapes);
@@ -355,16 +332,6 @@ impl WidgetAdapter {
         base
     }
 
-    /// Returns `(base, toolbar_scene, panel_chrome, panel_pages, panel_top)`
-    /// — the panel paints in three scenes so each gets its own hardware
-    /// scissor (see `sheet::paint_panel`).
-    ///
-    /// Backdrop blur is compositor-controlled: widget cards, the widget
-    /// panel and the right-click menus paint translucent glass only, and
-    /// KitWM frosts behind their alpha (layer Glass). The previous
-    /// in-app path cloned the whole desktop scene and ran a clipped
-    /// blur per frame — the drag lag (and occasional blur-pass crash)
-    /// this replaces.
     #[allow(clippy::too_many_arguments)]
     pub fn build_layers(
         &mut self,
@@ -391,8 +358,7 @@ impl WidgetAdapter {
             media_animation,
         );
         let mut base = self.scene_from_draw_lists(&lists, screen_w, screen_h, scale);
-        // Desktop icons paint under the widgets (and under the edit
-        // shade/dim spliced ahead of them below).
+
         let icons = self.paint_desktop_icons_scene(
             board,
             theme,
@@ -431,9 +397,6 @@ impl WidgetAdapter {
         );
         base.rects.splice(0..0, under.rects);
 
-        // The marquee paints into its own scene on the dedicated
-        // selection surface (see WIDGET_SELECTION_LAYER_NAMESPACE):
-        // KitWM never blurs that surface, unlike the sheets frost.
         let mut selection = Scene::new([0.0, 0.0, 0.0, 0.0]);
         if let Some(marquee) = &self.input.marquee {
             if marquee.dragging {
@@ -451,10 +414,6 @@ impl WidgetAdapter {
             surface_alpha,
         );
 
-        // Panel layers: chrome below, clipped paged content, then the
-        // footer/menus layer. `render_layers` scissors each one; merging
-        // them into a single scene would batch all pane text over the
-        // footer band (the old "footer is not opaque" bug).
         let mut overlay = Scene::new([0.0, 0.0, 0.0, 0.0]);
         let mut pages = Scene::new([0.0, 0.0, 0.0, 0.0]);
         let mut top = Scene::new([0.0, 0.0, 0.0, 0.0]);
@@ -472,8 +431,7 @@ impl WidgetAdapter {
             screen_name,
             surface_alpha,
         );
-        // The drag ghost belongs with the desktop widgets (same surface),
-        // not the sheets layer above them.
+
         sheet::paint_ghost(self, &mut base, board, data, theme, look, surface_alpha);
         let screens = self.screens.clone();
         let mut popup = Scene::new([0.0, 0.0, 0.0, 0.0]);
@@ -495,9 +453,6 @@ impl WidgetAdapter {
         (base, toolbar, overlay, pages, top, popup, selection)
     }
 
-    /// Returns `(desktop_widgets, sheets_overlay_layers)` — the sheets
-    /// scenes bottom-to-top (toolbar, panel chrome, clipped panel pages,
-    /// footer/menus) for a single `Renderer::render_layers` submission.
     #[allow(clippy::too_many_arguments)]
     pub fn build_layers_animated(
         &mut self,
@@ -539,9 +494,6 @@ impl WidgetAdapter {
         (base, layers)
     }
 
-    /// Converts display lists to a transparent Bwliss scene. Lists are painted
-    /// in ascending `z_order` (stable for equal keys); list visibility and
-    /// screen bounds are enforced without adding unsupported clipping.
     pub fn scene_from_draw_lists(
         &mut self,
         lists: &[WidgetDrawList],
@@ -573,7 +525,7 @@ impl WidgetAdapter {
             1.0
         };
         for list in ordered {
-            // Lucid's only mono widget face: Fetch terminal.
+
             let mono_text = list.kind == WidgetKind::Fetch && list.variant == "terminal";
             let media_fallback = (list.kind == WidgetKind::Media).then_some(self.fallback_ink);
             let mut image_rects: Vec<(f32, f32, f32, f32)> = Vec::new();
@@ -639,12 +591,6 @@ impl WidgetAdapter {
         scene
     }
 
-    // ------------------------------------------------------------------
-    // Additive wayland glue: pointer regions, actions, edit mode, sources
-    // ------------------------------------------------------------------
-
-    /// All pointer regions (media buttons, widget actions/tiles/day cells and
-    /// calendar card) for `wl_surface.set_input_region`.
     pub fn input_regions(&self) -> Vec<[i32; 4]> {
         let mut rects = self.input.regions();
         for rect in self.calendar.regions() {
@@ -655,18 +601,10 @@ impl WidgetAdapter {
         rects
     }
 
-    /// Regions for the desktop-widgets (Bottom) surface. This surface
-    /// keeps the full `regions()` semantics: the desktop-field grab
-    /// (bare-desktop presses for the context menu / deselect) and
-    /// edit-mode grabs route here. Sheets have their own Overlay
-    /// surface above it, which wins input while a sheet is open, so
-    /// the overlapping fullscreen conditions on this surface are
-    /// harmless.
     pub fn widget_input_regions(&self) -> Vec<[i32; 4]> {
         self.input_regions()
     }
 
-    /// Regions for the sheets surface (panel/menus/toolbar/drag grab).
     pub fn sheet_regions(&self) -> Vec<[i32; 4]> {
         self.input.sheet_regions()
     }
@@ -767,13 +705,10 @@ impl WidgetAdapter {
         self.input.context_target(x, y)
     }
 
-    /// Forces a live GitHub contributions fetch for `user` (background thread,
-    /// bounded output, graceful cache/offline fallback).
     pub fn request_github(&mut self, user: &str) -> bool {
         self.github.request(user)
     }
 
-    /// Throttled request used by polling loops (30 minute Lucid cadence).
     pub fn ensure_github(&mut self, board: &WidgetBoard) -> bool {
         let Some(user) = board.github_user() else {
             return false;
@@ -781,13 +716,11 @@ impl WidgetAdapter {
         self.github.ensure_recent(user)
     }
 
-    /// Advances the shared loading-indicator phase (shape steps).
     pub fn advance_loading(&mut self, dt: f32) {
         self.loading_t = (self.loading_t + dt.max(0.0) / 0.65) % 7.0;
         self.frame_seconds = (self.frame_seconds + dt.max(0.0)) % 3600.0;
     }
 
-    /// Advances all To-do / Up next spring animations.
     pub fn advance_todo_anims(&mut self, dt: f32, reduced: bool) -> bool {
         let mut active = false;
         for anim in self.todo_anims.values_mut() {
@@ -796,7 +729,6 @@ impl WidgetAdapter {
         active
     }
 
-    /// Drains finished GitHub fetches into `data.github`.
     pub fn poll_github(&mut self, data: &mut WidgetData) -> bool {
         let mut changed = false;
         while let Some(update) = self.github.poll() {
@@ -808,13 +740,10 @@ impl WidgetAdapter {
         changed
     }
 
-    /// Starts/restarts the shared cava process and applies new bar values to
-    /// `data.visualiser`. Safe to call every frame while visualisers are on
-    /// screen; does nothing and returns false if cava is unavailable.
     pub fn poll_visualiser(&mut self, data: &mut WidgetData, bands: usize, now: Instant) -> bool {
         let mut changed = false;
         if self.visualiser.ensure_running(bands) {
-            // Process is up (or already running at this band count).
+
         }
         if let Some(next) = self.visualiser.poll(now) {
             changed |= data.apply_visualiser(next);
@@ -999,15 +928,9 @@ impl WidgetAdapter {
                     TextAnchor::Center => SceneTextAnchor::Center,
                     TextAnchor::End => SceneTextAnchor::End,
                 };
-                // `max_width` is already folded into the string by widget_paint's
-                // `fit_text`; scene text items are single-line, so applying it as
-                // a wrap width here would risk an unwanted second line.
+
                 let _ = max_width;
-                // Lucid LText/ShadowText always use `Theme.fontFamily`
-                // (the configured sans): tabular figures are `tnum` on
-                // that sans, never a mono/display switch. The one mono
-                // exception in Lucid is the Fetch terminal variant
-                // (`font.family: "monospace"` in FetchWidget.qml).
+
                 let family = if mono_text {
                     FontFamily::Mono
                 } else {
@@ -1069,9 +992,7 @@ impl WidgetAdapter {
                     FontFamily::Icons,
                 );
                 if let Some(symbol) = scene.texts.last_mut() {
-                    // Lucid glance fills its weather glyphs (WeatherIcon
-                    // parts) and its context icon (`Icon { fill: 1 }`);
-                    // the outline variants wash out on a light wallpaper.
+
                     symbol.symbol_filled = matches!(
                         *name,
                         "play_arrow"
@@ -1464,9 +1385,7 @@ fn push_polyline(
         ];
         emitted |= push_polygon_shape(scene, &quad, color);
     }
-    // Round joins and caps: a disc of half-width radius at every vertex
-    // fills the wedge gaps between segment quads and rounds open ends
-    // (Lucid strokes use round line caps/joins).
+
     for (index, p) in points.iter().enumerate() {
         let joint = closed || (index > 0 && index + 1 < points.len());
         let cap = !closed && (index == 0 || index + 1 == points.len());
@@ -1588,9 +1507,6 @@ fn cache_base_home() -> Option<PathBuf> {
         None
     }
 }
-// ---------------------------------------------------------------------------
-// Media motion scheduling (track shape, play button morph, live progress)
-// ---------------------------------------------------------------------------
 
 fn cubic_bezier_ease(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     let x = if x.is_finite() {
@@ -1621,7 +1537,6 @@ fn cubic_bezier_ease(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     bezier((lo + hi) * 0.5, y1, y2)
 }
 
-/// Lucid `Theme.curveStandard = [0.2, 0, 0, 1, 1, 1]`.
 fn curve_standard(x: f32) -> f32 {
     cubic_bezier_ease(x, 0.2, 0.0, 0.0, 1.0)
 }
@@ -1643,9 +1558,6 @@ fn spatial_duration_secs(look: &LookConfig, base_ms: f32, reduced: bool) -> f32 
     }
 }
 
-/// Owns Lucid's media widget continuity state: the track's shape morph, the
-/// play button's circle/square morph, interpolated playback position with the
-/// 320 ms seek jump, and the flowing progress-wave clock.
 #[derive(Clone, Debug)]
 pub struct MediaAnimator {
     initialized: bool,
@@ -1764,9 +1676,6 @@ impl MediaAnimator {
         }
     }
 
-    /// Advances by `dt` seconds against the latest status snapshot. Returns
-    /// whether any painted motion value changed and the widget scene should be
-    /// rebuilt.
     pub fn advance(
         &mut self,
         dt: f32,
@@ -1784,8 +1693,6 @@ impl MediaAnimator {
         self.progress_enabled = progress_enabled;
         let mut changed = false;
 
-        // Continue motion already in flight across `dt`, up to the instant of
-        // the new snapshot.
         if self.playing && progress_enabled && dt > 0.0 {
             let previous = self.live_pos;
             let mut next = previous + f64::from(dt);
@@ -1844,7 +1751,6 @@ impl MediaAnimator {
         }
         self.refresh_display();
 
-        // Reconcile with the latest media snapshot.
         let key = media_track_key(media);
         let playing = media.is_some_and(|media| media.playing);
         let duration = media
@@ -1952,7 +1858,6 @@ impl MediaAnimator {
         self.pending_snap = true;
     }
 
-    /// True while the widget layer needs a foreground frame loop for media.
     pub fn is_animating(&self) -> bool {
         self.shape_active
             || self.play_active
@@ -1960,7 +1865,6 @@ impl MediaAnimator {
             || (self.playing && self.progress_enabled)
     }
 
-    /// Current frame snapshot handed to the widget painter.
     pub fn paint_animation(&self) -> Option<MediaAnimation> {
         if !self.initialized {
             return None;

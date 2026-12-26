@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Thermal widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `ThermalWidget.qml`: a centred detail column with a
-//! big tinted temperature head, equal-column stat rows over 4dp meters and
-//! content-width chips; 250-degree gauges with the value inside for rings;
-//! label-over-value tinted cells for compact.
+//! Painting for the Thermal widget kind (extracted from `extra.
 
 use super::*;
 
@@ -13,7 +8,6 @@ fn fmt_temp(v: Option<f32>) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-/// Lucid `tempTint`: error at 85+, warning at 72+, else the accent.
 fn temp_tint(ctx: &PaintContext<'_>, style: &Style, temp: Option<f32>) -> Rgba {
     match temp {
         Some(t) if t >= 85.0 => rgba(ctx.theme.error, 1.0),
@@ -25,7 +19,6 @@ fn temp_tint(ctx: &PaintContext<'_>, style: &Style, temp: Option<f32>) -> Rgba {
     }
 }
 
-/// Lucid `rpmShort`: fan speeds as "3.1k" over 1000.
 fn rpm_short(rpm: f32) -> String {
     if rpm >= 1000.0 {
         format!("{:.1}k", rpm / 1000.0)
@@ -34,7 +27,6 @@ fn rpm_short(rpm: f32) -> String {
     }
 }
 
-/// Lucid `gpuShort`: strip the NVIDIA/GeForce prefix and soften the suffix.
 fn gpu_short(name: &str) -> String {
     let mut out = name.trim().to_string();
     for prefix in ["NVIDIA GeForce ", "NVIDIA "] {
@@ -83,7 +75,7 @@ fn paint_stat_row(canvas: &mut Canvas, style: &Style, x: f32, y: f32, w: f32, st
             TextAnchor::Start,
             Some((col_w - canvas.u(8.0)).max(1.0)),
         );
-        // Meter: 4dp track with a fill of the same height (Lucid Meter).
+
         let my = y
             + line_height(canvas.u(9.0))
             + canvas.u(3.0)
@@ -213,8 +205,6 @@ fn paint_thermal_detail(
     }
     let mut y = ((canvas.h - total) * 0.5).max(pad);
 
-    // Header: big tinted temperature, GRAPHICS/PROCESSOR over the short
-    // name, and the power draw at the right.
     let (head_temp, head_tint) = if th.has_gpu() {
         (
             fmt_temp(th.gpu_temp_c),
@@ -404,9 +394,7 @@ fn paint_thermal_rings(
     for (i, g) in gauges.iter().enumerate() {
         let cx = canvas.u(10.0) + cell_w * i as f32 + cell_w * 0.5;
         let cy = top + d * 0.5;
-        // Lucid Gauge: 250-degree sweep with the gap at the bottom
-        // (startAngle -215 in Qt arc terms, i.e. 235deg clockwise from
-        // twelve in our convention), 7dp stroke on a 70dp face.
+
         canvas.gauge_arc(
             cx,
             cy,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Pure model types and command construction for Control Centre subviews.
+//! Pure model types and command construction for Control Centre.
 
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +50,6 @@ impl ControlCentreView {
         matches!(self, Self::Wifi | Self::Bluetooth | Self::NightLight)
     }
 
-    /// The subview a main-view block opens, if any.
     pub const fn for_block(kind: ControlCentreBlockKind) -> Option<Self> {
         match kind {
             ControlCentreBlockKind::Weather => Some(Self::Weather),
@@ -155,7 +154,6 @@ impl ControlCentreBlockKind {
         }
     }
 
-    /// Blocks that are a single piece (nothing to configure inside them).
     pub const fn whole(self) -> bool {
         matches!(
             self,
@@ -191,7 +189,6 @@ impl ControlCentreSlider {
     }
 }
 
-/// Roles a slider block can hold (standing or lying).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SliderRole {
@@ -318,8 +315,6 @@ impl WifiNetwork {
         }
     }
 
-    /// NetworkManager reports 0..1 in a few places and percentages in others,
-    /// matching Lucid's `pct(s)`.
     pub fn signal_percent(&self) -> u8 {
         if self.signal <= 1 {
             (self.signal as u16 * 100).min(100) as u8
@@ -354,7 +349,6 @@ impl WifiNetwork {
         }
     }
 
-    /// Parse `nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list`.
     pub fn parse_nmcli_list(text: &str) -> Vec<Self> {
         let mut out: Vec<Self> = Vec::new();
         for line in text.lines() {
@@ -434,8 +428,7 @@ pub struct WifiPasswordPrompt {
     pub reveal: bool,
     #[serde(default)]
     pub hidden: bool,
-    /// Shared edit caret/anchor byte indices into `input` (ephemeral UI
-    /// state, never serialized).
+
     #[serde(skip)]
     pub input_cursor: usize,
     #[serde(skip)]
@@ -562,7 +555,6 @@ impl BluetoothDevice {
         }
     }
 
-    /// Parse `bluetoothctl devices` lines (`Device AA:BB:CC:DD:EE:FF Name`).
     pub fn parse_bluetoothctl(text: &str, paired: bool) -> Vec<Self> {
         let mut out = Vec::new();
         for line in text.lines() {
@@ -661,8 +653,6 @@ impl AudioSink {
         }
     }
 
-    /// Parse `pactl -f json list sinks` (preferred, provides friendly
-    /// descriptions) with automatic fallback to `pactl list short sinks`.
     pub fn parse_pactl_sinks(text: &str) -> Vec<Self> {
         let trimmed = text.trim_start();
         if trimmed.starts_with('[') {
@@ -807,7 +797,6 @@ impl AudioStream {
         }
     }
 
-    /// Parse `pactl list short sink-inputs` lines.
     pub fn parse_pactl_streams(text: &str) -> Vec<Self> {
         let mut out = Vec::new();
         for line in text.lines() {
@@ -947,8 +936,6 @@ impl PowerActionKind {
         }
     }
 
-    /// Matching Lucid's `Power.powerPick`: lock and suspend act at once, the
-    /// session-ending actions need a second press to confirm.
     pub const fn requires_confirm(self) -> bool {
         !matches!(self, Self::Lock | Self::Suspend)
     }
@@ -1058,8 +1045,7 @@ impl WeatherReport {
     }
 
     pub fn desc_for_code(code: u16) -> &'static str {
-        // Bands follow Lucid `WeatherSource.descFor` thresholds; the
-        // wording stays Bwliss's.
+
         match code {
             0 => "Clear sky",
             1 => "Mainly clear",
@@ -1368,7 +1354,6 @@ impl ControlCentreModel {
         }
     }
 
-    /// Returns to the main view; `false` when already there.
     pub fn back(&mut self) -> bool {
         if self.view == ControlCentreView::Main {
             return false;
@@ -1377,8 +1362,6 @@ impl ControlCentreModel {
         true
     }
 
-    /// Loads the persisted PanelStudio layout (Bwliss JSON, then preferences
-    /// extra, then Lucid prefs read-only) and syncs custom tile states.
     pub fn reload_panel_config(&mut self) {
         self.panel = PanelConfig::load_default();
         self.custom_tile_states
@@ -1451,7 +1434,6 @@ impl ControlCentreModel {
         }
     }
 
-    /// Mutates the model's slider value and returns the command to run.
     pub fn set_slider_percent(
         &mut self,
         slider: ControlCentreSlider,
@@ -1515,13 +1497,11 @@ impl ControlCentreModel {
         }
     }
 
-    /// Clears the active slider drag (call on pointer release/cancel).
     pub fn finish_slider_drag(&mut self) {
         self.dragging = None;
         self.dragging_ext = None;
     }
 
-    /// Toggles mute for slider icons (master volume/mic, sink, stream).
     pub fn toggle_slider_mute(
         &mut self,
         slider: ControlCentreSlider,
@@ -1613,8 +1593,7 @@ impl ControlCentreModel {
     }
 
     pub fn save_studio_panel(&mut self, ok_notice: &str) {
-        // Model tests exercise real edit actions. Only the application may
-        // persist those actions to the signed-in user's configuration.
+
         #[cfg(not(test))]
         if let Err(err) = self.panel.save_default() {
             self.studio_notice = Some(format!("Could not save layout: {err}"));
@@ -1706,8 +1685,6 @@ impl ControlCentreModel {
         self.activate_target(ControlCentreTarget::WifiPasswordSubmit)
     }
 
-    /// Pure state transition for a clicked control. Mutates optimistic state
-    /// and returns a command for the caller to spawn in the background.
     pub fn activate_target(&mut self, target: ControlCentreTarget) -> Option<ControlCentreCommand> {
         match target {
             ControlCentreTarget::Main(hit) => self.activate_main_hit(hit),
@@ -2137,7 +2114,7 @@ impl ControlCentreModel {
                     self.close_studio_tools();
                 }
                 if previous_tiles != self.panel.tiles {
-                    // State belongs to the tile key, even across moves and undo.
+
                     self.custom_tile_states = self
                         .panel
                         .tiles
@@ -2170,7 +2147,7 @@ impl ControlCentreModel {
         for (i, network) in self.wifi_networks.iter_mut().enumerate() {
             network.connecting = i == index;
             if i != index {
-                // leave connected state as is; NetworkManager disconnects the old one
+
             }
         }
         let network = self.wifi_networks.get(index)?;
@@ -2215,7 +2192,7 @@ impl ControlCentreModel {
                 super::ControlTile::Sound => self.toggle_slider_mute(ControlCentreSlider::Volume),
             },
             super::ControlCentreHit::Quick(action) => match action {
-                // Lucid's header power button opens the power actions view.
+
                 super::QuickAction::PowerOff => {
                     self.open_view(super::ControlCentreView::Power);
                     None
@@ -2236,9 +2213,6 @@ impl ControlCentreModel {
         }
     }
 
-    /// Keyboard navigation for the control centre. Handles Tab/Shift+Tab focus
-    /// cycling, arrow adjustment of focused sliders/step controls, Enter/Space
-    /// activation and Escape (subview back, or closing the panel from main).
     pub fn handle_key(
         &mut self,
         key: ControlCentreKey,

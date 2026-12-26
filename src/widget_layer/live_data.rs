@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Pure widget data mapping, polling cadence and read-only cache helpers.
-use super::*;
+//! Pure widget data mapping, polling cadence and read-only cache.
 
-// ---------------------------------------------------------------------------
-// Live data scheduling helpers (pure and injectable for tests)
-// ---------------------------------------------------------------------------
+use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WidgetWeatherStamp {
@@ -50,8 +47,6 @@ impl WidgetPollState {
         }
     }
 
-    /// True when the local wall clock crossed a minute (or a second when any
-    /// clock widget displays seconds).
     pub fn clock_due(&mut self, unix_secs: i64) -> bool {
         if self.any_seconds {
             if unix_secs != self.last_second {
@@ -93,7 +88,6 @@ impl WidgetPollState {
         due
     }
 
-    /// GitHub's refresh cadence (Lucid uses 30 minutes).
     pub fn github_due(&mut self, now: Instant) -> bool {
         let due = now
             .checked_duration_since(self.last_github)
@@ -104,7 +98,6 @@ impl WidgetPollState {
         due
     }
 
-    /// Records a newly observed weather cache stamp; true only when it changed.
     pub fn weather_changed(&mut self, stamp: Option<WidgetWeatherStamp>) -> bool {
         if self.weather_stamp != stamp {
             self.weather_stamp = stamp;
@@ -122,7 +115,6 @@ pub fn unix_now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Replaces `slot` only when the new value differs; returns whether it did.
 pub fn replace_if_changed<T: PartialEq>(slot: &mut T, next: T) -> bool {
     if *slot != next {
         *slot = next;
@@ -132,8 +124,6 @@ pub fn replace_if_changed<T: PartialEq>(slot: &mut T, next: T) -> bool {
     }
 }
 
-/// Maps the shell's status media snapshot into the widget model. Album art,
-/// accent extraction and progress are not available from `playerctl` here.
 pub fn media_from_status(media: Option<&MediaStatus>) -> Option<MediaInfo> {
     let media = media?;
     let artist = if media.artist.trim().is_empty() && !media.player.trim().is_empty() {
@@ -172,11 +162,6 @@ pub fn battery_from_status(battery: Option<&BatteryStatus>) -> Option<BatteryInf
     })
 }
 
-/// Network detail model from the shared status snapshot. Address, gateway,
-/// VPN and internet-reachability are not collected by Bwliss's status
-/// worker yet, so they stay empty and the painter omits those facts.
-/// With `wifi_hide_name` the SSID never reaches the widget model: the
-/// connection reads as the bare status, matching the control centre.
 pub fn network_from_status(
     network: Option<&NetworkStatus>,
     wifi_hide_name: bool,
@@ -198,9 +183,6 @@ pub fn network_from_status(
     })
 }
 
-/// Quick-toggle states (Lucid `TogglesWidget.info`) from status + shell
-/// flags: DND snapshot, keep-awake idle flag, dark color mode and the
-/// night-light state (tracked by the control centre; default off here).
 pub fn toggles_from_status(
     status: &SystemStatus,
     dnd: bool,
@@ -318,8 +300,6 @@ pub fn toggles_from_status(
     ]
 }
 
-/// Hex colour for a PaletteCopy target id: 0..6 are the six roles, 100+i
-/// walks the accent tonal ramp, 200+fi*8+si walks a scheme family.
 pub fn palette_hex_for(theme: &ThemePalette, id: usize) -> Option<String> {
     let rgb = if id < 6 {
         let secondary_fill = lucid_container_fill(
@@ -362,7 +342,6 @@ pub fn palette_hex_for(theme: &ThemePalette, id: usize) -> Option<String> {
     Some(rgb_to_hex(rgb))
 }
 
-/// Launcher query prefix for a Search widget mode (`""` opens plain).
 pub fn launcher_query_for_search_mode(mode: &str) -> &'static str {
     match mode {
         "web" => "?",
@@ -374,8 +353,6 @@ pub fn launcher_query_for_search_mode(mode: &str) -> &'static str {
     }
 }
 
-/// Next photo frame index for PhotoNext: the click-through override when
-/// present, otherwise the rotating pick, advanced by one (wrapping).
 pub fn next_photo_index(
     count: usize,
     now_secs: i64,
@@ -391,7 +368,6 @@ pub fn next_photo_index(
     Some((current + 1) % count)
 }
 
-/// Flips one todo item, returning the updated list (Lucid `items` order).
 pub fn todo_toggled(items: Vec<TodoItem>, at: usize) -> Option<Vec<TodoItem>> {
     let mut items = items;
     let item = items.get_mut(at)?;
@@ -399,7 +375,6 @@ pub fn todo_toggled(items: Vec<TodoItem>, at: usize) -> Option<Vec<TodoItem>> {
     Some(items)
 }
 
-/// Pushes one todo item to the back of the list (Lucid "later").
 pub fn todo_later(items: Vec<TodoItem>, at: usize) -> Option<Vec<TodoItem>> {
     let mut items = items;
     if at >= items.len() {
@@ -410,7 +385,6 @@ pub fn todo_later(items: Vec<TodoItem>, at: usize) -> Option<Vec<TodoItem>> {
     Some(items)
 }
 
-/// Dock pinned apps as shortcut-widget entries.
 pub fn shortcuts_from_pinned(pinned: &[bwliss_shell::dock::PinnedApp]) -> Vec<ShortcutApp> {
     pinned
         .iter()
@@ -422,7 +396,6 @@ pub fn shortcuts_from_pinned(pinned: &[bwliss_shell::dock::PinnedApp]) -> Vec<Sh
         .collect()
 }
 
-/// Pure parser for Lucid's cached GitHub answer (`~/.cache/lucid/github-<user>.json`).
 pub fn parse_cached_github(bytes: &[u8], user: &str) -> Option<GithubStatus> {
     if user.trim().is_empty() {
         return None;
@@ -431,8 +404,6 @@ pub fn parse_cached_github(bytes: &[u8], user: &str) -> Option<GithubStatus> {
     matches!(status, GithubStatus::Ready(_)).then_some(status)
 }
 
-/// Read-only, bounded cache lookup for one GitHub widget user. Never fetches
-/// from the network and never writes the cache.
 pub fn load_cached_github_from(path: &Path, user: &str) -> Option<GithubStatus> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_GITHUB_BYTES {
@@ -472,9 +443,6 @@ pub fn cached_github_path(user: &str) -> Option<PathBuf> {
     )
 }
 
-/// Pure action target helper for the future wayland glue: only GitHub profile
-/// actions have a well-defined external URL in Lucid. Clock/Weather/Glance/
-/// SystemMetric actions are shell surfaces the glue handles directly.
 pub fn widget_action_url(uid: &str, action: WidgetAction, board: &WidgetBoard) -> Option<String> {
     match action {
         WidgetAction::GithubProfile => {
@@ -489,8 +457,6 @@ pub fn widget_action_url(uid: &str, action: WidgetAction, board: &WidgetBoard) -
     }
 }
 
-/// Opens the widget's GitHub profile with `xdg-open`, detached and without
-/// blocking the render loop. Returns false for invalid users or spawn errors.
 pub fn open_github_profile(uid: &str, board: &WidgetBoard) -> bool {
     let Some(url) = widget_action_url(uid, WidgetAction::GithubProfile, board) else {
         return false;

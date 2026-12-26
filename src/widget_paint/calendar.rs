@@ -3,10 +3,6 @@
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Calendar
-// ---------------------------------------------------------------------------
-
 pub fn paint_calendar(
     canvas: &mut Canvas,
     inst: &WidgetInstance,
@@ -85,7 +81,7 @@ pub fn paint_calendar_month(
             None,
         );
         if cal.hovered {
-            // Lucid IconButton xs: 30dp button, 18dp icon, icon always dim.
+
             let btn = canvas.u(30.0);
             let right_x = gx + grid_w;
             let next_rect = WidgetBounds {
@@ -252,7 +248,7 @@ pub fn paint_calendar_month(
         }
         let selected = cal.selected_day == Some((day.year, day.month, day.day));
         if selected && !day.today {
-            // Lucid picked fill: a circle of cell - 4dp.
+
             canvas.circle(
                 cx,
                 cy,
@@ -261,10 +257,9 @@ pub fn paint_calendar_month(
             );
         }
         if day.today {
-            // Lucid today pentagon is exactly cell-sized (scaled by hover).
+
             let shape_size = cell * today_scale;
-            // Lucid's MonthView draws the pure pentagon (no morph target);
-            // blending toward the circle fattened it past the reference.
+
             let raw = shape_outline_points(
                 MaterialShape::Pentagon,
                 MaterialShape::Circle,
@@ -355,8 +350,7 @@ pub fn paint_calendar_week(
     );
     let days = week_cells(now, ctx.data.week_starts_monday, &ctx.data.agenda_marks);
     let col_w = inner_w / 7.0;
-    // Lucid week cells are a fixed 72dp; the label/number/dot column is
-    // centred in the cell with 2dp spacing (dot space always reserved).
+
     let cell_h = canvas.u(72.0);
     let title_bottom = margin + line_height(title_size);
     let y0 = (canvas.h - margin - cell_h).max(title_bottom + canvas.u(8.0));
@@ -416,7 +410,7 @@ pub fn paint_calendar_week(
             None,
         );
         if day.marked {
-            // Lucid: the mark keeps the accent hue unless today (on-accent).
+
             let dot_color = if day.today {
                 style.fg_accent
             } else {
@@ -455,7 +449,7 @@ pub fn paint_calendar_today(canvas: &mut Canvas, style: &Style, ctx: &PaintConte
     let month_size = canvas.u(13.0);
     let base_y = canvas.h - canvas.u(16.0) - line_height(month_size) * 0.5;
     let month = now.month_name();
-    // labelLarge carries the role weight 560 (Lucid sets no override).
+
     canvas.text_at(
         canvas.u(20.0),
         base_y,
@@ -538,8 +532,7 @@ pub fn paint_calendar_agenda(canvas: &mut Canvas, style: &Style, ctx: &PaintCont
     let row_gap = canvas.u(3.0);
     let max_rows = (((available + row_gap) / (row_h + row_gap)).floor() as usize).max(1);
     if events.is_empty() {
-        // Lucid pins the empty column directly under the header
-        // (18dp top padding, 6dp spacing), it does not centre it.
+
         let icon_cy = list_y + canvas.u(18.0) + canvas.u(15.0);
         canvas.icon_centered(
             "event_available",

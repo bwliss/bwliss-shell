@@ -114,7 +114,6 @@ pub fn build_rows(
     rows
 }
 
-/// Measures the height of a collapsed group card plus its stacked peek plates.
 pub fn group_head_height(
     group: &ShadeGroup,
     prefs: &NotificationPrefs,
@@ -309,7 +308,6 @@ pub fn build_shade(
     let mut chrome = Scene::new([0.0, 0.0, 0.0, 0.0]);
     let mut hits: Vec<(HitBox, NotifyHit)> = Vec::new();
 
-    // Modal barrier closes the shade when clicking outside it.
     hits.push((
         HitBox {
             x: 0.0,
@@ -476,7 +474,7 @@ pub fn build_shade(
         panel_surface(theme, look),
         panel_outline(theme),
     );
-    // Empty panel surface swallows clicks without closing the shade.
+
     hits.push((
         HitBox {
             x: panel_x,
@@ -764,7 +762,6 @@ pub fn build_shade(
     let mut shade_rects = Vec::new();
     let card_x = panel_x + pad;
 
-    // Leaving cards render beneath live rows while sliding/fading out.
     for leaving in &state.shade_leaving {
         let progress = leaving.progress.clamp(0.0, 1.0);
         if progress >= 1.0 {
@@ -919,8 +916,7 @@ pub fn build_shade(
             );
         }
     } else {
-        // Static tonal sheets give the stack depth. Only the exposed
-        // edges show below the opaque front card.
+
         let plate_tint_1 = rgba(theme.surface_container_high, 0.88);
         let plate_tint_2 = rgba(theme.surface_container_highest, 0.72);
         let plate_border = rgba(theme.outline_variant, 0.20);
@@ -1733,7 +1729,6 @@ pub fn build_shade(
         }
     }
 
-    // Auto-hiding hover-grow scrollbar matching the media dialog lyrics rail.
     let mut scrollbar_track = None;
     if list_content_needed > viewport_h + 0.5 && viewport_h > look.dp(24.0) {
         let track_inset = look.dp(4.0);
@@ -1778,7 +1773,6 @@ pub fn build_shade(
         }
     }
 
-    // Footer separator and Clear all action button.
     chrome.round_rect(
         panel_x + pad,
         footer_y,
@@ -1847,7 +1841,6 @@ pub fn build_shade(
         TextAnchor::Center,
     );
 
-    // Flattened scene for geometry tests. The renderer composites each layer separately.
     let mut scene = background.clone();
     let mut clipped_content = Scene::new([0.0; 4]);
     clipped_content.append_transformed(&content, (0.0, 0.0), 1.0);

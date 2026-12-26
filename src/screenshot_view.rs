@@ -1,5 +1,5 @@
-//! Maps Lucidshot draw lists onto Bwliss scene primitives.
 // SPDX-License-Identifier: MPL-2.0
+//! Maps Lucidshot draw lists onto Bwliss scene primitives.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -31,9 +31,7 @@ fn cached_image_asset(source: &str) -> Option<Arc<bwliss_shell::icons::IconAsset
         }
     }
     let bytes = std::fs::read(path).ok()?;
-    // Icon-sized decode (the raster decoder caps at 512). This path only
-    // serves thumbnails and pins now: the frozen frame bypasses the icon
-    // atlas entirely (see `overlay_scene`), so it is never shrunk to this.
+
     let asset = Arc::new(bwliss_shell::icons::decode_raster_asset(&bytes, 512).ok()?);
     if let Ok(mut map) = cache.lock() {
         if map.len() > 16 {
@@ -59,24 +57,12 @@ pub fn frozen_pixels(image: &FrozenImage) -> Cow<'_, [u8]> {
     Cow::Owned(pixels)
 }
 
-/// Where the target's frozen backdrop texture belongs, in logical pixels:
-/// the rect plus corner radius from the frozen-frame draw item.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BackdropPlacement {
     pub rect: [f32; 4],
     pub radius: f32,
 }
 
-/// Maps the overlay draw list to a scene, keeping the frozen frame out of
-/// the icon atlas. The target owns the backdrop at capture resolution
-/// (see `Renderer::set_backdrop`), so the frozen `Image` item is reported
-/// as a [`BackdropPlacement`] instead of being decoded through the icon
-/// decoder, which caps raster assets at 512px and left the whole screen
-/// upscaled and pixelated. In the markup preview the placement is the
-/// centred selection, and the full-screen dim/shadow rects that precede
-/// the image in the draw list — drawn under the backdrop by the renderer,
-/// so they could no longer sit over it — are clipped to the area outside
-/// the selection first.
 pub fn overlay_scene(overlay: &OverlayScene, state: &OverlayState) -> (Scene, BackdropPlacement) {
     let frozen_source = state.frozen_path.to_string_lossy();
     let frozen_index = overlay.items.iter().position(|item| {
@@ -146,7 +132,7 @@ pub fn overlay_scene(overlay: &OverlayScene, state: &OverlayState) -> (Scene, Ba
                     continue;
                 }
                 if is_shadow {
-                    // Only the sliver below the picture stays outside it.
+
                     let top = sel.y + sel.h;
                     let bottom = *y + *h;
                     if bottom > top && *w > 0.0 {
@@ -169,13 +155,10 @@ pub fn overlay_scene(overlay: &OverlayScene, state: &OverlayState) -> (Scene, Ba
     (shot_items_scene(&items), placement)
 }
 
-/// Maps a bare shot draw list (recording HUD, pin board, indicator) into a
-/// transparent Bwliss scene without touching the frozen backdrop.
 pub fn shot_items_scene(items: &[ShotDrawItem]) -> Scene {
     shot_items_scene_inner(items, false)
 }
 
-/// Paint a shot card, whose polyline is the lifetime indicator.
 pub fn shot_card_items_scene(items: &[ShotDrawItem]) -> Scene {
     shot_items_scene_inner(items, true)
 }
@@ -196,9 +179,7 @@ fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
                 if *w > 0.0 && *h > 0.0 && *alpha > 0.0 {
                     if let Some(asset) = cached_image_asset(source) {
                         scene.image_rounded(*x, *y, *w, *h, *radius, asset, *alpha);
-                        // Lucid's ShotCard still uses PreserveAspectCrop:
-                        // its thumb box height is clamped, so sampling
-                        // the whole asset would stretch the capture.
+
                         scene.cover_crop_last_image();
                     }
                 }
@@ -276,12 +257,7 @@ fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
                 alpha,
                 fill,
             } => {
-                // Producers pass the em-box top (centre − size/2); that is
-                // libglint's Icons-family convention too (glyphs are
-                // centred in the em — see render::TextItem), so pass it
-                // through unchanged. Vertical centring of Material
-                // Symbols is owned by libglint's symbol path, shared by
-                // every consumer.
+
                 scene.text_anchored(
                     *x + *size * 0.5,
                     *y,
@@ -312,9 +288,6 @@ fn shot_items_scene_inner(items: &[ShotDrawItem], shot_card: bool) -> Scene {
     scene
 }
 
-// Shot-card lifetime rings use 48 segments. Draw one continuous outline so
-// translucent, antialiased edges are composited once instead of overlapping
-// dozens of circular stamps.
 fn push_smooth_ring(scene: &mut Scene, path: &[Point], width: f32, color: [f32; 4]) -> bool {
     use bwliss_shell::shapes::{Cubic, ShapeGeometry};
     if !width.is_finite()
@@ -476,8 +449,7 @@ mod tests {
         let palette = ThemePalette::default();
         let overlay = build_overlay_scene(&state, &palette, &lookup);
         let (scene, placement) = overlay_scene(&overlay, &state);
-        // The frozen frame is the target backdrop, never an atlas image:
-        // full-viewport placement at the capture's logical size.
+
         assert_eq!(
             placement,
             BackdropPlacement {
@@ -516,7 +488,7 @@ mod tests {
             layout,
         };
         let (scene, placement) = overlay_scene(&overlay, &state);
-        // No frozen item: placement falls back to the full viewport.
+
         assert_eq!(placement.rect, [0.0, 0.0, 2.0, 1.0]);
         assert!(scene.rects.len() >= 10);
         assert!(scene.shapes.is_empty());
@@ -528,10 +500,7 @@ mod tests {
 
     #[test]
     fn frozen_frame_with_real_file_never_becomes_an_atlas_image() {
-        // A real, decodable freeze file at the state's frozen path must
-        // still not reach the icon atlas: the target backdrop owns it at
-        // capture resolution. (Through the atlas it was capped at 512px
-        // and upscaled over the whole screen.)
+
         let path =
             std::env::temp_dir().join(format!("bwliss-shot-view-test-{}.png", std::process::id()));
         let pixels = vec![200u8, 120, 40, 255].repeat(64 * 36);
@@ -567,14 +536,10 @@ mod tests {
         let overlay = build_overlay_scene(&state, &palette, &lookup);
         let (scene, placement) = overlay_scene(&overlay, &state);
 
-        // The backdrop texture is placed exactly on the centred picture,
-        // with the draw list's corner radius.
         assert_eq!(placement.rect, [240.0, 120.0, 800.0, 400.0]);
         assert_eq!(placement.radius, lookup.rad(16.0).max(8.0));
         assert!(scene.images.is_empty());
 
-        // The dim rect now surrounds the picture instead of covering it,
-        // and the offset shadow survives only as the strip below it.
         let has_rect = |x: f32, y: f32, w: f32, h: f32| {
             scene
                 .rects

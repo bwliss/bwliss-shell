@@ -4,10 +4,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Calculator (safe recursive-descent parser, mirrors Lucid DockCalc.qml)
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum CalcToken {
     Num(f64),
@@ -260,9 +256,6 @@ pub fn format_calc_number(value: f64) -> Option<String> {
     Some(text)
 }
 
-/// Evaluate a calculator expression safely (no `eval`). Returns `None` when the
-/// input is not a complete, finite arithmetic expression. A leading `=` forces
-/// bare numbers/constants through, matching Lucid's `DockCalc.evaluate`.
 #[must_use]
 pub fn evaluate_calculator(source: &str) -> Option<String> {
     let trimmed = source.trim();

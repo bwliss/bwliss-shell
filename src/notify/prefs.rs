@@ -3,16 +3,11 @@
 
 use super::*;
 
-/// Effective Lucid notification preferences consumed by the store and UI.
-///
-/// Defaults match `Prefs.qml`. Values from the read-only Lucid preferences
-/// file and `preferences.extra` are validated and clamped to the Lucid control
-/// ranges; Bwliss `preferences.extra` overrides Lucid defaults/config.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NotificationPrefs {
     pub toast_enabled: bool,
     pub toast_max_visible: usize,
-    /// Default popup timeout in seconds.
+
     pub toast_timeout: u32,
     pub toast_use_app_timeout: bool,
     pub toast_critical_sticky: bool,
@@ -73,8 +68,7 @@ impl Default for NotificationPrefs {
 }
 
 impl NotificationPrefs {
-    /// Overlay valid fields from a Lucid/Bwliss JSON object onto `self`.
-    /// Missing or wrong-typed fields keep the current value.
+
     pub fn apply_object(&mut self, object: &JsonMap<String, JsonValue>) -> bool {
         let before = self.clone();
         if let Some(value) = pref_bool(object, KEY_TOAST_ENABLED) {
@@ -190,7 +184,6 @@ impl NotificationPrefs {
         *self != before
     }
 
-    /// Whether quiet hours are active at the given local minute-of-day.
     pub fn quiet_window_active(&self, minute_of_day: u16) -> bool {
         if !self.quiet_hours || self.quiet_from == self.quiet_to {
             return false;
@@ -203,7 +196,6 @@ impl NotificationPrefs {
         }
     }
 
-    /// Parsed list of applications muted from notifications.
     pub fn muted_app_names(&self) -> Vec<String> {
         self.notif_muted_apps
             .split(',')
@@ -213,13 +205,11 @@ impl NotificationPrefs {
             .collect()
     }
 
-    /// Whether notifications from `app` are currently muted.
     pub fn is_app_muted(&self, app: &str) -> bool {
         let app = app.trim();
         !app.is_empty() && self.muted_app_names().iter().any(|name| name == app)
     }
 
-    /// Return a copy with `app` muted or unmuted, matching `Prefs.setMuted`.
     pub fn with_app_muted(&self, app: &str, muted: bool) -> Self {
         let app = app.replace(',', " ").trim().to_owned();
         if app.is_empty() {
@@ -235,7 +225,6 @@ impl NotificationPrefs {
         next
     }
 
-    /// Return a copy with `app` recorded in the seen applications list.
     pub fn with_app_seen(&self, app: &str) -> Self {
         let name = app.replace(',', " ").trim().to_owned();
         if name.is_empty() {
@@ -259,33 +248,26 @@ impl NotificationPrefs {
         next
     }
 
-    /// Overlay Bwliss `preferences.extra` overrides onto `self`.
     pub fn apply_extra(&mut self, extra: &JsonMap<String, JsonValue>) -> bool {
         self.apply_object(extra)
     }
 
-    /// Resolve effective preferences from the read-only Lucid config file and
-    /// Bwliss `preferences.extra` overrides.
     pub fn load(extra: &JsonMap<String, JsonValue>) -> Self {
         let mut prefs = Self::from_lucid_config();
         prefs.apply_extra(extra);
         prefs
     }
 
-    /// Resolve effective preferences for a loaded Bwliss `Preferences` value.
     pub fn from_preferences(prefs: &crate::preferences::Preferences) -> Self {
         Self::load(&prefs.extra)
     }
 
-    /// Built-in Lucid defaults overlaid with Bwliss extra overrides only.
     pub fn from_extra(extra: &JsonMap<String, JsonValue>) -> Self {
         let mut prefs = Self::default();
         prefs.apply_extra(extra);
         prefs
     }
 
-    /// Read read-only Lucid `lucidprefs/prefs.json` beneath `$HOME` and apply
-    /// its recognized notification fields over the built-in defaults.
     pub fn from_lucid_config() -> Self {
         let Some(home) = env::var_os("HOME").filter(|value| !value.is_empty()) else {
             return Self::default();
@@ -297,7 +279,6 @@ impl NotificationPrefs {
         Self::from_lucid_path(&home.join(".config/quickshell/lucidprefs/prefs.json"))
     }
 
-    /// Testable variant of [`Self::from_lucid_config`] for an explicit path.
     pub fn from_lucid_path(path: &Path) -> Self {
         match read_lucid_prefs_bounded(path) {
             Some(bytes) => Self::from_lucid_bytes(&bytes),
@@ -305,8 +286,6 @@ impl NotificationPrefs {
         }
     }
 
-    /// Parse Lucid prefs JSON bytes over built-in defaults. Malformed or
-    /// non-object input yields defaults.
     pub fn from_lucid_bytes(bytes: &[u8]) -> Self {
         let mut prefs = Self::default();
         if let Ok(JsonValue::Object(object)) = serde_json::from_slice::<JsonValue>(bytes) {
@@ -315,34 +294,24 @@ impl NotificationPrefs {
         prefs
     }
 
-    /// Default popup timeout in milliseconds from `toastTimeout`.
     pub fn timeout_ms(&self) -> u32 {
         self.toast_timeout.saturating_mul(1_000).min(MAX_TIMEOUT_MS)
     }
 
-    /// Effective visible popup limit (`toastMaxVisible`, clamped 1..=6).
     pub fn popup_limit(&self) -> usize {
         self.toast_max_visible
             .clamp(TOAST_MAX_VISIBLE_MIN, TOAST_MAX_VISIBLE_MAX)
     }
 
-    /// Effective popup body line limit (`toastBodyLines`, clamped 1..=10).
     pub fn body_lines(&self) -> usize {
         self.toast_body_lines
             .clamp(TOAST_BODY_LINES_MIN, TOAST_BODY_LINES_MAX)
     }
 
-    /// Effective history bound (`notifMaxHistory`, at least 1 for the store).
     pub fn history_limit(&self) -> usize {
         self.notif_max_history.max(1)
     }
 
-    /// Resolve a notification's popup timeout with Lucid's `toastMsFor` rules:
-    ///
-    /// * `toastCriticalSticky` makes critical notifications sticky.
-    /// * An application timeout of `0` is always sticky.
-    /// * Positive app timeouts are used only when `toastUseAppTimeout` is on.
-    /// * Otherwise `toastTimeout` seconds applies.
     pub fn timeout_ms_for(&self, expire_timeout: i32, urgency: Urgency) -> u32 {
         if self.toast_critical_sticky && urgency == Urgency::Critical {
             return 0;

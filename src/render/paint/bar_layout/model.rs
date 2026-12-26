@@ -3,23 +3,19 @@
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Bar
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarHit {
     Launcher,
     Configure,
     Media,
     Workspace(u32),
-    /// The workspaces module's row background (not a specific cell).
+
     Workspaces,
     Notifications,
     System,
     KeyboardLayout,
     Clock,
-    /// A visible system-tray item by index in the bar model's tray list.
+
     Tray(usize),
     Window,
     Apps,
@@ -27,7 +23,6 @@ pub enum BarHit {
     Power,
 }
 
-/// Bluetooth presentation state encoded for the bar icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarBluetooth {
     Off,
@@ -35,7 +30,6 @@ pub enum BarBluetooth {
     Connected,
 }
 
-/// Audio presentation tier shown by the bar volume icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarAudio {
     Muted,
@@ -43,7 +37,6 @@ pub enum BarAudio {
     Normal,
 }
 
-/// Battery presentation tier shown by the bar battery icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarBattery {
     Charging,
@@ -53,9 +46,6 @@ pub enum BarBattery {
     Low,
 }
 
-/// Display-ready system status derived from a live snapshot in `wayland`.
-/// `None` means the subsystem is unknown or its tool is unavailable, which the
-/// bar paints as a faded icon rather than hiding the slot or faking a state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BarStatus {
     pub network_connected: Option<bool>,
@@ -63,31 +53,29 @@ pub struct BarStatus {
     pub bluetooth: Option<BarBluetooth>,
     pub audio: Option<BarAudio>,
     pub audio_percent: Option<u8>,
-    /// Default capture-source percent; `None` when unknown.
+
     pub mic_percent: Option<u8>,
-    /// Mic muted, counting a 0% capture volume as muted (Lucid).
+
     pub mic_muted: bool,
     pub battery: Option<BarBattery>,
     pub battery_percent: Option<u8>,
 }
 
-/// Split clock fields for Lucid's bar clock faces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BarClock {
-    /// Hour text, already formatted for 12/24h (`"3"` or `"15"`).
+
     pub hour: String,
     pub minute: String,
     pub second: String,
-    /// Locale meridiem (`"AM"` / `"PM"`), shown when `clock24h` is off.
+
     pub ampm: String,
-    /// Optional weekday prefix for non-numeric date formats.
+
     pub day: String,
-    /// Formatted date (`"12/18/26"` for `clockDateFormat=numeric`).
+
     pub date: String,
     pub second_odd: bool,
 }
 
-/// Media metadata shown by the bar's media pill.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BarMedia {
     pub player: String,
@@ -96,8 +84,6 @@ pub struct BarMedia {
     pub artist: String,
 }
 
-/// One resolved system-tray slot prepared by the shell. The icon asset is
-/// already rasterized (SNI pixmap or themed icon lookup) for immediate drawing.
 #[derive(Clone, Debug)]
 pub struct BarTrayItem {
     pub key: String,
@@ -127,7 +113,7 @@ impl PartialEq for BarTrayItem {
 
 #[derive(Clone, Debug)]
 pub struct BarModel {
-    /// Logical width of the layer surface (the output width).
+
     pub width: f32,
     pub hover: Option<BarHit>,
     pub pressed: Option<BarHit>,
@@ -135,39 +121,37 @@ pub struct BarModel {
     pub date: String,
     pub clock: Option<BarClock>,
     pub workspaces: WorkspaceBar,
-    /// Resolved logo-colour tint for the compact glyph; `None` keeps on-surface.
+
     pub mark_tint: Option<[u8; 3]>,
     pub status: BarStatus,
     pub media: Option<BarMedia>,
-    /// Decoded cover art for the current media item, when available.
+
     pub media_art: Option<Arc<IconAsset>>,
     pub media_progress: f32,
     pub media_rotation: f32,
     pub media_can_previous: bool,
     pub media_can_next: bool,
-    /// System tray entries in display order (empty when no tray or disabled).
+
     pub tray: Vec<BarTrayItem>,
-    /// Unread notification count for the bell badge (`0` hides the badge).
+
     pub notif_unread: u32,
-    /// Whether any notification is critical (badge uses the error colour).
+
     pub notif_critical: bool,
-    /// Do-not-disturb state (bell shows the silenced icon).
+
     pub notif_dnd: bool,
     pub weather: Option<WeatherInfo>,
-    /// Active xkb layout label (`"US"`) from Kit, when available.
+
     pub keyboard_layout: Option<String>,
-    /// Focused window title for the optional window module.
+
     pub active_window: Option<String>,
-    /// App icon for the focused window (matching the dock lookup).
+
     pub active_window_icon: Option<Arc<IconAsset>>,
-    /// Whether a privacy-sensitive device is active (screenshot/recording).
+
     pub privacy_active: bool,
-    /// Animated tray tooltip frame (libglint `TooltipTracker` output);
-    /// `None` when no tray tooltip is on screen.
+
     pub tip: Option<BarTip>,
 }
 
-/// Tray tooltip paint data for one frame (motion from the tracker).
 #[derive(Clone, Debug)]
 pub struct BarTip {
     pub title: String,
@@ -210,24 +194,16 @@ impl BarModel {
     }
 }
 
-/// Layer-surface metrics derived from `LookConfig` (bar style and scale).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BarSurfaceMetrics {
-    /// Height of the layer surface. For `full` this includes the hanging
-    /// bottom corner flares below the strip; for a notch whose modules meet
-    /// the screen sides it includes the fillets hanging below them.
+
     pub layer_height: f32,
-    /// Visible strip height (`Theme.dp(barHeight)` in every style).
+
     pub strip_height: f32,
     pub top_margin: f32,
     pub exclusive_zone: f32,
 }
 
-/// Computes the layer surface geometry Lucid uses for the supplied look.
-/// `shell.qml` anchors the bar flush for full and notch (`effectiveBarTopMargin`
-/// is 0), reserves `dp(barHeight) + shellGap` unless the bar auto-hides, is
-/// disabled, or has no module switched on, and gives the surface room for
-/// whatever hangs below the strip.
 pub fn bar_surface_metrics(look: &LookConfig) -> BarSurfaceMetrics {
     let strip = look.full_strip_height();
     let exclusive_zone =
@@ -258,12 +234,6 @@ pub fn bar_surface_metrics(look: &LookConfig) -> BarSurfaceMetrics {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Lucid bar layout: one settings-driven engine for full, island and notch
-// ---------------------------------------------------------------------------
-
-/// Text advance estimate tuned for the bundled Google Sans Flex at bar sizes.
-/// Tracking follows `LText` (label roles add 0.2 px/char).
 pub fn full_text_width(text: &str, size: f32, tracking: f32) -> f32 {
     let mut width = 0.0;
     for ch in text.chars() {
@@ -316,7 +286,6 @@ pub struct FullWorkspaceMetrics {
     pub dot_gap: f32,
 }
 
-/// Lucid `Workspaces.qml` cell geometry.
 pub fn full_workspace_metrics(look: &LookConfig) -> FullWorkspaceMetrics {
     let compact_height = look.full_strip_height();
     let cell_inset = look.bar_dp(4.0);
@@ -334,11 +303,6 @@ pub fn full_workspace_metrics(look: &LookConfig) -> FullWorkspaceMetrics {
     }
 }
 
-/// `barCount = Math.max(Prefs.workspacesShown, highestWorkspaceId)`.
-/// Kit reports every defined tag, empty ones included, so the
-/// highest id only counts workspaces that are occupied or focused:
-/// empty trailing tags must not inflate the pill past the user's
-/// configured count, while occupied/focused ones always stay visible.
 pub fn full_workspace_slot_count(workspaces: &WorkspaceBar, look: &LookConfig) -> usize {
     let highest = workspaces
         .workspaces
@@ -376,11 +340,11 @@ pub struct FullWorkspaceSlot {
     pub index: usize,
     pub focused: bool,
     pub occupied: bool,
-    /// Animated slot cell `(x, row_y, slot_width, cell_height)`.
+
     pub slot: Rect,
-    /// Full-height module hit area for this slot.
+
     pub hit: Rect,
-    /// `cellSize × cellSize` form box inside the (possibly grown) slot.
+
     pub form: Rect,
     pub mark_size: f32,
 }
@@ -413,7 +377,7 @@ pub enum SystemPartKind {
 pub struct SystemPart {
     pub kind: SystemPartKind,
     pub rect: Rect,
-    /// Group rect for the volume icon + optional level text.
+
     pub group: Rect,
 }
 
@@ -426,14 +390,13 @@ pub struct FullBarLayout {
     pub side_margin: f32,
     pub spacing: f32,
     pub zone_gap: f32,
-    /// Every present module's placement, in zone order. The per-module
-    /// rects below are filled from these, whichever zone a module sits in.
+
     pub placements: Vec<ModulePlacement>,
-    /// Notch side flares (empty unless the style is `notch`).
+
     pub notch_flares: Vec<BarFlareSpec>,
-    /// Fillets where a notch module curves into a screen side.
+
     pub edge_fillets: Vec<BarFlareSpec>,
-    /// Margin fills between an edge-meeting module and the screen side.
+
     pub edge_bridges: Vec<BarBridgeSpec>,
     pub start: Option<Rect>,
     pub workspaces: Option<Rect>,
@@ -496,19 +459,10 @@ pub fn media_display_text(look: &LookConfig, media: &BarMedia) -> String {
     }
 }
 
-/// Extra weight for the bar's rounded display text. `FontFamily::Display`
-/// follows the configured family, falling back to the bundled rounded face.
 pub const BAR_ROUNDED_TEXT_WEIGHT: u16 = 800;
 
-/// The bar media title is bold in Lucid; the rounded face makes it
-/// extra-bold where the loaded font supports that weight.
 pub const BAR_MEDIA_TITLE_WEIGHT: u16 = BAR_ROUNDED_TEXT_WEIGHT;
 
-/// Real advance measure for the bar media title, shared with the desktop
-/// media widget (`glint::desktop_widgets::text_width`). The generic
-/// `full_text_width` estimate under-measures this text by ~10% at weight
-/// 700, which let glyphs run into the play button (the cramped spacing
-/// in the live captures).
 pub fn media_text_width(text: &str, size: f32) -> f32 {
     glint::desktop_widgets::text_width(text, size, BAR_MEDIA_TITLE_WEIGHT)
 }
@@ -556,10 +510,7 @@ pub fn full_media_spec(look: &LookConfig, media: &BarMedia) -> FullMediaSpec {
     let title_min = look.bar_dp(60.0);
     let natural = media_text_width(&title, title_size);
     let show_title = !compact_face;
-    // Pixel-snapped like the rest of the bar layout: a fractional title
-    // width would leave sub-pixel gaps between joined modules. Reserve the
-    // full configured width (matching active window's static width mode) so
-    // short titles do not shift neighbouring modules around.
+
     let _ = (title_min, natural);
     let title_w = if show_title {
         js_round(title_max)

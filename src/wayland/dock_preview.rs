@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Dock window previews: live per-window capture, close buttons and lifecycle.
+//! Dock window previews: live per-window capture, close buttons.
 
 use super::*;
 use crate::render::paint::{
@@ -325,9 +325,6 @@ fn normalized_app_id(value: &str) -> String {
     value.trim().to_lowercase()
 }
 
-/// Matches each live window to at most one foreign-toplevel handle. Exact
-/// app-id + title pairs win first; same-app handles fill the remainder in
-/// server order so duplicate/blank titles still map to a distinct preview.
 pub fn match_preview_toplevels(
     windows: &[KitClient],
     toplevels: &[PreviewMatchInfo<'_>],
@@ -394,9 +391,6 @@ pub fn match_preview_toplevels(
     out
 }
 
-/// Converts a BGRA `wl_shm` window export (KitWM's `hyprland_toplevel_export_v1`
-/// frames use the ARGB8888 memory order B, G, R, A) into a bounded downscaled
-/// premultiplied RGBA thumbnail.
 pub fn decode_preview_capture(
     width: u32,
     height: u32,
@@ -484,9 +478,6 @@ pub fn decode_preview_capture(
     IconAsset::from_premultiplied_rgba(out_w, out_h, rgba)
 }
 
-/// Decodes a full-resolution `wl_shm` window export for the startup 3D reveal
-/// (capped at `max_dim` per side). Preserves real alpha for transparent windows
-/// unless `force_opaque` is set (XRGB8888) or the entire frame has zero alpha.
 pub fn decode_reveal_window_capture(
     width: u32,
     height: u32,
@@ -2261,7 +2252,7 @@ mod tests {
 
     #[test]
     fn decode_capture_swaps_bgra_downscales_and_handles_stride_and_zero_alpha() {
-        // 4x2 BGRA with padding in stride: left pixels red (B=0,G=0,R=200,A=255).
+
         let width = 4;
         let height = 2;
         let stride = 20;
@@ -2279,7 +2270,6 @@ mod tests {
         assert_eq!((asset.width, asset.height), (4, 2));
         assert_eq!(&asset.pixels[..4], &[200, 0, 0, 255]);
 
-        // Larger than the thumbnail bound gets downscaled while preserving aspect.
         let big_w = 1920;
         let big_h = 1080;
         let big_stride = big_w * 4;
@@ -2288,7 +2278,6 @@ mod tests {
         assert_eq!((asset.width, asset.height), (480, 270));
         assert!(asset.pixels.chunks_exact(4).all(|p| p[3] == 255));
 
-        // All-zero alpha readbacks become opaque instead of invisible previews.
         let mut zero = vec![10u8; (width * height * 4) as usize];
         for pixel in zero.chunks_exact_mut(4) {
             pixel[3] = 0;

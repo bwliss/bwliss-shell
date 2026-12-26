@@ -3,10 +3,6 @@
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Civil date/time helpers
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DateTime {
     pub year: i32,
@@ -91,7 +87,6 @@ impl DateTime {
         })
     }
 
-    /// Converts Unix seconds using a fixed local UTC offset in minutes.
     pub fn from_unix(unix_secs: i64, utc_offset_minutes: i32) -> Self {
         let local = unix_secs.saturating_add(i64::from(utc_offset_minutes) * 60);
         let days = local.div_euclid(86_400);
@@ -107,7 +102,6 @@ impl DateTime {
         }
     }
 
-    /// Seconds since the Unix epoch when this civil time is interpreted in UTC.
     pub fn naive_unix_seconds(&self) -> i64 {
         let days = days_from_civil(self.year, self.month, self.day);
         days * 86_400
@@ -124,7 +118,6 @@ impl DateTime {
         Self::from_unix(secs, 0)
     }
 
-    /// Current wall clock in the machine's local timezone.
     pub fn now_local() -> Self {
         let secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -133,7 +126,6 @@ impl DateTime {
         Self::from_unix(secs, local_utc_offset_minutes(secs))
     }
 
-    /// Monday = 0 .. Sunday = 6.
     pub fn weekday(&self) -> u8 {
         let days = days_from_civil(self.year, self.month, self.day);
         (days + 3).rem_euclid(7) as u8
@@ -171,10 +163,6 @@ impl DateTime {
     }
 }
 
-/// Local UTC offset in minutes for a Unix timestamp.
-///
-/// Bwliss runs on Linux; glibc and musl both expose `tm_gmtoff` through
-/// `localtime_r`. Non-Unix builds fall back to UTC so tests remain portable.
 pub fn local_utc_offset_minutes(unix_secs: i64) -> i32 {
     #[cfg(unix)]
     {
@@ -198,13 +186,12 @@ pub fn local_utc_offset_minutes(unix_secs: i64) -> i32 {
         }
         let mut out = std::mem::MaybeUninit::<Tm>::zeroed();
         let mut stamp = unix_secs;
-        // SAFETY: `stamp` and `out` live for the call; localtime_r writes to the
-        // provided struct and never retains either pointer.
+
         let ptr = unsafe { localtime_r(&mut stamp, out.as_mut_ptr()) };
         if ptr.is_null() {
             return 0;
         }
-        // SAFETY: localtime_r returned non-null and initialised the struct.
+
         let tm = unsafe { out.assume_init() };
         (tm.tm_gmtoff / 60).clamp(-14 * 60, 14 * 60) as i32
     }
@@ -220,18 +207,16 @@ fn utc_ts(year: i32, month: u8, day: u8, hour: u8) -> i64 {
 }
 
 fn weekday_of(year: i32, month: u8, day: u8) -> u8 {
-    // Monday = 0 .. Sunday = 6 (same convention as DateTime::weekday).
+
     (days_from_civil(year, month, day) + 3).rem_euclid(7) as u8
 }
 
-/// Day-of-month of the nth Sunday (1-based) of the given month.
 fn nth_sunday_day(year: i32, month: u8, n: u8) -> u8 {
     let first_wd = weekday_of(year, month, 1);
     let to_sunday = (6 + 7 - first_wd) % 7;
     1 + to_sunday + (n - 1) * 7
 }
 
-/// Day-of-month of the last Sunday of the given month.
 fn last_sunday_day(year: i32, month: u8) -> u8 {
     let last = days_in_month(year, month);
     let wd = weekday_of(year, month, last);
@@ -239,10 +224,6 @@ fn last_sunday_day(year: i32, month: u8) -> u8 {
     last - back
 }
 
-/// DST-aware UTC offset (minutes) for the world-clock preset zones at
-/// `unix_secs` (UTC instant). Rules are the current EU / US / NSW
-/// transitions expressed in UTC; zones without DST return their fixed
-/// offset, unknown zones return 0.
 pub fn zone_offset_minutes(tzid: &str, unix_secs: i64) -> i32 {
     let year = DateTime::from_unix(unix_secs, 0).year;
     let in_eu_dst = |end_hour: u8| -> bool {
@@ -307,7 +288,6 @@ pub fn zone_offset_minutes(tzid: &str, unix_secs: i64) -> i32 {
     }
 }
 
-/// Current local civil time, for [`WidgetData::refresh_now_local`].
 pub fn now_local() -> DateTime {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -347,7 +327,6 @@ pub fn short_month_name(month: u8) -> &'static str {
         .unwrap_or("")
 }
 
-/// Monday = 0 .. Sunday = 6.
 pub fn weekday_name(weekday: u8) -> &'static str {
     const NAMES: [&str; 7] = [
         "Monday",
@@ -376,7 +355,6 @@ pub fn parse_iso_date(value: &str) -> Option<(i32, u8, u8)> {
     Some((year, month, day))
 }
 
-/// Accepts `YYYY-MM-DDTHH:MM`, returning minutes since local midnight.
 pub fn parse_iso_minute(value: &str) -> Option<u16> {
     let time = value.trim().split(['T', ' ']).nth(1)?;
     parse_hhmm(time)
@@ -408,10 +386,6 @@ pub fn format_clock_minute(minute_of_day: u16, use_24h: bool) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Calendar / clock / glance models
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DateMark {
     pub year: i32,
@@ -441,7 +415,6 @@ pub fn has_mark(marks: &[DateMark], year: i32, month: u8, day: u8) -> bool {
         .any(|mark| mark.year == year && mark.month == month && mark.day == day)
 }
 
-/// The 42 cells of a month grid, Monday-first (Lucid's default) or Sunday-first.
 pub fn month_cells(
     year: i32,
     month: u8,
@@ -476,7 +449,6 @@ pub fn month_cells(
     out
 }
 
-/// Seven days spanning the current week, starting on Monday or Sunday.
 pub fn week_cells(today: DateTime, monday_first: bool, marks: &[DateMark]) -> Vec<CalendarCell> {
     let lead = if monday_first {
         i64::from(today.weekday())
@@ -501,7 +473,6 @@ pub fn week_cells(today: DateTime, monday_first: bool, marks: &[DateMark]) -> Ve
         .collect()
 }
 
-/// Hour digits as Lucid's clock displays them.
 pub fn clock_hour_text(now: DateTime, four_digit: bool) -> String {
     if four_digit {
         format!("{:02}", now.hour)
@@ -526,18 +497,9 @@ pub fn clock_use_24h(mode: HourMode, world_24h: bool) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Analog second-hand motion (shared by the clock dialog and clock widgets)
-// ---------------------------------------------------------------------------
-
-/// Lucid `AnalogClock.qml` second-hand `Behavior`: a 260ms rotation
-/// animation with `Easing.OutBack` overshoot 2.2 on each per-second tick.
 pub const SECOND_HAND_TRANSITION_MS: f32 = 260.0;
 pub const SECOND_HAND_OVERSHOOT: f32 = 2.2;
 
-/// Qt `Easing.OutBack` with the given overshoot: `1 + (s+1)(t-1)^3 + s(t-1)^2`
-/// for `t` in `0..=1`. Overshoots past 1 mid-transition (≈1.16 at t≈0.54
-/// with Lucid's 2.2) before settling exactly on 1.
 pub fn ease_out_back(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     let u = t - 1.0;
@@ -545,13 +507,6 @@ pub fn ease_out_back(t: f32) -> f32 {
     1.0 + (s + 1.0) * u * u * u + s * u * u
 }
 
-/// Eased second-hand angle in degrees (clockwise from 12, may exceed the
-/// rest angle slightly during the overshoot and may be negative just after
-/// the minute wrap — both are correct for sin/cos painters). `second` is
-/// the wall-clock second being entered and `ms_into_second` how far into
-/// it we are: the hand glides from the previous second over
-/// [`SECOND_HAND_TRANSITION_MS`] with [`ease_out_back`], then rests
-/// exactly on the second. With `reduced` motion it snaps straight there.
 pub fn eased_second_angle_deg(second: u8, ms_into_second: u32, reduced: bool) -> f32 {
     let s = f32::from(second);
     if reduced {
@@ -564,12 +519,6 @@ pub fn eased_second_angle_deg(second: u8, ms_into_second: u32, reduced: bool) ->
     (s - 1.0 + ease_out_back(ms / SECOND_HAND_TRANSITION_MS)) * 6.0
 }
 
-/// Quad corners of an analog hand from centre `(cx, cy)` to its tip:
-/// base-left, tip-left, tip-right, base-right. `angle_deg` is clockwise
-/// from 12 o'clock. Shared geometry for the clock dialog mini dials and
-/// the desktop clock widgets so both paint Lucid's hand proportions
-/// (hour 0.25d × 0.075d, minute 0.36d × 0.05d of dial diameter) from one
-/// definition; callers add round caps as needed.
 pub fn analog_hand_quad(cx: f32, cy: f32, angle_deg: f32, len: f32, thick: f32) -> [(f32, f32); 4] {
     let a = angle_deg.to_radians();
     let dir = (a.sin(), -a.cos());
@@ -603,19 +552,19 @@ mod second_hand_tests {
 
     #[test]
     fn eased_second_angle_glides_then_rests_on_the_second() {
-        // Start of the transition: still on the previous second.
+
         assert_eq!(eased_second_angle_deg(11, 0, false), 60.0);
-        // Halfway (130ms): past the midpoint, slightly overshot.
+
         let mid = eased_second_angle_deg(11, 130, false);
         assert!(mid > 64.0 && mid < 68.0, "mid-transition angle: {mid}");
-        // At/after 260ms: exactly on the current second, and it stays there.
+
         assert_eq!(eased_second_angle_deg(11, 260, false), 66.0);
         assert_eq!(eased_second_angle_deg(11, 900, false), 66.0);
-        // Minute wrap: the hand crosses 360 smoothly instead of jumping.
+
         let wrap = eased_second_angle_deg(0, 130, false);
         assert!(wrap > -1.0 && wrap < 1.0, "wrap transition: {wrap}");
         assert_eq!(eased_second_angle_deg(0, 300, false), 0.0);
-        // Reduced motion snaps immediately, even early in the second.
+
         assert_eq!(eased_second_angle_deg(11, 0, true), 66.0);
         assert_eq!(eased_second_angle_deg(11, 130, true), 66.0);
     }

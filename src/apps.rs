@@ -9,76 +9,59 @@ use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// Largest `.desktop` file we will read. Anything bigger is skipped.
 pub const MAX_DESKTOP_BYTES: usize = 256 * 1024;
-/// Longest desktop ID we accept.
+
 const MAX_ID_LEN: usize = 256;
 
-/// One launchable application parsed from a `.desktop` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopEntry {
-    /// Desktop ID, i.e. the file name (`org.example.App.desktop`).
+
     pub id: String,
-    /// Localized display name, falling back to the ID when absent.
+
     pub name: String,
-    /// Localized comment.
+
     pub comment: String,
-    /// Icon name or path, used for the `%i` field code.
+
     pub icon: String,
-    /// Tokenized `Exec` value, field codes still intact.
+
     pub exec: Vec<String>,
-    /// Value of `Terminal`.
+
     pub terminal: bool,
-    /// Absolute path of the source file, used for the `%k` field code.
+
     pub path: PathBuf,
-    /// Raw `TryExec` value, when present.
+
     pub try_exec: Option<String>,
-    /// Value of `Categories`, split on `;`.
+
     pub categories: Vec<String>,
-    /// Value of `Keywords`, split on `;`, used as search hints.
+
     pub keywords: Vec<String>,
 }
 
 impl DesktopEntry {
-    /// Resolve this entry's field codes into a spawn-ready argument vector.
-    ///
-    /// Convenience wrapper around [`launch_argv`].
+
     pub fn launch_argv(&self) -> io::Result<Vec<String>> {
         launch_argv(self)
     }
 }
 
-/// An ordered, deduplicated collection of applications.
 #[derive(Debug, Clone, Default)]
 pub struct AppIndex {
     pub entries: Vec<DesktopEntry>,
 }
 
 impl AppIndex {
-    /// Build an index from already-parsed entries.
+
     pub fn from_entries(mut entries: Vec<DesktopEntry>) -> Self {
         sort_entries(&mut entries);
         Self { entries }
     }
 
-    /// Discover applications using the real XDG environment.
-    ///
-    /// `XDG_DATA_HOME` must be absolute and non-empty; otherwise
-    /// `$HOME/.local/share` is used. `XDG_DATA_DIRS` is split on `:`, ignoring
-    /// empty and relative components, and defaults to
-    /// `/usr/local/share:/usr/share`.
     pub fn discover() -> io::Result<Self> {
         let data_home = data_home()?;
         let data_dirs = data_dirs();
         Self::discover_from(&data_home, &data_dirs)
     }
 
-    /// Discover applications from explicit base directories.
-    ///
-    /// `data_home` is searched first, then each of `data_dirs` in order; the
-    /// first occurrence of a desktop ID wins. Environment (`PATH`, `LANG`) is
-    /// still read here — use [`AppIndex::discover_from_with_env`] to supply it
-    /// explicitly.
     pub fn discover_from(data_home: &Path, data_dirs: &[PathBuf]) -> io::Result<Self> {
         Self::discover_from_with_env(
             data_home,
@@ -88,7 +71,6 @@ impl AppIndex {
         )
     }
 
-    /// Fully explicit discovery core, used by tests to avoid environment leak.
     pub fn discover_from_with_env(
         data_home: &Path,
         data_dirs: &[PathBuf],
@@ -117,13 +99,6 @@ impl AppIndex {
         Ok(Self { entries })
     }
 
-    /// Case-insensitive, token-based search returning indices into
-    /// [`Self::entries`], best match first. An empty query returns every index.
-    ///
-    /// Every query token must match somewhere (AND semantics). Ranking favours
-    /// name matches over comment/ID matches, then breaks ties alphabetically so
-    /// results are deterministic. The query is only ever compared as text — it
-    /// is never passed to a shell or an executor.
     pub fn search(&self, query: &str) -> Vec<usize> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
@@ -167,19 +142,10 @@ impl AppIndex {
     }
 }
 
-/// Parse one `.desktop` file's text into an entry.
-///
-/// Uses `LANG` for localized `Name`/`Comment` lookup. Hidden, `NoDisplay`,
-/// non-Application and invalid files return `None`. `TryExec` is stored but
-/// not checked here — availability is checked during discovery.
 pub fn parse_entry(id: &str, text: &str) -> Option<DesktopEntry> {
     parse_entry_with_locale(id, text, &locale_candidates_from_env())
 }
 
-/// Explicit-locale parse core used by tests.
-///
-/// `locales` is an ordered list of locale tags to try (most specific first),
-/// e.g. `["de_DE", "de"]`. An empty list selects the unlocalized values.
 pub fn parse_entry_with_locale(id: &str, text: &str, locales: &[String]) -> Option<DesktopEntry> {
     if !valid_desktop_id(id) {
         return None;
@@ -233,8 +199,7 @@ pub fn parse_entry_with_locale(id: &str, text: &str, locales: &[String]) -> Opti
             "Name" => name_default = value,
             "Comment" => comment_default = value,
             "Icon" => icon = value,
-            // Exec keeps its raw escapes: they are decoded by the tokenizer,
-            // which must distinguish escaped whitespace from token separators.
+
             "Exec" => exec_raw = raw_value.trim().to_owned(),
             "Terminal" => terminal = parse_bool(&value),
             "TryExec" => try_exec = Some(value),
@@ -255,8 +220,7 @@ pub fn parse_entry_with_locale(id: &str, text: &str, locales: &[String]) -> Opti
     if !saw_desktop_entry || hidden || no_display {
         return None;
     }
-    // A missing Type is treated as Application for compatibility with files
-    // in the wild; an explicit non-Application type is skipped.
+
     if type_seen && !type_value.eq_ignore_ascii_case("Application") {
         return None;
     }
@@ -279,12 +243,6 @@ pub fn parse_entry_with_locale(id: &str, text: &str, locales: &[String]) -> Opti
     })
 }
 
-/// Resolve field codes of a parsed entry into a spawn-ready argument vector.
-///
-/// `%%` becomes a literal `%`; file/URL codes (`%f %F %u %U`) become empty;
-/// `%i` becomes `--icon <icon>` (omitted when there is no icon); `%c` becomes
-/// the name; `%k` becomes the desktop file path. Unsupported codes are removed
-/// along with their `%`, as required by the spec. No shell is involved.
 pub fn launch_argv(entry: &DesktopEntry) -> io::Result<Vec<String>> {
     if entry.exec.is_empty() {
         return Err(io::Error::new(
@@ -304,10 +262,6 @@ pub fn launch_argv(entry: &DesktopEntry) -> io::Result<Vec<String>> {
     }
     Ok(argv)
 }
-
-// ---------------------------------------------------------------------------
-// Environment wrappers
-// ---------------------------------------------------------------------------
 
 fn data_home() -> io::Result<PathBuf> {
     if let Some(value) = env::var_os("XDG_DATA_HOME") {
@@ -351,7 +305,6 @@ fn locale_candidates_from_env() -> Vec<String> {
     }
 }
 
-/// Normalize a locale tag and build the fallback chain (full tag, language).
 fn locale_candidates(raw: &str) -> Vec<String> {
     let raw = raw.trim();
     if raw.is_empty() || raw == "C" || raw == "POSIX" {
@@ -376,10 +329,6 @@ fn locale_candidates(raw: &str) -> Vec<String> {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Discovery internals
-// ---------------------------------------------------------------------------
-
 fn scan_applications(
     base: &Path,
     path_env: Option<&OsStr>,
@@ -400,8 +349,7 @@ fn scan_applications(
     paths.sort();
 
     for path in paths {
-        // Only direct regular files: no recursion and no symlink following,
-        // so a symlink cannot escape the applications directory.
+
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             Err(_) => continue,
@@ -511,10 +459,6 @@ fn sort_entries(entries: &mut [DesktopEntry]) {
     });
 }
 
-// ---------------------------------------------------------------------------
-// Parsing helpers
-// ---------------------------------------------------------------------------
-
 fn valid_desktop_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
@@ -559,7 +503,6 @@ fn split_list(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// Decode freedesktop escapes: `\s \n \t \r \\` and `\xHH`.
 fn unescape(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -597,7 +540,7 @@ fn unescape(raw: &str) -> String {
                     i += 4;
                 }
                 other => {
-                    // Unknown escape: drop the backslash, keep the character.
+
                     out.push(other);
                     i += 2;
                 }
@@ -619,12 +562,6 @@ fn hex_value(byte: u8) -> u8 {
     }
 }
 
-/// Split an `Exec` value into argv tokens, honoring double quotes and
-/// backslash escapes. Field codes remain in the tokens for [`launch_argv`].
-///
-/// Escape decoding happens here rather than in the generic value decoder so
-/// that `\s` and `\ ` become literal spaces inside a token instead of token
-/// separators.
 fn parse_exec_tokens(value: &str) -> Vec<String> {
     let bytes = value.as_bytes();
     let mut tokens = Vec::new();
@@ -668,8 +605,7 @@ fn parse_exec_tokens(value: &str) -> Vec<String> {
                         i += 4;
                     }
                     other => {
-                        // Includes `\ ` (escaped space) and unknown escapes:
-                        // drop the backslash and keep the literal character.
+
                         current.push(other);
                         i += 2;
                     }
@@ -723,18 +659,14 @@ fn expand_field_codes(token: &str, entry: &DesktopEntry, out: &mut Vec<String>) 
             }
             Some('c') => current.push_str(&entry.name),
             Some('k') => current.push_str(&entry.path.to_string_lossy()),
-            Some(_) => {} // unsupported field code and its '%' are dropped
-            None => {}    // dangling '%' is dropped
+            Some(_) => {}
+            None => {}
         }
     }
     if !current.is_empty() {
         out.push(current);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Search scoring
-// ---------------------------------------------------------------------------
 
 fn entry_score(entry: &DesktopEntry, tokens: &[String], full: &str) -> Option<i32> {
     let name = entry.name.to_lowercase();
@@ -776,10 +708,6 @@ fn entry_score(entry: &DesktopEntry, tokens: &[String], full: &str) -> Option<i3
     }
     Some(total)
 }
-
-// ---------------------------------------------------------------------------
-// Tests (fixtures only; no real user files, no env mutation, no spawning)
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

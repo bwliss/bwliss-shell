@@ -17,17 +17,16 @@ use glint::desktop_widgets::{
 };
 use glint::theme::{Rgb, ThemePalette};
 
-/// Maximum accepted `art_url` length (the status parser caps at 2048 chars).
 pub const MAX_MEDIA_ART_URL_LEN: usize = 4096;
-/// Maximum source file size read from disk.
+
 pub const MAX_MEDIA_ART_FILE_BYTES: u64 = 16 * 1024 * 1024;
-/// Default maximum number of cached decoded artworks.
+
 pub const MAX_MEDIA_ART_ENTRIES: usize = 8;
-/// Default approximate decoded-pixel budget (~32 MiB).
+
 pub const MAX_MEDIA_ART_BYTES: usize = 32 * 1024 * 1024;
-/// Maximum remote artwork payload accepted from the network.
+
 pub const MAX_REMOTE_ART_BYTES: u64 = 8 * 1024 * 1024;
-/// Bounded on-disk remote artwork cache (XDG cache).
+
 pub const MAX_REMOTE_CACHE_ENTRIES: usize = 64;
 pub const MAX_REMOTE_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MEDIA_ART_FAILURES: usize = 64;
@@ -50,12 +49,11 @@ struct ArtCacheKey {
     max_dim: u32,
 }
 
-/// Best-effort parent-death signal so a remote fetch cannot outlive the shell.
 #[cfg(target_os = "linux")]
 fn apply_pdeathsig(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     let parent_pid = std::process::id() as i32;
-    // SAFETY: only async-signal-safe libc calls run in the forked child.
+
     unsafe {
         command.pre_exec(move || {
             extern "C" {
@@ -112,13 +110,10 @@ fn remote_art_url(art_url: &str) -> Option<&str> {
     host_ok.then_some(trimmed)
 }
 
-/// Returns true for a well-formed `http://` or `https://` artwork URL.
 pub fn is_remote_art_url(art_url: &str) -> bool {
     remote_art_url(art_url).is_some()
 }
 
-/// XDG cache directory for fetched remote covers
-/// (`$XDG_CACHE_HOME/bwliss/art`, falling back to `~/.cache/bwliss/art`).
 pub fn remote_art_cache_dir() -> Option<PathBuf> {
     if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
         let path = PathBuf::from(xdg);
@@ -142,8 +137,6 @@ fn remote_art_cache_stem(art_url: &str) -> Option<String> {
     Some(format!("{hash:016x}"))
 }
 
-/// Detects the image container from magic bytes so cached remote covers get
-/// the right extension regardless of URL hints (`.img`, query strings, etc.).
 pub fn detect_image_extension(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
         return Some("png");
@@ -169,8 +162,6 @@ pub fn detect_image_extension(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-/// Finds an already-cached remote cover for `art_url`, rejecting symlinks,
-/// empty files and files above [`MAX_REMOTE_ART_BYTES`].
 pub fn find_cached_remote_art(cache_dir: &Path, art_url: &str) -> Option<PathBuf> {
     let stem = remote_art_cache_stem(art_url)?;
     for ext in REMOTE_ART_EXTENSIONS {
@@ -189,8 +180,6 @@ pub fn find_cached_remote_art(cache_dir: &Path, art_url: &str) -> Option<PathBuf
     None
 }
 
-/// Writes validated remote artwork bytes into the XDG cache atomically with
-/// an extension derived from magic bytes. Keeps the cache bounded.
 pub fn cache_remote_art_bytes(cache_dir: &Path, art_url: &str, bytes: &[u8]) -> Option<PathBuf> {
     if !is_remote_art_url(art_url) || bytes.is_empty() || bytes.len() as u64 > MAX_REMOTE_ART_BYTES
     {
@@ -219,8 +208,6 @@ pub fn cache_remote_art_bytes(cache_dir: &Path, art_url: &str, bytes: &[u8]) -> 
     Some(final_path)
 }
 
-/// Enforces the entry and byte bounds by deleting the oldest cache files.
-/// Returns the number of files removed.
 pub fn prune_remote_art_cache(cache_dir: &Path, max_entries: usize, max_bytes: u64) -> usize {
     let Ok(entries) = fs::read_dir(cache_dir) else {
         return 0;
@@ -487,7 +474,6 @@ fn fetch_remote_to_cache(art_url: &str, cache_dir: &Path, stop: &AtomicBool) -> 
     final_path
 }
 
-/// Bounded, single-owner resolver/cache for local and cached remote artwork.
 pub struct MediaArtResolver {
     max_dim: u32,
     entries: HashMap<ArtCacheKey, Arc<IconAsset>>,
@@ -495,20 +481,14 @@ pub struct MediaArtResolver {
     bytes: usize,
     max_entries: usize,
     max_bytes: usize,
-    /// Failure cache keyed by raw `art_url`. `None` means the URL/path was
-    /// rejected or unparseable. `Some(signature)` means an existing regular
-    /// file failed to read/decode; it is retried when its length or mtime
-    /// changes. Missing files are not cached so late-written artwork resolves
-    /// on a later poll.
+
     failures: HashMap<String, Option<FileSignature>>,
     remote_cache_dir: Option<PathBuf>,
     remote_fetcher: RemoteFetcher,
 }
 
 impl MediaArtResolver {
-    /// Creates a resolver whose decoded assets fit within `max_dim x max_dim`
-    /// (`max_dim` is clamped to `8..=512`). Defaults: 8 cached entries and a
-    /// 32 MiB decoded-pixel budget.
+
     pub fn new(max_dim: u32) -> Self {
         Self {
             max_dim: max_dim.clamp(MIN_ICON_SIZE, MAX_ICON_SIZE),
@@ -527,17 +507,14 @@ impl MediaArtResolver {
         self.max_dim
     }
 
-    /// Directory used for fetched remote covers (defaults to XDG cache).
     pub fn remote_cache_dir(&self) -> Option<&Path> {
         self.remote_cache_dir.as_deref()
     }
 
-    /// Overrides the remote cover cache directory (useful for tests/embedding).
     pub fn set_remote_cache_dir(&mut self, dir: Option<PathBuf>) {
         self.remote_cache_dir = dir;
     }
 
-    /// Number of decoded artworks currently held in memory.
     pub fn cached_entries(&self) -> usize {
         self.entries.len()
     }
@@ -546,13 +523,10 @@ impl MediaArtResolver {
         self.bytes
     }
 
-    /// Clears the negative/failure cache so previously rejected or missing
-    /// local paths are retried.
     pub fn clear_failures(&mut self) {
         self.failures.clear();
     }
 
-    /// Clears cached assets and the failure cache.
     pub fn clear(&mut self) {
         self.entries.clear();
         self.lru.clear();
@@ -560,11 +534,6 @@ impl MediaArtResolver {
         self.failures.clear();
     }
 
-    /// Resolves artwork for `art_url`, returning a cached `Arc` when the
-    /// file's path, length and mtime are unchanged. Local files are read
-    /// directly; remote `http(s)` covers are looked up in the bounded XDG
-    /// cache and fetched asynchronously on a miss (returning `None` until the
-    /// next poll sees them on disk). Missing/corrupt/unsafe inputs return `None`.
     pub fn resolve(&mut self, art_url: &str) -> Option<Arc<IconAsset>> {
         if is_remote_art_url(art_url) {
             return self.resolve_remote(art_url);
@@ -652,8 +621,7 @@ impl MediaArtResolver {
             if let Some(asset) = self.resolve_cached_file(art_url, &path) {
                 return Some(asset);
             }
-            // A corrupt cached file is discarded; the worker may refetch it
-            // after the retry delay instead of silently poisoning the cache.
+
             let _ = fs::remove_file(&path);
         }
         self.remote_fetcher.request(art_url, &dir);
@@ -733,13 +701,6 @@ impl MediaArtResolver {
     }
 }
 
-/// Parses a local artwork reference into an absolute filesystem path.
-///
-/// Accepted: absolute paths (`/tmp/art.jpg`), `file:///...` and
-/// `file://localhost/...`, with UTF-8 percent escapes decoded (`%20` -> space,
-/// `%C3%A9` -> `é`). Rejected: remote schemes (`http`, `https`, `data`, other
-/// `file://host/...`), relative paths, malformed percent escapes, NUL/control
-/// characters and `..` path components.
 pub fn parse_art_url(art_url: &str) -> Option<PathBuf> {
     if art_url.len() > MAX_MEDIA_ART_URL_LEN {
         return None;
@@ -872,21 +833,8 @@ fn read_regular_bounded(path: &Path, expected: &fs::Metadata) -> Option<Vec<u8>>
     Some(bytes)
 }
 
-/// Picks a seed colour from album artwork.
-///
-/// Colour must earn its place: a pixel only counts as chromatic when its
-/// channel spread is wide enough to survive JPEG chroma noise around edges
-/// (anti-aliased black text on white rings green/yellow at low chroma), and
-/// a hue family only wins when it covers a real share of the cover with a
-/// solid average chroma. Covers that fail both tests (black-and-white
-/// photography, cream paper, small tinted artefacts) get an exact grey seed
-/// at the cover's mean luminance, which `media_palette` turns into a fully
-/// neutral scheme instead of inventing a hue. Returns None only for blank
-/// or fully transparent art.
 pub fn accent_from_asset(asset: &IconAsset) -> Option<[u8; 3]> {
-    // A pixel is chromatic only past this RGB channel spread (of 255).
-    // JPEG ringing on monochrome art sits below ~0.12; muted real colours
-    // (dusty blue, pastel) sit above ~0.15.
+
     const MIN_CHROMA: f32 = 0.14;
     const MIN_BUCKET_CHROMA: f32 = 0.16;
     const MIN_BUCKET_SHARE: f32 = 0.05;
@@ -898,7 +846,7 @@ pub fn accent_from_asset(asset: &IconAsset) -> Option<[u8; 3]> {
         return None;
     }
     let step = (width.max(height) / 64).max(1);
-    // 24 hue buckets (15 degrees each): count, summed rgb, chroma, lightness.
+
     let mut buckets = [[0.0f32; 6]; 24];
     let mut total = 0.0f32;
     let mut neutral_count = 0.0f32;
@@ -961,9 +909,7 @@ pub fn accent_from_asset(asset: &IconAsset) -> Option<[u8; 3]> {
         ];
         Some((rgb, score, mean_chroma))
     };
-    // First pass: hue families with real coverage. Second pass (collage
-    // covers where every hue is small): the strongest bucket past a lower
-    // share floor, still requiring solid chroma.
+
     for min_share in [MIN_BUCKET_SHARE, FALLBACK_SHARE] {
         let mut best: Option<([u8; 3], f32)> = None;
         for bucket in &buckets {
@@ -981,8 +927,7 @@ pub fn accent_from_asset(asset: &IconAsset) -> Option<[u8; 3]> {
             return Some(rgb);
         }
     }
-    // Monochrome cover: exact grey at the mean luminance of the neutral
-    // pixels (or of the whole cover when nothing classified neutral).
+
     let (count, luma) = if neutral_count > 0.0 {
         (neutral_count, neutral_luma)
     } else {
@@ -1013,11 +958,6 @@ fn mix_rgb(base: Rgb, tint: Rgb, amount: f32) -> Rgb {
     ]
 }
 
-/// Auto-detects the most fitting `matugen` Material 3 scheme from a cover's
-/// seed colour saturation and chroma. Never selects `scheme-expressive` from
-/// saturation alone because M3 Expressive intentionally rotates the primary
-/// hue away from the seed (e.g. orange → purple, blue → green); call
-/// [`detect_matugen_scheme_for_asset`] when the cover pixels are available.
 pub fn detect_matugen_scheme(seed: [u8; 3]) -> &'static str {
     let (_hue, sat, _) = hsl_of(seed);
     let chroma =
@@ -1031,9 +971,6 @@ pub fn detect_matugen_scheme(seed: [u8; 3]) -> &'static str {
     }
 }
 
-/// Measures how many distinct chromatic hue bands (out of 12, each 30° wide)
-/// carry meaningful coverage in the cover image. Monochromatic and duotone
-/// covers score 1–3; vibrant multi-color collages/rainbows score 5+.
 pub fn distinct_hue_bands_from_asset(asset: &IconAsset) -> usize {
     let w = asset.width as usize;
     let h = asset.height as usize;
@@ -1083,10 +1020,6 @@ pub fn distinct_hue_bands_from_asset(asset: &IconAsset) -> usize {
         .count()
 }
 
-/// Picks the `matugen` scheme using both seed chroma and actual hue variety
-/// across the cover image. `scheme-expressive` is reserved strictly for covers
-/// with a genuinely wide variety of distinct hues (`>= 5` of 12 hue bands),
-/// keeping single-hue/duotone covers faithful to their real color.
 pub fn detect_matugen_scheme_for_asset(seed: [u8; 3], asset: Option<&IconAsset>) -> &'static str {
     let base = detect_matugen_scheme(seed);
     if base != "scheme-content" {
@@ -1202,15 +1135,10 @@ fn matugen_palette_cached(
     parsed
 }
 
-/// Builds a full Material palette around a cover-derived seed using `matugen`
-/// (with an auto-detected scheme type), falling back to the built-in HSL tonal
-/// generator if `matugen` is unavailable.
 pub fn media_palette(base: &ThemePalette, seed: [u8; 3]) -> ThemePalette {
     media_palette_for_asset(base, seed, None)
 }
 
-/// Like [`media_palette`], also inspects `asset` hue diversity so
-/// `scheme-expressive` is only chosen for genuinely multi-color covers.
 pub fn media_palette_for_asset(
     base: &ThemePalette,
     seed: [u8; 3],
@@ -1222,10 +1150,7 @@ pub fn media_palette_for_asset(
     }
     let is_light = base.is_light();
     let (hue, sat, _) = hsl_of(seed);
-    // A near-achromatic seed stays neutral: never amplify a faint tint
-    // (scanner warmth, JPEG residue) into a full-strength hue. HSL
-    // saturation alone is not enough here (it inflates near white), so
-    // require a real channel spread as well.
+
     let seed_chroma =
         (f32::from(*seed.iter().max().unwrap()) - f32::from(*seed.iter().min().unwrap())) / 255.0;
     let vivid = match hue {
@@ -1296,9 +1221,6 @@ pub fn media_palette_for_asset(
     palette
 }
 
-/// Per-role colour wash between two palettes for track-change transitions:
-/// every role (accents, containers, surfaces, outlines) travels together
-/// so the whole dialog shifts hue smoothly instead of snapping.
 pub fn lerp_media_palettes(a: &ThemePalette, b: &ThemePalette, t: f32) -> ThemePalette {
     let t = t.clamp(0.0, 1.0);
     let mix = |x: Rgb, y: Rgb| -> Rgb {
@@ -1474,7 +1396,6 @@ mod tests {
         assert!(sample[0] > 160, "pixel {sample:?}");
         assert_eq!(sample[3], 255);
 
-        // Plain absolute paths are accepted as well.
         let plain = resolver.resolve(jpeg_path.to_str().unwrap()).unwrap();
         assert!(Arc::ptr_eq(&jpeg, &plain));
     }
@@ -1551,7 +1472,6 @@ mod tests {
         let link_url = format!("file://{}", percent_encode_path(&link_path));
         assert!(resolver.resolve(&link_url).is_none());
 
-        // A corrupt regular file is retried when its mtime/length changes.
         fs::write(&corrupt_path, solid_png(4, 4, [5, 6, 7, 255])).unwrap();
         let file = fs::OpenOptions::new()
             .write(true)
@@ -1572,7 +1492,6 @@ mod tests {
             .expect("late local cover resolves once written");
         assert_eq!(pixel(&late, 0, 0), [9, 8, 7, 255]);
 
-        // Oversized regular files are rejected by metadata before any read.
         let huge_path = dir.path.join("huge.png");
         let huge = File::create(&huge_path).unwrap();
         huge.set_len(MAX_MEDIA_ART_FILE_BYTES + 1).unwrap();
@@ -1684,7 +1603,7 @@ mod tests {
             Some(path.as_path())
         );
         assert!(cache_remote_art_bytes(&cache, url, b"garbage").is_none());
-        // A different container replaces the old extension instead of duplicating.
+
         let jpeg_path = cache_remote_art_bytes(&cache, url, &jpeg).expect("cache jpeg");
         assert_eq!(
             jpeg_path.extension().and_then(|ext| ext.to_str()),
@@ -1711,7 +1630,7 @@ mod tests {
         for index in 0..5u8 {
             fs::write(cache.join(format!("file{index}.img")), [index; 100]).unwrap();
         }
-        // Filesystem mtimes may tie on coarse clocks, so only counts/bytes are asserted.
+
         let removed = prune_remote_art_cache(&cache, 3, u64::MAX);
         assert_eq!(removed, 2);
         assert_eq!(fs::read_dir(&cache).unwrap().count(), 3);
@@ -1765,9 +1684,7 @@ mod tests {
 
     #[test]
     fn monochrome_cover_with_jpeg_tint_stays_neutral() {
-        // White cover, black lettering, and the faint green-yellow ringing
-        // JPEG compression leaves around the letters. The old scorer picked
-        // that ringing as the accent; it must classify as achromatic.
+
         let mut pixels = Vec::new();
         for y in 0..16 {
             for x in 0..16 {
@@ -1790,8 +1707,6 @@ mod tests {
         assert_eq!(palette.primary[0], palette.primary[1]);
         assert_eq!(palette.primary[1], palette.primary[2]);
 
-        // A faint warm tint on a monochrome seed must not be amplified
-        // into a hue by the palette builder either.
         let tinted = media_palette(&ThemePalette::default(), [240, 232, 205]);
         assert_eq!(tinted.primary[0], tinted.primary[1]);
         assert_eq!(tinted.primary[1], tinted.primary[2]);
@@ -1812,7 +1727,6 @@ mod tests {
             "scheme-content"
         );
 
-        // 6 distinct saturated hues across the wheel -> expressive unlocked.
         let mut rainbow_px = Vec::with_capacity(6 * 6 * 4);
         let hues: [[u8; 4]; 6] = [
             [255, 40, 40, 255],
@@ -1837,7 +1751,7 @@ mod tests {
 
     #[test]
     fn colourful_cover_wins_over_minority_tint() {
-        // Mostly dusty blue with a small warm-white corner: blue must win.
+
         let mut pixels = Vec::new();
         for y in 0..10 {
             for x in 0..10 {

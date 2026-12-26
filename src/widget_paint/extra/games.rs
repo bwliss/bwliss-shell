@@ -1,24 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Games widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `GamesWidget.qml`: a shelf of portrait covers
-//! under an eyebrow header with the focused game's detail in the foot;
-//! a hero face with a left-side gradient, logo-or-name and a Play chip;
-//! and a list with wide covers, hover play affordance and Lucid's
-//! ago/hours detail strings.
+//! Painting for the Games widget kind (extracted from `extra.
 
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Games
-// ---------------------------------------------------------------------------
 
 fn ordered_games(inst: &WidgetInstance, ctx: &PaintContext<'_>) -> Vec<GameInfo> {
     games_ordered(&ctx.data.games, inst.opts.games_by_name)
 }
 
 fn paint_games_empty(canvas: &mut Canvas, style: &Style, ctx: &PaintContext<'_>) {
-    // Lucid: one centred dim line, no glyph.
+
     let text = if ctx.data.games_found {
         "No games installed yet"
     } else {
@@ -36,7 +26,6 @@ fn paint_games_empty(canvas: &mut Canvas, style: &Style, ctx: &PaintContext<'_>)
     );
 }
 
-/// Lucid `ago(ts)` relative play time.
 fn game_ago(last_played_secs: i64, now_secs: i64) -> String {
     if last_played_secs <= 0 {
         return "Not played yet".to_string();
@@ -62,7 +51,6 @@ fn game_ago(last_played_secs: i64, now_secs: i64) -> String {
     }
 }
 
-/// Lucid `hours(minutes)`.
 fn game_hours(minutes: u64) -> String {
     if minutes == 0 {
         return String::new();
@@ -88,7 +76,6 @@ fn game_meta(g: &GameInfo, now_secs: i64) -> String {
     }
 }
 
-/// Lucid stable per-title tint for covers without artwork.
 fn game_tint(name: &str, style: &Style) -> Rgba {
     let mut n: u32 = 0;
     for ch in name.encode_utf16() {
@@ -224,7 +211,7 @@ fn paint_games_shelf(
     let name_size = canvas.u(13.0);
     let detail_size = canvas.u(11.0);
     let foot_h = line_height(name_size) + canvas.u(1.0) + line_height(detail_size);
-    // Covers fill what's between head (11dp gap) and foot (22dp slack).
+
     let cover_h = (canvas.h - pad * 2.0 - head_lh - canvas.u(11.0) - foot_h - canvas.u(22.0))
         .max(canvas.u(60.0));
     let cover_w = (cover_h * 2.0 / 3.0).round().max(1.0);
@@ -274,7 +261,7 @@ fn paint_games_shelf(
             cover_h,
         );
     }
-    // Foot: focused game's name + detail at the bottom margin.
+
     let g = &games[focus];
     let foot_y = canvas.h - pad - foot_h;
     let launching = ctx.data.games_launching.as_deref() == Some(g.id.as_str());
@@ -347,7 +334,7 @@ fn paint_games_hero(
             alpha: 1.0,
         });
     }
-    // Left gradient scrim (Lucid horizontal fade), stepped bands.
+
     let bands = 20usize;
     for i in 0..bands {
         let frac = (i as f32 + 0.5) / bands as f32;
@@ -367,7 +354,7 @@ fn paint_games_hero(
             with_alpha(style.card_fill, alpha),
         );
     }
-    // Left column, vertically centred: eyebrow, logo-or-name, detail, chip.
+
     let col_x = canvas.u(20.0);
     let col_w = (canvas.w * 0.62).max(1.0);
     let eye_size = canvas.u(10.0);
@@ -456,7 +443,7 @@ fn paint_games_hero(
         Some(col_w),
     );
     y += line_height(detail_size) + canvas.u(2.0) + gap6;
-    // Play chip (content-width pill; only the chip launches).
+
     let launching = ctx.data.games_launching.as_deref() == Some(g.id.as_str());
     let label = if launching { "Starting…" } else { "Play" };
     let icon_d = canvas.u(16.0);

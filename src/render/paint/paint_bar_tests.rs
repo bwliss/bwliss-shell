@@ -54,11 +54,11 @@ fn logo_choices_are_named_laid_out_and_hit_testable() {
             Some(SettingsHit::Logo(*choice))
         );
     }
-    // Chips must not overlap each other.
+
     for pair in layout.logo_chips.windows(2) {
         assert!(pair[0].1.right() < pair[1].1.x);
     }
-    // Minimum window size still lays the chips inside the pane.
+
     let narrow = settings_layout(720.0, 520.0, SettingsPage::Appearance);
     assert!(narrow
         .logo_chips
@@ -172,8 +172,7 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
     ] {
         model.page = page;
         let scene = settings_scene_with_palette(&model, &theme);
-        // Transparent clear: glass comes from the pane fill below, so
-        // the compositor frosts behind Configure System.
+
         assert_eq!(scene.clear, [0.0; 4]);
         let glass_palette = Palette::from_theme_with_glass(&theme, model.pref_look.glass_alpha);
         assert_eq!(
@@ -265,8 +264,7 @@ fn bar_compact_glyph_and_preview_follow_mark_tint() {
 
     bar.mark_tint = theme.logo_tint(LogoColor::Original);
     let original = bar_scene_animated_with_look(&bar, &theme, &anim, &look);
-    // No explicit tint: the mark draws in the accent in every style, as
-    // Lucid's start mark does (the full bar's shipped behaviour).
+
     assert_eq!(original.compact_marks[0].tint, theme.primary);
 
     let mut model = SettingsModel::new("adapter".to_owned());
@@ -340,12 +338,11 @@ fn bar_media_switch_animates_width_with_slight_overshoot() {
     };
     let spec_first = full_media_spec(&look, &first);
     let spec_second = full_media_spec(&look, &second);
-    // The measured title width is the real (widget-shared) advance, wider
-    // than the generic estimate that used to crowd the play button.
+
     let natural = media_text_width(&first.title, spec_first.title_size);
     let estimate = full_text_width(&first.title, spec_first.title_size, 0.0);
     assert!(natural > estimate, "{natural} !> {estimate}");
-    // Static title width reserves the full configured width even for short titles.
+
     assert_eq!(spec_second.title_w, spec_first.title_w);
     assert_eq!(
         spec_first.title_w,
@@ -356,7 +353,6 @@ fn bar_media_switch_animates_width_with_slight_overshoot() {
     motion.sync_media(Some(&first), &look);
     assert_eq!(motion.snapshot().media_width_delta, 0.0);
 
-    // Switching players with identical static width produces zero jump.
     motion.sync_media(Some(&second), &look);
     assert_eq!(motion.snapshot().media_width_delta, 0.0);
     assert!(!motion.media_delta.is_animating());
@@ -429,7 +425,6 @@ fn bar_motion_hover_press_and_workspace_focus_animate_and_settle() {
         resting_glyph
     );
 
-    // Partial press produces an in-between glyph scale (real spring morph).
     let mut halfway = pressed.clone();
     halfway.launcher.press = 0.5;
     let halfway_scene =
@@ -437,7 +432,6 @@ fn bar_motion_hover_press_and_workspace_focus_animate_and_settle() {
     let halfway_glyph = halfway_scene.compact_marks[0].height;
     assert!(glyph.height < halfway_glyph && halfway_glyph < resting_glyph);
 
-    // Releasing returns through the spatial spring, preserving motion.
     motion.sync(&workspaces, Some(BarHit::Launcher), None);
     motion.advance(1.0 / 120.0);
     let releasing = motion.snapshot();
@@ -451,7 +445,6 @@ fn bar_motion_hover_press_and_workspace_focus_animate_and_settle() {
     assert!(!motion.is_animating());
     assert_eq!(motion.snapshot().launcher.press, 0.0);
 
-    // Workspace focus morphs width and colour independently.
     let first_focused = WorkspaceBar {
         workspaces: vec![
             BarWorkspace {
@@ -542,9 +535,7 @@ fn bar_battery_clock_and_media_title_use_rounded_bold_face() {
         .find(|t| t.text == "PM" && t.family == FontFamily::Display)
         .expect("rounded AM/PM missing");
     assert_eq!(pm.weight, 700);
-    // AM/PM shares the digits' baseline: its line-box top sits exactly
-    // one baseline-rise (1.26em of the size delta) below the hour's top,
-    // instead of floating line-box-centred above the time.
+
     let hour = scene
         .texts
         .iter()
@@ -600,8 +591,6 @@ fn workspace_wheel_focus_moves_lit_pill_under_stationary_hover() {
     let metrics = full_workspace_metrics(&look);
     assert_eq!(motion.snapshot().lit_slot, Some(0));
 
-    // Wheel step with the pointer parked on slot 1: focus moves to slot 2
-    // and the lit pill must follow focus, not stay under the pointer.
     motion.sync_with_look(&focused(2), Some(BarHit::Workspace(1)), None, &look);
     assert!(motion.is_animating());
     let started = motion.snapshot();
@@ -641,11 +630,9 @@ fn workspace_wheel_focus_moves_lit_pill_under_stationary_hover() {
         "pill should settle on slot 2: {pill:?}"
     );
 
-    // Moving the pointer to another slot hands lit back to hover.
     motion.sync_with_look(&focused(2), Some(BarHit::Workspace(3)), None, &look);
     assert_eq!(motion.snapshot().lit_slot, Some(2));
 
-    // Wheel back under the parked pointer pins lit to focus again.
     motion.sync_with_look(&focused(1), Some(BarHit::Workspace(3)), None, &look);
     assert_eq!(motion.snapshot().lit_slot, Some(0));
 }
@@ -729,8 +716,7 @@ fn media_marquee_title_uses_rounded_bold_face() {
     motion.sync_media(model.media.as_ref(), &look);
     let mut anim = motion.snapshot();
     assert!(anim.media_marquee_segment > 0.0, "marquee did not start");
-    // One full lap puts the second copy inside the slot without sleeping
-    // for the hold + scroll delay.
+
     anim.media_marquee_offset = (anim.media_marquee_segment - 1.0).max(0.0);
 
     let scene = bar_scene_animated_with_look(&model, &ThemePalette::default(), &anim, &look);
@@ -776,7 +762,6 @@ fn power_battery_icon_fill_morphs_between_charged_and_discharging() {
     model.status.battery = Some(BarBattery::High);
     model.status.battery_percent = Some(70);
 
-    // Start fully filled (charging), then retarget to the outlined tier.
     let mut motion = BarMotion::new();
     motion.sync_with_look(&model.workspaces, None, None, &look);
     motion.sync_battery(Some(BarBattery::Charging), Some(70), &look);
@@ -797,7 +782,6 @@ fn power_battery_icon_fill_morphs_between_charged_and_discharging() {
     assert!((icon.icon_fill.unwrap() - mid).abs() < 1e-4);
     assert!(!icon.symbol_filled);
 
-    // Settles exactly to the outlined target.
     assert!(motion.advance(1.0) || !motion.is_animating());
     let settled = motion.snapshot();
     assert_eq!(settled.battery_icon_fill, 0.0);
@@ -809,7 +793,6 @@ fn power_battery_icon_fill_morphs_between_charged_and_discharging() {
         .unwrap();
     assert_eq!(icon.icon_fill, Some(0.0));
 
-    // Static snapshots keep the exact filled state for charging / >=95%.
     let mut full = live_full_model();
     full.status.battery = Some(BarBattery::Full);
     full.status.battery_percent = Some(98);
@@ -823,7 +806,6 @@ fn power_battery_icon_fill_morphs_between_charged_and_discharging() {
         .unwrap();
     assert_eq!(icon.icon_fill, Some(1.0));
 
-    // Reduced motion / zero motion scale retargets in a single frame.
     look.motion_scale = 0.0;
     let mut reduced = BarMotion::new();
     reduced.sync_battery(Some(BarBattery::Charging), Some(50), &look);

@@ -4,9 +4,6 @@
 use super::*;
 
 impl App {
-    // -----------------------------------------------------------------
-    // Session / power menu
-    // -----------------------------------------------------------------
 
     pub(super) fn session_env(&self) -> SessionEnv {
         SessionEnv {

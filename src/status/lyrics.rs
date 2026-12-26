@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Local LRC / enhanced LRC lyrics parsing and playback sync helpers.
+//! Local LRC / enhanced LRC lyrics parsing and playback sync.
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -44,8 +44,6 @@ impl Lyrics {
         self.lines.is_empty()
     }
 
-    /// Index of the line playing at `position_ms`, or None before the
-    /// first timestamp / for unsynced or empty lyrics.
     pub fn line_index_at(&self, position_ms: u64) -> Option<usize> {
         if !self.synced || self.lines.is_empty() {
             return None;
@@ -96,7 +94,6 @@ impl Lyrics {
     }
 }
 
-/// Pure playback cursor over parsed lyrics.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LyricsState {
     pub lyrics: Lyrics,
@@ -141,7 +138,6 @@ impl LyricsState {
             .and_then(|index| self.lyrics.lines.get(index))
     }
 
-    /// 0..1 progress through the highlighted line.
     pub fn line_progress(&self) -> f32 {
         let Some(line) = self.current_line() else {
             return 0.0;
@@ -157,9 +153,6 @@ impl LyricsState {
         ((self.position_ms.saturating_sub(line.start_ms)) as f32 / span).clamp(0.0, 1.0)
     }
 
-    /// 0..1 progress through one word of the highlighted line. Lines
-    /// without enhanced word timestamps report 0 (no word to progress
-    /// through); painters highlight those lines as a unit instead.
     pub fn word_progress(&self, word_index: usize) -> f32 {
         let Some(line) = self.current_line() else {
             return 0.0;
@@ -177,8 +170,6 @@ impl LyricsState {
         }
     }
 
-    /// First visible line for a viewport of `rows` with the current line
-    /// anchored at `anchor_row` when possible.
     pub fn scroll_start(&self, rows: usize, anchor_row: usize) -> usize {
         lyrics_scroll_start(
             self.lyrics.lines.len(),
@@ -189,8 +180,6 @@ impl LyricsState {
     }
 }
 
-/// Window arithmetic for a scrolling lyric list. Keeps the highlighted
-/// line at `anchor_row` once enough lines exist, clamped to the list tail.
 pub fn lyrics_scroll_start(
     line_count: usize,
     current_index: Option<usize>,
@@ -373,10 +362,6 @@ fn sweep_tokens(text: &str) -> Vec<(String, bool)> {
     tokens
 }
 
-/// Tokenizes a line for layout only: every token gets a zero-width
-/// timing at `at_ms`. Zero span is the marker for "no real word
-/// timings" — painters must not run a karaoke sweep over these (there
-/// is nothing to sweep with); the whole line highlights uniformly.
 fn layout_words(text: &str, at_ms: u64) -> Vec<LyricWord> {
     sweep_tokens(text)
         .into_iter()
@@ -389,14 +374,10 @@ fn layout_words(text: &str, at_ms: u64) -> Vec<LyricWord> {
         .collect()
 }
 
-/// Whether the line carries real enhanced (word-level) timestamps.
-/// Without them there is no word-by-word highlighting — lines render
-/// as a unit — rather than invented timings spread over the line.
 pub fn line_has_word_timings(line: &LyricLine) -> bool {
     !line.words.is_empty()
 }
 
-/// Whether the line's backing-vocal text carries real word timestamps.
 pub fn line_has_bg_word_timings(line: &LyricLine) -> bool {
     !line.bg_words.is_empty()
 }
@@ -529,9 +510,6 @@ fn plain_lyrics(input: &str) -> Lyrics {
     }
 }
 
-/// Parses standard and enhanced LRC. Supports multiple `[mm:ss.xx]` stamps
-/// on one line, `[offset:ms]`, and `<mm:ss.xx>` word timestamps. Plain text
-/// without timestamps is returned as unsynced lines.
 pub fn parse_lrc(input: &str) -> Lyrics {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut offset_ms = 0i64;
@@ -884,9 +862,6 @@ fn scan_vorbis_lyrics(bytes: &[u8]) -> Option<String> {
     None
 }
 
-/// Extracts embedded lyrics from ID3v2 USLT/ULT frames, Vorbis
-/// `LYRICS`/`UNSYNCEDLYRICS` comments, or an embedded timestamped LRC text
-/// block.
 pub fn extract_embedded_lyrics(bytes: &[u8]) -> Option<String> {
     if let Some(text) = extract_id3v2_lyrics(bytes) {
         if !text.trim().is_empty() {
@@ -969,9 +944,6 @@ fn load_lrc_file(path: &Path, source: impl Into<String>) -> Option<Lyrics> {
     Some(parsed)
 }
 
-/// Loads lyrics for a local audio file: first an explicit `.lrc` path or
-/// sidecar `song.lrc` / `song.<ext>.lrc`, then embedded metadata in the
-/// audio file (bounded prefix scan).
 pub fn load_lyrics(path: &Path) -> Option<Lyrics> {
     if path
         .extension()
@@ -1003,17 +975,6 @@ pub fn load_lyrics(path: &Path) -> Option<Lyrics> {
     Some(parsed)
 }
 
-// ---------------------------------------------------------------------------
-// Streaming / online resolution
-//
-// File-based loading only works when the player publishes `xesam:url`
-// (local files). Streaming players (Mixtapes/Muse, browsers) publish
-// no URL, so resolution falls back to the shared Muse lyrics cache and
-// then the same provider chain Muse/Mixtapes uses. All of it is blocking
-// I/O plus `curl` subprocesses: call via [`LyricsFetcher`] off the UI thread.
-// ---------------------------------------------------------------------------
-
-/// Everything needed to find lyrics for one track, from any player.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LyricsQuery {
     pub title: String,
@@ -1044,8 +1005,6 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Local path for a `file://` (or bare path) MPRIS URL, percent-decoded
-/// so names with spaces survive. Non-file URLs return `None`.
 pub fn file_path_from_url(url: &str) -> Option<PathBuf> {
     let url = url.trim();
     if url.is_empty() {
@@ -1064,8 +1023,6 @@ pub fn file_path_from_url(url: &str) -> Option<PathBuf> {
     }
 }
 
-/// Cache file for an MPRIS track id like `/com/pocoguy/Muse/track/<id>`
-/// under `~/.cache/muse/lyrics/` (Muse/Mixtapes' own BetterLyrics store).
 pub fn muse_cache_path(track_id: &str) -> Option<PathBuf> {
     let trimmed = track_id.trim().trim_matches(['\'', '"']);
     let id = trimmed
@@ -1087,8 +1044,6 @@ pub fn muse_cache_path(track_id: &str) -> Option<PathBuf> {
     Some(base.join("muse/lyrics").join(format!("{id}.json")))
 }
 
-/// Parses Muse's cached lyrics JSON (`results.BetterLyrics.lines[]`
-/// with per-word `parts`) into synced [`Lyrics`].
 pub fn parse_muse_cache(text: &str) -> Option<Lyrics> {
     let root: serde_json::Value = serde_json::from_str(text).ok()?;
     let lines = root
@@ -1194,7 +1149,6 @@ fn percent_encode_query(value: &str) -> String {
     out
 }
 
-/// LRCLIB `GET /api/get` URL for a query.
 pub fn lrclib_get_url(query: &LyricsQuery) -> String {
     let mut url = format!(
         "https://lrclib.net/api/get?track_name={}",
@@ -1218,8 +1172,6 @@ pub fn lrclib_get_url(query: &LyricsQuery) -> String {
     url
 }
 
-/// Parses an LRCLIB `/api/get` reply: synced LRC preferred, plain
-/// lyrics as fallback, instrumental reported as an empty ok result.
 pub fn parse_lrclib_response(bytes: &[u8]) -> Option<Lyrics> {
     let root: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     if root
@@ -1257,15 +1209,10 @@ pub fn parse_lrclib_response(bytes: &[u8]) -> Option<Lyrics> {
     (!parsed.lines.is_empty()).then_some(parsed)
 }
 
-/// Resolves lyrics for a query through the shared Mixtapes-style cache
-/// and provider chain. Blocking (curl + file I/O).
 pub fn resolve_lyrics(query: &LyricsQuery) -> Option<Lyrics> {
     super::lyrics_fetch::resolve_query(query)
 }
 
-/// Builds a [`LyricsQuery`] from a media snapshot, probing the owning
-/// player for the URL/track-id/album the summary poll does not carry.
-/// Blocking (`playerctl` subprocess): call off the UI thread.
 pub fn lyrics_query_for_media(media: &super::MediaStatus) -> LyricsQuery {
     let mut query = LyricsQuery {
         title: media.title.clone(),
@@ -1309,15 +1256,11 @@ pub fn lyrics_query_for_media(media: &super::MediaStatus) -> LyricsQuery {
     query
 }
 
-/// One-shot blocking resolution for a media snapshot (probe + sources).
 pub fn resolve_lyrics_for_media(media: &super::MediaStatus) -> Option<Lyrics> {
     let query = lyrics_query_for_media(media);
     resolve_lyrics(&query)
 }
 
-/// One worker per requested track key, so a slow fetch for a skipped
-/// track never delays the current one. Stale results are dropped by the
-/// caller once the key no longer matches.
 pub struct LyricsFetcher {
     tx: std::sync::mpsc::Sender<(String, Option<Lyrics>)>,
     rx: std::sync::mpsc::Receiver<(String, Option<Lyrics>)>,
@@ -1356,7 +1299,6 @@ impl LyricsFetcher {
         }
     }
 
-    /// Requests resolution for `key`; a key already in flight is deduped.
     pub fn request(&mut self, key: String, media: super::MediaStatus) {
         if self.in_flight.iter().any(|current| current == &key) {
             return;
@@ -1364,7 +1306,6 @@ impl LyricsFetcher {
         self.start(key, media);
     }
 
-    /// Drains a finished resolution and clears its in-flight marker.
     pub fn poll(&mut self) -> Option<(String, Option<Lyrics>)> {
         match self.rx.try_recv() {
             Ok((key, lyrics)) => {

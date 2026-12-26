@@ -67,7 +67,7 @@ fn dock_layout_fits_many_items_at_supported_output_widths() {
             assert!(!rect.contains(0.0, 0.0));
             assert!(!rect.contains(width - 1.0, 0.0));
         }
-        // Transparent side margins and upper surface corners stay click-through.
+
         assert_eq!(dock_hit(&layout, 0.0, DOCK_SURFACE_HEIGHT * 0.5), None);
         assert_eq!(
             dock_hit(&layout, width - 1.0, DOCK_SURFACE_HEIGHT * 0.5),
@@ -151,8 +151,7 @@ fn dock_live_layout_matches_lucid_geometry_and_notch_shell() {
     assert_eq!(layout.icon_size, 42.0);
     assert_eq!(layout.glyph_size, 42.0);
     assert_eq!(layout.spacing, 14.0);
-    // 14 pinned + 1 running: 15*42 + 13*14 + (dp10 + dp21) = 839 row;
-    // shell = row + dp24 = 859.
+
     assert!(
         (layout.rest_width - 839.0).abs() < 0.001,
         "{}",
@@ -160,7 +159,7 @@ fn dock_live_layout_matches_lucid_geometry_and_notch_shell() {
     );
     assert!((layout.panel.w - 859.0).abs() < 0.001, "{}", layout.panel.w);
     assert_eq!(layout.panel.h, 59.0);
-    // Live dockStyle notch: flush bottom, square bottom corners, top 14.
+
     assert_eq!(layout.panel.y, 53.0);
     assert_eq!(layout.panel.bottom(), 112.0);
     assert_eq!(layout.panel.x, (1280.0 - 859.0) * 0.5);
@@ -169,7 +168,7 @@ fn dock_live_layout_matches_lucid_geometry_and_notch_shell() {
     let separator = layout.separator.expect("pinned/running separator");
     assert_eq!(separator.w, 3.0);
     assert_eq!(separator.h, 26.0);
-    // dp12 = 10 left padding; icon centred vertically in the 59 shell.
+
     assert_eq!(layout.slot_bottom, 53.0 + (59.0 + 42.0) * 0.5);
     assert_eq!(layout.slots[0].icon.x, layout.panel.x + 10.0);
     assert_eq!(layout.slots[0].icon.y, layout.slot_bottom - 42.0);
@@ -191,7 +190,7 @@ fn dock_live_layout_matches_lucid_geometry_and_notch_shell() {
             Some(DockHit::Item(index))
         );
     }
-    // All pinned: 15*42 + 14*14 = 826 row, +dp24 = 846 shell.
+
     let pinned: Vec<DockEntry> = entries
         .iter()
         .take(14)
@@ -241,7 +240,6 @@ fn dock_cosine_magnification_and_reflow_match_lucid_formula() {
     assert_eq!(layout.mag_width, mag_w);
     assert_eq!(layout.magnify_peak, peak);
 
-    // Pure formula spot checks.
     assert_eq!(dock_cosine_falloff(mag_w, mag_w, 1.0), 0.0);
     assert_eq!(dock_cosine_falloff(0.0, mag_w, 0.0), 0.0);
     assert!((dock_cosine_falloff(0.0, mag_w, 1.0) - 1.0).abs() < 1e-6);
@@ -255,8 +253,6 @@ fn dock_cosine_magnification_and_reflow_match_lucid_formula() {
             < 1e-5
     );
 
-    // Verify every slot's scale, width, centre shift and floor anchoring
-    // against the cosine field on the recentred rest grid.
     let content_left = layout.panel.x + pad_left;
     let pointer_local = pointer_x - content_left;
     let split = 14_usize;
@@ -283,14 +279,14 @@ fn dock_cosine_magnification_and_reflow_match_lucid_formula() {
             "slot {index}: cx {} expected {expected_cx}",
             slot.icon.cx()
         );
-        // Bottom edge stays on the dock floor; y = floor - slot*scale.
+
         assert!((slot.icon.bottom() - layout.slot_bottom).abs() < 1e-3);
         assert!((slot.icon.y - (layout.slot_bottom - slot_size * slot.scale)).abs() < 1e-3);
         let growth = slot_size * (slot.scale - 1.0);
         shift += growth;
         total_growth += growth;
     }
-    // Row width = restWidth + sum growth, shell recentred symmetrically.
+
     assert!(
         (layout.rest_width + total_growth - layout.panel.w + pad_total).abs() < 0.05,
         "panel {} rest {} growth {}",
@@ -306,8 +302,6 @@ fn dock_cosine_magnification_and_reflow_match_lucid_formula() {
     assert!(layout.slots[7].scale <= peak + 1e-5);
     assert_eq!(layout.slots[0].scale, 1.0, "far slots stay at rest");
 
-    // Magnified icons are still clickable at their reflowed positions; the
-    // rest-grid centres are no longer valid for shifted icons.
     for (index, slot) in layout.slots.iter().enumerate() {
         assert!(
             (dock_hit(&layout, slot.icon.cx(), slot.icon.cy()) == Some(DockHit::Item(index))),
@@ -331,7 +325,6 @@ fn dock_cosine_magnification_and_reflow_match_lucid_formula() {
         assert!(rect.y >= 0.0 && rect.bottom() <= DOCK_SURFACE_HEIGHT + 1e-3);
     }
 
-    // Energy scales the lobe continuously without changing the grid.
     let half = dock_layout_animated(
         1280.0,
         DOCK_SURFACE_HEIGHT,
@@ -345,7 +338,7 @@ fn dock_cosine_magnification_and_reflow_match_lucid_formula() {
         .iter()
         .any(|slot| slot.scale > 1.1 && slot.scale < 1.4));
     assert!(half.panel.w > rest.panel.w && half.panel.w < layout.panel.w);
-    // Pointer movement updates magnification immediately on the same frame.
+
     let moved = dock_layout_animated(
         1280.0,
         DOCK_SURFACE_HEIGHT,
@@ -356,7 +349,7 @@ fn dock_cosine_magnification_and_reflow_match_lucid_formula() {
     );
     assert!(moved.slots[12].scale > 1.2);
     assert!((moved.slots[7].scale - 1.0).abs() < 0.05);
-    // Magnify switched off in the look config yields a resting layout.
+
     let no_mag = LookConfig::from_json(
         br#"{"uiScale":0.85,"cornerScale":1.25,"dockIconSize":49,"dockSpacing":17,"dockRadius":13,"dockMagnify":false,"dockMagnifyScale":1.55,"dockMagnifyWidth":2.25,"dockStyle":"notch"}"#,
         None,
@@ -410,8 +403,6 @@ fn dock_split_rows_magnify_independently_without_crossing_separator() {
     );
     assert!((running.panel.cx() - 640.0).abs() < 1e-3);
 
-    // Both rows keep independent widths when their energies differ during
-    // a pinned <-> running handover.
     let both = dock_layout_animated_rows(
         1280.0,
         DOCK_SURFACE_HEIGHT,
@@ -539,7 +530,6 @@ fn dock_magnify_energy_is_theme_ms_140_out_cubic_with_anchored_leave() {
     assert_eq!(motion.energy(), 0.0);
     assert!(!motion.is_animating());
 
-    // Enter: energy tweens 0 -> 1 over Theme.ms(240) with smoothstep.
     let duration = look.ms(DOCK_MAGNIFY_ENERGY_SECS * 1000.0) / 1000.0;
     assert!(duration > 0.2);
     model.hover = Some(0);
@@ -554,7 +544,7 @@ fn dock_magnify_energy_is_theme_ms_140_out_cubic_with_anchored_leave() {
     );
     motion.advance(duration * 0.5);
     assert!((motion.energy() - 1.0).abs() < 1e-4);
-    // State layer spring also settles with the scheduler.
+
     let mut steps = 0;
     while motion.is_animating() && steps < 1200 {
         motion.advance(1.0 / 120.0);
@@ -575,8 +565,6 @@ fn dock_magnify_energy_is_theme_ms_140_out_cubic_with_anchored_leave() {
     );
     assert!(settled_layout.slots.iter().any(|slot| slot.scale > 1.2));
 
-    // Leave: hover clears but the last pointer x stays as the fade anchor,
-    // and the scheduler keeps rendering ~120Hz until the tween settles.
     model.hover = None;
     motion.sync_with_look(&model, &look);
     assert_eq!(motion.pointer_x(), Some(pointer_x));
@@ -604,7 +592,6 @@ fn dock_magnify_energy_is_theme_ms_140_out_cubic_with_anchored_leave() {
         .iter()
         .all(|slot| (slot.scale - 1.0).abs() < 1e-6));
 
-    // Mid-flight reversal retargets from the current value.
     model.hover = Some(0);
     motion.sync_with_look(&model, &look);
     motion.advance(0.070);
@@ -615,14 +602,12 @@ fn dock_magnify_energy_is_theme_ms_140_out_cubic_with_anchored_leave() {
     let reversed = motion.energy();
     assert!(reversed < mid && reversed > 0.0);
 
-    // Reduced motion snaps the energy to its target at once.
     model.hover = Some(0);
     motion.sync_with_look(&model, &look);
     motion.snap();
     assert!((motion.energy() - 1.0).abs() < 1e-5);
     assert!(!motion.is_animating());
 
-    // Launch bounce still works alongside the energy curve.
     assert!(motion.bounce("app-0"));
     assert!(!motion.bounce("missing"));
     assert!(motion.is_animating());
@@ -708,7 +693,7 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
     );
 
     assert_eq!(scene.clear, hex(0x000000, 0.0));
-    // Frosted glass shell keeps an opaque-enough tint floor over dark wallpapers.
+
     let shell = &scene.rects[0];
     assert_eq!(
         shell.fill,
@@ -733,7 +718,6 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
         )
     );
 
-    // Separator: 3px capsule in outline variant at 0.65.
     let separator = layout.separator.expect("separator");
     let sep_drawn = scene
         .rects
@@ -751,7 +735,6 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
     assert!((scene.images[0].y + scene.images[0].h * 0.5 - slot0.icon.cy()).abs() < 0.01);
     assert!((scene.images[0].w - layout.glyph_size).abs() < 0.01);
 
-    // Monograms use bgHigh (highest container) and accent ink.
     let monogram_tile = scene
         .rects
         .iter()
@@ -767,13 +750,11 @@ fn dock_scene_paints_lucid_glass_shell_icons_monograms_and_indicators() {
         .iter()
         .any(|text| text.text == "E" && text.color == palette.primary));
 
-    // No Lucid focused plate and no hover tile at rest.
     assert!(!scene
         .rects
         .iter()
         .any(|rect| rect.fill == with_alpha(palette.primary, 0.16)));
 
-    // Indicators: focused active = 18-unit capsule, running = 6-unit, white.
     let unit = (layout.icon_size / 46.0) * look.dock.magnify_scale;
     let expected_focused_w = ((18.0 * unit + 0.5).floor()) / look.dock.magnify_scale;
     let expected_running_w = ((6.0 * unit + 0.5).floor()) / look.dock.magnify_scale;
@@ -954,7 +935,7 @@ fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
     let panel = &launcher_scene.rects[0];
     assert_eq!(panel.fill, palette.container);
     assert!((panel.fill[3] - 0.235).abs() < 1e-6);
-    // Search field uses withBlur(surfaceHigh) and stays text-readable.
+
     let search_fill = palette.with_blur(palette.container_high);
     assert!(launcher_scene
         .rects
@@ -964,15 +945,14 @@ fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
     let mut settings = SettingsModel::new("adapter".to_owned());
     let settings_scene =
         settings_scene_animated_with_look(&settings, &theme, &SettingsAnim::snap(&settings), &look);
-    // The Settings underlay keeps a readable opacity even at Full glass.
+
     assert_eq!(settings_scene.clear, [0.0; 4]);
     let pane = &settings_scene.rects[0];
     assert_eq!(
         pane.fill,
         with_alpha(palette.container_low, 0.76 + 0.18 * look.glass_alpha)
     );
-    // Setting rows are withBlur(bgTile); the preview card / about hero are
-    // opaque bgTile.
+
     settings.page = SettingsPage::General;
     let general =
         settings_scene_animated_with_look(&settings, &theme, &SettingsAnim::snap(&settings), &look);
@@ -1052,8 +1032,7 @@ fn write_dock_light_tint_proof_when_requested() {
     look.dock.icon_tint = true;
     look.dock.icon_tint_amount = 1.0;
     look.dock.icon_tint_mono = true;
-    // Light theme: pale containers, saturated mid-dark primary,
-    // near-black on_surface (the combination that crushed icons).
+
     let theme = ThemePalette::default().overlay(&serde_json::json!({
         "surface_container": "#efe9e2",
         "surface_container_high": "#e6dfd5",
@@ -1068,18 +1047,18 @@ fn write_dock_light_tint_proof_when_requested() {
         "secondary_container": "#e8def8",
         "on_secondary_container": "#1d192b"
     }));
-    // Colorful folder-like icon: yellow body, blue tab, white cutout.
+
     let (w, h) = (64u32, 64u32);
     let mut pixels = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
         for x in 0..w {
             let i = ((y * w + x) * 4) as usize;
             let (r, g, b, a) = if y < 18 && x < 30 {
-                (52, 120, 235, 255) // blue tab
+                (52, 120, 235, 255)
             } else if x >= 26 && x < 38 && y >= 26 && y < 38 {
-                (255, 255, 255, 255) // white cutout dot
+                (255, 255, 255, 255)
             } else if x >= 6 && x < 58 && y >= 14 && y < 56 {
-                (240, 190, 60, 255) // yellow body
+                (240, 190, 60, 255)
             } else {
                 (0, 0, 0, 0)
             };
@@ -1144,8 +1123,7 @@ fn write_dock_light_tint_proof_when_requested() {
 
 #[test]
 fn dock_icon_tint_stays_legible_not_black_in_light_mode() {
-    // Light dock, full mono tint amount: the tint must keep a
-    // mid-tone luminance (not crush toward on_surface black).
+
     let theme = ThemePalette::default().overlay(&serde_json::json!({
         "surface_container": "#efe9e2",
         "primary": "#7a4fd0",
@@ -1155,16 +1133,14 @@ fn dock_icon_tint_stays_legible_not_black_in_light_mode() {
     let palette = Palette::from_theme_with_glass(&theme, look.glass_alpha);
     let tint = dock_icon_tint_color(&palette, 1.0);
     let luma = 0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2];
-    // Normalized into the mid-tone band (the mono shader multiplies
-    // tint by each icon's luminance, compounding darkness).
+
     assert!(
         (0.47..=0.63).contains(&luma),
         "light-mode tint luma {luma} outside mid-tone band: {tint:?}"
     );
-    // And it must remain recognizably the primary hue (not mostly
-    // neutral on_surface): blue channel stays the dominant channel.
+
     assert!(tint[2] > tint[0] && tint[2] > tint[1], "tint lost its hue: {tint:?}");
-    // Dark dock: tint is the primary verbatim.
+
     let dark = ThemePalette::default().overlay(&serde_json::json!({
         "surface_container": "#141218",
         "primary": "#d0bcff",

@@ -1,21 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Painting for the Timer widget kind (extracted from `extra.rs`).
-//!
-//! Faces follow Lucid `TimerWidget.qml`: a thick countdown ring over a
-//! slowly turning cookie12 (sunny when done), a Fab-centred control row,
-//! one-tap preset chips when nothing is set; pomodoro phase title over a
-//! cookie/clover backdrop with pill round dots; stopwatch with accent
-//! hundredths and replay/Fab/flag controls. Ring and pomodoro control
-//! keys are distinct from the stopwatch lap/reset keys (the live
-//! handler maps only those two today).
+//! Painting for the Timer widget kind (extracted from `extra.
 
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Timer
-// ---------------------------------------------------------------------------
-
-/// Lucid `Chrono.label(sec)` default timer name.
 fn timer_default_label(total_ms: u64) -> String {
     let secs = total_ms as f32 / 1000.0;
     if secs >= 3600.0 {
@@ -30,8 +17,6 @@ fn timer_default_label(total_ms: u64) -> String {
     }
 }
 
-/// Lucid Fab: a 46dp pill (1.25x wide, half height radius) with a filled
-/// glyph. Returns its width.
 fn paint_fab(
     canvas: &mut Canvas,
     style: &Style,
@@ -49,7 +34,6 @@ fn paint_fab(
     w
 }
 
-/// Lucid IconButton "s": 36dp box, 20dp ink glyph. Returns its width.
 fn paint_icon_button(
     canvas: &mut Canvas,
     style: &Style,
@@ -142,13 +126,13 @@ fn paint_timer_ring(
         return;
     }
     let frac = (t.remaining_ms as f32 / t.total_ms as f32).clamp(0.0, 1.0);
-    // Lucid dial: min(w-32, h-84) at y=12, centred horizontally.
+
     let d = (canvas.w - canvas.u(32.0))
         .min(canvas.h - canvas.u(84.0))
         .max(canvas.u(40.0));
     let cx = canvas.w * 0.5;
     let cy = canvas.u(12.0) + d * 0.5;
-    // Backdrop shape turning behind the ring (40s cookie, 6s sunny done).
+
     let spinning = t.running || t.done;
     let rotation = if spinning {
         let period = if t.done { 6.0 } else { 40.0 };
@@ -179,7 +163,7 @@ fn paint_timer_ring(
         with_alpha(style.ink, 0.10),
         true,
     );
-    // Centre column: timer label over the countdown (or Done).
+
     let label_size = canvas.u(12.0);
     let big_size = ((d * if t.remaining_ms >= 3_600_000 {
         0.20
@@ -214,7 +198,7 @@ fn paint_timer_ring(
         TextAnchor::Center,
         Some(d),
     );
-    // Controls: replay / Fab / extend-or-dismiss, centred at the foot.
+
     let btn_cy = canvas.h - canvas.u(12.0) - canvas.u(23.0);
     let fab_w = canvas.u(46.0) * 1.25;
     let ib_w = canvas.u(36.0);
@@ -275,7 +259,7 @@ fn paint_timer_pomodoro(
     let t = &ctx.data.timer;
     let _ = inst;
     let idle = t.pomo_total_ms == 0 && t.pomo_remaining_ms == 0;
-    // Phase title centred at the top.
+
     let title = if idle {
         "Pomodoro"
     } else if t.pomo_focus {
@@ -293,7 +277,7 @@ fn paint_timer_pomodoro(
         TextAnchor::Center,
         None,
     );
-    // Dial at y=40: shape backdrop fills it, ring at 78% inside.
+
     let d = (canvas.w - canvas.u(40.0))
         .min(canvas.h - canvas.u(124.0))
         .max(canvas.u(40.0));
@@ -343,7 +327,7 @@ fn paint_timer_pomodoro(
         TextAnchor::Center,
         Some(d * 0.78),
     );
-    // Round pills under the dial (current round widened, accent).
+
     let rounds = (t.pomo_rounds.max(1)) as usize;
     let done_rounds = (t.pomo_round as usize) % rounds;
     let pill_h = canvas.u(7.0);
@@ -372,7 +356,7 @@ fn paint_timer_pomodoro(
         canvas.rect(x, dots_y, *w, pill_h, pill_h * 0.5, fill);
         x += w + spacing;
     }
-    // Controls: stop / Fab / skip at the foot.
+
     let btn_cy = canvas.h - canvas.u(12.0) - canvas.u(23.0);
     let fab_w = canvas.u(46.0) * 1.25;
     let ib_w = canvas.u(36.0);
@@ -414,9 +398,7 @@ fn paint_timer_stopwatch(
 ) {
     let _ = inst;
     let t = &ctx.data.timer;
-    // Reading row centred: main clock 52/640 ink + accent hundredths
-    // baseline-aligned beside it. (No lap line: TimerInfoData carries
-    // no laps yet.)
+
     let full = format_stopwatch_ms(t.stopwatch_ms);
     let (main, hundredths) = match full.split_once('.') {
         Some((m, h)) => (m.to_string(), format!(".{h}")),
@@ -441,7 +423,7 @@ fn paint_timer_stopwatch(
         TextAnchor::Start,
         None,
     );
-    // Baseline-aligned: drop the smaller run by the cap-height delta.
+
     let hund_cy = main_cy + (main_size - hund_size) * 0.32;
     canvas.tabular_text_at(
         row_x + main_w,
@@ -453,7 +435,7 @@ fn paint_timer_stopwatch(
         TextAnchor::Start,
         None,
     );
-    // Controls: replay / Fab / flag, centred at the foot (16dp margin).
+
     let btn_cy = canvas.h - canvas.u(16.0) - canvas.u(23.0);
     let fab_w = canvas.u(46.0) * 1.25;
     let ib_w = canvas.u(36.0);

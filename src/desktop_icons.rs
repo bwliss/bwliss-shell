@@ -1,34 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Desktop icon model: what sits on the desktop, where the grid puts
-//! it, and how light the wallpaper under a name is.
-//!
-//! A port of the parts of Lucid's `DesktopIcons.qml` /
-//! `luciddesktop/desktop-icons.py` that Bwliss needs: Home and Trash
-//! specials first, then the user's Desktop folder (folders first),
-//! a column-major auto-arrange grid that steps around widget
-//! rectangles, and a coarse L* grid over the cover-cropped wallpaper
-//! so every label picks ink that reads on the patch beneath it
-//! (Lucid's `lumaAt` / `onLight` recipe).
+//! Desktop icon model: what sits on the desktop, where the grid.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// One icon on the desktop.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DesktopIconItem {
-    /// Stable identity: `"::home"`, `"::trash"`, or the Desktop
-    /// folder entry name.
+
     pub key: String,
     pub label: String,
     pub kind: IconKind,
-    /// Real path for files/folders; the Trash `files/` directory for
-    /// the trash special; home for the home special.
+
     pub path: PathBuf,
     pub folder: bool,
-    /// Material Symbols glyph name (filled face).
+
     pub glyph: &'static str,
-    /// Payload count for the trash special (0 for other kinds).
+
     pub trash_count: usize,
 }
 
@@ -39,8 +27,6 @@ pub enum IconKind {
     File,
 }
 
-/// The user's Desktop directory from `user-dirs.dirs`
-/// (`XDG_DESKTOP_DIR`), falling back to `~/Desktop`.
 pub fn desktop_dir(home: &Path) -> PathBuf {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -121,7 +107,6 @@ pub fn theme_icon(item: &DesktopIconItem) -> String {
     .to_owned()
 }
 
-/// `Name=` of a `.desktop` launcher, when it is not hidden.
 fn desktop_launcher_name(path: &Path) -> Option<String> {
     let text = read_launcher(path)?;
     let mut name: Option<String> = None;
@@ -142,16 +127,12 @@ fn desktop_launcher_name(path: &Path) -> Option<String> {
     name
 }
 
-/// Number of payloads in the home Trash `files/` directory.
 pub fn trash_count(data_dir: &Path) -> usize {
     fs::read_dir(data_dir.join("Trash/files"))
         .map(|entries| entries.count())
         .unwrap_or(0)
 }
 
-/// Scans what the desktop shows: Home, Trash, then the Desktop
-/// folder's visible entries (folders first, then by name). Missing
-/// folders simply contribute nothing beyond the specials.
 pub fn scan_icons(home: &Path, data_dir: &Path) -> Vec<DesktopIconItem> {
     let mut items = vec![
         DesktopIconItem {
@@ -215,8 +196,6 @@ pub fn scan_icons(home: &Path, data_dir: &Path) -> Vec<DesktopIconItem> {
     items
 }
 
-/// One desktop tile for a path that is not on the Desktop yet (used by
-/// cross-app drop previews).
 pub fn preview_item(path: &Path) -> Option<DesktopIconItem> {
     let name = path.file_name()?.to_string_lossy().into_owned();
     let folder = fs::metadata(path).is_ok_and(|meta| meta.is_dir());
@@ -231,11 +210,6 @@ pub fn preview_item(path: &Path) -> Option<DesktopIconItem> {
     })
 }
 
-// ---------------------------------------------------------------------
-// Grid layout (Lucid `DesktopIcons` tiles, auto-arrange)
-// ---------------------------------------------------------------------
-
-/// Tile metrics at one UI scale, all in screen/logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileMetrics {
     pub icon_px: f32,
@@ -277,7 +251,6 @@ pub fn tile_metrics(scale: f32) -> TileMetrics {
     }
 }
 
-/// One placed tile.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedIcon {
     pub key: String,
@@ -297,7 +270,6 @@ fn rects_intersect(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && a.0 + a.2 > b.0 && a.1 < b.1 + b.3 && a.1 + a.3 > b.1
 }
 
-/// Grid geometry shared by the auto-arrange and the positioned layout.
 struct Grid {
     m: TileMetrics,
     area_y: f32,
@@ -341,11 +313,6 @@ impl Grid {
     }
 }
 
-/// Column-major auto-arrange from the top-left (below `top_reserve`,
-/// above `bottom_reserve`), skipping cells covered by `blocked`
-/// `(x, y, w, h)` rects — Lucid steps icons aside from widgets; with
-/// auto-arrange the grid simply flows around them. Items past the
-/// last free cell are not placed.
 pub fn layout_icons(
     keys: &[String],
     screen_w: f32,
@@ -383,11 +350,8 @@ pub fn layout_icons(
     placed
 }
 
-/// Dragged positions, stored as fractions of the screen so they ride
-/// out resolution changes: `key -> (fx, fy)` of the tile's top-left.
 pub type IconPositions = std::collections::HashMap<String, (f32, f32)>;
 
-/// The nearest grid cell to a screen point (tile top-left target).
 pub fn nearest_cell(
     x: f32,
     y: f32,
@@ -405,10 +369,6 @@ pub fn nearest_cell(
     (col, row)
 }
 
-/// Layout honouring dragged positions: icons with a saved position go
-/// to the nearest free cell to it (blocked/occupied cells step aside
-/// to the closest free one), and everything else auto-arranges into
-/// the remaining cells column-major. Output order follows `keys`.
 pub fn layout_icons_positioned(
     keys: &[String],
     screen_w: f32,
@@ -421,7 +381,7 @@ pub fn layout_icons_positioned(
 ) -> Vec<PlacedIcon> {
     let grid = Grid::new(screen_w, screen_h, scale, top_reserve, bottom_reserve);
     let total = grid.cols * grid.rows;
-    // Cells in column-major order; `taken` marks assigned/blocked ones.
+
     let mut taken = vec![false; total];
     for cell in 0..total {
         let (col, row) = (cell / grid.rows, cell % grid.rows);
@@ -436,8 +396,7 @@ pub fn layout_icons_positioned(
                  by_key: &mut HashMap<String, (usize, usize)>| {
         let cell_of = |col: usize, row: usize| col * grid.rows + row;
         let chosen = match want {
-            // Closest free cell to the dropped one (ring search by
-            // Chebyshev distance, column-major within a ring).
+
             Some((wc, wr)) => {
                 let max_ring = grid.cols.max(grid.rows) as i64;
                 let mut found = None;
@@ -467,8 +426,7 @@ pub fn layout_icons_positioned(
             by_key.insert(key.to_owned(), (col, row));
         }
     };
-    // Custom positions first so a dragged icon keeps its cell even
-    // when an auto-arranged neighbour was scanned earlier.
+
     for key in keys {
         if let Some(&(fx, fy)) = positions.get(key) {
             if fx.is_finite() && fy.is_finite() {
@@ -506,8 +464,6 @@ pub fn layout_icons_positioned(
         .collect()
 }
 
-/// Loads dragged positions (`{key: [fx, fy]}` JSON). Missing or
-/// malformed files yield an empty map — auto-arrange takes over.
 pub fn load_positions(path: &Path) -> IconPositions {
     let Ok(text) = fs::read_to_string(path) else {
         return HashMap::new();
@@ -531,7 +487,6 @@ pub fn load_positions(path: &Path) -> IconPositions {
     out
 }
 
-/// Persists dragged positions atomically (tmp file + rename).
 pub fn save_positions(path: &Path, positions: &IconPositions) -> std::io::Result<()> {
     let mut map = serde_json::Map::new();
     for (key, &(fx, fy)) in positions {
@@ -548,11 +503,6 @@ pub fn save_positions(path: &Path, positions: &IconPositions) -> std::io::Result
     fs::rename(&tmp, path)
 }
 
-// ---------------------------------------------------------------------
-// Wallpaper lightness (Lucid `luma` / `lumaAt`)
-// ---------------------------------------------------------------------
-
-/// Coarse L* (0–100) grid over the cover-cropped wallpaper.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LumaGrid {
     pub cols: usize,
@@ -582,9 +532,6 @@ fn lstar(r: u8, g: u8, b: u8) -> u8 {
     l.clamp(0.0, 100.0).round() as u8
 }
 
-/// Builds the L* grid from RGB8 pixels of `iw`×`ih`, sampled the way
-/// the lockscreen/desktop wallpaper cover-crops to `screen_w`×
-/// `screen_h`: four sub-points per cell, centred crop.
 pub fn luma_grid_from_rgb(
     pixels: &[u8],
     iw: usize,
@@ -632,9 +579,6 @@ pub fn luma_grid_from_rgb(
     })
 }
 
-/// Decodes a wallpaper image (downscaled) and measures its L* grid.
-/// Returns `None` for undecodable files (live-video frames included;
-/// callers fall back to the dark-under assumption).
 pub fn measure_luma_file(path: &Path, screen_w: f32, screen_h: f32) -> Option<LumaGrid> {
     let bytes = glint::thumbnails::read_bounded_file(path, glint::icons::MAX_BACKDROP_INPUT_BYTES)?;
     let asset = glint::icons::decode_backdrop_asset(&bytes, 512).ok()?;
@@ -652,7 +596,6 @@ pub fn measure_luma_file(path: &Path, screen_w: f32, screen_h: f32) -> Option<Lu
     )
 }
 
-/// Average L* under a screen rect, or -1 while unknown (no grid).
 pub fn luma_at(grid: Option<&LumaGrid>, x: f32, y: f32, w: f32, h: f32, sw: f32, sh: f32) -> f32 {
     let Some(grid) = grid else { return -1.0 };
     if grid.cols == 0 || grid.rows == 0 || grid.l.len() != grid.cols * grid.rows {
@@ -682,11 +625,6 @@ pub fn luma_at(grid: Option<&LumaGrid>, x: f32, y: f32, w: f32, h: f32, sw: f32,
     }
 }
 
-/// Ink + halo for a desktop label over wallpaper of lightness `luma`,
-/// Lucid's recipe: over light ground (L* > 66) the name goes dark
-/// with a white halo; anywhere else it goes white with a black one.
-/// The halo is drawn by the renderer as a blurred glow behind the
-/// text (Lucid's `MultiEffect` shadow).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LabelStyle {
     pub ink: [f32; 4],
@@ -713,8 +651,6 @@ pub fn label_style(luma: f32) -> LabelStyle {
     }
 }
 
-/// Cache key for a measured grid: same wallpaper at a new screen size
-/// re-measures.
 pub fn luma_cache_key(path: &Path, screen_w: f32, screen_h: f32) -> String {
     format!(
         "{}:{}x{}",
@@ -724,8 +660,6 @@ pub fn luma_cache_key(path: &Path, screen_w: f32, screen_h: f32) -> String {
     )
 }
 
-/// Tiny stamp of everything a rescan depends on, for cheap change
-/// detection by the shell tick (desktop dir + trash listings).
 pub fn scan_stamp(home: &Path, data_dir: &Path) -> u64 {
     fn stamp_of(map: &mut HashMap<PathBuf, (u64, u64)>, path: &Path) {
         if let Ok(meta) = fs::metadata(path) {
@@ -823,14 +757,14 @@ mod tests {
     #[test]
     fn layout_is_column_major_and_skips_blocked_cells() {
         let keys: Vec<String> = (0..5).map(|i| format!("k{i}")).collect();
-        // 400x400 at scale 1: tile ~74x~95, several cols/rows.
+
         let placed = layout_icons(&keys, 400.0, 400.0, 1.0, 0.0, 0.0, &[]);
         assert_eq!(placed.len(), 5);
         let m = tile_metrics(1.0);
         assert_eq!(placed[0].x, m.pad);
         assert!(placed[1].y > placed[0].y, "second icon below the first");
         assert_eq!(placed[1].x, placed[0].x);
-        // Block the first cell: everything shifts down one.
+
         let first = (placed[0].x, placed[0].y, placed[0].w, placed[0].h);
         let shifted = layout_icons(&keys, 400.0, 400.0, 1.0, 0.0, 0.0, &[first]);
         assert_eq!(shifted.len(), 5);
@@ -841,7 +775,7 @@ mod tests {
     fn positioned_layout_keeps_dragged_cell_and_fills_the_rest() {
         let keys: Vec<String> = (0..3).map(|i| format!("k{i}")).collect();
         let m = tile_metrics(1.0);
-        // Drag k0 to the bottom-right cell; k1/k2 auto-arrange from top.
+
         let mut pos = IconPositions::new();
         pos.insert("k0".into(), (0.9, 0.9));
         let placed = layout_icons_positioned(&keys, 400.0, 400.0, 1.0, 0.0, 0.0, &[], &pos);
@@ -853,11 +787,11 @@ mod tests {
             "dragged icon stays at its cell: {:?}",
             placed[0]
         );
-        // Two icons dropped on the same cell never overlap.
+
         pos.insert("k1".into(), (0.9, 0.9));
         let placed = layout_icons_positioned(&keys, 400.0, 400.0, 1.0, 0.0, 0.0, &[], &pos);
         assert_ne!((placed[0].x, placed[0].y), (placed[1].x, placed[1].y));
-        // Positions round-trip through the JSON file.
+
         let home = temp_home("positions");
         let file = home.join("desktop-icons.json");
         save_positions(&file, &pos).unwrap();
@@ -869,7 +803,7 @@ mod tests {
 
     #[test]
     fn luma_grid_and_label_style_follow_the_wallpaper() {
-        // Solid white 4x4 -> L* 100 everywhere; solid black -> 0.
+
         let white = vec![255u8; 4 * 4 * 3];
         let grid = luma_grid_from_rgb(&white, 4, 4, 800.0, 600.0).unwrap();
         assert_eq!(
@@ -883,7 +817,7 @@ mod tests {
             0.0
         );
         assert_eq!(luma_at(None, 0.0, 0.0, 10.0, 10.0, 800.0, 600.0), -1.0);
-        // Half white (left) / half black (right) at 8x2.
+
         let mut px = Vec::new();
         for _ in 0..2 {
             for x in 0..8 {

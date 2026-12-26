@@ -1,16 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bar weather icon: Lucid `WeatherIcon` two-tone filled parts.
-//!
-//! Lucid cuts each weather symbol into shaped parts (sun disc, rays,
-//! moon, drops, flakes, bolts, mist, cloud) and fills cloud/mist parts
-//! with the subtext ink and everything else with the accent tint
-//! (`lucidwidgets/WeatherIcon.qml`, `tint: Theme.accent` /
-//! `cloudColor: Theme.subtext` on the bar). The part paths below are
-//! the same generated Material Symbols outlines Lucid ships, cut into
-//! parts (`lucidui/SymbolPaths.js` `parts`, from
-//! google/material-design-icons; see `assets/symbols/LICENSE`).
-//! The bar draws them static (`animate: false`), so no part motion is
-//! reproduced here.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -118,8 +107,6 @@ const WEATHER_PARTS: &[WeatherSymbolParts] = &[
     },
 ];
 
-/// The Lucid `WeatherIcon` symbol for a report, via `WeatherSource.kindFor`
-/// bands (already folded into [`WeatherInfo::kind`]).
 pub(super) fn weather_symbol(info: &WeatherInfo) -> &'static str {
     use WeatherKind::*;
     match (info.kind(), info.night()) {
@@ -155,10 +142,6 @@ fn cached_parts(symbol: &str) -> Option<&'static Vec<(bool, Arc<ShapeGeometry>)>
     cache.get(symbol)
 }
 
-/// Paints the two-tone filled weather icon centred on `(cx, cy)` inside
-/// the `icon_box` the layout reserved. Lucid draws the 24-grid symbol at
-/// `round(size * 1.1)` centred in the box. Returns `false` when no part
-/// geometry is available, so the caller can fall back to a glyph.
 pub(super) fn paint_weather_icon(
     scene: &mut Scene,
     info: &WeatherInfo,
@@ -179,10 +162,6 @@ pub(super) fn paint_weather_icon(
     true
 }
 
-// Rasterize the complete symbol as one premultiplied image: overlapping
-// antialias fringes from individually tessellated parts otherwise create
-// visible seams and a halo at bar sizes. The renderer caches the uploaded
-// asset and its filtered display-size variants.
 fn raster_weather_icon(
     symbol: &'static str,
     tint: Rgba,
@@ -238,9 +217,6 @@ fn raster_weather_icon(
     Some(cache.entry(key).or_insert(asset).clone())
 }
 
-/// Parses one absolute SVG path (`M`/`L`/`Q`/`T`/`Z`, the only commands
-/// the part outlines use) on the 24-unit Material grid into a normalized
-/// `(0..1)2` cubic outline for [`Scene::shape_outline`].
 fn outline_from_path(path: &str) -> Option<ShapeGeometry> {
     #[derive(Clone, Copy)]
     enum Tok {
@@ -508,7 +484,7 @@ mod tests {
             }
             [sum[0] / poly.len() as f32, sum[1] / poly.len() as f32]
         };
-        // clear_day sun disc: centred, macroscopic area.
+
         let clear = cached_parts("clear_day").unwrap();
         let sun = &clear[clear.len() - 1].1;
         let c = centroid(sun);
@@ -517,14 +493,14 @@ mod tests {
             "sun centroid {c:?}"
         );
         assert!(area(sun) > 0.1, "sun area {}", area(sun));
-        // partly_cloudy_day cloud part (last): low-left of the grid.
+
         let partly = cached_parts("partly_cloudy_day").unwrap();
         let (muted, cloud) = partly.last().unwrap();
         assert!(*muted);
         let c = centroid(cloud);
         assert!(c[1] > 0.55 && c[0] < 0.5, "cloud centroid {c:?}");
         assert!(area(cloud) > 0.02, "cloud area {}", area(cloud));
-        // Every part tessellates to positive area (no inverted/empty path).
+
         for entry in WEATHER_PARTS {
             for (muted_part, outline) in cached_parts(entry.symbol).unwrap() {
                 let _ = muted_part;

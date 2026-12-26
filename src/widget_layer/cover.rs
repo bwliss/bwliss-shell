@@ -1,5 +1,5 @@
-//! Material-shaped artwork and layered polygon raster assets for desktop widgets.
 // SPDX-License-Identifier: MPL-2.0
+//! Material-shaped artwork and layered polygon raster assets for.
 
 use std::sync::Arc;
 
@@ -87,9 +87,6 @@ impl CoverCache {
     }
 }
 
-/// Rasterizes a filled polygon that must sit above an image in the scene.
-/// The scene renderer paints every shape before every image, so media play
-/// controls layered over cover art become small transparent images themselves.
 #[derive(Default)]
 pub(super) struct OverlayCache {
     last: Option<(u64, Arc<IconAsset>)>,
@@ -200,8 +197,7 @@ fn overlay_key(
         mix(u64::from(value.to_bits()));
     }
     for &(x, y) in points {
-        // Quantize to sub-pixel steps so tiny animation jitter still keys a
-        // fresh overlay while identical frames reuse the cached raster.
+
         mix(u64::from(((x - min_x) * 4096.0).round() as i64 as u64));
         mix(u64::from(((y - min_y) * 4096.0).round() as i64 as u64));
     }

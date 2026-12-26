@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Snapping and the widget edit hit-test / drag-resize state machine.
+//! Snapping and the widget edit hit-test / drag-resize state.
 
 use super::*;
 use std::time::Instant;
-
-// ---------------------------------------------------------------------------
-// Snapping (Lucid WidgetFrame.snapBox / Widgets.qml snapBox)
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SnapResult {
@@ -32,9 +28,6 @@ pub fn nearest_snap(pos: f32, candidates: &[(f32, Option<f32>)]) -> Option<(f32,
     best
 }
 
-/// Where a dragged card settles: screen edges/centre lines, other cards'
-/// edges/centres and 16px gaps beside them. `others` are `(x, y, w, h)` in the
-/// same coordinate space as `nx`/`ny`.
 pub fn snap_widget_position(
     screen_w: f32,
     screen_h: f32,
@@ -106,10 +99,6 @@ pub fn snap_widget_position(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Lucid widget edit mode: pure hit-testing and drag/resize state machine
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ResizeHandle {
     TopLeft,
@@ -164,7 +153,6 @@ impl ResizeHandle {
         })
     }
 
-    /// Centre of this grip for a card rect, used by hit-testing and painting.
     pub fn grip_center(self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
         let cx = match self.horizontal() {
             -1 => x,
@@ -179,8 +167,6 @@ impl ResizeHandle {
         (cx, cy)
     }
 
-    /// Grip hit area, matching Lucid's edge strips: corner grips are
-    /// `grip` squares, edge grips run the full length between them.
     pub fn hit(self, px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, grip: f32) -> bool {
         if !(px.is_finite() && py.is_finite() && w.is_finite() && h.is_finite())
             || w <= 0.0
@@ -229,8 +215,6 @@ impl EditHit {
     }
 }
 
-/// One fellow-traveller in a group drag: where its card sat, in board
-/// coordinates, when the drag began.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CrewHome {
     pub uid: String,
@@ -247,7 +231,7 @@ pub enum EditDrag {
         start_x: f32,
         start_y: f32,
         fit: f32,
-        /// Other selected cards riding along (Lucid `crew`).
+
         crew: Vec<CrewHome>,
     },
     Resize {
@@ -264,14 +248,10 @@ pub enum EditDrag {
     },
 }
 
-/// Pure edit-mode state shared by the model, input and future Wayland glue.
-/// All coordinates are screen coordinates unless a method explicitly says
-/// otherwise; persistence divides by the output fit scale.
-/// The remove badge Lucid's panel puts on every card (26dp across).
 pub const REMOVE_BADGE_SIZE: f32 = 26.0;
-/// How far the badge may hang past the card's top-left corner.
+
 pub const REMOVE_BADGE_OVERHANG: f32 = 9.0;
-/// Undo history depth, as in Lucid's edit steps.
+
 pub const EDIT_UNDO_CAP: usize = 60;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -280,22 +260,22 @@ pub struct WidgetEditState {
     pub snap_enabled: bool,
     pub lock_all: bool,
     pub selected: Option<String>,
-    /// Multi-selection from the desktop marquee (Lucid `Widgets.selection`).
+
     pub selection: Vec<String>,
-    /// Live marquee box in screen coordinates `(x, y, w, h)`.
+
     pub marquee: Option<(f32, f32, f32, f32)>,
     pub configuring: Option<String>,
     pub menu: Option<String>,
     pub screen_w: f32,
     pub screen_h: f32,
-    /// Name of the screen being painted/edited (`""` = primary).
+
     pub screen_name: String,
     pub pointer: (f32, f32),
     pub guide_x: Option<f32>,
     pub guide_y: Option<f32>,
     pub drag: Option<EditDrag>,
     pub snapshot: Option<WidgetBoard>,
-    /// Boards as they were before each committed edit (Lucid edit steps).
+
     undo_stack: Vec<(Instant, WidgetBoard)>,
 }
 
@@ -323,18 +303,12 @@ impl Default for WidgetEditState {
     }
 }
 
-/// Screen-space rect of a card's remove badge (Lucid pulls it inside the
-/// screen when the card sits on its edge): `(x, y, size)`.
 pub fn remove_badge_rect(layout_x: f32, layout_y: f32) -> (f32, f32, f32) {
     let dx = (4.0 - layout_x).max(-REMOVE_BADGE_OVERHANG);
     let dy = (4.0 - layout_y).max(-REMOVE_BADGE_OVERHANG);
     (layout_x + dx, layout_y + dy, REMOVE_BADGE_SIZE)
 }
 
-/// First free spot for a `w`×`h` card (screen pixels) on the board, walking
-/// Lucid's coarse grid clear of every placed card. Reserves and `avoid`
-/// are screen pixels; the result is in board coordinates. `avoid` is the
-/// widget panel sheet a fresh card must not land under.
 pub fn free_spot(
     board: &WidgetBoard,
     w: f32,
@@ -473,8 +447,6 @@ impl WidgetEditState {
         self.screen_name = bounded_text(name, 64);
     }
 
-    /// Records the board as it stands before a committed edit (Lucid edit
-    /// steps, capped at sixty). Callers invoke this *before* mutating.
     pub fn record_undo(&mut self, board: &WidgetBoard) -> bool {
         if self
             .undo_stack
@@ -498,7 +470,6 @@ impl WidgetEditState {
         self.undo_stack.last().map(|(at, _)| *at)
     }
 
-    /// Steps the board back one committed edit.
     pub fn undo(&mut self, board: &mut WidgetBoard) -> bool {
         if !self.can_undo() {
             return false;
@@ -540,7 +511,6 @@ impl WidgetEditState {
         self.selection.iter().any(|entry| entry == uid)
     }
 
-    /// Lucid `select(uid, on)`: adds or drops one card in the marquee set.
     pub fn set_selected(&mut self, uid: &str, on: bool) -> bool {
         if on {
             if self.selection.iter().any(|entry| entry == uid) {
@@ -563,8 +533,6 @@ impl WidgetEditState {
         true
     }
 
-    /// Replaces the marquee set with the unlocked cards intersecting
-    /// `rect` (screen `(x, y, w, h)`) on the current screen.
     pub fn apply_marquee(
         &mut self,
         board: &WidgetBoard,
@@ -605,7 +573,6 @@ impl WidgetEditState {
         true
     }
 
-    /// Puts the board back to how it was when edit mode opened (Lucid revert).
     pub fn revert(&mut self, board: &mut WidgetBoard) -> bool {
         let Some(snapshot) = self.snapshot.clone() else {
             return false;
@@ -688,9 +655,6 @@ impl WidgetEditState {
         instance.pinned || self.lock_all
     }
 
-    /// Topmost frame under a point, grips before body within that frame
-    /// (Lucid stacks frames by z-order and each frame's grips sit on top).
-    /// Grips exist on every unlocked resizable card, selected or not.
     pub fn hit_test(
         &self,
         board: &WidgetBoard,
@@ -746,10 +710,6 @@ impl WidgetEditState {
         Some(board.layout_of(instance, screen_w, screen_h, 1.0))
     }
 
-    /// Begins a left press: raises the hit card and starts a drag or resize
-    /// when it is unlocked. Works outside immersive edit mode too — Lucid
-    /// cards are always draggable; `active` only gates the immersive
-    /// chrome (shade, outlines, full-screen grab).
     pub fn begin_pointer(
         &mut self,
         board: &mut WidgetBoard,
@@ -779,7 +739,7 @@ impl WidgetEditState {
             }
             EditHit::Widget { uid, locked } => {
                 let uid = uid.clone();
-                // A press on a card outside the marquee set lets the rest go.
+
                 if !self.is_selected(&uid) {
                     self.selection.clear();
                 }
@@ -899,7 +859,7 @@ impl WidgetEditState {
                 } else {
                     1.0
                 };
-                // The group stops at an edge as one, shape unchanged.
+
                 let mut dx = snapped.x - start_x;
                 let mut dy = snapped.y - start_y;
                 if !crew.is_empty() {
@@ -1022,7 +982,7 @@ impl WidgetEditState {
         let drag = self.drag.take();
         self.guide_x = None;
         self.guide_y = None;
-        // A click that went nowhere lets the marquee selection go (Lucid).
+
         if let Some(EditDrag::Move {
             uid,
             start_x,
@@ -1081,8 +1041,6 @@ impl WidgetEditState {
         Some(uid)
     }
 
-    /// Stretches a resizable card the width of the board (Lucid's menu
-    /// Full width shortcut), keeping its row.
     pub fn fill_width(&mut self, board: &mut WidgetBoard, uid: &str) -> bool {
         let Some(inst) = board.instance(uid).cloned() else {
             return false;

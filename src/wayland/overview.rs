@@ -4,9 +4,6 @@
 use super::*;
 
 impl App {
-    // -----------------------------------------------------------------
-    // Workspace overview
-    // -----------------------------------------------------------------
 
     pub(super) fn bar_workspaces_screen_rect(&self) -> Option<Rect> {
         let model = self.bar_hover_model();
@@ -101,10 +98,7 @@ impl App {
         let Ok((asset, mut meta)) = result else {
             return;
         };
-        // KitWM clears `client.frame` for inactive workspaces, so
-        // `window_export_resolve` falls back to `(0, 0)` when a window is
-        // hidden on another tag. Preserve the last known non-zero position
-        // when the window isn't currently mapped on the active workspace.
+
         let is_inactive = self
             .kit_windows
             .iter()
@@ -139,11 +133,8 @@ impl App {
         }
     }
 
-    /// Background prefetch & async workspace compositing so framed window
-    /// snapshots (with decor, z-order, and exact alignment) are ready before
-    /// the user even opens the overview.
     pub(super) fn tick_overview_prefetch(&mut self, now: Instant) {
-        // 1. Poll finished async workspace composite job.
+
         let completed = self
             .overview_ws_composite_rx
             .as_ref()
@@ -171,7 +162,6 @@ impl App {
             }
         }
 
-        // 2. Prune captures for closed windows & mark affected workspaces dirty.
         let live_ids: std::collections::HashSet<u64> =
             self.kit_windows.iter().map(|c| c.id).collect();
         let before = self.overview_window_captures.len();
@@ -190,7 +180,6 @@ impl App {
             }
         }
 
-        // 3. Kick off a small batch of `kit_window_export_v1` framed captures.
         if self.loading.is_none()
             && self.lockscreen.is_none()
             && self.dock_preview.protocol.has_kit_export()
@@ -218,9 +207,7 @@ impl App {
                         (c.clone(), updated)
                     })
                     .collect();
-                // Uncaptured windows first, then stalest (skip re-capturing
-                // inactive windows that already have a snapshot so they don't
-                // drift to (0,0) when KitWM drops their frame off-workspace).
+
                 candidates
                     .retain(|(c, updated)| updated.is_none() || (c.width > 0 && c.height > 0));
                 candidates.sort_by_key(|(_, updated)| *updated);
@@ -231,9 +218,7 @@ impl App {
                     .map(|(c, _)| c)
                     .collect();
                 if !batch.is_empty() {
-                    // Always match against the FULL sorted client list so
-                    // duplicate app_id+title windows (e.g. multiple Ghosttys)
-                    // never cross-wire across workspaces between batches.
+
                     let infos = self.reveal_preview_match_infos();
                     let mut all_clients = self.kit_windows.clone();
                     all_clients.sort_by_key(|c| c.id);
@@ -259,7 +244,6 @@ impl App {
             }
         }
 
-        // 4. Spawn async background composite for one dirty workspace.
         if self.overview_ws_composite_rx.is_none() {
             if let Some(&ws) = self.overview_ws_dirty.iter().next() {
                 self.overview_ws_dirty.remove(&ws);
@@ -809,9 +793,6 @@ impl App {
     }
 }
 
-/// Composites one workspace's captured `kit_window_export_v1` window layers
-/// (with real decor, rounded corners, and soft drop shadow) in exact `z_order`
-/// onto a static premultiplied RGBA thumbnail off the UI thread.
 fn composite_workspace_thumbnail(
     layers: Vec<(Arc<IconAsset>, RevealWindowMeta, u32)>,
     monitor_w: f32,
@@ -836,15 +817,12 @@ fn composite_workspace_thumbnail(
         let (mut dx0, mut dy0) = (meta.x * sx, meta.y * sy);
         let dw = meta.w * sx;
         let dh = meta.h * sy;
-        // Older KitWM builds report `(0, 0)` for inactive windows whose
-        // `client.frame` is cleared; center floating-sized fallbacks instead
-        // of pinning them to the top-left corner.
+
         if meta.x == 0.0 && meta.y == 0.0 && dw < out_w as f32 * 0.96 && dh < out_h as f32 * 0.96 {
             dx0 = ((out_w as f32 - dw) * 0.5).max(0.0);
             dy0 = ((out_h as f32 - dh) * 0.5).max(0.0);
         }
 
-        // Soft rounded drop shadow matching KitWM's shadow metadata.
         if meta.shadow_opacity > 0.01 && meta.shadow_blur > 0.5 {
             let blur = (meta.shadow_blur * sx).clamp(1.0, 14.0);
             let ox = meta.shadow_offset[0] * sx;
@@ -890,7 +868,6 @@ fn composite_workspace_thumbnail(
             }
         }
 
-        // Bilinear premultiplied SrcOver blit of the window image.
         let min_x = dx0.floor().max(0.0) as i32;
         let min_y = dy0.floor().max(0.0) as i32;
         let max_x = (dx0 + dw).ceil().min(out_w as f32) as i32;
