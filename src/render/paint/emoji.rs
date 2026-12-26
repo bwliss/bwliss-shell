@@ -605,8 +605,15 @@ impl EmojiPickerLayout {
     }
 }
 
-fn gif_masonry_height(entry: &GifEntry, col_w: f32) -> f32 {
-    (col_w * entry.aspect_ratio()).round().clamp(68.0, 196.0)
+fn gif_card_height(entry: &GifEntry, preview: Option<&Arc<IconAsset>>, col_w: f32) -> f32 {
+    let ratio = match preview.as_deref() {
+        Some(asset) if asset.width > 0 && asset.height > 0 => {
+            asset.height as f32 / asset.width as f32
+        }
+        _ if entry.width > 0 && entry.height > 0 => entry.height as f32 / entry.width as f32,
+        _ => 0.72,
+    };
+    (col_w * ratio).round().max(48.0)
 }
 
 #[must_use]
@@ -792,30 +799,35 @@ pub fn emoji_picker_layout(model: &EmojiPickerModel) -> EmojiPickerLayout {
                     h: rh,
                 });
             } else {
-                let mut col_y = [0.0f32, 0.0f32];
-                for (idx, entry) in gif.entries.iter().enumerate() {
-                    let c = if col_y[0] <= col_y[1] { 0 } else { 1 };
-                    let h = gif_masonry_height(entry, col_w);
-                    let rect = Rect {
-                        x: grid.x + c as f32 * (col_w + GIF_GAP),
-                        y: grid.y + col_y[c],
-                        w: col_w,
-                        h,
-                    };
-                    let fav_rect = Rect {
-                        x: rect.right() - 30.0,
-                        y: rect.y + 6.0,
-                        w: 24.0,
-                        h: 24.0,
-                    };
-                    cards.push(GifCardPlacement {
-                        index: idx,
-                        rect,
-                        fav_rect,
-                    });
-                    col_y[c] += h + GIF_GAP;
+                let mut row_y = 0.0f32;
+                for (row_idx, pair) in gif.entries.chunks(2).enumerate() {
+                    let mut row_h = 0.0f32;
+                    for (col, entry) in pair.iter().enumerate() {
+                        let idx = row_idx * 2 + col;
+                        let preview = gif.previews.get(idx).and_then(|p| p.as_ref());
+                        let h = gif_card_height(entry, preview, col_w);
+                        row_h = row_h.max(h);
+                        let rect = Rect {
+                            x: grid.x + col as f32 * (col_w + GIF_GAP),
+                            y: grid.y + row_y,
+                            w: col_w,
+                            h,
+                        };
+                        let fav_rect = Rect {
+                            x: rect.right() - 30.0,
+                            y: rect.y + 6.0,
+                            w: 24.0,
+                            h: 24.0,
+                        };
+                        cards.push(GifCardPlacement {
+                            index: idx,
+                            rect,
+                            fav_rect,
+                        });
+                    }
+                    row_y += row_h + GIF_GAP;
                 }
-                total_h = col_y[0].max(col_y[1]).saturating_sub_f32(GIF_GAP);
+                total_h = row_y.saturating_sub_f32(GIF_GAP);
             }
             let max_scroll = (total_h - grid.h).max(0.0);
             (col_w, browse, cards, retry, total_h, max_scroll)
@@ -2025,11 +2037,10 @@ fn paint_gif_tab(
                 rect.y,
                 rect.w,
                 rect.h,
-                SHAPE_S,
+                SHAPE_S.min(rect.w.min(rect.h) * 0.5),
                 Arc::clone(asset),
                 reveal,
             );
-            scene.cover_crop_last_image();
             if hovered || copied {
                 let tint = if copied {
                     palette.primary
