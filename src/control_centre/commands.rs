@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bwliss_shell::status::apply_pdeathsig;
 use bwliss_shell::widgets::{SystemInfo, SystemSampler};
@@ -284,41 +284,39 @@ pub fn spawn_control_centre_command(command: &ControlCentreCommand) -> bool {
         return false;
     }
     let timeout = command_timeout(command);
-    let spawned = thread::Builder::new()
-        .name("bwliss-cc-command".to_owned())
-        .spawn(move || {
-            let Some((program, args)) = argv.split_first() else {
-                return;
-            };
-            let mut process = Command::new(program);
-            process
-                .args(args)
-                .env("LC_ALL", "C")
-                .env("LANG", "C")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            apply_pdeathsig(&mut process);
-            let Ok(mut child) = process.spawn() else {
-                return;
-            };
-            let deadline = Instant::now() + timeout;
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) => {
-                        if Instant::now() >= deadline {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            break;
-                        }
-                        thread::sleep(Duration::from_millis(25));
+    atomical::io_pool().submit(move || {
+        let Some((program, args)) = argv.split_first() else {
+            return;
+        };
+        let mut process = Command::new(program);
+        process
+            .args(args)
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        apply_pdeathsig(&mut process);
+        let Ok(mut child) = process.spawn() else {
+            return;
+        };
+        let deadline = atomical::Deadline::after(timeout);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {
+                    if deadline.expired() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
                     }
-                    Err(_) => break,
+                    thread::sleep(Duration::from_millis(25));
                 }
+                Err(_) => break,
             }
-        });
-    spawned.is_ok()
+        }
+    });
+    true
 }
 
 /// Runs a query with a hard timeout and bounded stdout capture. Intended for
@@ -357,12 +355,12 @@ fn run_bounded_capture_cancel(
         let _ = child.wait();
         return None;
     };
-    let reader = thread::spawn(move || {
+    let reader = atomical::io_pool().submit_result(move || {
         let mut buf = Vec::new();
         let _ = stdout.take(MAX_CAPTURE_BYTES).read_to_end(&mut buf);
         buf
     });
-    let deadline = Instant::now() + timeout;
+    let deadline = atomical::Deadline::after(timeout);
     let mut aborted = false;
     let status = loop {
         if canceled() {
@@ -374,7 +372,7 @@ fn run_bounded_capture_cancel(
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
-                if Instant::now() >= deadline {
+                if deadline.expired() {
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;
@@ -388,7 +386,7 @@ fn run_bounded_capture_cancel(
             }
         }
     };
-    let bytes = reader.join().unwrap_or_default();
+    let bytes = reader.recv().unwrap_or_default();
     if aborted || canceled() {
         return None;
     }
@@ -426,12 +424,10 @@ impl QueryWorker {
         let (tx, rx) = mpsc::channel::<QueryJob>();
         let current: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
         let thread_current = Arc::clone(&current);
-        let join = thread::Builder::new()
-            .name("bwliss-cc-queries".to_owned())
-            .spawn(move || {
-                query_worker_loop(rx, thread_current);
-            })
-            .ok()?;
+        let join = atomical::spawn_named("bwliss-cc-queries", move || {
+            query_worker_loop(rx, thread_current);
+        })
+        .ok()?;
         Some(Self {
             tx: Some(tx),
             current,
@@ -564,9 +560,7 @@ fn system_worker() -> Option<&'static SystemWorker> {
             let (tx, rx) = mpsc::sync_channel::<()>(1);
             let latest: Arc<Mutex<Option<SystemInfo>>> = Arc::new(Mutex::new(None));
             let thread_latest = Arc::clone(&latest);
-            let thread = thread::Builder::new()
-                .name("bwliss-cc-system".to_owned())
-                .spawn(move || {
+            let thread = atomical::spawn_named("bwliss-cc-system".to_owned(), move || {
                     let mut sampler = SystemSampler::new();
                     while rx.recv().is_ok() {
                         let info = sampler.sample();
@@ -638,6 +632,7 @@ fn _type_checks() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use crate::control_centre::AudioVolumeTarget;
 
     #[test]

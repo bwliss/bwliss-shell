@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: Bwliss-Shell
+      - uses: actions/checkout@v7
+        with:
+          repository: bwliss/bwliss
+          token: ${{ secrets.ORG_READ_TOKEN || secrets.RELEASE_TOKEN || github.token }}
+          path: .umbrella
+      - name: Copy workspace Cargo.toml and check out siblings
+        env:
+          ORG_TOKEN: ${{ secrets.ORG_READ_TOKEN || secrets.RELEASE_TOKEN || github.token }}
+        run: |
+          cp .umbrella/Cargo.toml .umbrella/Cargo.lock .
+          mkdir -p packaging/scripts
+          cp .umbrella/packaging/scripts/checkout-workspace.sh packaging/scripts/
+          for entry in \
+            "libatomical:libatomical:main" \
+            "libglint:libglint:main" \
+            "bwliss-core:bwliss-core:main" \
+            "libsystematics:libsystematics:main" \
+            "configure-system:configure-system:main" \
+            "bwliss-screenshot:bwliss-screenshot:main" \
+            "bwliss-files:bwliss-files:main"; do
+            IFS=':' read -r repo dir branch <<< "$entry"
+            basic="$(printf 'x-access-token:%s' "$ORG_TOKEN" | base64 -w0)"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${basic}" \
+              clone --depth 1 --branch "$branch" "https://github.com/bwliss/${repo}.git" "$dir"
+          done
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential pkg-config libwayland-dev wayland-protocols \
+            libxkbcommon-dev libpam0g-dev libvulkan-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p bwliss-shell --manifest-path Cargo.toml

@@ -200,17 +200,13 @@ impl App {
         offer.accept_mime_type(offer.serial, Some(mime.clone()));
         if !self.dnd_preview_loaded && self.dnd_preview_rx.is_none() {
             if let Ok(pipe) = offer.receive(mime) {
-                let (tx, rx) = mpsc::channel();
-                let _ = thread::Builder::new()
-                    .name("bwliss-drop-preview".into())
-                    .spawn(move || {
-                        let fd: OwnedFd = pipe.into();
-                        let mut file = fs::File::from(fd);
-                        let mut text = String::new();
-                        let _ = file.read_to_string(&mut text);
-                        let _ = tx.send(parse_uri_list(&text));
-                    });
-                self.dnd_preview_rx = Some(rx);
+                self.dnd_preview_rx = Some(atomical::io_pool().submit_result(move || {
+                    let fd: OwnedFd = pipe.into();
+                    let mut file = fs::File::from(fd);
+                    let mut text = String::new();
+                    let _ = file.read_to_string(&mut text);
+                    parse_uri_list(&text)
+                }));
             }
         }
         self.set_desktop_drop_preview(Some(point));
@@ -408,9 +404,7 @@ impl DataDeviceHandler for App {
         match offer.receive(mime) {
             Ok(pipe) => {
                 let (tx, rx) = mpsc::channel();
-                let _ = thread::Builder::new()
-                    .name("bwliss-desktop-drop".into())
-                    .spawn(move || {
+                let _ = atomical::spawn_named("bwliss-desktop-drop", move || {
                         let fd: OwnedFd = pipe.into();
                         let mut file = fs::File::from(fd);
                         let mut text = String::new();
@@ -421,7 +415,7 @@ impl DataDeviceHandler for App {
                 self.dnd_drop_rx = Some((rx, point.0, point.1, move_mode));
             }
             Err(err) => {
-                eprintln!("Bwliss: desktop drop receive failed: {err}");
+                atomical::log_error!("Bwliss: desktop drop receive failed: {err}");
                 self.set_desktop_drop_preview(None);
             }
         }

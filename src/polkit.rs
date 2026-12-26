@@ -897,9 +897,7 @@ fn spawn_reader_thread<R: BufRead + Send + 'static>(
     } else {
         "bwliss-polkit-helper-stdout"
     };
-    thread::Builder::new()
-        .name(name.to_owned())
-        .spawn(move || spawn_line_reader(reader, tx, session_id, stderr))
+    atomical::spawn_named(name.to_owned(), move || spawn_line_reader(reader, tx, session_id, stderr))
         .map(|_| ())
 }
 
@@ -1319,10 +1317,9 @@ impl AuthWorker {
         let shared = self.shared.clone();
         let events = self.events.clone();
         let generation = self.generation;
-        let _ = thread::Builder::new()
-            .name("bwliss-polkit-grant-close".to_owned())
-            .spawn(move || {
-                thread::sleep(Duration::from_millis(GRANT_HOLD_MS));
+        atomical::global_scheduler().schedule_after(
+            Duration::from_millis(GRANT_HOLD_MS),
+            move || {
                 let mut state = lock(&shared);
                 if state.generation == generation && state.snapshot.open && state.snapshot.granted {
                     state.snapshot.granted_at_ms = None;
@@ -1339,7 +1336,8 @@ impl AuthWorker {
                     drop(state);
                     emit_event(&events);
                 }
-            });
+            },
+        );
     }
 
     fn fail_attempt(&mut self, fallback: Option<String>) {
@@ -1582,9 +1580,7 @@ fn spawn_meta_lookup(
             return;
         }
     }
-    let _ = thread::Builder::new()
-        .name("bwliss-polkit-meta".to_owned())
-        .spawn(move || {
+    let _ = atomical::spawn_named("bwliss-polkit-meta".to_owned(), move || {
             let meta = Command::new("pkaction")
                 .args(["--action-id", action_id.as_str(), "--verbose"])
                 .stdin(Stdio::null())
@@ -1715,9 +1711,7 @@ impl AgentInterface {
             username,
             generation,
         };
-        let spawn_result = thread::Builder::new()
-            .name("bwliss-polkit-auth".to_owned())
-            .spawn(move || {
+        let spawn_result = atomical::spawn_named("bwliss-polkit-auth".to_owned(), move || {
                 let mut worker =
                     AuthWorker::new(start, worker_shared, worker_events, worker_completion);
                 run_worker(&mut worker, command_rx);
@@ -1845,14 +1839,14 @@ async fn runtime_main(
     let connection = match build_result {
         Ok(connection) => connection,
         Err(error) => {
-            eprintln!("Bwliss: polkit agent unavailable: {error}");
+            atomical::log_error!("Bwliss: polkit agent unavailable: {error}");
             return;
         }
     };
     let session_id = match resolve_session_id(&connection, std::process::id()).await {
         Ok(session_id) => session_id,
         Err(error) => {
-            eprintln!(
+            atomical::log_error!(
                 "Bwliss: polkit agent unavailable: could not determine login session: {error}"
             );
             let _ = connection.clone().close().await;
@@ -1864,10 +1858,10 @@ async fn runtime_main(
         Ok(()) => {
             registered = true;
             set_registered(&shared, &events, true);
-            eprintln!("Bwliss: polkit agent registered for unix-session:{session_id}");
+            atomical::log_prod!("Bwliss: polkit agent registered for unix-session:{session_id}");
         }
         Err(error) => {
-            eprintln!(
+            atomical::log_error!(
                 "Bwliss: polkit agent registration failed for unix-session:{session_id} (another authentication agent may already be registered): {error}"
             );
         }
@@ -1884,7 +1878,7 @@ async fn runtime_main(
     }
     if registered {
         if let Err(error) = unregister_agent(&connection, &session_id).await {
-            eprintln!("Bwliss: polkit agent unregister failed: {error}");
+            atomical::log_error!("Bwliss: polkit agent unregister failed: {error}");
         }
     }
     set_registered(&shared, &events, false);
@@ -1957,15 +1951,13 @@ impl PolkitHandle {
         let thread_shared = shared.clone();
         let thread_events = event_tx.clone();
         let thread_shutdown = shutdown.clone();
-        let join_result = thread::Builder::new()
-            .name("bwliss-polkit".to_owned())
-            .spawn(move || {
+        let join_result = atomical::spawn_named("bwliss-polkit".to_owned(), move || {
                 zbus::block_on(runtime_main(thread_shared, thread_events, thread_shutdown));
             });
         let join = match join_result {
             Ok(join) => Some(join),
             Err(error) => {
-                eprintln!("Bwliss: polkit agent thread failed to start: {error}");
+                atomical::log_error!("Bwliss: polkit agent thread failed to start: {error}");
                 None
             }
         };

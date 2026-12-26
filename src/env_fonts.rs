@@ -1040,9 +1040,7 @@ impl FontApplyQueue {
         ) = std::sync::mpsc::channel();
         let generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let worker_generation = std::sync::Arc::clone(&generation);
-        let _ = std::thread::Builder::new()
-            .name("bwliss-env-fonts".to_owned())
-            .spawn(move || {
+        let _ = atomical::spawn_named("bwliss-env-fonts".to_owned(), move || {
                 use std::sync::atomic::Ordering;
                 while let Ok(mut job) = receiver.recv() {
                     // Coalesce everything already queued behind this job

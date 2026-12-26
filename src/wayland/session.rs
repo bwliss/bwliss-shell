@@ -37,7 +37,7 @@ impl App {
                     });
                 }
                 Err(err) => {
-                    eprintln!("Bwliss: could not create session menu: {err}");
+                    atomical::log_error!("Bwliss: could not create session menu: {err}");
                     return;
                 }
             }
@@ -78,7 +78,7 @@ impl App {
             menu.pressed = None;
         }
         self.dirty_session = true;
-        eprintln!("Bwliss: session menu opened");
+        atomical::log_prod!("Bwliss: session menu opened");
     }
 
     pub(super) fn close_session_menu(&mut self) {
@@ -118,9 +118,9 @@ impl App {
         let env = self.session_env();
         if let Some(spec) = command_for(action, &env) {
             match spec.spawn_detached() {
-                Ok(()) => eprintln!("Bwliss: session action {}", action.id()),
+                Ok(()) => atomical::log_prod!("Bwliss: session action {}", action.id()),
                 Err(err) => {
-                    eprintln!("Bwliss: session action {} failed: {err}", action.id());
+                    atomical::log_error!("Bwliss: session action {} failed: {err}", action.id());
                     if self.session_menu.is_some() {
                         self.session_error =
                             Some(format!("Could not run {}: {err}", action.menu_label()));
@@ -134,11 +134,11 @@ impl App {
     pub(super) fn handle_session_event(&mut self, event: SessionEvent) {
         match event {
             SessionEvent::Disarmed => {
-                eprintln!("Bwliss: session confirmation cleared");
+                atomical::log_prod!("Bwliss: session confirmation cleared");
                 self.dirty_session = true;
             }
             SessionEvent::Closed => {
-                eprintln!("Bwliss: session menu closing");
+                atomical::log_prod!("Bwliss: session menu closing");
                 self.dirty_session = true;
             }
             SessionEvent::Run(action) => self.execute_session_action(action),
@@ -221,7 +221,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.session_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: session menu render failed: {message}");
+                    atomical::log_error!("Bwliss: session menu render failed: {message}");
                     self.session_error = Some(message);
                 }
                 self.dirty_session = false;

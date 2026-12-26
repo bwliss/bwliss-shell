@@ -200,6 +200,12 @@ pub struct ControlCentreModel {
     pub panel: PanelConfig,
     pub studio_selected: Option<usize>,
     pub studio_notice: Option<String>,
+    pub studio_tab: StudioTab,
+    pub studio_undo: Vec<PanelConfig>,
+    pub studio_redo: Vec<PanelConfig>,
+    pub studio_drag: Option<glint::bento::BentoDragState>,
+    pub studio_tile_editor: Option<CustomTileEditorState>,
+    pub studio_tile_scroll: usize,
     pub custom_tile_states: Vec<bool>,
 }
 
@@ -286,6 +292,12 @@ impl ControlCentreModel {
             panel: PanelConfig::default(),
             studio_selected: None,
             studio_notice: None,
+            studio_tab: StudioTab::Blocks,
+            studio_undo: Vec::new(),
+            studio_redo: Vec::new(),
+            studio_drag: None,
+            studio_tile_editor: None,
+            studio_tile_scroll: 0,
             custom_tile_states: Vec::new(),
         }
     }

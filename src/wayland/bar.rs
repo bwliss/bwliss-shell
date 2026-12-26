@@ -5,7 +5,7 @@ use super::*;
 
 impl App {
     pub(super) fn refresh_clock(&mut self) {
-        self.clock.last_fetch = Instant::now();
+        self.clock.last_fetch.reset();
         let tokens = run_date("+%H %M %S %Y %m %d %u");
         let next = tokens
             .as_deref()
@@ -337,13 +337,16 @@ impl App {
     }
 
     pub(super) fn dispatch_workspace_view(&mut self, id: u32) {
+        if (1..=31).contains(&id) && self.send_shm_command(atomical::ShmCommand::view_tag(id)) {
+            return;
+        }
         match self.workspaces.dispatch_view(id) {
             DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
             DispatchOutcome::Unavailable => {
-                eprintln!("Bwliss: workspace {id} click ignored: Kit IPC is unavailable");
+                atomical::log_error!("Bwliss: workspace {id} click ignored: Kit IPC is unavailable");
             }
             DispatchOutcome::Failed => {
-                eprintln!("Bwliss: workspace {id} click ignored: could not start view worker");
+                atomical::log_error!("Bwliss: workspace {id} click ignored: could not start view worker");
             }
         }
     }
@@ -438,7 +441,7 @@ impl App {
 
     pub(super) fn log_bar_render_error(&mut self, message: String) {
         if self.bar_render_error.as_deref() != Some(message.as_str()) {
-            eprintln!("Bwliss: bar render failed: {message}");
+            atomical::log_error!("Bwliss: bar render failed: {message}");
             self.bar_render_error = Some(message);
         }
     }
@@ -712,7 +715,7 @@ impl App {
                                 crate::render::paint::NotificationSetting::DoNotDisturb,
                                 desired.into(),
                             );
-                            eprintln!(
+                            atomical::log_prod!(
                                 "Bwliss: notifications DND {}",
                                 if desired { "on" } else { "off" }
                             );

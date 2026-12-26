@@ -113,6 +113,25 @@ impl App {
         self.notification_prefs.quiet_window_active(minutes)
     }
 
+    pub(super) fn apply_kit_windows(&mut self, list: Vec<bwliss_shell::kit::KitClient>) {
+        let fullscreen = list
+            .iter()
+            .any(|client| client.focused && client.fullscreen && !client.minimized);
+        if fullscreen != self.fullscreen_active {
+            self.fullscreen_active = fullscreen;
+            if self.notification_prefs.dnd_fullscreen {
+                let silenced = self.notification_quiet_now()
+                    || (self.notification_prefs.dnd_fullscreen && self.fullscreen_active);
+                self.notifications.set_silenced(silenced);
+            }
+        }
+        self.kit_windows = list;
+        self.launcher_state.set_kit_windows(&self.kit_windows);
+        if self.launcher.is_some() {
+            self.dirty_launcher = true;
+        }
+    }
+
     pub(super) fn poll_windows(&mut self) {
         let Some(rx) = self.window_events.as_ref() else {
             return;
@@ -121,22 +140,9 @@ impl App {
         while let Ok(list) = rx.try_recv() {
             latest = Some(list);
         }
-        if let Some(list) = latest {
-            let fullscreen = list
-                .iter()
-                .any(|client| client.focused && client.fullscreen && !client.minimized);
-            if fullscreen != self.fullscreen_active {
-                self.fullscreen_active = fullscreen;
-                if self.notification_prefs.dnd_fullscreen {
-                    let silenced = self.notification_quiet_now()
-                        || (self.notification_prefs.dnd_fullscreen && self.fullscreen_active);
-                    self.notifications.set_silenced(silenced);
-                }
-            }
-            self.kit_windows = list;
-            self.launcher_state.set_kit_windows(&self.kit_windows);
-            if self.launcher.is_some() {
-                self.dirty_launcher = true;
+        if !self.atomical_shm_live {
+            if let Some(list) = latest {
+                self.apply_kit_windows(list);
             }
         }
     }
@@ -297,8 +303,7 @@ impl App {
     }
 
     pub(super) fn poll_notifications(&mut self) {
-        if self.notify_tick_checked.elapsed() >= Duration::from_millis(100) {
-            self.notify_tick_checked = Instant::now();
+        if self.notify_tick_checked.poll() {
             let quiet = self.notification_quiet_now()
                 || (self.notification_prefs.dnd_fullscreen && self.fullscreen_active);
             self.notifications.set_silenced(quiet);
@@ -312,10 +317,7 @@ impl App {
                 let _ = self.notifications.tick_expired(now_ms);
             }
         }
-        if self.notify_time_checked.elapsed() >= Duration::from_secs(20)
-            && self.notify_surface.is_some()
-        {
-            self.notify_time_checked = Instant::now();
+        if self.notify_surface.is_some() && self.notify_time_checked.poll() {
             self.invalidate_notify_ui();
         }
         let mut changed = false;
@@ -325,7 +327,7 @@ impl App {
                     if *snapshot != *self.notify_snapshot {
                         let old = self.notify_snapshot.clone();
                         if snapshot.history.len() > old.history.len() {
-                            eprintln!(
+                            atomical::log_prod!(
                                 "Bwliss: notification arrived ({} stored)",
                                 snapshot.history.len()
                             );
@@ -341,7 +343,7 @@ impl App {
                 }
                 NotifyEvent::Error(message) => {
                     if self.notify_error.as_deref() != Some(message.as_str()) {
-                        eprintln!("Bwliss: notifications: {message}");
+                        atomical::log_prod!("Bwliss: notifications: {message}");
                         self.notify_error = Some(message);
                     }
                 }
@@ -401,7 +403,7 @@ impl App {
         );
         if needed && self.notify_surface.is_none() {
             if let Err(err) = self.ensure_notify_surface() {
-                eprintln!("Bwliss: could not create notification overlay: {err}");
+                atomical::log_error!("Bwliss: could not create notification overlay: {err}");
             } else if !self.notifications_open && !self.motion.reduced {
                 if let Some(surface) = self.notify_surface.as_mut() {
                     let now = Instant::now();
@@ -878,7 +880,7 @@ impl App {
             self.sync_notify_surface_lifecycle();
         }
         self.dirty_bar = true;
-        eprintln!("Bwliss: notification centre closed");
+        atomical::log_prod!("Bwliss: notification centre closed");
     }
 
     pub(super) fn open_notifications_center(&mut self) {
@@ -925,7 +927,7 @@ impl App {
                 surface.popup_rects.clear();
                 surface.closing_at = None;
             }
-            eprintln!("Bwliss: notification centre opened");
+            atomical::log_prod!("Bwliss: notification centre opened");
         }
         self.dirty_bar = true;
         self.invalidate_notify_ui();
@@ -985,7 +987,7 @@ impl App {
         let mut prefs = self.prefs.clone();
         prefs.extra.insert(key.to_owned(), value);
         if let Err(err) = prefs.save() {
-            eprintln!("Bwliss: could not save notification preference {key}: {err}");
+            atomical::log_error!("Bwliss: could not save notification preference {key}: {err}");
             return;
         }
         self.prefs = prefs;
@@ -1019,13 +1021,13 @@ impl App {
         match hit {
             NotifyHit::Close(id) => {
                 if self.notifications.close(id) {
-                    eprintln!("Bwliss: notification {id} dismissed");
+                    atomical::log_prod!("Bwliss: notification {id} dismissed");
                 }
                 self.refresh_notify_snapshot();
             }
             NotifyHit::Invoke(id, key) => {
                 if !self.notifications.invoke_action(id, &key) {
-                    eprintln!("Bwliss: notification action ignored for {id}:{key}");
+                    atomical::log_warn_i!("Bwliss: notification action ignored for {id}:{key}");
                 }
             }
             NotifyHit::Default(id) => {
@@ -1045,7 +1047,7 @@ impl App {
                 match key {
                     Some(key) => {
                         if !self.notifications.invoke_action(id, &key) {
-                            eprintln!("Bwliss: notification default action ignored for {id}");
+                            atomical::log_warn_i!("Bwliss: notification default action ignored for {id}");
                         }
                         self.notifications.drop_popup(id);
                         self.refresh_notify_snapshot();
@@ -1221,7 +1223,7 @@ impl App {
                     return;
                 }
                 if self.notifications.reply(id, &text) {
-                    eprintln!("Bwliss: notification {id} replied");
+                    atomical::log_prod!("Bwliss: notification {id} replied");
                 }
                 self.notifications.drop_popup(id);
                 if let Some(surface) = self.notify_surface.as_mut() {
@@ -2070,7 +2072,7 @@ impl App {
                         || (surface.state.scroll_px - surface.scroll_target).abs() > 0.01;
                     if !surface.presented_logged {
                         surface.presented_logged = true;
-                        eprintln!("Bwliss: notification overlay presented");
+                        atomical::log_prod!("Bwliss: notification overlay presented");
                     }
                 }
                 // Reflow and arrival can move a hit under a stationary pointer.
@@ -2102,7 +2104,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.notify_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: notifications render failed: {message}");
+                    atomical::log_error!("Bwliss: notifications render failed: {message}");
                     self.notify_error = Some(message);
                 }
                 self.dirty_notifications = false;

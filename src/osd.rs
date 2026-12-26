@@ -3,9 +3,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::thread;
+use std::sync::OnceLock;
 
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::shapes::MaterialShape;
@@ -573,7 +571,7 @@ pub fn send_brightness_percent(percent: u8) -> bool {
         .push(&bus.pool, "brightness", clamped, |_, value| {
             use systematics::{BrightnessService, SysfsBrightness};
             if let Err(err) = pollster::block_on(SysfsBrightness::default().set_display(value)) {
-                eprintln!("Bwliss: brightness: {err}");
+                atomical::log_prod!("Bwliss: brightness: {err}");
             }
         });
     true
@@ -1466,6 +1464,8 @@ fn paint_toggle_face(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::thread;
     use std::time::{Duration, Instant};
 
     #[test]

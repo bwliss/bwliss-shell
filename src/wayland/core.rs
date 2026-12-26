@@ -12,6 +12,8 @@ impl App {
             .clamp(0.0, 0.1);
         self.last_tick = now;
 
+        self.ensure_atomical_reader(now);
+        self.poll_atomical_activity();
         self.poll_theme_and_preferences();
         // After polling so a freshly recorded corner target (or a
         // just-applied other look change) is reflected this same tick.
@@ -68,10 +70,10 @@ impl App {
                     self.handle_command(command);
                 }
             }
-            Err(err) => eprintln!("Bwliss: IPC receive failed: {err}"),
+            Err(err) => atomical::log_error!("Bwliss: IPC receive failed: {err}"),
         }
 
-        if self.clock.last_fetch.elapsed() >= CLOCK_INTERVAL {
+        if self.clock.last_fetch.poll() {
             self.refresh_clock();
         }
 
@@ -566,7 +568,7 @@ impl App {
                 drop(dock.target.take());
                 drop(dock.layer);
                 self.dirty_dock = false;
-                eprintln!("Bwliss: dock hidden (dockEnabled is off)");
+                atomical::log_prod!("Bwliss: dock hidden (dockEnabled is off)");
             }
         }
         if self.motion.advance_theme(dt) {
@@ -871,7 +873,7 @@ impl App {
                 });
                 if prefetch_done || capped.is_some() {
                     if capped.is_some() && !prefetch_done {
-                        eprintln!("Bwliss: loading dismissing at prefetch cap (8s)");
+                        atomical::log_error!("Bwliss: loading dismissing at prefetch cap (8s)");
                     }
                     if let Some(overlay) = self.loading.as_mut() {
                         overlay.state.mark_ready(now_ms);
@@ -1087,7 +1089,7 @@ impl App {
             }
             Command::FilesOpen => {
                 if let Err(err) = self.open_files() {
-                    eprintln!("Bwliss: Files: {err}");
+                    atomical::log_prod!("Bwliss: Files: {err}");
                 }
             }
             Command::FilesClose => {
@@ -1140,9 +1142,9 @@ impl App {
             let key = status_log_key(&snapshot);
             if self.status_log.as_deref() != Some(key.as_str()) {
                 if self.status_log.is_none() {
-                    eprintln!("Bwliss: status: {key}");
+                    atomical::log_prod!("Bwliss: status: {key}");
                 } else {
-                    eprintln!("Bwliss: status changed: {key}");
+                    atomical::log_prod!("Bwliss: status changed: {key}");
                 }
                 self.status_log = Some(key);
             }
@@ -1413,12 +1415,12 @@ impl App {
                 Ok(None) => true,
                 Ok(Some(status)) => {
                     if !status.success() {
-                        eprintln!("Bwliss: launched application exited with {status}");
+                        atomical::log_error!("Bwliss: launched application exited with {status}");
                     }
                     false
                 }
                 Err(err) => {
-                    eprintln!("Bwliss: could not check launched application status: {err}");
+                    atomical::log_error!("Bwliss: could not check launched application status: {err}");
                     false
                 }
             });

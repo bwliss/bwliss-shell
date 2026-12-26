@@ -65,7 +65,7 @@ impl App {
         }
         if self.emoji_surface.is_none() {
             if let Err(err) = self.create_emoji_surface() {
-                eprintln!("Bwliss: could not create emoji picker: {err}");
+                atomical::log_error!("Bwliss: could not create emoji picker: {err}");
                 return;
             }
         }
@@ -84,7 +84,7 @@ impl App {
         }
         self.sync_emoji_motion(self.emoji_state.tab);
         self.dirty_emoji = true;
-        eprintln!(
+        atomical::log_prod!(
             "Bwliss: emoji picker opened ({})",
             self.emoji_state.tab.label()
         );
@@ -111,7 +111,7 @@ impl App {
         if let Some(mut surface) = self.emoji_surface.take() {
             drop(surface.target.take());
             drop(surface.layer);
-            eprintln!("Bwliss: emoji picker closed");
+            atomical::log_prod!("Bwliss: emoji picker closed");
         }
         self.dirty_emoji = false;
         self.emoji_render_error = None;
@@ -598,7 +598,7 @@ impl App {
             Some(Err(err)) => {
                 let message = err.to_string();
                 if self.emoji_render_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: emoji picker render failed: {message}");
+                    atomical::log_error!("Bwliss: emoji picker render failed: {message}");
                     self.emoji_render_error = Some(message);
                 }
             }
@@ -612,7 +612,7 @@ impl App {
         let glyph = item.glyph;
         self.clipboard_copy_text(&glyph);
         self.emoji_state.record_copy(&glyph);
-        eprintln!("Bwliss: copied emoji {glyph}");
+        atomical::log_prod!("Bwliss: copied emoji {glyph}");
         if close_after {
             self.close_emoji_picker();
         } else {
@@ -642,7 +642,7 @@ impl App {
                 } else {
                     "Link copied"
                 };
-                eprintln!(
+                atomical::log_prod!(
                     "Bwliss: {static_label} ({}) {}",
                     entry.provider_badge(),
                     entry.key()

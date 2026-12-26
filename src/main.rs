@@ -49,7 +49,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("Bwliss: {err}");
+            atomical::log_error!("bwliss: {err}");
             ExitCode::FAILURE
         }
     }
@@ -68,7 +68,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("--check-renderer") => {
             render::Renderer::new()?;
-            println!("Bwliss: hardware Vulkan adapter accepted");
+            atomical::log_prod!("bwliss: hardware Vulkan adapter accepted");
             Ok(())
         }
         Some(other) => Err(format!("unknown argument `{other}` (try --help)").into()),

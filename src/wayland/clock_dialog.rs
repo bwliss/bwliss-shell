@@ -101,7 +101,7 @@ impl App {
         let wgpu_surface = match self.renderer.create_surface(display_handle, window_handle) {
             Ok(s) => s,
             Err(err) => {
-                eprintln!("Bwliss: could not create clock dialog surface: {err}");
+                atomical::log_error!("Bwliss: could not create clock dialog surface: {err}");
                 return;
             }
         };
@@ -116,7 +116,7 @@ impl App {
             {
                 Ok(t) => t,
                 Err(err) => {
-                    eprintln!("Bwliss: could not create clock dialog target: {err}");
+                    atomical::log_error!("Bwliss: could not create clock dialog target: {err}");
                     return;
                 }
             };
@@ -132,14 +132,14 @@ impl App {
             ui: None,
         });
         self.dirty_clock_dialog = true;
-        eprintln!("Bwliss: clock dialog opened");
+        atomical::log_prod!("Bwliss: clock dialog opened");
     }
 
     pub(super) fn destroy_clock_dialog(&mut self) {
         if let Some(mut surface) = self.clock_dialog.take() {
             drop(surface.target.take());
             drop(surface.layer);
-            eprintln!("Bwliss: clock dialog closed");
+            atomical::log_prod!("Bwliss: clock dialog closed");
         }
         self.dirty_clock_dialog = false;
         self.clock_dialog_error = None;
@@ -300,7 +300,7 @@ impl App {
             Some(Err(err)) => {
                 let message = err.to_string();
                 if self.clock_dialog_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: clock dialog render failed: {message}");
+                    atomical::log_error!("Bwliss: clock dialog render failed: {message}");
                     self.clock_dialog_error = Some(message);
                 }
                 self.dirty_clock_dialog = false;

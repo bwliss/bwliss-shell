@@ -292,7 +292,7 @@ impl App {
         self.dock_visualiser_surface =
             Some(DockVisualiserSurface::new(layer, target, logical_w, height));
         self.dirty_dock_visualiser = true;
-        eprintln!("Bwliss: dock visualiser strip shown ({}px)", height);
+        atomical::log_prod!("Bwliss: dock visualiser strip shown ({}px)", height);
         Ok(())
     }
 
@@ -302,7 +302,7 @@ impl App {
             drop(strip.target.take());
             drop(strip.layer);
             self.dirty_dock_visualiser = false;
-            eprintln!("Bwliss: dock visualiser strip hidden");
+            atomical::log_prod!("Bwliss: dock visualiser strip hidden");
         }
     }
 
@@ -333,7 +333,7 @@ impl App {
         if enabled && self.dock_visualiser_surface.is_none() {
             let dock_mapped = self.dock_surface.is_some();
             if let Err(err) = self.create_dock_visualiser_surface() {
-                eprintln!("Bwliss: could not create dock visualiser surface: {err}");
+                atomical::log_error!("Bwliss: could not create dock visualiser surface: {err}");
                 return;
             }
             if dock_mapped && self.dock_visualiser_surface.is_some() {
@@ -343,7 +343,7 @@ impl App {
                     self.dirty_dock = false;
                 }
                 if let Err(err) = self.create_dock_surface(false) {
-                    eprintln!("Bwliss: could not recreate dock surface: {err}");
+                    atomical::log_error!("Bwliss: could not recreate dock surface: {err}");
                 } else {
                     self.dirty_dock = true;
                 }
@@ -416,9 +416,21 @@ impl App {
     pub(super) fn poll_dock(&mut self) {
         while let Some(update) = self.dock.try_next_update() {
             match update {
-                DockUpdate::Snapshot(items) => self.apply_dock_snapshot(items),
-                DockUpdate::Error(message) => self.log_dock_error(message),
-                DockUpdate::GenieDone(done) => self.handle_genie_done(&done),
+                DockUpdate::Snapshot(items) => {
+                    if !self.atomical_shm_live {
+                        self.apply_dock_snapshot(items);
+                    }
+                }
+                DockUpdate::Error(message) => {
+                    if !self.atomical_shm_live {
+                        self.log_dock_error(message);
+                    }
+                }
+                DockUpdate::GenieDone(done) => {
+                    if !self.atomical_shm_live {
+                        self.handle_genie_done(&done);
+                    }
+                }
             }
         }
         for outcome in self.dock.poll_focus_results() {
@@ -610,8 +622,24 @@ impl App {
         };
         self.dock_genie_targets = targets.clone();
         if targets != self.dock_genie_published {
-            self.dock_genie_published = targets.clone();
-            self.dock.set_genie_targets(targets);
+            let prev = std::mem::replace(&mut self.dock_genie_published, targets.clone());
+            if self.atomical_shm_live {
+                if targets.is_empty() {
+                    let _ = self.send_shm_command(atomical::ShmCommand::genie_targets_clear());
+                } else {
+                    for target in &targets {
+                        let unchanged = prev.iter().any(|p| p == target);
+                        if !unchanged && target.width > 0 && target.height > 0 {
+                            let _ = self.send_shm_command(atomical::ShmCommand::genie_target_upsert(
+                                &target.app_id,
+                                [target.x, target.y, target.width as i32, target.height as i32],
+                            ));
+                        }
+                    }
+                }
+            } else {
+                self.dock.set_genie_targets(targets);
+            }
         }
         self.dock_genie_published_at = Some(Instant::now());
     }
@@ -643,7 +671,11 @@ impl App {
                 self.dock_genie_targets.clear();
                 if !self.dock_genie_published.is_empty() {
                     self.dock_genie_published.clear();
-                    self.dock.set_genie_targets(Vec::new());
+                    if self.atomical_shm_live {
+                        let _ = self.send_shm_command(atomical::ShmCommand::genie_targets_clear());
+                    } else {
+                        self.dock.set_genie_targets(Vec::new());
+                    }
                 }
                 self.dock_genie_published_at = Some(Instant::now());
             }
@@ -663,13 +695,21 @@ impl App {
                 .find(|target| target.app_id.eq_ignore_ascii_case(want))
                 .cloned()
         });
-        eprintln!(
+        atomical::log_prod!(
             "Bwliss: genie restore client {id} app {} target {:?}",
             app_id.unwrap_or(""),
             target
                 .as_ref()
                 .map(|target| (target.x, target.y, target.width, target.height))
         );
+        let shm_rect = target
+            .as_ref()
+            .filter(|t| t.width > 0 && t.height > 0)
+            .map(|t| [t.x, t.y, t.width as i32, t.height as i32]);
+        if self.send_shm_command(atomical::ShmCommand::restore_client(id, shm_rect)) {
+            self.dock_restore_pending = Some((id, Instant::now()));
+            return;
+        }
         match self.dock.restore_client(id, target) {
             DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {
                 self.dock_restore_pending = Some((id, Instant::now()));
@@ -702,22 +742,32 @@ impl App {
             .find(|window| window.id == id)
             .map(|window| window.minimized);
         match minimized {
-            Some(true) => match self.dock.restore_client(id, None) {
-                DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
-                outcome => {
-                    self.log_dock_error(format!(
-                        "genie restore retry for client {id} failed: {outcome:?}"
-                    ));
+            Some(true) => {
+                if self.send_shm_command(atomical::ShmCommand::restore_client(id, None)) {
+                    return;
                 }
-            },
-            Some(false) => match self.dock.focus_client(id) {
-                DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
-                outcome => {
-                    self.log_dock_error(format!(
-                        "focus client {id} after genie fallback failed: {outcome:?}"
-                    ));
+                match self.dock.restore_client(id, None) {
+                    DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
+                    outcome => {
+                        self.log_dock_error(format!(
+                            "genie restore retry for client {id} failed: {outcome:?}"
+                        ));
+                    }
                 }
-            },
+            }
+            Some(false) => {
+                if self.send_shm_command(atomical::ShmCommand::focus_client(id)) {
+                    return;
+                }
+                match self.dock.focus_client(id) {
+                    DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
+                    outcome => {
+                        self.log_dock_error(format!(
+                            "focus client {id} after genie fallback failed: {outcome:?}"
+                        ));
+                    }
+                }
+            }
             None => {}
         }
     }
@@ -727,7 +777,7 @@ impl App {
     /// unminimizes and focuses; the focus dispatch also reveals its
     /// workspace, which a bare unminimize would not).
     pub(super) fn handle_genie_done(&mut self, done: &GenieDone) {
-        eprintln!(
+        atomical::log_prod!(
             "Bwliss: genie done client {} app {} restore {}",
             done.id, done.app_id, done.restore
         );
@@ -754,6 +804,9 @@ impl App {
                 .is_some_and(|(id, _)| id == done.id)
             {
                 self.dock_restore_pending = None;
+            }
+            if self.send_shm_command(atomical::ShmCommand::focus_client(done.id)) {
+                return;
             }
             match self.dock.focus_client(done.id) {
                 DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
@@ -1197,7 +1250,7 @@ impl App {
         };
         let filtered = self.apply_dock_pin_preferences(filtered);
         if !skipped.is_empty() && !self.dock_legacy_logged {
-            eprintln!(
+            atomical::log_prod!(
                 "Bwliss: dock skipped legacy Quickshell/Lumen pinned entries: {}",
                 skipped.join(", ")
             );
@@ -1220,7 +1273,7 @@ impl App {
             self.dirty_dock = true;
             let summary = dock_snapshot_summary(&self.dock_items);
             if self.dock_snapshot_log.as_deref() != Some(summary.as_str()) {
-                eprintln!("Bwliss: {summary}");
+                atomical::log_prod!("Bwliss: {summary}");
                 self.dock_snapshot_log = Some(summary);
             }
         }
@@ -1456,7 +1509,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|strip| strip.render_error.as_deref() == Some(message.as_str()));
                 if !known {
-                    eprintln!("Bwliss: dock visualiser render failed: {message}");
+                    atomical::log_error!("Bwliss: dock visualiser render failed: {message}");
                     if let Some(strip) = self.dock_visualiser_surface.as_mut() {
                         strip.render_error = Some(message);
                     }
@@ -1633,7 +1686,7 @@ impl App {
             Some(Err(err)) => {
                 let message = err.to_string();
                 if self.dock_render_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: dock render failed: {message}");
+                    atomical::log_error!("Bwliss: dock render failed: {message}");
                     self.dock_render_error = Some(message);
                 }
             }
@@ -1752,7 +1805,7 @@ impl App {
 
     pub(super) fn log_dock_error(&mut self, message: String) {
         if self.dock_error_log.as_deref() != Some(message.as_str()) {
-            eprintln!("Bwliss: dock: {message}");
+            atomical::log_prod!("Bwliss: dock: {message}");
             self.dock_error_log = Some(message);
         }
     }
@@ -2223,7 +2276,7 @@ impl App {
                 command,
                 terminal,
             } => {
-                eprintln!("Bwliss: dock desktop action {name}");
+                atomical::log_prod!("Bwliss: dock desktop action {name}");
                 self.launcher_run_command(&command, terminal);
             }
             DockMenuAction::OpenSettings => self.open_settings(Some("dock")),
@@ -2428,7 +2481,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.dock_menu_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: dock menu render failed: {message}");
+                    atomical::log_error!("Bwliss: dock menu render failed: {message}");
                     self.dock_menu_error = Some(message);
                 }
                 self.dirty_dock_menu = false;
@@ -2701,7 +2754,7 @@ impl App {
                 }
                 match Self::spawn_application(&pin.command, false) {
                     Ok(child) => {
-                        eprintln!("Bwliss: launched {} (pid {})", item.name, child.id());
+                        atomical::log_prod!("Bwliss: launched {} (pid {})", item.name, child.id());
                         self.launched_children.push(child);
                         self.motion.bounce_dock(&item.key);
                         self.start_launch_bounce(
@@ -2736,21 +2789,7 @@ impl App {
                     let app_id = self.dock_genie_app_id(&item);
                     self.request_genie_restore(target.id, app_id.as_deref());
                 } else {
-                    match self.dock.focus_client(target.id) {
-                        DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
-                        DispatchOutcome::Unavailable => {
-                            self.log_dock_error(format!(
-                                "focus client {} failed: Kit IPC is unavailable",
-                                target.id
-                            ));
-                        }
-                        DispatchOutcome::Failed => {
-                            self.log_dock_error(format!(
-                                "focus client {} failed: could not start focus worker",
-                                target.id
-                            ));
-                        }
-                    }
+                    self.dispatch_kit_focus_window(target.id);
                 }
             } else {
                 self.open_dock_preview(index, item.key.clone());
@@ -2771,19 +2810,24 @@ impl App {
             return;
         };
         match action {
-            DockAction::Focus(id) => match self.dock.focus_client(id) {
-                DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
-                DispatchOutcome::Unavailable => {
-                    self.log_dock_error(format!(
-                        "focus client {id} failed: Kit IPC is unavailable"
-                    ));
+            DockAction::Focus(id) => {
+                if self.send_shm_command(atomical::ShmCommand::focus_client(id)) {
+                    return;
                 }
-                DispatchOutcome::Failed => {
-                    self.log_dock_error(format!(
-                        "focus client {id} failed: could not start focus worker"
-                    ));
+                match self.dock.focus_client(id) {
+                    DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
+                    DispatchOutcome::Unavailable => {
+                        self.log_dock_error(format!(
+                            "focus client {id} failed: Kit IPC is unavailable"
+                        ));
+                    }
+                    DispatchOutcome::Failed => {
+                        self.log_dock_error(format!(
+                            "focus client {id} failed: could not start focus worker"
+                        ));
+                    }
                 }
-            },
+            }
             DockAction::Launch(argv) => {
                 if item.key == files::APP_ID {
                     self.start_launch_bounce(
@@ -2797,7 +2841,7 @@ impl App {
                 }
                 if is_legacy_command(&argv) {
                     if !self.dock_legacy_logged {
-                        eprintln!(
+                        atomical::log_prod!(
                             "Bwliss: dock refused legacy Quickshell/Lumen launch for {}",
                             item.key
                         );
@@ -2807,7 +2851,7 @@ impl App {
                 }
                 match Self::spawn_application(&argv, false) {
                     Ok(child) => {
-                        eprintln!("Bwliss: launched {} (pid {})", item.name, child.id());
+                        atomical::log_prod!("Bwliss: launched {} (pid {})", item.name, child.id());
                         self.launched_children.push(child);
                         self.motion.bounce_dock(&item.key);
                         self.start_launch_bounce(
@@ -2829,11 +2873,11 @@ impl App {
         if self.look.dock.enabled {
             if self.dock_surface.is_none() {
                 if let Err(err) = self.create_dock_surface(self.loading.is_none()) {
-                    eprintln!("Bwliss: could not create dock surface: {err}");
+                    atomical::log_error!("Bwliss: could not create dock surface: {err}");
                     return;
                 }
                 if self.dock_surface.is_some() {
-                    eprintln!("Bwliss: dock shown (dockEnabled is on)");
+                    atomical::log_prod!("Bwliss: dock shown (dockEnabled is on)");
                 }
             } else if let Some(dock) = self.dock_surface.as_mut() {
                 dock.enabled_spring.retarget(1.0);
@@ -2865,7 +2909,7 @@ impl App {
                 drop(dock.target.take());
                 drop(dock.layer);
                 self.dirty_dock = false;
-                eprintln!("Bwliss: dock hidden (dockEnabled is off)");
+                atomical::log_prod!("Bwliss: dock hidden (dockEnabled is off)");
             } else {
                 dock.enabled_spring.retarget(0.0);
                 dock.layer.set_exclusive_zone(0);

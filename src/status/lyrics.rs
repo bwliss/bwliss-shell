@@ -1347,9 +1347,7 @@ impl LyricsFetcher {
     fn start(&mut self, key: String, media: super::MediaStatus) {
         let tx = self.tx.clone();
         let worker_key = key.clone();
-        let spawned = std::thread::Builder::new()
-            .name("bwliss-lyrics".to_owned())
-            .spawn(move || {
+        let spawned = atomical::spawn_named("bwliss-lyrics".to_owned(), move || {
                 let lyrics = resolve_lyrics_for_media(&media);
                 let _ = tx.send((worker_key, lyrics));
             });

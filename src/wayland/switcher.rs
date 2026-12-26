@@ -51,7 +51,7 @@ impl App {
         }
         let windows = self.switcher_windows_now();
         if windows.is_empty() {
-            eprintln!("Bwliss: switcher ignored: no open windows");
+            atomical::log_warn_i!("Bwliss: switcher ignored: no open windows");
             return;
         }
         if self.switcher_overlay.is_none() {
@@ -63,7 +63,7 @@ impl App {
                     });
                 }
                 Err(err) => {
-                    eprintln!("Bwliss: could not create window switcher: {err}");
+                    atomical::log_error!("Bwliss: could not create window switcher: {err}");
                     return;
                 }
             }
@@ -212,7 +212,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.switcher_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: switcher render failed: {message}");
+                    atomical::log_error!("Bwliss: switcher render failed: {message}");
                     self.switcher_error = Some(message);
                 }
                 self.dirty_switcher = false;

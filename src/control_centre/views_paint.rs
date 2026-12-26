@@ -11,7 +11,6 @@ use crate::render::{line_height, text_vcenter, FontFamily, Rgba, Scene, TextAnch
 
 use super::views::{
     rect, CustomBlockLayout, CustomSliderLayout, CustomTileLayout, PasswordLayout,
-    StudioBlockRowLayout, StudioTileRowLayout,
 };
 use super::{
     color_alpha, draw_icon, draw_media, draw_shape_morph_tile, draw_slider, gauge_readings,
@@ -95,7 +94,7 @@ pub fn paint_subview(
         ControlCentreView::Weather => paint_weather_view(&mut body, model, theme, look, layout),
         ControlCentreView::Network => paint_network_view(&mut body, model, theme, look, layout),
         ControlCentreView::Agenda => paint_agenda_view(&mut body, model, theme, look, layout),
-        ControlCentreView::Studio => paint_studio(&mut body, model, theme, look, layout),
+        ControlCentreView::Studio => paint_studio(&mut body, model, theme, look, layout, anim),
         ControlCentreView::Main => {}
     }
     paint_subview_header(scene, model, theme, look, layout, anim);

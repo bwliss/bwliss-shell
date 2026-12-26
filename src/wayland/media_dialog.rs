@@ -353,7 +353,7 @@ impl App {
         if let Some(mut dialog) = self.media_dialog.take() {
             drop(dialog.target.take());
             drop(dialog.layer);
-            eprintln!("Bwliss: media dialog closed");
+            atomical::log_prod!("Bwliss: media dialog closed");
         }
         status::shared_visualizer().set_consumer_active(status::VISUALIZER_CONSUMER_MEDIA, false);
         self.dirty_media_dialog = false;
@@ -649,12 +649,12 @@ impl App {
         self.close_clock_dialog();
         self.destroy_screenshot_surface();
         if self.bar_media().is_none() {
-            eprintln!("Bwliss: media dialog ignored: no active media player");
+            atomical::log_warn_i!("Bwliss: media dialog ignored: no active media player");
             return;
         }
         if self.media_dialog.is_none() {
             if let Err(err) = self.ensure_media_dialog_surface() {
-                eprintln!("Bwliss: could not create media dialog: {err}");
+                atomical::log_error!("Bwliss: could not create media dialog: {err}");
                 return;
             }
         }
@@ -701,7 +701,7 @@ impl App {
         self.reset_media_dialog_position();
         self.media_dialog_progress_at = Instant::now();
         self.dirty_media_dialog = true;
-        eprintln!("Bwliss: media dialog opened");
+        atomical::log_prod!("Bwliss: media dialog opened");
     }
 
     pub(super) fn set_media_dialog_page(&mut self, next: MediaDialogPage) {
@@ -1074,7 +1074,7 @@ impl App {
                         w.send(status::media_controls::MediaControlCommand::PlayPause)
                     });
                 if !sent && !self.play_pause_active_media() {
-                    eprintln!("Bwliss: media play/pause ignored: could not start playerctl");
+                    atomical::log_error!("Bwliss: media play/pause ignored: could not start playerctl");
                 }
                 self.dirty_media_dialog = true;
             }
@@ -1106,7 +1106,7 @@ impl App {
             return;
         }
         if !self.send_active_media_command(command) {
-            eprintln!("Bwliss: media {command} ignored: could not start playerctl");
+            atomical::log_error!("Bwliss: media {command} ignored: could not start playerctl");
         }
     }
 
@@ -2833,7 +2833,7 @@ impl App {
                 if let Some(surface) = self.media_dialog.as_mut() {
                     if !surface.presented_logged {
                         surface.presented_logged = true;
-                        eprintln!("Bwliss: media dialog presented");
+                        atomical::log_prod!("Bwliss: media dialog presented");
                     }
                 }
             }
@@ -2841,7 +2841,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.media_dialog_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: media dialog render failed: {message}");
+                    atomical::log_error!("Bwliss: media dialog render failed: {message}");
                     self.media_dialog_error = Some(message);
                 }
                 self.dirty_media_dialog = false;

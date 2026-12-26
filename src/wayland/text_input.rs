@@ -117,12 +117,12 @@ impl App {
             Ok(mut child) => {
                 if let Some(mut stdin) = child.stdin.take() {
                     if stdin.write_all(text.as_bytes()).is_err() {
-                        eprintln!("Bwliss: wl-copy write failed");
+                        atomical::log_error!("Bwliss: wl-copy write failed");
                     }
                 }
                 self.launched_children.push(child);
             }
-            Err(err) => eprintln!("Bwliss: wl-copy unavailable: {err}"),
+            Err(err) => atomical::log_error!("Bwliss: wl-copy unavailable: {err}"),
         }
     }
 

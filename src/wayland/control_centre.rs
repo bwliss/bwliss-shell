@@ -2,6 +2,7 @@
 //! Control Centre model, query polling, command dispatch, drag state and input.
 
 use super::*;
+use crate::control_centre::{StudioAction, StudioTab};
 
 /// Optimistic radio overrides stay visible until the status poll reports the
 /// new state, or up to this long. BlueZ power transitions often take several
@@ -235,8 +236,7 @@ impl App {
         s.recording_active = recording_active;
         s.airplane_mode = s.wifi_enabled == Some(false) && s.bluetooth_enabled == Some(false);
 
-        if now.saturating_duration_since(surface.weather_checked) >= Duration::from_secs(5) {
-            surface.weather_checked = now;
+        if surface.weather_checked.poll() {
             s.weather = control_centre_weather_report(weather_info.as_ref());
             s.weather_error = if s.weather.is_none() {
                 Some("No forecast yet".to_owned())
@@ -443,7 +443,7 @@ impl App {
             last_query: None,
             next_query_at: now,
             net_sample: None,
-            weather_checked: now.checked_sub(Duration::from_secs(10)).unwrap_or(now),
+            weather_checked: atomical::PeriodicTimer::every_ready(Duration::from_secs(5)),
             anim: None,
             presented_logged: false,
             caret_blink_at: now,
@@ -460,7 +460,7 @@ impl App {
         if let Some(mut surface) = self.control_centre.take() {
             drop(surface.target.take());
             drop(surface.layer);
-            eprintln!("Bwliss: control centre closed");
+            atomical::log_prod!("Bwliss: control centre closed");
             self.sync_notify_surface_lifecycle();
         }
         self.dirty_control_centre = false;
@@ -511,7 +511,7 @@ impl App {
         self.destroy_screenshot_surface();
         if self.control_centre.is_none() {
             if let Err(err) = self.ensure_control_centre_surface() {
-                eprintln!("Bwliss: could not create control centre: {err}");
+                atomical::log_error!("Bwliss: could not create control centre: {err}");
                 return;
             }
         }
@@ -572,7 +572,7 @@ impl App {
             surface.last_query = None;
             surface.next_query_at = now;
             surface.net_sample = None;
-            surface.weather_checked = now.checked_sub(Duration::from_secs(10)).unwrap_or(now);
+            surface.weather_checked.fire_now();
         }
         // Seed Wi-Fi/Bluetooth lists from the startup prefetch so the
         // panes render instantly; the per-view tick queries still
@@ -596,7 +596,7 @@ impl App {
             self.apply_control_centre_query_result(query, Some(text));
         }
         self.dirty_control_centre = true;
-        eprintln!("Bwliss: control centre opened");
+        atomical::log_prod!("Bwliss: control centre opened");
     }
 
     pub(super) fn sync_control_centre_overrides(&mut self) {
@@ -792,13 +792,11 @@ impl App {
                     thread::sleep(Duration::from_millis(400));
                 }
             }
-            eprintln!("Bwliss: net prefetch {query:?} failed");
+            atomical::log_error!("Bwliss: net prefetch {query:?} failed");
             None
         };
         let wifi_tx = tx.clone();
-        let wifi = thread::Builder::new()
-            .name("bwliss-net-prefetch-wifi".to_owned())
-            .spawn(move || {
+        let wifi = atomical::spawn_named("bwliss-net-prefetch-wifi".to_owned(), move || {
                 for query in [ControlCentreQuery::WifiList, ControlCentreQuery::WifiKnown] {
                     let output = run_query(query, 1);
                     if wifi_tx.send((query, output)).is_err() {
@@ -806,9 +804,7 @@ impl App {
                     }
                 }
             });
-        let bluetooth = thread::Builder::new()
-            .name("bwliss-net-prefetch-bluetooth".to_owned())
-            .spawn(move || {
+        let bluetooth = atomical::spawn_named("bwliss-net-prefetch-bluetooth".to_owned(), move || {
                 for query in [
                     ControlCentreQuery::BluetoothPaired,
                     ControlCentreQuery::BluetoothConnected,
@@ -1313,7 +1309,7 @@ impl App {
                     if !surface.presented_logged {
                         surface.presented_logged = true;
                         surface.shown_at = Instant::now();
-                        eprintln!("Bwliss: control centre presented");
+                        atomical::log_prod!("Bwliss: control centre presented");
                     }
                 }
             }
@@ -1321,7 +1317,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.control_centre_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: control centre render failed: {message}");
+                    atomical::log_error!("Bwliss: control centre render failed: {message}");
                     self.control_centre_error = Some(message);
                 }
                 self.dirty_control_centre = false;
@@ -1483,16 +1479,14 @@ impl App {
                             });
                             osd = Some((OsdKind::Volume, percent, false));
                             let pct_arg = format!("{percent}%");
-                            let _ = std::thread::Builder::new()
-                                .name("bwliss-ee-vol".to_owned())
-                                .spawn(move || {
-                                    let _ = std::process::Command::new("pactl")
-                                        .args(["set-sink-volume", "easyeffects_sink", pct_arg.as_str()])
-                                        .stdin(std::process::Stdio::null())
-                                        .stdout(std::process::Stdio::null())
-                                        .stderr(std::process::Stdio::null())
-                                        .status();
-                                });
+                            atomical::io_pool().submit(move || {
+                                let _ = std::process::Command::new("pactl")
+                                    .args(["set-sink-volume", "easyeffects_sink", pct_arg.as_str()])
+                                    .stdin(std::process::Stdio::null())
+                                    .stdout(std::process::Stdio::null())
+                                    .stderr(std::process::Stdio::null())
+                                    .status();
+                            });
                         }
                         AudioVolumeTarget::MasterSource => {
                             surface.mic_override = Some(TimedAudioOverride {
@@ -1515,16 +1509,14 @@ impl App {
                         });
                         osd = Some((OsdKind::Volume, percent, *muted));
                         let mute_arg = if *muted { "1" } else { "0" };
-                        let _ = std::thread::Builder::new()
-                            .name("bwliss-ee-mute".to_owned())
-                            .spawn(move || {
-                                let _ = std::process::Command::new("pactl")
-                                    .args(["set-sink-mute", "easyeffects_sink", mute_arg])
-                                    .stdin(std::process::Stdio::null())
-                                    .stdout(std::process::Stdio::null())
-                                    .stderr(std::process::Stdio::null())
-                                    .status();
-                            });
+                        atomical::io_pool().submit(move || {
+                            let _ = std::process::Command::new("pactl")
+                                .args(["set-sink-mute", "easyeffects_sink", mute_arg])
+                                .stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .status();
+                        });
                     }
                     AudioVolumeTarget::MasterSource => {
                         let percent = surface.state.mic_percent.min(100);
@@ -1559,7 +1551,7 @@ impl App {
         }
         let ok = spawn_control_centre_command(&command);
         if !ok && !is_model_only {
-            eprintln!(
+            atomical::log_error!(
                 "Bwliss: control centre: {} failed to start",
                 describe_command(&command)
             );
@@ -1711,11 +1703,11 @@ impl App {
                     // Lucid opens its keyboard switcher; Bwliss cycles the
                     // layout, as its bar chip does.
                     self.close_control_centre();
-                    let _ = thread::Builder::new()
-                        .name("bwliss-cc-kb-switch".to_owned())
-                        .spawn(|| {
+                    if !self.send_shm_command(atomical::ShmCommand::switch_kb_layout()) {
+                        atomical::io_pool().submit(|| {
                             let _ = switch_keyboard_layout();
                         });
+                    }
                     return;
                 }
                 _ => {}
@@ -1734,7 +1726,7 @@ impl App {
             _ => None,
         };
         if media_sent == Some(false) {
-            eprintln!("Bwliss: could not dispatch Control Centre media action");
+            atomical::log_error!("Bwliss: could not dispatch Control Centre media action");
         }
         if *target == ControlCentreTarget::OpenSettings {
             self.close_control_centre();
@@ -1977,6 +1969,104 @@ impl App {
         let Some((model, layout)) = self.control_centre_layout_synced(now) else {
             return;
         };
+        let editing_tile = model.view == ControlCentreView::Studio
+            && model.studio_tile_editor.is_some();
+        if editing_tile {
+            match event.keysym {
+                Keysym::Escape => {
+                    if let Some(surface) = self.control_centre.as_mut() {
+                        surface.state.studio_tile_editor = None;
+                    }
+                    self.dirty_control_centre = true;
+                    return;
+                }
+                Keysym::Return | Keysym::KP_Enter => {
+                    if let Some(surface) = self.control_centre.as_mut() {
+                        surface.state.studio_tile_editor = None;
+                        surface.state.save_studio_panel("Saved tile");
+                    }
+                    self.dirty_control_centre = true;
+                    return;
+                }
+                Keysym::Tab => {
+                    if let Some(surface) = self.control_centre.as_mut() {
+                        if let Some(cur) = surface.state.studio_tile_editor.as_ref().map(|e| e.field)
+                        {
+                            let next = cur.next();
+                            let _ = surface.state.activate_target(ControlCentreTarget::Studio(
+                                StudioAction::FocusCustomTileField(next),
+                            ));
+                            surface.caret_blink_at = now;
+                            surface.caret_visible = true;
+                        }
+                    }
+                    self.dirty_control_centre = true;
+                    return;
+                }
+                _ => {
+                    if let Some(mut edit) = self
+                        .control_centre
+                        .as_ref()
+                        .and_then(|s| s.state.custom_tile_text_edit())
+                    {
+                        if let Some(outcome) = self.apply_text_input_event(&mut edit, event, Some(256))
+                        {
+                            if let Some(surface) = self.control_centre.as_mut() {
+                                let changed = surface.state.store_custom_tile_text_edit(edit);
+                                if outcome.handled {
+                                    surface.caret_blink_at = Instant::now();
+                                    surface.caret_visible = true;
+                                }
+                                if changed || outcome.handled {
+                                    self.dirty_control_centre = true;
+                                }
+                                if outcome.handled {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if model.view == ControlCentreView::Studio {
+            let ctrl = self.ctrl_pressed;
+            let shift = self.shift_pressed;
+            if ctrl && matches!(event.keysym, Keysym::z | Keysym::Z) {
+                let action = if shift {
+                    StudioAction::Redo
+                } else {
+                    StudioAction::Undo
+                };
+                self.activate_control_centre_target(ControlCentreTarget::Studio(action), now);
+                return;
+            }
+            if ctrl && matches!(event.keysym, Keysym::y | Keysym::Y) {
+                self.activate_control_centre_target(
+                    ControlCentreTarget::Studio(StudioAction::Redo),
+                    now,
+                );
+                return;
+            }
+            if let Some(sel) = model.studio_selected {
+                let studio_action = match event.keysym {
+                    Keysym::Left if shift => Some(StudioAction::ResizeBlock { index: sel, dw: -1, dh: 0 }),
+                    Keysym::Right if shift => Some(StudioAction::ResizeBlock { index: sel, dw: 1, dh: 0 }),
+                    Keysym::Up if shift => Some(StudioAction::ResizeBlock { index: sel, dw: 0, dh: -1 }),
+                    Keysym::Down if shift => Some(StudioAction::ResizeBlock { index: sel, dw: 0, dh: 1 }),
+                    Keysym::Left => Some(StudioAction::NudgeBlock { index: sel, dx: -1, dy: 0 }),
+                    Keysym::Right => Some(StudioAction::NudgeBlock { index: sel, dx: 1, dy: 0 }),
+                    Keysym::Up => Some(StudioAction::NudgeBlock { index: sel, dx: 0, dy: -1 }),
+                    Keysym::Down => Some(StudioAction::NudgeBlock { index: sel, dx: 0, dy: 1 }),
+                    Keysym::Delete | Keysym::BackSpace => Some(StudioAction::RemoveBlock(sel)),
+                    _ => None,
+                };
+                if let Some(action) = studio_action {
+                    self.activate_control_centre_target(ControlCentreTarget::Studio(action), now);
+                    return;
+                }
+            }
+        }
         let editing_password = model.view == ControlCentreView::Wifi
             && model.wifi_password.is_some()
             && model.focus == Some(ControlCentreTarget::WifiPasswordField);
@@ -2131,6 +2221,45 @@ impl App {
                     self.dirty_control_centre = true;
                     return;
                 }
+                if model.view == ControlCentreView::Studio {
+                    if let Some(studio) = layout.subview.studio.as_ref() {
+                        if let Some(surface) = self.control_centre.as_mut() {
+                            if let Some(mut drag) = surface.state.studio_drag {
+                                drag.pointer_x = x;
+                                drag.pointer_y = y;
+                                if !drag.activated {
+                                    let dist = ((x - drag.origin_x).powi(2)
+                                        + (y - drag.origin_y).powi(2))
+                                    .sqrt();
+                                    if dist >= 4.0 {
+                                        drag.activated = true;
+                                    }
+                                }
+                                if drag.activated {
+                                    let idx = drag.id as usize;
+                                    if let Some(kind) = surface.state.panel.blocks.get(idx).copied()
+                                    {
+                                        let min_w = crate::control_centre::PanelConfig::min_grid_width(kind);
+                                        let (col, row, w, h) =
+                                            studio.grid_metrics.compute_drag_target(&drag, min_w, 1, 8);
+                                        let moved = (col, row, w, h)
+                                            != (drag.preview_col, drag.preview_row, drag.preview_w, drag.preview_h);
+                                        drag.preview_col = col;
+                                        drag.preview_row = row;
+                                        drag.preview_w = w;
+                                        drag.preview_h = h;
+                                        if moved {
+                                            surface.state.panel.place_block_with_reflow(idx, col, row, w, h);
+                                        }
+                                    }
+                                }
+                                surface.state.studio_drag = Some(drag);
+                                self.dirty_control_centre = true;
+                                return;
+                            }
+                        }
+                    }
+                }
                 let dragging = self
                     .control_centre
                     .as_ref()
@@ -2145,6 +2274,10 @@ impl App {
             PointerEventKind::Leave { .. } => {
                 if let Some(surface) = self.control_centre.as_mut() {
                     surface.password_text_drag = false;
+                    if surface.state.studio_drag.take().is_some_and(|d| d.activated) {
+                        surface.state.save_studio_panel("Saved");
+                        self.dirty_control_centre = true;
+                    }
                 }
                 let media_scrub_finish = self
                     .control_centre
@@ -2176,6 +2309,61 @@ impl App {
                 self.set_control_centre_pressed(None);
             }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                if model.view == ControlCentreView::Studio {
+                    if let Some(studio) = layout.subview.studio.as_ref() {
+                        if let Some(&(index, cell)) = studio
+                            .grid_cells
+                            .iter()
+                            .rev()
+                            .find(|(_, r)| r.contains(x, y))
+                        {
+                            if let Some(kind) = model.panel.blocks.get(index).copied() {
+                                let spot = model.panel.spot(kind);
+                                let edge = glint::bento::BentoGridMetrics::hit_resize_edge(
+                                    [cell.x, cell.y, cell.w, cell.h],
+                                    x,
+                                    y,
+                                    self.look.dp(12.0),
+                                );
+                                let mode = match edge {
+                                    Some(e) => glint::bento::BentoDragMode::Resize(e),
+                                    None => glint::bento::BentoDragMode::Move {
+                                        grab_dx: x - cell.x,
+                                        grab_dy: y - cell.y,
+                                    },
+                                };
+                                if let Some(surface) = self.control_centre.as_mut() {
+                                    let prev = surface.state.panel.clone();
+                                    surface.state.studio_selected = Some(index);
+                                    surface.state.studio_drag = Some(glint::bento::BentoDragState {
+                                        id: index as u64,
+                                        mode,
+                                        pointer_x: x,
+                                        pointer_y: y,
+                                        start_col: spot.x,
+                                        start_row: spot.y,
+                                        start_w: spot.w,
+                                        start_h: spot.h,
+                                        preview_col: spot.x,
+                                        preview_row: spot.y,
+                                        preview_w: spot.w,
+                                        preview_h: spot.h,
+                                        activated: false,
+                                        origin_x: x,
+                                        origin_y: y,
+                                    });
+                                    if surface.state.studio_undo.len() >= 32 {
+                                        surface.state.studio_undo.remove(0);
+                                    }
+                                    surface.state.studio_undo.push(prev);
+                                    surface.state.studio_redo.clear();
+                                }
+                                self.dirty_control_centre = true;
+                                return;
+                            }
+                        }
+                    }
+                }
                 if target == ControlCentreTarget::WifiPasswordField {
                     self.control_centre_password_press(&layout, x, now);
                     self.set_control_centre_hover(Some(target));
@@ -2232,6 +2420,19 @@ impl App {
                 );
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                if let Some(surface) = self.control_centre.as_mut() {
+                    if let Some(drag) = surface.state.studio_drag.take() {
+                        if drag.activated {
+                            surface.state.save_studio_panel("Saved layout");
+                        } else {
+                            // Plain click without dragging — discard the speculative undo snapshot.
+                            surface.state.studio_undo.pop();
+                        }
+                        self.set_control_centre_pressed(None);
+                        self.dirty_control_centre = true;
+                        return;
+                    }
+                }
                 if self
                     .control_centre
                     .as_ref()
@@ -2316,6 +2517,17 @@ impl App {
                     glint::scroll::accumulate_steps(self.step_wheel_accum, notches);
                 self.step_wheel_accum = remainder;
                 if steps == 0 {
+                    return;
+                }
+                if model.view == ControlCentreView::Studio
+                    && model.studio_tab == StudioTab::Tiles
+                    && model.studio_tile_editor.is_none()
+                {
+                    let delta = if steps > 0 { -1 } else { 1 };
+                    self.activate_control_centre_target(
+                        ControlCentreTarget::Studio(StudioAction::ScrollTiles(delta)),
+                        now,
+                    );
                     return;
                 }
                 if let ControlCentreTarget::Slider(slider) = target {

@@ -9,7 +9,6 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -842,9 +841,7 @@ impl GifManager {
     pub fn ensure_loaded(&mut self, provider: GifProvider) {
         if !self.cache_pruned {
             self.cache_pruned = true;
-            thread::Builder::new()
-                .name("bwliss-gif-prune".to_owned())
-                .spawn(prune_old_cache)
+            atomical::spawn_named("bwliss-gif-prune".to_owned(), prune_old_cache)
                 .ok();
         }
         if !self.local_loaded {
@@ -864,9 +861,7 @@ impl GifManager {
         let gen = self.local_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let gen_ref = Arc::clone(&self.local_gen);
         let tx = self.tx.clone();
-        let _ = thread::Builder::new()
-            .name("bwliss-gif-local".to_owned())
-            .spawn(move || {
+        let _ = atomical::spawn_named("bwliss-gif-local".to_owned(), move || {
                 let entries = scan_local_gifs(&dir);
                 if gen_ref.load(Ordering::SeqCst) == gen {
                     let _ = tx.send(GifEvent::LocalGifs {
@@ -884,9 +879,7 @@ impl GifManager {
         let gen = st.generation.load(Ordering::SeqCst);
         let gen_ref = Arc::clone(&st.generation);
         let tx = self.tx.clone();
-        let _ = thread::Builder::new()
-            .name("bwliss-gif-trend-tenor".to_owned())
-            .spawn(move || {
+        let _ = atomical::spawn_named("bwliss-gif-trend-tenor".to_owned(), move || {
                 let result = tenor_fetch_gifs("https://tenor.com/");
                 if gen_ref.load(Ordering::SeqCst) == gen {
                     let _ = tx.send(GifEvent::ApiGifs {
@@ -938,9 +931,7 @@ impl GifManager {
         let gen_ref = Arc::clone(&st.generation);
         let tx = self.tx.clone();
         let url = build_tenor_search_page_url(&trimmed);
-        let _ = thread::Builder::new()
-            .name("bwliss-gif-search-tenor".to_owned())
-            .spawn(move || {
+        let _ = atomical::spawn_named("bwliss-gif-search-tenor".to_owned(), move || {
                 let result = tenor_fetch_gifs(&url);
                 if gen_ref.load(Ordering::SeqCst) == gen {
                     let _ = tx.send(GifEvent::ApiGifs {
@@ -967,9 +958,7 @@ impl GifManager {
         let key_owned = key.to_owned();
         let local_owned = local_path.map(str::to_owned);
         let tx = self.tx.clone();
-        let _ = thread::Builder::new()
-            .name("bwliss-gif-preview".to_owned())
-            .spawn(move || {
+        let _ = atomical::spawn_named("bwliss-gif-preview".to_owned(), move || {
                 let bytes_result = if let Some(path) = local_owned {
                     read_bounded_file(Path::new(&path), MAX_PREVIEW_BYTES)
                 } else {

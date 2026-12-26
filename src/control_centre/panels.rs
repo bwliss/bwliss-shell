@@ -1356,6 +1356,14 @@ impl ControlCentreModel {
         self.pressed_target = None;
         self.focus = None;
         self.dragging_ext = None;
+        self.studio_drag = None;
+        if view == ControlCentreView::Studio {
+            if self.studio_selected.is_none() && !self.panel.blocks.is_empty() {
+                self.studio_selected = Some(0);
+            }
+        } else {
+            self.studio_tile_editor = None;
+        }
         if view != ControlCentreView::Wifi {
             self.wifi_password = None;
         }
@@ -1559,6 +1567,70 @@ impl ControlCentreModel {
             }
             ControlCentreSlider::Brightness | ControlCentreSlider::NightLightTemperature => None,
         }
+    }
+
+    pub fn custom_tile_text_edit(&self) -> Option<glint::text_input::TextEdit> {
+        let editor = self.studio_tile_editor.as_ref()?;
+        let tile = self.panel.tiles.get(editor.tile_index)?;
+        let value = match editor.field {
+            super::CustomTileField::Label => &tile.label,
+            super::CustomTileField::Icon => &tile.icon,
+            super::CustomTileField::OnCommand => &tile.on_command,
+            super::CustomTileField::OffCommand => &tile.off_command,
+            super::CustomTileField::StatusCommand => &tile.status_command,
+        };
+        let cursor = editor.cursor.min(value.len());
+        let anchor = editor.anchor.min(value.len());
+        Some(glint::text_input::TextEdit::from_parts_with_history(
+            value.clone(),
+            cursor,
+            anchor,
+            editor.history.clone(),
+        ))
+    }
+
+    pub fn store_custom_tile_text_edit(&mut self, edit: glint::text_input::TextEdit) -> bool {
+        let history = edit.history();
+        let (value, cursor, anchor) = edit.into_parts();
+        let Some(editor) = self.studio_tile_editor.as_mut() else {
+            return false;
+        };
+        let Some(tile) = self.panel.tiles.get_mut(editor.tile_index) else {
+            return false;
+        };
+        let slot = match editor.field {
+            super::CustomTileField::Label => &mut tile.label,
+            super::CustomTileField::Icon => &mut tile.icon,
+            super::CustomTileField::OnCommand => &mut tile.on_command,
+            super::CustomTileField::OffCommand => &mut tile.off_command,
+            super::CustomTileField::StatusCommand => &mut tile.status_command,
+        };
+        let changed = *slot != value;
+        *slot = value;
+        editor.cursor = cursor;
+        editor.anchor = anchor;
+        editor.history = history;
+        if changed {
+            self.save_studio_panel("Saved tile");
+        }
+        changed
+    }
+
+    pub fn save_studio_panel(&mut self, ok_notice: &str) {
+        if let Err(err) = self.panel.save_default() {
+            self.studio_notice = Some(format!("Could not save layout: {err}"));
+        } else {
+            self.studio_notice = Some(ok_notice.to_owned());
+        }
+    }
+
+    fn push_studio_undo(&mut self, snapshot: super::PanelConfig) {
+        const MAX_UNDO: usize = 32;
+        if self.studio_undo.len() >= MAX_UNDO {
+            self.studio_undo.remove(0);
+        }
+        self.studio_undo.push(snapshot);
+        self.studio_redo.clear();
     }
 
     pub fn password_edit(&self) -> Option<glint::text_input::TextEdit> {
@@ -1897,16 +1969,126 @@ impl ControlCentreModel {
             }
             ControlCentreTarget::OpenSettings => None,
             ControlCentreTarget::Studio(action) => {
-                let changed = super::studio::apply_studio_action(
-                    &mut self.panel,
-                    &mut self.studio_selected,
-                    &action,
-                );
-                if changed {
-                    if let Err(err) = self.panel.save_default() {
-                        self.studio_notice = Some(format!("Could not save layout: {err}"));
-                    } else {
-                        self.studio_notice = Some("Saved".to_owned());
+                match action {
+                    super::StudioAction::SetTab(tab) => {
+                        self.studio_tab = tab;
+                        if tab != super::StudioTab::Tiles {
+                            self.studio_tile_editor = None;
+                        }
+                    }
+                    super::StudioAction::ScrollTiles(delta) => {
+                        let max_scroll = self.panel.tiles.len().saturating_sub(5);
+                        if delta < 0 {
+                            self.studio_tile_scroll =
+                                self.studio_tile_scroll.saturating_sub(delta.unsigned_abs() as usize);
+                        } else {
+                            self.studio_tile_scroll =
+                                (self.studio_tile_scroll + delta as usize).min(max_scroll);
+                        }
+                    }
+                    super::StudioAction::Undo => {
+                        if let Some(prev) = self.studio_undo.pop() {
+                            self.studio_redo.push(self.panel.clone());
+                            self.panel = prev;
+                            self.studio_tile_editor = None;
+                            if self
+                                .studio_selected
+                                .is_some_and(|i| i >= self.panel.blocks.len())
+                            {
+                                self.studio_selected = (!self.panel.blocks.is_empty()).then_some(0);
+                            }
+                            self.save_studio_panel("Undid change");
+                        }
+                    }
+                    super::StudioAction::Redo => {
+                        if let Some(next) = self.studio_redo.pop() {
+                            self.studio_undo.push(self.panel.clone());
+                            self.panel = next;
+                            self.studio_tile_editor = None;
+                            if self
+                                .studio_selected
+                                .is_some_and(|i| i >= self.panel.blocks.len())
+                            {
+                                self.studio_selected = (!self.panel.blocks.is_empty()).then_some(0);
+                            }
+                            self.save_studio_panel("Redid change");
+                        }
+                    }
+                    super::StudioAction::EditCustomTile(index) => {
+                        if let Some(tile) = self.panel.tiles.get(index).filter(|t| t.custom) {
+                            self.studio_tab = super::StudioTab::Tiles;
+                            self.studio_tile_editor =
+                                Some(super::CustomTileEditorState::new(index, tile.label.len()));
+                        }
+                    }
+                    super::StudioAction::CloseCustomTileEditor => {
+                        self.studio_tile_editor = None;
+                    }
+                    super::StudioAction::FocusCustomTileField(field) => {
+                        if let Some(editor) = self.studio_tile_editor.as_mut() {
+                            if let Some(tile) = self.panel.tiles.get(editor.tile_index) {
+                                let len = match field {
+                                    super::CustomTileField::Label => tile.label.len(),
+                                    super::CustomTileField::Icon => tile.icon.len(),
+                                    super::CustomTileField::OnCommand => tile.on_command.len(),
+                                    super::CustomTileField::OffCommand => tile.off_command.len(),
+                                    super::CustomTileField::StatusCommand => {
+                                        tile.status_command.len()
+                                    }
+                                };
+                                editor.field = field;
+                                editor.cursor = len;
+                                editor.anchor = len;
+                                editor.history = glint::text_input::TextEditHistory::default();
+                            }
+                        }
+                    }
+                    super::StudioAction::PickCustomTileIcon(icon) => {
+                        if let Some(editor) = self.studio_tile_editor.as_mut() {
+                            let idx = editor.tile_index;
+                            if let Some(tile) = self.panel.tiles.get_mut(idx) {
+                                tile.icon = icon.to_owned();
+                                if editor.field == super::CustomTileField::Icon {
+                                    editor.cursor = tile.icon.len();
+                                    editor.anchor = editor.cursor;
+                                }
+                                self.save_studio_panel("Updated tile icon");
+                            }
+                        }
+                    }
+                    super::StudioAction::AddCustomTile => {
+                        let prev = self.panel.clone();
+                        let _ = self.panel.add_custom_tile();
+                        let new_idx = self.panel.tiles.len().saturating_sub(1);
+                        self.push_studio_undo(prev);
+                        self.studio_tab = super::StudioTab::Tiles;
+                        let len = self
+                            .panel
+                            .tiles
+                            .get(new_idx)
+                            .map_or(0, |t| t.label.len());
+                        self.studio_tile_editor =
+                            Some(super::CustomTileEditorState::new(new_idx, len));
+                        self.save_studio_panel("Added custom tile");
+                    }
+                    other => {
+                        let prev = self.panel.clone();
+                        let changed = super::studio::apply_studio_action(
+                            &mut self.panel,
+                            &mut self.studio_selected,
+                            &other,
+                        );
+                        if changed {
+                            self.push_studio_undo(prev);
+                            if self
+                                .studio_tile_editor
+                                .as_ref()
+                                .is_some_and(|e| e.tile_index >= self.panel.tiles.len())
+                            {
+                                self.studio_tile_editor = None;
+                            }
+                            self.save_studio_panel("Saved");
+                        }
                     }
                 }
                 None

@@ -198,6 +198,135 @@ impl PanelPreset {
     }
 }
 
+/// Active shelf tab inside PanelStudio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StudioTab {
+    #[default]
+    Blocks,
+    Tiles,
+    Sliders,
+    Gauges,
+}
+
+impl StudioTab {
+    pub const ALL: [Self; 4] = [Self::Blocks, Self::Tiles, Self::Sliders, Self::Gauges];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Blocks => "Blocks",
+            Self::Tiles => "Tiles",
+            Self::Sliders => "Sliders",
+            Self::Gauges => "Gauges",
+        }
+    }
+
+    pub const fn icon(self) -> &'static str {
+        match self {
+            Self::Blocks => "dashboard_customize",
+            Self::Tiles => "grid_view",
+            Self::Sliders => "tune",
+            Self::Gauges => "speed",
+        }
+    }
+}
+
+/// Editable text field inside the PanelStudio custom tile editor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CustomTileField {
+    #[default]
+    Label,
+    Icon,
+    OnCommand,
+    OffCommand,
+    StatusCommand,
+}
+
+impl CustomTileField {
+    pub const ALL: [Self; 5] = [
+        Self::Label,
+        Self::Icon,
+        Self::OnCommand,
+        Self::OffCommand,
+        Self::StatusCommand,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Label => "Label",
+            Self::Icon => "Material icon",
+            Self::OnCommand => "On command",
+            Self::OffCommand => "Off command",
+            Self::StatusCommand => "Status command",
+        }
+    }
+
+    pub const fn placeholder(self) -> &'static str {
+        match self {
+            Self::Label => "My tile",
+            Self::Icon => "star",
+            Self::OnCommand => "e.g. notify-send on",
+            Self::OffCommand => "e.g. notify-send off",
+            Self::StatusCommand => "exit 0 = active",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Label => Self::Icon,
+            Self::Icon => Self::OnCommand,
+            Self::OnCommand => Self::OffCommand,
+            Self::OffCommand => Self::StatusCommand,
+            Self::StatusCommand => Self::Label,
+        }
+    }
+}
+
+/// Live editing state for a custom tile in PanelStudio.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomTileEditorState {
+    pub tile_index: usize,
+    pub field: CustomTileField,
+    pub cursor: usize,
+    pub anchor: usize,
+    pub history: glint::text_input::TextEditHistory,
+}
+
+impl CustomTileEditorState {
+    pub fn new(tile_index: usize, initial_len: usize) -> Self {
+        Self {
+            tile_index,
+            field: CustomTileField::Label,
+            cursor: initial_len,
+            anchor: initial_len,
+            history: glint::text_input::TextEditHistory::default(),
+        }
+    }
+}
+
+/// Curated Material icon chips offered inside the custom tile editor.
+pub const STUDIO_QUICK_ICONS: &[&str] = &[
+    "star",
+    "bolt",
+    "terminal",
+    "palette",
+    "nightlight",
+    "coffee",
+    "headphones",
+    "rocket_launch",
+    "favorite",
+    "vpn_key",
+    "translate",
+    "tune",
+];
+
+/// Visual surface style choices per block in PanelStudio.
+pub const BLOCK_STYLE_CHOICES: &[(&str, &str)] = &[
+    ("", "Default"),
+    ("shapes", "Shapes"),
+    ("pills", "Pills"),
+    ("cards", "Cards"),
+];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StudioAction {
     SelectBlock(usize),
@@ -205,15 +334,28 @@ pub enum StudioAction {
     MoveBlockDown(usize),
     RemoveBlock(usize),
     AddBlock(ControlCentreBlockKind),
+    ToggleBlock(ControlCentreBlockKind),
     NudgeBlock { index: usize, dx: i8, dy: i8 },
     ResizeBlock { index: usize, dw: i8, dh: i8 },
+    PlaceBlock { index: usize, x: u16, y: u16, w: u16, h: u16 },
     ToggleLie(usize),
     ToggleSlider(SliderRole),
+    ToggleGauge(GaugeRole),
+    ToggleCards,
+    SetBlockStyle { index: usize, style: String },
+    SetTab(StudioTab),
+    Undo,
+    Redo,
     MoveTileUp(usize),
     MoveTileDown(usize),
     ToggleTileBig(usize),
     RemoveTile(usize),
     AddCustomTile,
+    EditCustomTile(usize),
+    CloseCustomTileEditor,
+    FocusCustomTileField(CustomTileField),
+    PickCustomTileIcon(&'static str),
+    ScrollTiles(i8),
     ResetLayout,
     Preset(PanelPreset),
 }
@@ -548,6 +690,120 @@ impl PanelConfig {
             self.sliders.sort();
             true
         }
+    }
+
+    pub fn toggle_gauge_role(&mut self, role: GaugeRole) -> bool {
+        if let Some(index) = self.gauges.iter().position(|r| *r == role) {
+            if self.gauges.len() <= 1 {
+                return false;
+            }
+            self.gauges.remove(index);
+            true
+        } else {
+            self.gauges.push(role);
+            self.gauges.sort_by_key(|r| {
+                GaugeRole::ALL
+                    .iter()
+                    .position(|candidate| candidate == r)
+                    .unwrap_or(usize::MAX)
+            });
+            true
+        }
+    }
+
+    pub fn block_style(&self, kind: ControlCentreBlockKind) -> &str {
+        self.block_styles
+            .get(kind.key())
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    pub fn set_block_style(&mut self, kind: ControlCentreBlockKind, style: &str) -> bool {
+        let key = kind.key().to_owned();
+        let trimmed = style.trim();
+        let current = self.block_styles.get(&key).map(String::as_str).unwrap_or("");
+        if current == trimmed {
+            return false;
+        }
+        if trimmed.is_empty() {
+            self.block_styles.remove(&key);
+        } else {
+            self.block_styles.insert(key, trimmed.to_owned());
+        }
+        true
+    }
+
+    pub fn min_grid_width(kind: ControlCentreBlockKind) -> u16 {
+        match kind {
+            ControlCentreBlockKind::Gauges => 2,
+            ControlCentreBlockKind::Agenda | ControlCentreBlockKind::Media => 4,
+            _ => 3,
+        }
+    }
+
+    /// Places or resizes `blocks[index]` onto `(x, y, w, h)` and pushes any
+    /// colliding neighbor blocks smoothly downward via `glint::bento::resolve_overlaps`.
+    pub fn place_block_with_reflow(
+        &mut self,
+        index: usize,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+    ) -> bool {
+        let Some(target_kind) = self.blocks.get(index).copied() else {
+            return false;
+        };
+        let target_spot = Self::clamp_spot(
+            target_kind,
+            PanelGridSpot {
+                x,
+                y,
+                w,
+                h,
+                lie: self.spot(target_kind).lie,
+            },
+        );
+        let mut slots: Vec<glint::bento::BentoSlot> = self
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(i, &kind)| {
+                let s = if i == index {
+                    target_spot
+                } else {
+                    Self::clamp_spot(kind, self.spot(kind))
+                };
+                glint::bento::BentoSlot {
+                    id: i as u64,
+                    col: s.x,
+                    row: s.y,
+                    w: s.w,
+                    h: s.h,
+                    min_w: Self::min_grid_width(kind),
+                    min_h: 1,
+                }
+            })
+            .collect();
+        glint::bento::resolve_overlaps(&mut slots, GRID_COLS, Some(index as u64));
+
+        let mut changed = false;
+        for (i, slot) in slots.into_iter().enumerate() {
+            let kind = self.blocks[i];
+            let prev = self.spot(kind);
+            let next = PanelGridSpot {
+                x: slot.col,
+                y: slot.row,
+                w: slot.w,
+                h: slot.h,
+                lie: prev.lie,
+            };
+            if prev != next || self.saved_spot(kind).is_none() {
+                self.set_spot(kind, next);
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn apply_preset(&mut self, preset: PanelPreset) {
@@ -1115,7 +1371,49 @@ pub fn apply_studio_action(
             }
             changed
         }
-        StudioAction::AddBlock(kind) => panel.add_block(kind),
+        StudioAction::AddBlock(kind) => {
+            if panel.add_block(kind) {
+                let idx = panel.blocks.len().saturating_sub(1);
+                let next_y = panel
+                    .grid_placements()
+                    .iter()
+                    .map(|(_, s)| s.y.saturating_add(s.h))
+                    .max()
+                    .unwrap_or(0);
+                panel.set_spot(
+                    kind,
+                    PanelGridSpot {
+                        x: 0,
+                        y: next_y,
+                        w: 6,
+                        h: 1,
+                        lie: true,
+                    },
+                );
+                *selected = Some(idx);
+                true
+            } else {
+                false
+            }
+        }
+        StudioAction::ToggleBlock(kind) => {
+            if let Some(idx) = panel.block_index(kind) {
+                if panel.blocks.len() <= 1 {
+                    return false;
+                }
+                let changed = panel.remove_block(idx);
+                if *selected == Some(idx) {
+                    *selected = None;
+                } else if let Some(sel) = selected {
+                    if *sel > idx {
+                        *sel -= 1;
+                    }
+                }
+                changed
+            } else {
+                apply_studio_action(panel, selected, &StudioAction::AddBlock(kind))
+            }
+        }
         StudioAction::NudgeBlock { index, dx, dy } => {
             let Some(kind) = panel.blocks.get(index).copied() else {
                 return false;
@@ -1136,8 +1434,7 @@ pub fn apply_studio_action(
             if clamped == old {
                 return false;
             }
-            panel.set_spot(kind, clamped);
-            true
+            panel.place_block_with_reflow(index, clamped.x, clamped.y, clamped.w, clamped.h)
         }
         StudioAction::ResizeBlock { index, dw, dh } => {
             let Some(kind) = panel.blocks.get(index).copied() else {
@@ -1159,8 +1456,11 @@ pub fn apply_studio_action(
             if clamped == old {
                 return false;
             }
-            panel.set_spot(kind, clamped);
-            true
+            panel.place_block_with_reflow(index, clamped.x, clamped.y, clamped.w, clamped.h)
+        }
+        StudioAction::PlaceBlock { index, x, y, w, h } => {
+            *selected = Some(index);
+            panel.place_block_with_reflow(index, x, y, w, h)
         }
         StudioAction::ToggleLie(index) => {
             let Some(kind) = panel.blocks.get(index).copied() else {
@@ -1172,6 +1472,17 @@ pub fn apply_studio_action(
             true
         }
         StudioAction::ToggleSlider(role) => panel.toggle_slider_role(role),
+        StudioAction::ToggleGauge(role) => panel.toggle_gauge_role(role),
+        StudioAction::ToggleCards => {
+            panel.cards = !panel.cards;
+            true
+        }
+        StudioAction::SetBlockStyle { index, style } => {
+            let Some(kind) = panel.blocks.get(index).copied() else {
+                return false;
+            };
+            panel.set_block_style(kind, &style)
+        }
         StudioAction::MoveTileUp(index) => panel.move_tile_up(index),
         StudioAction::MoveTileDown(index) => panel.move_tile_down(index),
         StudioAction::ToggleTileBig(index) => panel.toggle_tile_big(index),
@@ -1189,6 +1500,14 @@ pub fn apply_studio_action(
             panel.apply_preset(preset);
             true
         }
+        StudioAction::SetTab(_)
+        | StudioAction::Undo
+        | StudioAction::Redo
+        | StudioAction::EditCustomTile(_)
+        | StudioAction::CloseCustomTileEditor
+        | StudioAction::FocusCustomTileField(_)
+        | StudioAction::PickCustomTileIcon(_)
+        | StudioAction::ScrollTiles(_) => false,
     }
 }
 

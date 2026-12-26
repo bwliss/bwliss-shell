@@ -45,21 +45,18 @@ fn request_wallpaper_thumbs(paths: &[PathBuf]) {
         }
         let path = path.clone();
         let cleanup_path = path.clone();
-        let spawned = thread::Builder::new()
-            .name("bwliss-wallpaper-thumb".to_owned())
-            .spawn(move || {
-                // Uses disk cache (~/.cache/bwliss/wallpaper-thumbs/) and
-                // falls back to magick/ffmpeg for oversized/AVIF/video files.
-                let asset = bwliss_shell::wallpaper::decode_wallpaper_thumbnail(&path);
-                if let Ok(mut map) = cache.lock() {
-                    map.insert(path.clone(), asset);
-                }
-                if let Ok(mut set) = pending.lock() {
-                    set.remove(&path);
-                }
-                WALL_THUMB_GEN.fetch_add(1, Ordering::SeqCst);
-            });
-        if spawned.is_err() {
+        let key = format!("wall-thumb:{}", path.display());
+        let accepted = atomical::global_pool().submit_coalesced(key, false, move || {
+            let asset = bwliss_shell::wallpaper::decode_wallpaper_thumbnail(&path);
+            if let Ok(mut map) = cache.lock() {
+                map.insert(path.clone(), asset);
+            }
+            if let Ok(mut set) = pending.lock() {
+                set.remove(&path);
+            }
+            WALL_THUMB_GEN.fetch_add(1, Ordering::SeqCst);
+        });
+        if !accepted {
             if let Ok(mut set) = pending.lock() {
                 set.remove(&cleanup_path);
             }
@@ -82,7 +79,7 @@ impl App {
         self.launcher_state.reset_query();
         match LauncherUsage::load_default() {
             Ok(usage) => self.launcher_state.set_usage(usage),
-            Err(err) => eprintln!("Bwliss: launcher usage unreadable, using defaults: {err}"),
+            Err(err) => atomical::log_prod!("Bwliss: launcher usage unreadable, using defaults: {err}"),
         }
         self.launcher_state.set_environment(
             self.wallpaper_snapshot.current.clone(),
@@ -100,7 +97,7 @@ impl App {
         self.spawn_launcher_clipboard();
         if self.launcher.is_none() {
             if let Err(err) = self.create_launcher_surface() {
-                eprintln!("Bwliss: could not create launcher: {err}");
+                atomical::log_error!("Bwliss: could not create launcher: {err}");
                 self.launcher_state.apply_error(err);
                 return;
             }
@@ -118,7 +115,7 @@ impl App {
         self.motion.start_open_launcher(&self.look);
         self.dirty_launcher = true;
         self.dirty_dock = true;
-        eprintln!("Bwliss: launcher opened");
+        atomical::log_prod!("Bwliss: launcher opened");
         if let (Some(activation), Some(launcher)) =
             (self.activation.as_ref(), self.launcher.as_ref())
         {
@@ -150,7 +147,7 @@ impl App {
             self.launcher_state.set_armed_power(None);
             self.launcher_power_armed_until = None;
             self.dirty_launcher = true;
-            eprintln!("Bwliss: launcher closing");
+            atomical::log_prod!("Bwliss: launcher closing");
             return;
         }
         self.destroy_launcher_surface();
@@ -160,7 +157,7 @@ impl App {
         if let Some(mut launcher) = self.launcher.take() {
             drop(launcher.target.take());
             drop(launcher.layer);
-            eprintln!("Bwliss: launcher closed");
+            atomical::log_prod!("Bwliss: launcher closed");
             self.dirty_dock = true;
         }
         self.motion.reset_launcher();
@@ -187,26 +184,18 @@ impl App {
             .unwrap_or(&self.look.wallpaper_folder)
             .trim()
             .to_owned();
-        let (tx, rx) = mpsc::channel();
-        self.launcher_wallpapers_rx = Some(rx);
-        let spawned = thread::Builder::new()
-            .name("bwliss-launcher-wallpapers".to_owned())
-            .spawn(move || {
-                let candidates = if folder.is_empty() {
-                    wallpaper::default_candidates()
+        self.launcher_wallpapers_rx = Some(atomical::io_pool().submit_result(move || {
+            if folder.is_empty() {
+                wallpaper::default_candidates()
+            } else {
+                let path = Path::new(&folder);
+                if path.is_absolute() {
+                    wallpaper::list_wallpapers_in(path)
                 } else {
-                    let path = Path::new(&folder);
-                    if path.is_absolute() {
-                        wallpaper::list_wallpapers_in(path)
-                    } else {
-                        Vec::new()
-                    }
-                };
-                let _ = tx.send(candidates);
-            });
-        if let Err(err) = spawned {
-            eprintln!("Bwliss: could not start wallpaper discovery: {err}");
-        }
+                    Vec::new()
+                }
+            }
+        }));
     }
 
     pub(super) fn spawn_launcher_clipboard(&mut self) {
@@ -216,33 +205,12 @@ impl App {
         if self.launcher_clipboard_rx.is_some() {
             return;
         }
-        let (tx, rx) = mpsc::channel();
-        self.launcher_clipboard_rx = Some(rx);
-        let spawned = thread::Builder::new()
-            .name("bwliss-launcher-clipboard".to_owned())
-            .spawn(move || {
-                let _ = tx.send(load_clipboard_default());
-            });
-        if let Err(err) = spawned {
-            self.launcher_clipboard_rx = None;
-            self.launcher_state
-                .set_clipboard(Err(format!("cliphist is not installed: {err}")));
-        }
+        self.launcher_clipboard_rx =
+            Some(atomical::io_pool().submit_result(load_clipboard_default));
     }
 
     pub(super) fn spawn_launcher_emoji(&mut self) {
-        let (tx, rx) = mpsc::channel();
-        self.launcher_emoji_rx = Some(rx);
-        let spawned = thread::Builder::new()
-            .name("bwliss-launcher-emoji".to_owned())
-            .spawn(move || {
-                let _ = tx.send(load_emoji_default());
-            });
-        if let Err(err) = spawned {
-            self.launcher_emoji_rx = None;
-            self.launcher_state
-                .set_emoji(Err(format!("emoji data is unavailable: {err}")));
-        }
+        self.launcher_emoji_rx = Some(atomical::io_pool().submit_result(load_emoji_default));
     }
 
     pub(super) fn poll_launcher_extras(&mut self) {
@@ -320,19 +288,9 @@ impl App {
     }
 
     pub(super) fn spawn_app_discovery(&mut self) {
-        let (tx, rx) = mpsc::channel();
-        self.launcher_apps = Some(rx);
-        let spawned = thread::Builder::new()
-            .name("bwliss-apps".to_owned())
-            .spawn(move || {
-                let result = AppIndex::discover().map_err(|err| err.to_string());
-                let _ = tx.send(result);
-            });
-        if let Err(err) = spawned {
-            self.launcher_apps = None;
-            self.launcher_state
-                .apply_error(format!("could not start app discovery: {err}"));
-        }
+        self.launcher_apps = Some(atomical::io_pool().submit_result(|| {
+            AppIndex::discover().map_err(|err| err.to_string())
+        }));
     }
 
     pub(super) fn poll_launcher_apps(&mut self) {
@@ -342,12 +300,12 @@ impl App {
         match rx.try_recv() {
             Ok(Ok(mut index)) => {
                 files::add_launcher_entry(&mut index);
-                eprintln!("Bwliss: launcher loaded {} applications", index.len());
+                atomical::log_prod!("Bwliss: launcher loaded {} applications", index.len());
                 self.launcher_state.apply_index(index);
                 self.dirty_launcher = true;
             }
             Ok(Err(err)) => {
-                eprintln!("Bwliss: launcher app discovery failed: {err}");
+                atomical::log_error!("Bwliss: launcher app discovery failed: {err}");
                 self.launcher_state.apply_error(err);
                 self.dirty_launcher = true;
             }
@@ -673,7 +631,7 @@ impl App {
             Some(Err(err)) => {
                 let message = err.to_string();
                 if self.launcher_render_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: launcher render failed: {message}");
+                    atomical::log_error!("Bwliss: launcher render failed: {message}");
                     self.launcher_render_error = Some(message);
                 }
             }
@@ -681,7 +639,7 @@ impl App {
     }
 
     pub(super) fn launcher_error(&mut self, message: String) {
-        eprintln!("Bwliss: launcher: {message}");
+        atomical::log_prod!("Bwliss: launcher: {message}");
         self.launcher_state.set_error(message);
         self.dirty_launcher = true;
     }
@@ -747,7 +705,7 @@ impl App {
                 action_name,
                 ..
             } => {
-                eprintln!("Bwliss: launcher action {action_name}");
+                atomical::log_prod!("Bwliss: launcher action {action_name}");
                 self.launcher_run_command(&command, terminal);
             }
         }
@@ -770,7 +728,7 @@ impl App {
                         return;
                     }
                 }
-                eprintln!("Bwliss: copied launcher text");
+                atomical::log_prod!("Bwliss: copied launcher text");
                 self.launched_children.push(child);
                 self.close_launcher();
             }
@@ -783,9 +741,14 @@ impl App {
             self.launcher_error("Could not focus window: invalid id".to_owned());
             return;
         };
+        if self.send_shm_command(atomical::ShmCommand::focus_client(id)) {
+            atomical::log_prod!("Bwliss: focusing window {id}");
+            self.close_launcher();
+            return;
+        }
         match self.dock.focus_client(id) {
             DispatchOutcome::Queued => {
-                eprintln!("Bwliss: focusing window {id}");
+                atomical::log_prod!("Bwliss: focusing window {id}");
                 self.close_launcher();
             }
             DispatchOutcome::Unavailable => {
@@ -852,7 +815,7 @@ impl App {
         };
         match Self::spawn_application(&argv, terminal) {
             Ok(child) => {
-                eprintln!("Bwliss: launched {label} (pid {})", child.id());
+                atomical::log_prod!("Bwliss: launched {label} (pid {})", child.id());
                 self.launched_children.push(child);
                 if let Some(entry) = self.launcher_state.entry_for_result(entry_index) {
                     let (app_id, icon, name) =
@@ -861,7 +824,7 @@ impl App {
                 }
                 self.launcher_state.record_launch(entry_index);
                 if let Err(err) = self.launcher_state.usage.save_default() {
-                    eprintln!("Bwliss: could not save launcher usage: {err}");
+                    atomical::log_error!("Bwliss: could not save launcher usage: {err}");
                 }
                 self.close_launcher();
             }
@@ -883,7 +846,7 @@ impl App {
                 self.wallpaper_error = None;
                 self.launcher_state.clear_error();
                 self.dirty_settings = true;
-                eprintln!(
+                atomical::log_prod!(
                     "Bwliss: wallpaper request started (pid {pid}): {}",
                     path.display()
                 );
@@ -981,7 +944,7 @@ impl App {
             .spawn()
         {
             Ok(child) => {
-                eprintln!("Bwliss: applying theme {id} (pid {})", child.id());
+                atomical::log_prod!("Bwliss: applying theme {id} (pid {})", child.id());
                 self.launched_children.push(child);
                 self.launcher_state.clear_error();
                 self.refresh_wallpaper_snapshot();
@@ -1017,7 +980,7 @@ impl App {
             .stderr(Stdio::null());
         match command.spawn() {
             Ok(child) => {
-                eprintln!("Bwliss: copied clipboard entry {id}");
+                atomical::log_prod!("Bwliss: copied clipboard entry {id}");
                 self.launched_children.push(child);
                 self.close_launcher();
             }
@@ -1062,7 +1025,7 @@ impl App {
             .spawn();
         match child {
             Ok(child) => {
-                eprintln!("Bwliss: cleared clipboard history");
+                atomical::log_prod!("Bwliss: cleared clipboard history");
                 self.launched_children.push(child);
                 self.launcher_state.set_clipboard(Ok(Vec::new()));
                 self.spawn_launcher_clipboard();
@@ -1088,7 +1051,7 @@ impl App {
             .spawn();
         match child {
             Ok(child) => {
-                eprintln!("Bwliss: removed clipboard entry {id}");
+                atomical::log_prod!("Bwliss: removed clipboard entry {id}");
                 self.launched_children.push(child);
                 self.launcher_state.remove_clipboard_entry(id);
                 self.dirty_launcher = true;
@@ -1114,7 +1077,7 @@ impl App {
                         return;
                     }
                 }
-                eprintln!("Bwliss: copied emoji {glyph}");
+                atomical::log_prod!("Bwliss: copied emoji {glyph}");
                 self.launched_children.push(child);
                 self.close_launcher();
             }
@@ -1134,7 +1097,7 @@ impl App {
             .spawn();
         match child {
             Ok(child) => {
-                eprintln!("Bwliss: opened {url}");
+                atomical::log_prod!("Bwliss: opened {url}");
                 self.launched_children.push(child);
                 self.close_launcher();
             }
@@ -1186,7 +1149,7 @@ impl App {
         };
         match child {
             Ok(child) => {
-                eprintln!("Bwliss: running command line (pid {})", child.id());
+                atomical::log_prod!("Bwliss: running command line (pid {})", child.id());
                 self.launched_children.push(child);
                 self.close_launcher();
             }
@@ -1238,7 +1201,7 @@ impl App {
         };
         match child {
             Ok(child) => {
-                eprintln!("Bwliss: power action {} (pid {})", action.id(), child.id());
+                atomical::log_prod!("Bwliss: power action {} (pid {})", action.id(), child.id());
                 self.launched_children.push(child);
                 self.close_launcher();
             }

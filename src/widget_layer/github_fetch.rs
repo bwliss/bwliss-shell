@@ -427,9 +427,7 @@ impl GithubFetcher {
         }
         let tx = self.tx.clone();
         let worker_user = user.clone();
-        let spawn = thread::Builder::new()
-            .name("bwliss-github".to_string())
-            .spawn(move || {
+        let spawn = atomical::spawn_named("bwliss-github".to_string(), move || {
                 let status = fetch_github_blocking(&worker_user);
                 let _ = tx.send(GithubUpdate {
                     user: worker_user,

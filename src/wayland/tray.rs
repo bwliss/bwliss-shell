@@ -28,7 +28,7 @@ impl App {
         }
         if let Some(error) = self.tray_snapshot.error.as_deref() {
             if self.tray_error.as_deref() != Some(error) {
-                eprintln!("Bwliss: tray: {error}");
+                atomical::log_error!("Bwliss: tray: {error}");
                 self.tray_error = Some(error.to_owned());
             }
         } else {
@@ -152,7 +152,7 @@ impl App {
         let needed = self.tray_panel_open || self.tray_menu_item.is_some();
         if needed && self.tray_surface.is_none() {
             if let Err(err) = self.ensure_tray_surface() {
-                eprintln!("Bwliss: could not create tray overlay: {err}");
+                atomical::log_error!("Bwliss: could not create tray overlay: {err}");
                 self.tray_panel_open = false;
                 self.tray_menu_item = None;
                 self.dirty_tray = false;
@@ -303,7 +303,7 @@ impl App {
         self.clear_bar_tray_state();
         if self.tray_panel_open && self.tray_menu_item.is_none() {
             self.close_tray_overlay();
-            eprintln!("Bwliss: tray panel closed");
+            atomical::log_prod!("Bwliss: tray panel closed");
             return;
         }
         self.tray_panel_open = true;
@@ -318,7 +318,7 @@ impl App {
             surface.closing_at = None;
             surface.shown_at = Instant::now();
         }
-        eprintln!("Bwliss: tray panel opened");
+        atomical::log_prod!("Bwliss: tray panel opened");
     }
 
     pub(super) fn open_tray_menu(&mut self, item_key: &str, anchor: TrayBox) {
@@ -326,7 +326,7 @@ impl App {
         self.clear_bar_tray_state();
         if self.tray_menu_item.as_deref() == Some(item_key) && !self.tray_panel_open {
             self.close_tray_overlay();
-            eprintln!("Bwliss: tray menu closed");
+            atomical::log_prod!("Bwliss: tray menu closed");
             return;
         }
         self.tray_panel_open = false;
@@ -336,7 +336,7 @@ impl App {
         self.tray_row_target = 0.0;
         self.tray_menu_slide_elapsed = 0.0;
         if !self.tray.menu_about_to_show(item_key) {
-            eprintln!("Bwliss: tray menu request ignored for {item_key}");
+            atomical::log_warn_i!("Bwliss: tray menu request ignored for {item_key}");
         }
         self.invalidate_tray_ui();
         self.sync_tray_surface_lifecycle();
@@ -345,7 +345,7 @@ impl App {
             surface.shown_at = Instant::now();
         }
         self.dirty_bar = true;
-        eprintln!("Bwliss: tray menu opened for {item_key}");
+        atomical::log_prod!("Bwliss: tray menu opened for {item_key}");
     }
 
     pub(super) fn toggle_tray_row(&mut self, item_key: &str) {
@@ -369,7 +369,7 @@ impl App {
             self.tray_ui_state.menu_slide = 1.0;
             self.tray_ui_state.scroll = 0.0;
             if !self.tray.menu_about_to_show(item_key) {
-                eprintln!("Bwliss: tray menu request ignored for {item_key}");
+                atomical::log_warn_i!("Bwliss: tray menu request ignored for {item_key}");
             }
         }
         self.tray_ui_state.hover = None;
@@ -465,7 +465,7 @@ impl App {
                 .tray
                 .activate(&item.key, x.round() as i32, y.round() as i32)
             {
-                eprintln!("Bwliss: tray activation ignored for {}", item.key);
+                atomical::log_warn_i!("Bwliss: tray activation ignored for {}", item.key);
             }
             return;
         }
@@ -493,7 +493,7 @@ impl App {
             .tray
             .context_menu(&item.key, x.round() as i32, y.round() as i32)
         {
-            eprintln!("Bwliss: tray context menu ignored for {}", item.key);
+            atomical::log_warn_i!("Bwliss: tray context menu ignored for {}", item.key);
         }
     }
 
@@ -510,7 +510,7 @@ impl App {
             .tray
             .secondary_activate(&item.key, x.round() as i32, y.round() as i32)
         {
-            eprintln!("Bwliss: tray secondary activation ignored for {}", item.key);
+            atomical::log_warn_i!("Bwliss: tray secondary activation ignored for {}", item.key);
         }
     }
 
@@ -529,7 +529,7 @@ impl App {
             self.tray.scroll(&item.key, delta)
         };
         if !sent {
-            eprintln!("Bwliss: tray scroll ignored for {}", item.key);
+            atomical::log_warn_i!("Bwliss: tray scroll ignored for {}", item.key);
         }
     }
 
@@ -555,13 +555,13 @@ impl App {
                 };
                 if button == BTN_MIDDLE {
                     if !self.tray.secondary_activate(&item_key, xi, yi) {
-                        eprintln!("Bwliss: tray secondary activation ignored for {item_key}");
+                        atomical::log_warn_i!("Bwliss: tray secondary activation ignored for {item_key}");
                     }
                 } else if button == BTN_RIGHT {
                     if item.has_menu() {
                         self.toggle_tray_row(&item_key);
                     } else if !self.tray.context_menu(&item_key, xi, yi) {
-                        eprintln!("Bwliss: tray context menu ignored for {item_key}");
+                        atomical::log_warn_i!("Bwliss: tray context menu ignored for {item_key}");
                     }
                 } else if item.only_menu() {
                     self.toggle_tray_row(&item_key);
@@ -569,7 +569,7 @@ impl App {
                     let sent = self.tray.activate(&item_key, xi, yi);
                     self.close_tray_overlay();
                     if !sent {
-                        eprintln!("Bwliss: tray activation ignored for {item_key}");
+                        atomical::log_warn_i!("Bwliss: tray activation ignored for {item_key}");
                     }
                 }
             }
@@ -598,7 +598,7 @@ impl App {
                     self.invalidate_tray_ui();
                 } else {
                     if !self.tray.menu_activate(&item_key, entry_id) {
-                        eprintln!("Bwliss: tray menu item ignored for {item_key}:{entry_id}");
+                        atomical::log_warn_i!("Bwliss: tray menu item ignored for {item_key}:{entry_id}");
                     }
                     self.close_tray_overlay();
                 }
@@ -621,7 +621,7 @@ impl App {
                 let sent = self.tray.activate(&item_key, xi, yi);
                 self.close_tray_overlay();
                 if !sent {
-                    eprintln!("Bwliss: tray activation ignored for {item_key}");
+                    atomical::log_warn_i!("Bwliss: tray activation ignored for {item_key}");
                 }
             }
             TrayHit::MenuEntry {
@@ -644,7 +644,7 @@ impl App {
                     self.invalidate_tray_ui();
                 } else {
                     if !self.tray.menu_activate(&item_key, entry_id) {
-                        eprintln!("Bwliss: tray menu item ignored for {item_key}:{entry_id}");
+                        atomical::log_warn_i!("Bwliss: tray menu item ignored for {item_key}:{entry_id}");
                     }
                     self.close_tray_overlay();
                 }
@@ -667,7 +667,7 @@ impl App {
                 let sent = self.tray.activate(&item_key, xi, yi);
                 self.close_tray_overlay();
                 if !sent {
-                    eprintln!("Bwliss: tray activation ignored for {item_key}");
+                    atomical::log_warn_i!("Bwliss: tray activation ignored for {item_key}");
                 }
             }
         }
@@ -786,7 +786,7 @@ impl App {
                                 self.tray.scroll(&item_key, delta)
                             };
                             if !sent {
-                                eprintln!("Bwliss: tray scroll ignored for {item_key}");
+                                atomical::log_warn_i!("Bwliss: tray scroll ignored for {item_key}");
                             }
                         }
                     }
@@ -1048,14 +1048,14 @@ impl App {
                     if let Some(surface) = self.tray_surface.as_mut() {
                         surface.presented_logged = true;
                     }
-                    eprintln!("Bwliss: tray overlay presented");
+                    atomical::log_prod!("Bwliss: tray overlay presented");
                 }
             }
             Ok(RenderOutcome::Deferred) => {}
             Err(err) => {
                 let message = err.to_string();
                 if self.tray_render_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: tray overlay render failed: {message}");
+                    atomical::log_error!("Bwliss: tray overlay render failed: {message}");
                     self.tray_render_error = Some(message);
                 }
                 self.dirty_tray = false;

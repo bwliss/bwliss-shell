@@ -11,8 +11,9 @@ use crate::render::{line_height, text_vcenter, Scene};
 use super::{
     build_big_tile, build_slider, build_small_tile, color_alpha, rgba, ControlCentreAnim,
     ControlCentreBlockKind, ControlCentreHit, ControlCentreLayout, ControlCentreModel,
-    ControlCentreSlider, ControlCentreTarget, ControlCentreView, ControlTile, NightLightSchedule,
-    PanelPreset, PowerActionKind, SliderKind, SliderRole, StudioAction,
+    ControlCentreSlider, ControlCentreTarget, ControlCentreView, ControlTile, CustomTileField,
+    GaugeRole, NightLightSchedule, PanelPreset, PowerActionKind, SliderKind, SliderRole,
+    StudioAction, StudioTab, BLOCK_STYLE_CHOICES, STUDIO_QUICK_ICONS,
 };
 
 fn zero_rect() -> Rect {
@@ -60,29 +61,11 @@ pub struct PasswordLayout {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StudioBlockRowLayout {
-    pub index: usize,
-    pub rect: Rect,
-    pub select: Rect,
-    pub up: Rect,
-    pub down: Rect,
-    pub remove: Rect,
-    pub lie: Rect,
-    pub left: Rect,
-    pub right: Rect,
-    pub grid_up: Rect,
-    pub grid_down: Rect,
-    pub grow: Rect,
-    pub shrink: Rect,
-    pub taller: Rect,
-    pub shorter: Rect,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StudioTileRowLayout {
     pub index: usize,
     pub rect: Rect,
     pub select: Rect,
+    pub edit: Rect,
     pub up: Rect,
     pub down: Rect,
     pub big: Rect,
@@ -90,20 +73,57 @@ pub struct StudioTileRowLayout {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct StudioInspectorLayout {
+    pub index: usize,
+    pub rect: Rect,
+    pub up: Rect,
+    pub down: Rect,
+    pub lie: Rect,
+    pub shrink_w: Rect,
+    pub grow_w: Rect,
+    pub shrink_h: Rect,
+    pub grow_h: Rect,
+    pub remove: Rect,
+    pub style_chips: Vec<(String, &'static str, Rect)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StudioTileEditorLayout {
+    pub card: Rect,
+    pub tile_index: usize,
+    pub preview: Rect,
+    pub fields: Vec<(CustomTileField, Rect)>,
+    pub icon_chips: Vec<(&'static str, Rect)>,
+    pub done: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct PanelStudioLayout {
     pub body: Rect,
     pub preset_buttons: Vec<(PanelPreset, Rect)>,
+    pub cards_toggle: Rect,
+    pub undo: Rect,
+    pub redo: Rect,
     pub reset: Rect,
-    pub add_buttons: Vec<(ControlCentreBlockKind, Rect)>,
-    pub block_rows: Vec<StudioBlockRowLayout>,
-    pub tile_rows: Vec<StudioTileRowLayout>,
-    pub add_tile: Rect,
     pub grid_rect: Rect,
+    pub grid_metrics: glint::bento::BentoGridMetrics,
     pub grid_cells: Vec<(usize, Rect)>,
     pub grid_cols: u16,
     pub grid_rows: u16,
     pub grid_cell_w: f32,
     pub grid_cell_h: f32,
+    pub inspector: Option<StudioInspectorLayout>,
+    pub tab_buttons: Vec<(StudioTab, Rect)>,
+    pub drawer_rect: Rect,
+    pub block_chips: Vec<(ControlCentreBlockKind, Rect)>,
+    pub slider_chips: Vec<(SliderRole, Rect)>,
+    pub slider_orient_chips: Vec<(bool, Rect)>,
+    pub gauge_chips: Vec<(GaugeRole, Rect)>,
+    pub tile_rows: Vec<StudioTileRowLayout>,
+    pub tile_scroll_up: Option<Rect>,
+    pub tile_scroll_down: Option<Rect>,
+    pub add_tile: Rect,
+    pub tile_editor: Option<StudioTileEditorLayout>,
     pub notice_y: f32,
 }
 
@@ -524,175 +544,377 @@ fn build_studio(
     start_y: f32,
     content_w: f32,
 ) -> PanelStudioLayout {
-    let gap = look.dp(6.0).max(3.0);
-    let button_h = look.dp(28.0).max(22.0);
-    let compact_h = look.dp(32.0).max(26.0);
+    let gap = look.dp(8.0).max(4.0);
+    let sm_gap = look.dp(5.0).max(3.0);
+    let pill_h = look.dp(30.0).max(24.0);
+    let icon_btn = look.dp(30.0).max(24.0);
     let mut y = start_y;
 
+    // 1. Top Studio Toolbar: Presets | Cards | Undo / Redo / Reset
+    let right_cluster_w = icon_btn * 2.0 + look.dp(58.0) + look.dp(62.0) + sm_gap * 3.0;
+    let presets_w = (content_w - right_cluster_w - gap).max(150.0);
+    let preset_w = ((presets_w - sm_gap * 2.0) / 3.0).max(44.0);
     let mut preset_buttons = Vec::new();
-    let preset_w = ((content_w - gap * 3.0) / 4.0).max(36.0);
     for (i, preset) in PanelPreset::ALL.iter().enumerate() {
         preset_buttons.push((
             *preset,
             rect(
-                content_x + i as f32 * (preset_w + gap),
+                content_x + i as f32 * (preset_w + sm_gap),
                 y,
                 preset_w,
-                button_h,
+                pill_h,
             ),
         ));
     }
-    let reset = rect(content_x + 3.0 * (preset_w + gap), y, preset_w, button_h);
-    y += button_h + gap;
+    let mut rx = content_x + content_w;
+    let reset_w = look.dp(56.0).max(46.0);
+    rx -= reset_w;
+    let reset = rect(rx, y, reset_w, pill_h);
+    rx -= sm_gap + icon_btn;
+    let redo = rect(rx, y, icon_btn, pill_h);
+    rx -= sm_gap + icon_btn;
+    let undo = rect(rx, y, icon_btn, pill_h);
+    let cards_w = look.dp(58.0).max(48.0);
+    rx -= sm_gap + cards_w;
+    let cards_toggle = rect(rx, y, cards_w, pill_h);
+    y += pill_h + gap;
 
-    y += look.dp(18.0).max(14.0);
-    let mut block_rows = Vec::new();
-    let tiny = look.dp(22.0).max(18.0);
-    for index in 0..model.panel.blocks.len() {
-        let kind = model.panel.blocks[index];
-        let row = rect(content_x, y, content_w, compact_h);
-        let mut cursor = row.right() - 2.0;
-        let mut place = |w: f32| -> Rect {
-            cursor -= w;
-            let r = rect(cursor, row.cy() - tiny * 0.5, w, tiny);
-            cursor -= 2.0;
-            r
-        };
-        let shorter = place(tiny);
-        let taller = place(tiny);
-        let shrink = place(tiny);
-        let grow = place(tiny);
-        let grid_down = place(tiny);
-        let grid_up = place(tiny);
-        let right = place(tiny);
-        let left = place(tiny);
-        let lie = if kind == ControlCentreBlockKind::Sliders {
-            place(look.dp(30.0).max(24.0))
-        } else {
-            zero_rect()
-        };
-        let remove = place(tiny);
-        let down = place(tiny);
-        let up = place(tiny);
-        let select = rect(row.x, row.y, (cursor - row.x).max(40.0), row.h);
-        block_rows.push(StudioBlockRowLayout {
-            index,
-            rect: row,
-            select,
-            up,
-            down,
-            remove,
-            lie,
-            left,
-            right,
-            grid_up,
-            grid_down,
-            grow,
-            shrink,
-            taller,
-            shorter,
-        });
-        y += compact_h + 2.0;
-    }
-    let hidden: Vec<ControlCentreBlockKind> = ControlCentreBlockKind::ALL
-        .iter()
-        .copied()
-        .filter(|kind| !model.panel.block_visible(*kind))
-        .collect();
-    let add_w = ((content_w - gap) * 0.5).max(60.0);
-    let mut add_buttons = Vec::new();
-    for (i, kind) in hidden.iter().enumerate() {
-        let col = i % 2;
-        let row_i = i / 2;
-        add_buttons.push((
-            *kind,
-            rect(
-                content_x + col as f32 * (add_w + gap),
-                y + row_i as f32 * (button_h + 2.0),
-                add_w,
-                button_h,
-            ),
-        ));
-    }
-    if !hidden.is_empty() {
-        y += ((hidden.len() + 1) / 2) as f32 * (button_h + 2.0);
-    }
-    y += gap;
-
-    y += look.dp(18.0).max(14.0);
-    let mut tile_rows = Vec::new();
-    for index in 0..model.panel.tiles.len() {
-        let row = rect(content_x, y, content_w, compact_h);
-        let mut cursor = row.right() - 2.0;
-        let mut place = |w: f32| -> Rect {
-            cursor -= w;
-            let r = rect(cursor, row.cy() - tiny * 0.5, w, tiny);
-            cursor -= 2.0;
-            r
-        };
-        let remove = place(tiny);
-        let big = place(look.dp(28.0).max(22.0));
-        let down = place(tiny);
-        let up = place(tiny);
-        let select = rect(row.x, row.y, (cursor - row.x).max(40.0), row.h);
-        tile_rows.push(StudioTileRowLayout {
-            index,
-            rect: row,
-            select,
-            up,
-            down,
-            big,
-            remove,
-        });
-        y += compact_h + 2.0;
-    }
-    let add_tile = rect(content_x, y, content_w, button_h);
-    y += button_h + gap;
-
+    // 2. Hero Interactive Live Bento Canvas (16 cols, airy cells for miniature M3 previews)
     let placements = model.panel.grid_placements();
     let max_rows = placements
         .iter()
         .map(|(_, spot)| spot.y + spot.h)
         .max()
-        .unwrap_or(1)
-        .clamp(2, 8);
-    let cell_h = look.dp(16.0).max(12.0);
-    let grid_top = y;
-    let grid_h = max_rows as f32 * cell_h;
-    let grid_rect = rect(content_x, grid_top, content_w, grid_h);
-    let cell_w = content_w / 16.0;
+        .unwrap_or(2)
+        .clamp(3, 6);
+    let pad = look.dp(8.0).max(5.0);
+    let cell_h = look.dp(44.0).max(34.0);
+    let inner_w = (content_w - pad * 2.0).max(160.0);
+    let inner_h = max_rows as f32 * cell_h;
+    let grid_rect = rect(content_x, y, content_w, inner_h + pad * 2.0);
+    let grid_metrics = glint::bento::BentoGridMetrics {
+        x: grid_rect.x + pad,
+        y: grid_rect.y + pad,
+        w: inner_w,
+        h: inner_h,
+        cols: 16,
+        rows: max_rows,
+        gap: look.dp(5.0).max(3.0),
+    };
+    let cell_w = grid_metrics.cell_w();
     let mut grid_cells = Vec::new();
     for (kind, spot) in placements {
         if let Some(index) = model.panel.block_index(kind) {
-            grid_cells.push((
-                index,
-                rect(
-                    content_x + spot.x as f32 * cell_w,
-                    grid_top + spot.y as f32 * cell_h,
-                    spot.w as f32 * cell_w,
-                    spot.h as f32 * cell_h,
-                ),
-            ));
+            let [bx, by, bw, bh] = grid_metrics.slot_rect(spot.x, spot.y, spot.w, spot.h);
+            grid_cells.push((index, rect(bx, by, bw, bh)));
         }
     }
     y = grid_rect.bottom() + gap;
+
+    // 3. Selected Block Inspector Strip
+    let selected_idx = model
+        .studio_selected
+        .filter(|&i| i < model.panel.blocks.len())
+        .or_else(|| (!model.panel.blocks.is_empty()).then_some(0));
+    let inspector = selected_idx.map(|index| {
+        let kind = model.panel.blocks[index];
+        let row_h = look.dp(36.0).max(28.0);
+        let style_h = look.dp(26.0).max(22.0);
+        let insp_pad = look.dp(8.0).max(6.0);
+        let total_h = insp_pad * 2.0 + row_h + sm_gap + style_h;
+        let card = rect(content_x, y, content_w, total_h);
+        let top_cy = card.y + insp_pad + row_h * 0.5;
+        let tiny = look.dp(26.0).max(22.0);
+        let mut cur = card.right() - insp_pad;
+        let mut place_r = |w: f32| -> Rect {
+            cur -= w;
+            let r = rect(cur, top_cy - tiny * 0.5, w, tiny);
+            cur -= 3.0;
+            r
+        };
+        let remove = place_r(tiny);
+        let grow_h = place_r(tiny);
+        let shrink_h = place_r(tiny);
+        let grow_w = place_r(tiny);
+        let shrink_w = place_r(tiny);
+        let down = place_r(tiny);
+        let up = place_r(tiny);
+        let lie = if kind == ControlCentreBlockKind::Sliders {
+            place_r(look.dp(56.0).max(46.0))
+        } else {
+            zero_rect()
+        };
+
+        let style_y = card.y + insp_pad + row_h + sm_gap;
+        let label_reserve = look.dp(52.0);
+        let chip_area_w = (card.w - insp_pad * 2.0 - label_reserve).max(120.0);
+        let chip_w = ((chip_area_w - sm_gap * 3.0) / BLOCK_STYLE_CHOICES.len() as f32).max(44.0);
+        let mut style_chips = Vec::new();
+        for (i, &(val, label)) in BLOCK_STYLE_CHOICES.iter().enumerate() {
+            style_chips.push((
+                val.to_owned(),
+                label,
+                rect(
+                    card.x + insp_pad + label_reserve + i as f32 * (chip_w + sm_gap),
+                    style_y,
+                    chip_w,
+                    style_h,
+                ),
+            ));
+        }
+        y = card.bottom() + gap;
+        StudioInspectorLayout {
+            index,
+            rect: card,
+            up,
+            down,
+            lie,
+            shrink_w,
+            grow_w,
+            shrink_h,
+            grow_h,
+            remove,
+            style_chips,
+        }
+    });
+
+    // 4. 4-Tab Library Switcher (Blocks | Tiles | Sliders | Gauges)
+    let tab_h = look.dp(32.0).max(26.0);
+    let tab_w = ((content_w - sm_gap * 3.0) / 4.0).max(52.0);
+    let mut tab_buttons = Vec::new();
+    for (i, tab) in StudioTab::ALL.iter().enumerate() {
+        tab_buttons.push((
+            *tab,
+            rect(
+                content_x + i as f32 * (tab_w + sm_gap),
+                y,
+                tab_w,
+                tab_h,
+            ),
+        ));
+    }
+    y += tab_h + gap;
+
+    // 5. Active Library Drawer
+    let drawer_top = y;
+    let mut block_chips = Vec::new();
+    let mut slider_chips = Vec::new();
+    let mut slider_orient_chips = Vec::new();
+    let mut gauge_chips = Vec::new();
+    let mut tile_rows = Vec::new();
+    let mut tile_scroll_up = None;
+    let mut tile_scroll_down = None;
+    let mut add_tile = zero_rect();
+    let mut tile_editor = None;
+
+    match model.studio_tab {
+        StudioTab::Blocks => {
+            let cols = 3usize;
+            let chip_h = look.dp(34.0).max(28.0);
+            let chip_w = ((content_w - sm_gap * (cols - 1) as f32) / cols as f32).max(60.0);
+            for (i, &kind) in ControlCentreBlockKind::ALL.iter().enumerate() {
+                let col = i % cols;
+                let row = i / cols;
+                block_chips.push((
+                    kind,
+                    rect(
+                        content_x + col as f32 * (chip_w + sm_gap),
+                        y + row as f32 * (chip_h + sm_gap),
+                        chip_w,
+                        chip_h,
+                    ),
+                ));
+            }
+            let rows = (ControlCentreBlockKind::ALL.len() + cols - 1) / cols;
+            y += rows as f32 * chip_h + rows.saturating_sub(1) as f32 * sm_gap;
+        }
+        StudioTab::Sliders => {
+            let chip_h = look.dp(36.0).max(28.0);
+            let roles = [SliderRole::Brightness, SliderRole::Volume, SliderRole::Mic];
+            let chip_w = ((content_w - sm_gap * 2.0) / 3.0).max(60.0);
+            for (i, role) in roles.iter().enumerate() {
+                slider_chips.push((
+                    *role,
+                    rect(content_x + i as f32 * (chip_w + sm_gap), y, chip_w, chip_h),
+                ));
+            }
+            y += chip_h + gap;
+            let orient_w = ((content_w - sm_gap) * 0.5).max(80.0);
+            slider_orient_chips.push((true, rect(content_x, y, orient_w, pill_h)));
+            slider_orient_chips.push((
+                false,
+                rect(content_x + orient_w + sm_gap, y, orient_w, pill_h),
+            ));
+            y += pill_h;
+        }
+        StudioTab::Gauges => {
+            let chip_h = look.dp(36.0).max(28.0);
+            let count = GaugeRole::ALL.len();
+            let chip_w = ((content_w - sm_gap * (count - 1) as f32) / count as f32).max(52.0);
+            for (i, &role) in GaugeRole::ALL.iter().enumerate() {
+                gauge_chips.push((
+                    role,
+                    rect(content_x + i as f32 * (chip_w + sm_gap), y, chip_w, chip_h),
+                ));
+            }
+            y += chip_h;
+        }
+        StudioTab::Tiles => {
+            if let Some(editor) = model
+                .studio_tile_editor
+                .as_ref()
+                .filter(|e| e.tile_index < model.panel.tiles.len())
+            {
+                let pad_e = look.dp(10.0).max(6.0);
+                let field_h = look.dp(30.0).max(24.0);
+                let preview_h = look.dp(42.0).max(34.0);
+                let card_x = content_x;
+                let mut ey = y + pad_e;
+                let preview = rect(card_x + pad_e, ey, content_w - pad_e * 2.0, preview_h);
+                ey += preview_h + sm_gap;
+
+                let mut fields = Vec::new();
+                // Label & Icon side-by-side; commands full-width below
+                let half_w = ((content_w - pad_e * 2.0 - sm_gap) * 0.5).max(80.0);
+                fields.push((
+                    CustomTileField::Label,
+                    rect(card_x + pad_e, ey, half_w, field_h),
+                ));
+                fields.push((
+                    CustomTileField::Icon,
+                    rect(card_x + pad_e + half_w + sm_gap, ey, half_w, field_h),
+                ));
+                ey += field_h + sm_gap;
+
+                // Quick icon chips row (6 per row, 2 rows)
+                let icon_cols = 6usize;
+                let icon_chip_h = look.dp(26.0).max(22.0);
+                let icon_chip_w = ((content_w - pad_e * 2.0 - sm_gap * (icon_cols - 1) as f32)
+                    / icon_cols as f32)
+                    .max(24.0);
+                let mut icon_chips = Vec::new();
+                for (i, &glyph) in STUDIO_QUICK_ICONS.iter().enumerate() {
+                    let c = i % icon_cols;
+                    let r = i / icon_cols;
+                    icon_chips.push((
+                        glyph,
+                        rect(
+                            card_x + pad_e + c as f32 * (icon_chip_w + sm_gap),
+                            ey + r as f32 * (icon_chip_h + 3.0),
+                            icon_chip_w,
+                            icon_chip_h,
+                        ),
+                    ));
+                }
+                let icon_rows = (STUDIO_QUICK_ICONS.len() + icon_cols - 1) / icon_cols;
+                ey += icon_rows as f32 * (icon_chip_h + 3.0) + 3.0;
+
+                for field in [
+                    CustomTileField::OnCommand,
+                    CustomTileField::OffCommand,
+                    CustomTileField::StatusCommand,
+                ] {
+                    fields.push((field, rect(card_x + pad_e, ey, content_w - pad_e * 2.0, field_h)));
+                    ey += field_h + 4.0;
+                }
+                let done = rect(card_x + pad_e, ey + 2.0, content_w - pad_e * 2.0, pill_h);
+                ey = done.bottom() + pad_e;
+                let card = rect(card_x, y, content_w, ey - y);
+                y = card.bottom();
+                tile_editor = Some(StudioTileEditorLayout {
+                    card,
+                    tile_index: editor.tile_index,
+                    preview,
+                    fields,
+                    icon_chips,
+                    done,
+                });
+            } else {
+                const MAX_VISIBLE_TILES: usize = 5;
+                let total_tiles = model.panel.tiles.len();
+                let max_scroll = total_tiles.saturating_sub(MAX_VISIBLE_TILES);
+                let start_idx = model.studio_tile_scroll.min(max_scroll);
+                let end_idx = (start_idx + MAX_VISIBLE_TILES).min(total_tiles);
+                let row_h = look.dp(34.0).max(28.0);
+                let tiny = look.dp(24.0).max(20.0);
+                for index in start_idx..end_idx {
+                    let row = rect(content_x, y, content_w, row_h);
+                    let mut cursor = row.right() - 4.0;
+                    let mut place = |w: f32| -> Rect {
+                        cursor -= w;
+                        let r = rect(cursor, row.cy() - tiny * 0.5, w, tiny);
+                        cursor -= 3.0;
+                        r
+                    };
+                    let remove = place(tiny);
+                    let big = place(look.dp(46.0).max(38.0));
+                    let down = place(tiny);
+                    let up = place(tiny);
+                    let is_custom = model.panel.tiles.get(index).is_some_and(|t| t.custom);
+                    let edit = if is_custom {
+                        place(tiny)
+                    } else {
+                        zero_rect()
+                    };
+                    let select = rect(row.x, row.y, (cursor - row.x).max(40.0), row.h);
+                    tile_rows.push(StudioTileRowLayout {
+                        index,
+                        rect: row,
+                        select,
+                        edit,
+                        up,
+                        down,
+                        big,
+                        remove,
+                    });
+                    y += row_h + 3.0;
+                }
+                // Footer bar inside Tiles drawer: [+ Custom tile] + optional scroll arrows
+                let scroll_w = if total_tiles > MAX_VISIBLE_TILES {
+                    let btn = look.dp(30.0).max(24.0);
+                    tile_scroll_down = Some(rect(content_x + content_w - btn, y, btn, pill_h));
+                    tile_scroll_up =
+                        Some(rect(content_x + content_w - btn * 2.0 - 4.0, y, btn, pill_h));
+                    btn * 2.0 + 10.0
+                } else {
+                    0.0
+                };
+                add_tile = rect(content_x, y, (content_w - scroll_w).max(80.0), pill_h);
+                y += pill_h;
+            }
+        }
+    }
+    let drawer_rect = rect(content_x, drawer_top, content_w, (y - drawer_top).max(24.0));
+    y += gap;
     let notice_y = y;
     let body_h = (y + line_height(look.fs(9.5).max(8.0))) - start_y;
 
     PanelStudioLayout {
         body: rect(content_x, start_y, content_w, body_h),
         preset_buttons,
+        cards_toggle,
+        undo,
+        redo,
         reset,
-        add_buttons,
-        block_rows,
-        tile_rows,
-        add_tile,
         grid_rect,
+        grid_metrics,
         grid_cells,
         grid_cols: 16,
         grid_rows: max_rows,
         grid_cell_w: cell_w,
         grid_cell_h: cell_h,
+        inspector,
+        tab_buttons,
+        drawer_rect,
+        block_chips,
+        slider_chips,
+        slider_orient_chips,
+        gauge_chips,
+        tile_rows,
+        tile_scroll_up,
+        tile_scroll_down,
+        add_tile,
+        tile_editor,
         notice_y,
     }
 }
@@ -1455,86 +1677,123 @@ fn hit_subview(
                         return ControlCentreTarget::Studio(StudioAction::Preset(*preset));
                     }
                 }
+                if studio.cards_toggle.contains(x, y) {
+                    return ControlCentreTarget::Studio(StudioAction::ToggleCards);
+                }
+                if studio.undo.contains(x, y) {
+                    return ControlCentreTarget::Studio(StudioAction::Undo);
+                }
+                if studio.redo.contains(x, y) {
+                    return ControlCentreTarget::Studio(StudioAction::Redo);
+                }
                 if studio.reset.contains(x, y) {
                     return ControlCentreTarget::Studio(StudioAction::ResetLayout);
                 }
-                for (kind, rect) in &studio.add_buttons {
+                for (index, rect) in &studio.grid_cells {
                     if rect.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::AddBlock(*kind));
+                        return ControlCentreTarget::Studio(StudioAction::SelectBlock(*index));
                     }
                 }
-                for row in &studio.block_rows {
-                    let index = row.index;
-                    if row.left.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock {
-                            index,
-                            dx: -1,
-                            dy: 0,
-                        });
+                if let Some(insp) = studio.inspector.as_ref() {
+                    let index = insp.index;
+                    if insp.remove.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::RemoveBlock(index));
                     }
-                    if row.right.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock {
-                            index,
-                            dx: 1,
-                            dy: 0,
-                        });
-                    }
-                    if row.grid_up.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock {
-                            index,
-                            dx: 0,
-                            dy: -1,
-                        });
-                    }
-                    if row.grid_down.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::NudgeBlock {
-                            index,
-                            dx: 0,
-                            dy: 1,
-                        });
-                    }
-                    if row.grow.contains(x, y) {
+                    if insp.grow_w.contains(x, y) {
                         return ControlCentreTarget::Studio(StudioAction::ResizeBlock {
                             index,
                             dw: 1,
                             dh: 0,
                         });
                     }
-                    if row.shrink.contains(x, y) {
+                    if insp.shrink_w.contains(x, y) {
                         return ControlCentreTarget::Studio(StudioAction::ResizeBlock {
                             index,
                             dw: -1,
                             dh: 0,
                         });
                     }
-                    if row.taller.contains(x, y) {
+                    if insp.grow_h.contains(x, y) {
                         return ControlCentreTarget::Studio(StudioAction::ResizeBlock {
                             index,
                             dw: 0,
                             dh: 1,
                         });
                     }
-                    if row.shorter.contains(x, y) {
+                    if insp.shrink_h.contains(x, y) {
                         return ControlCentreTarget::Studio(StudioAction::ResizeBlock {
                             index,
                             dw: 0,
                             dh: -1,
                         });
                     }
-                    if row.lie.w > 0.0 && row.lie.contains(x, y) {
+                    if insp.lie.w > 0.0 && insp.lie.contains(x, y) {
                         return ControlCentreTarget::Studio(StudioAction::ToggleLie(index));
                     }
-                    if row.remove.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::RemoveBlock(index));
-                    }
-                    if row.up.contains(x, y) {
+                    if insp.up.contains(x, y) {
                         return ControlCentreTarget::Studio(StudioAction::MoveBlockUp(index));
                     }
-                    if row.down.contains(x, y) {
+                    if insp.down.contains(x, y) {
                         return ControlCentreTarget::Studio(StudioAction::MoveBlockDown(index));
                     }
-                    if row.select.contains(x, y) || row.rect.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::SelectBlock(index));
+                    for (style, _, rect) in &insp.style_chips {
+                        if rect.contains(x, y) {
+                            return ControlCentreTarget::Studio(StudioAction::SetBlockStyle {
+                                index,
+                                style: style.clone(),
+                            });
+                        }
+                    }
+                }
+                for (tab, rect) in &studio.tab_buttons {
+                    if rect.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::SetTab(*tab));
+                    }
+                }
+                for (kind, rect) in &studio.block_chips {
+                    if rect.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::ToggleBlock(*kind));
+                    }
+                }
+                for (role, rect) in &studio.slider_chips {
+                    if rect.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::ToggleSlider(*role));
+                    }
+                }
+                for (lie, rect) in &studio.slider_orient_chips {
+                    if rect.contains(x, y) {
+                        if let Some(idx) = model.panel.block_index(ControlCentreBlockKind::Sliders)
+                        {
+                            let cur = model.panel.spot(ControlCentreBlockKind::Sliders).lie;
+                            if cur != *lie {
+                                return ControlCentreTarget::Studio(StudioAction::ToggleLie(idx));
+                            }
+                            return ControlCentreTarget::Studio(StudioAction::SelectBlock(idx));
+                        }
+                    }
+                }
+                for (role, rect) in &studio.gauge_chips {
+                    if rect.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::ToggleGauge(*role));
+                    }
+                }
+                if let Some(editor) = studio.tile_editor.as_ref() {
+                    if editor.done.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::CloseCustomTileEditor);
+                    }
+                    for (field, rect) in &editor.fields {
+                        if rect.contains(x, y) {
+                            return ControlCentreTarget::Studio(
+                                StudioAction::FocusCustomTileField(*field),
+                            );
+                        }
+                    }
+                    for (glyph, rect) in &editor.icon_chips {
+                        if rect.contains(x, y) {
+                            return ControlCentreTarget::Studio(StudioAction::PickCustomTileIcon(
+                                *glyph,
+                            ));
+                        }
                     }
                 }
                 for row in &studio.tile_rows {
@@ -1551,14 +1810,25 @@ fn hit_subview(
                     if row.down.contains(x, y) {
                         return ControlCentreTarget::Studio(StudioAction::MoveTileDown(index));
                     }
-                }
-                if studio.add_tile.contains(x, y) {
-                    return ControlCentreTarget::Studio(StudioAction::AddCustomTile);
-                }
-                for (index, rect) in &studio.grid_cells {
-                    if rect.contains(x, y) {
-                        return ControlCentreTarget::Studio(StudioAction::SelectBlock(*index));
+                    if row.edit.w > 0.0 && row.edit.contains(x, y) {
+                        return ControlCentreTarget::Studio(StudioAction::EditCustomTile(index));
                     }
+                    if row.select.contains(x, y) {
+                        let is_custom = model.panel.tiles.get(index).is_some_and(|t| t.custom);
+                        if is_custom {
+                            return ControlCentreTarget::Studio(StudioAction::EditCustomTile(index));
+                        }
+                        return ControlCentreTarget::Studio(StudioAction::ToggleTileBig(index));
+                    }
+                }
+                if studio.tile_scroll_up.is_some_and(|r| r.contains(x, y)) {
+                    return ControlCentreTarget::Studio(StudioAction::ScrollTiles(-1));
+                }
+                if studio.tile_scroll_down.is_some_and(|r| r.contains(x, y)) {
+                    return ControlCentreTarget::Studio(StudioAction::ScrollTiles(1));
+                }
+                if studio.add_tile.w > 0.0 && studio.add_tile.contains(x, y) {
+                    return ControlCentreTarget::Studio(StudioAction::AddCustomTile);
                 }
             }
         }
@@ -1785,17 +2055,22 @@ pub fn focus_targets(
         }
         ControlCentreView::Studio => {
             if let Some(studio) = layout.subview.studio.as_ref() {
-                for row in &studio.block_rows {
+                for &(index, _) in &studio.grid_cells {
                     out.push(ControlCentreTarget::Studio(StudioAction::SelectBlock(
-                        row.index,
+                        index,
                     )));
+                }
+                for &(tab, _) in &studio.tab_buttons {
+                    out.push(ControlCentreTarget::Studio(StudioAction::SetTab(tab)));
                 }
                 for row in &studio.tile_rows {
                     out.push(ControlCentreTarget::Studio(StudioAction::ToggleTileBig(
                         row.index,
                     )));
                 }
-                out.push(ControlCentreTarget::Studio(StudioAction::AddCustomTile));
+                if studio.add_tile.w > 0.0 {
+                    out.push(ControlCentreTarget::Studio(StudioAction::AddCustomTile));
+                }
             }
         }
         ControlCentreView::Main | ControlCentreView::Weather | ControlCentreView::Agenda => {}

@@ -167,9 +167,7 @@ impl EqWorker {
     pub fn spawn() -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<EqCommand>();
         let (evt_tx, evt_rx) = mpsc::channel::<EqEvent>();
-        let handle = thread::Builder::new()
-            .name("bwliss-eq".to_owned())
-            .spawn(move || worker_loop(cmd_rx, evt_tx))
+        let handle = atomical::spawn_named("bwliss-eq".to_owned(), move || worker_loop(cmd_rx, evt_tx))
             .ok();
         Self {
             tx: cmd_tx,
@@ -541,7 +539,7 @@ fn worker_loop(cmd_rx: Receiver<EqCommand>, evt_tx: Sender<EqEvent>) {
                 && easyeffects_preset_path().is_some_and(|path| path.is_file())
                 && load_saved_preset(&evt_tx)
             {
-                eprintln!("Bwliss: EasyEffects preset restored for playback");
+                atomical::log_prod!("Bwliss: EasyEffects preset restored for playback");
             }
             was_playing = playing;
             playback_poll = Instant::now() + Duration::from_secs(2);

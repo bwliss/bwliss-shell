@@ -299,9 +299,15 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     > = globals.bind(&qh, 1..=2, ()).ok();
     let idle_epoch = Arc::new(atomical::IdleEpoch::new(atomical::monotonic_now_ns()));
     let atomical_reader = atomical::SharedStateReader::open_default();
-    let atomical_last_osd_seq = atomical_reader
+    let atomical_initial_snap = atomical_reader
         .as_ref()
-        .map_or(0, |r| r.read().osd_event_seq);
+        .map(|r| r.read())
+        .filter(|s| s.is_compositor_alive());
+    let atomical_shm_live = atomical_initial_snap.is_some();
+    let atomical_last_osd_seq = atomical_initial_snap.as_ref().map_or(0, |s| s.osd_event_seq);
+    let atomical_last_genie_seq = atomical_initial_snap.as_ref().map_or(0, |s| s.genie_done_seq);
+    let atomical_last_compositor_pid = atomical_initial_snap.as_ref().map_or(0, |s| s.compositor_pid);
+    let atomical_ctl = atomical::ControlChannel::open_or_create_default();
     let atomical_pool = atomical::WorkerPool::new(atomical::WorkerPoolConfig {
         name: "bwliss-pool".to_owned(),
         threads: 2,
@@ -313,7 +319,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let mut prefs = match Preferences::load() {
         Ok(prefs) => prefs,
         Err(err) => {
-            eprintln!(
+            atomical::log_prod!(
                 "Bwliss: preferences unreadable ({err}); running with defaults and leaving the file untouched"
             );
             prefs_load_failed = true;
@@ -344,7 +350,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             match prefs.save() {
                 Ok(()) => look = LookConfig::load_with_extra(&prefs.extra),
                 Err(err) => {
-                    eprintln!("Bwliss: could not save adopted environment fonts: {err}")
+                    atomical::log_error!("Bwliss: could not save adopted environment fonts: {err}")
                 }
             }
         }
@@ -514,21 +520,21 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             time: "--:--".to_owned(),
             date: String::new(),
             clock: BarClock::default(),
-            last_fetch: now.checked_sub(CLOCK_INTERVAL).unwrap_or(now),
+            last_fetch: atomical::PeriodicTimer::every_ready(CLOCK_INTERVAL),
         },
         weather,
-        weather_checked: now,
+        weather_checked: atomical::PeriodicTimer::every(WEATHER_INTERVAL),
         weather_fetcher: WeatherFetcher::default(),
         lyrics_fetcher: status::LyricsFetcher::default(),
         lyrics_resolved: None,
         keyboard_layout: None,
         keyboard_layout_rx: None,
-        keyboard_layout_checked: now.checked_sub(KEYBOARD_LAYOUT_INTERVAL).unwrap_or(now),
+        keyboard_layout_checked: atomical::PeriodicTimer::every_ready(KEYBOARD_LAYOUT_INTERVAL),
         settings_focus: false,
         shift_pressed: false,
         theme,
-        theme_checked: now,
-        prefs_checked: now,
+        theme_checked: atomical::PeriodicTimer::every(WATCH_INTERVAL),
+        prefs_checked: atomical::PeriodicTimer::every(WATCH_INTERVAL),
         prefs_stamp: initial_prefs_stamp,
         user_display: {
             let (display, _, _) = user_card_info();
@@ -545,7 +551,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         user_avatar: load_user_avatar(),
         wallpaper,
         wallpaper_snapshot,
-        wallpaper_checked: now,
+        wallpaper_checked: atomical::PeriodicTimer::every(WATCH_INTERVAL),
         wallpaper_error: None,
         wallpaper_jobs: Vec::new(),
         wallpaper_candidates: Vec::new(),
@@ -634,8 +640,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         notifications_open: false,
         dirty_notifications: false,
         notify_error: None,
-        notify_tick_checked: Instant::now(),
-        notify_time_checked: Instant::now(),
+        notify_tick_checked: atomical::PeriodicTimer::every(Duration::from_millis(100)),
+        notify_time_checked: atomical::PeriodicTimer::every(Duration::from_secs(20)),
         notify_expiry_paused: false,
         polkit,
         polkit_events,
@@ -657,7 +663,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         dirty_polkit: false,
         polkit_error: None,
         space_pressed: false,
-        window_events: start_window_poller(),
+        window_events: if atomical_shm_live {
+            None
+        } else {
+            start_window_poller()
+        },
         kit_windows: Vec::new(),
         fullscreen_active: false,
         media_dialog: None,
@@ -698,12 +708,18 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         idle_epoch,
         idle_qh,
         atomical_reader,
-        keybinds_sig: atomical::KeybindsSignal::open_or_create_default(),
+        atomical_ctl,
         atomical_pool,
+        atomical_last_seq_version: u64::MAX,
         atomical_last_activity_ns: 0,
-        atomical_last_client_rev: 0,
+        atomical_last_client_rev: u64::MAX,
+        atomical_last_workspace_rev: u64::MAX,
         atomical_last_osd_seq,
+        atomical_last_genie_seq,
+        atomical_last_compositor_pid,
+        atomical_alive_checked: now,
         atomical_reopen_at: now,
+        atomical_shm_live,
         cursor_shape_manager,
         cursor_shape_device: None,
         current_cursor_shape: None,
@@ -779,6 +795,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         launcher_wheel_accum: 0.0,
         launched_children: Vec::new(),
     };
+    if app.atomical_shm_live {
+        app.workspaces.set_paused(true);
+        app.dock.set_paused(true);
+        app.poll_atomical_activity();
+    }
     // Startup loading layer: created before the dock/widgets so its
     // enter animation plays while the rest of the shell finishes coming
     // up. Failure is non-fatal (the shell just starts bare).
@@ -814,23 +835,23 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 app.render_loading();
             }
         }
-        Err(err) => eprintln!("Bwliss: could not create loading surface: {err}"),
+        Err(err) => atomical::log_error!("Bwliss: could not create loading surface: {err}"),
     }
     // The dock visualiser strip maps before the dock so the dock stacks
     // directly above it in the Top band (Kit layer glass then frosts the
     // bars behind the dock panel).
     if app.look.dock.visualiser.enabled {
         if let Err(err) = app.create_dock_visualiser_surface() {
-            eprintln!("Bwliss: could not create dock visualiser surface: {err}");
+            atomical::log_error!("Bwliss: could not create dock visualiser surface: {err}");
         }
     }
     if app.look.dock.enabled {
         if let Err(err) = app.create_dock_surface(false) {
-            eprintln!("Bwliss: could not create dock surface: {err}");
+            atomical::log_error!("Bwliss: could not create dock surface: {err}");
         }
     }
     if let Err(err) = app.precreate_osd_surface() {
-        eprintln!("Bwliss: could not pre-create OSD surface: {err}");
+        atomical::log_error!("Bwliss: could not pre-create OSD surface: {err}");
     }
     app.init_widgets();
     // The strip was created above on the pref alone (before the board
@@ -853,15 +874,15 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     app.spawn_net_prefetch();
 
     if let Ok(path) = std::env::var("WAYLAND_DISPLAY") {
-        eprintln!("Bwliss: Wayland display {path}");
+        atomical::log_prod!("Bwliss: Wayland display {path}");
     }
-    eprintln!("Bwliss: IPC socket {}", app.ipc.path().display());
-    eprintln!(
+    atomical::log_prod!("Bwliss: IPC socket {}", app.ipc.path().display());
+    atomical::log_warn_i!(
         "Bwliss: status polling started ({}s cadence; unknown until first snapshot)",
         status::DEFAULT_POLL_INTERVAL.as_secs()
     );
     if app.wallpaper_snapshot.current.is_some() {
-        eprintln!(
+        atomical::log_prod!(
             "Bwliss: wallpaper from Lucid cache: {}",
             wallpaper_label(&app.wallpaper_snapshot)
         );
@@ -930,7 +951,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 || app.screenshot_freeze.is_some(),
         );
         if let Err(err) = event_loop.dispatch(Some(timeout), &mut app) {
-            eprintln!("Bwliss: event loop stopped: {err}");
+            atomical::log_error!("Bwliss: event loop stopped: {err}");
             break;
         }
         app.tick();
@@ -1007,12 +1028,12 @@ pub struct App {
     settings_focus: bool,
     shift_pressed: bool,
     theme: ThemePalette,
-    theme_checked: Instant,
-    prefs_checked: Instant,
+    theme_checked: atomical::PeriodicTimer,
+    prefs_checked: atomical::PeriodicTimer,
     prefs_stamp: Option<FileStamp>,
     wallpaper: WallpaperService,
     wallpaper_snapshot: WallpaperSnapshot,
-    wallpaper_checked: Instant,
+    wallpaper_checked: atomical::PeriodicTimer,
     wallpaper_error: Option<String>,
     wallpaper_jobs: Vec<Box<dyn WallpaperJob>>,
     /// Picker candidate list (refreshed on poll; worker fills thumbs).
@@ -1047,7 +1068,7 @@ pub struct App {
     media_art_seen_track: Option<String>,
     media_art_hold_until: Instant,
     weather: Option<WeatherInfo>,
-    weather_checked: Instant,
+    weather_checked: atomical::PeriodicTimer,
     weather_fetcher: WeatherFetcher,
     /// Async lyrics resolver shared by the media dialog and lyrics widget.
     lyrics_fetcher: status::LyricsFetcher,
@@ -1056,7 +1077,7 @@ pub struct App {
     lyrics_resolved: Option<(String, Option<status::Lyrics>)>,
     keyboard_layout: Option<String>,
     keyboard_layout_rx: Option<Receiver<Option<String>>>,
-    keyboard_layout_checked: Instant,
+    keyboard_layout_checked: atomical::PeriodicTimer,
     workspaces: WorkspaceService,
     workspace_bar: WorkspaceBar,
     workspace_log: Option<String>,
@@ -1125,8 +1146,8 @@ pub struct App {
     notifications_open: bool,
     dirty_notifications: bool,
     notify_error: Option<String>,
-    notify_tick_checked: Instant,
-    notify_time_checked: Instant,
+    notify_tick_checked: atomical::PeriodicTimer,
+    notify_time_checked: atomical::PeriodicTimer,
     notify_expiry_paused: bool,
     polkit: PolkitHandle,
     polkit_events: Receiver<PolkitEvent>,
@@ -1190,12 +1211,18 @@ pub struct App {
     idle_epoch: Arc<atomical::IdleEpoch>,
     idle_qh: QueueHandle<App>,
     atomical_reader: Option<atomical::SharedStateReader>,
-    keybinds_sig: Option<atomical::KeybindsSignal>,
+    atomical_ctl: Option<atomical::ControlChannel>,
     atomical_pool: atomical::WorkerPool,
+    atomical_last_seq_version: u64,
     atomical_last_activity_ns: u64,
     atomical_last_client_rev: u64,
+    atomical_last_workspace_rev: u64,
     atomical_last_osd_seq: u64,
+    atomical_last_genie_seq: u64,
+    atomical_last_compositor_pid: u32,
+    atomical_alive_checked: Instant,
     atomical_reopen_at: Instant,
+    atomical_shm_live: bool,
     cursor_shape_manager: Option<
         wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     >,

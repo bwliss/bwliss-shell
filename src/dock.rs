@@ -517,6 +517,7 @@ pub struct DockService {
     /// publishes changes to KitWM over IPC off the UI thread.
     genie_targets: Arc<Mutex<Vec<GenieTarget>>>,
     watch_stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
     stop: Option<Sender<()>>,
 }
 
@@ -568,6 +569,7 @@ impl DockService {
         let (stop_tx, stop_rx) = mpsc::channel();
         let genie_targets = Arc::new(Mutex::new(Vec::new()));
         let watch_stop = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
         let mut service = Self {
             kit: None,
             pinned: pinned.clone(),
@@ -581,6 +583,7 @@ impl DockService {
             pending_restore: HashSet::new(),
             genie_targets: Arc::clone(&genie_targets),
             watch_stop: Arc::clone(&watch_stop),
+            paused: Arc::clone(&paused),
             stop: None,
         };
         if let Some(err) = initial_error {
@@ -591,14 +594,14 @@ impl DockService {
                 let poller_kit = kit.clone();
                 let poller_updates = updates_tx.clone();
                 let poller_pinned = pinned;
-                let spawned = thread::Builder::new()
-                    .name("bwliss-kit-dock".to_owned())
-                    .spawn(move || {
+                let poller_paused = Arc::clone(&paused);
+                let spawned = atomical::spawn_named("bwliss-kit-dock".to_owned(), move || {
                         poll_loop(
                             poller_kit,
                             poller_pinned,
                             poller_updates,
                             stop_rx,
+                            poller_paused,
                             poll_interval,
                             max_retry,
                             genie_targets,
@@ -609,14 +612,10 @@ impl DockService {
                         let watch_kit = kit.clone();
                         service.kit = Some(kit);
                         service.stop = Some(stop_tx);
-                        // Genie completion events stream in on their own
-                        // blocking connection; failures reconnect with
-                        // backoff until the service is dropped.
                         let watch_updates = updates_tx.clone();
-                        let _ = thread::Builder::new()
-                            .name("bwliss-kit-genie-watch".to_owned())
-                            .spawn(move || {
-                                genie_watch_loop(watch_kit, watch_updates, watch_stop);
+                        let watch_paused = Arc::clone(&paused);
+                        let _ = atomical::spawn_named("bwliss-kit-genie-watch".to_owned(), move || {
+                                genie_watch_loop(watch_kit, watch_updates, watch_stop, watch_paused);
                             });
                     }
                     Err(err) => {
@@ -651,6 +650,17 @@ impl DockService {
     #[must_use]
     pub fn items(&self) -> &[DockItem] {
         &self.items
+    }
+
+    /// Pauses or resumes legacy Unix-socket polling when shared memory is live.
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    /// Synchronizes the service's cached items with a shared-memory snapshot
+    /// so [`Self::action_for`] resolves windows without Unix-socket polling.
+    pub fn sync_items(&mut self, items: Vec<DockItem>) {
+        self.items = items;
     }
 
     /// Pinned apps loaded for this service.
@@ -697,9 +707,7 @@ impl DockService {
             return DispatchOutcome::AlreadyPending;
         }
         let results = self.focus_results_tx.clone();
-        let spawned = thread::Builder::new()
-            .name(format!("bwliss-kit-focus-{id}"))
-            .spawn(move || {
+        let spawned = atomical::spawn_named(format!("bwliss-kit-focus-{id}"), move || {
                 let result = kit.focus_client(id).map_err(|err| err.to_string());
                 let _ = results.send(FocusOutcome { id, result });
             });
@@ -740,9 +748,7 @@ impl DockService {
             .as_ref()
             .is_some_and(|target| target.width > 0 && target.height > 0);
         let results = self.restore_results_tx.clone();
-        let spawned = thread::Builder::new()
-            .name(format!("bwliss-kit-genie-restore-{id}"))
-            .spawn(move || {
+        let spawned = atomical::spawn_named(format!("bwliss-kit-genie-restore-{id}"), move || {
                 let result = kit
                     .genie_restore(id, target.as_ref())
                     .map_err(|err| err.to_string());
@@ -804,6 +810,7 @@ fn poll_loop(
     pinned: Vec<PinnedApp>,
     updates: Sender<DockUpdate>,
     stop: Receiver<()>,
+    paused: Arc<AtomicBool>,
     poll_interval: Duration,
     max_retry: Duration,
     genie_targets: Arc<Mutex<Vec<GenieTarget>>>,
@@ -818,6 +825,12 @@ fn poll_loop(
     let mut last_genie_error: Option<String> = None;
 
     loop {
+        if paused.load(Ordering::Relaxed) {
+            if !wait_or_stop(&stop, Duration::from_millis(250)) {
+                break;
+            }
+            continue;
+        }
         match kit.clients() {
             Ok(clients) => {
                 retry = poll_interval;
@@ -883,13 +896,22 @@ fn poll_loop(
 
 /// Forwards `watch genie` completions to the dock updates channel,
 /// reconnecting with backoff after drops until the service is dropped.
-fn genie_watch_loop(kit: Kit, updates: Sender<DockUpdate>, stop: Arc<AtomicBool>) {
+fn genie_watch_loop(
+    kit: Kit,
+    updates: Sender<DockUpdate>,
+    stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+) {
     let mut backoff = Duration::from_millis(250);
     while !stop.load(Ordering::Relaxed) {
+        if paused.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(250));
+            continue;
+        }
         match kit.watch_genie() {
             Ok(mut watch) => {
                 backoff = Duration::from_millis(250);
-                while !stop.load(Ordering::Relaxed) {
+                while !stop.load(Ordering::Relaxed) && !paused.load(Ordering::Relaxed) {
                     match watch.next_done() {
                         Ok(Some(done)) => {
                             if updates.send(DockUpdate::GenieDone(done)).is_err() {
@@ -1374,6 +1396,7 @@ mod tests {
             pending_restore: HashSet::new(),
             genie_targets: Arc::new(Mutex::new(Vec::new())),
             watch_stop: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
             stop: None,
         };
         assert_eq!(service.action_for("zen"), Some(DockAction::Focus(2)));

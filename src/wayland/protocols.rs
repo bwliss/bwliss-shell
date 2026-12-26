@@ -216,7 +216,7 @@ impl SessionLockHandler for App {
             }
         }
         let Some(output) = self.output_state.outputs().next() else {
-            eprintln!("Bwliss: lockscreen has no output to cover");
+            atomical::log_prod!("Bwliss: lockscreen has no output to cover");
             return;
         };
         let wl_surface = self.compositor_state.create_surface(qh);
@@ -226,7 +226,7 @@ impl SessionLockHandler for App {
         let wgpu_surface = match self.renderer.create_surface(display_handle, window_handle) {
             Ok(surface) => surface,
             Err(err) => {
-                eprintln!("Bwliss: could not create lockscreen surface: {err}");
+                atomical::log_error!("Bwliss: could not create lockscreen surface: {err}");
                 return;
             }
         };
@@ -234,7 +234,7 @@ impl SessionLockHandler for App {
             Ok(true) => self.rebind_bar_device(),
             Ok(false) => {}
             Err(err) => {
-                eprintln!("Bwliss: lockscreen adapter failed: {err}");
+                atomical::log_error!("Bwliss: lockscreen adapter failed: {err}");
                 return;
             }
         }
@@ -246,7 +246,7 @@ impl SessionLockHandler for App {
             {
                 Ok(target) => target,
                 Err(err) => {
-                    eprintln!("Bwliss: could not create lockscreen target: {err}");
+                    atomical::log_error!("Bwliss: could not create lockscreen target: {err}");
                     return;
                 }
             };
@@ -261,7 +261,7 @@ impl SessionLockHandler for App {
             }
         }
         self.dirty_lockscreen = true;
-        eprintln!("Bwliss: lockscreen locked (ext-session-lock-v1)");
+        atomical::log_prod!("Bwliss: lockscreen locked (ext-session-lock-v1)");
     }
 
     fn finished(
@@ -272,7 +272,7 @@ impl SessionLockHandler for App {
     ) {
         if self.protocol_lock.take().is_some() {
             self.destroy_lockscreen();
-            eprintln!("Bwliss: lockscreen finished by compositor");
+            atomical::log_prod!("Bwliss: lockscreen finished by compositor");
         }
     }
 
@@ -315,7 +315,7 @@ impl LayerShellHandler for App {
             .is_some_and(|menu| menu.surface.layer.wl_surface() == layer.wl_surface())
         {
             self.destroy_dock_menu();
-            eprintln!("Bwliss: dock menu closed by compositor");
+            atomical::log_prod!("Bwliss: dock menu closed by compositor");
             return;
         }
         if self
@@ -325,7 +325,7 @@ impl LayerShellHandler for App {
             .is_some_and(|state| state.surface.layer.wl_surface() == layer.wl_surface())
         {
             self.destroy_dock_preview_now();
-            eprintln!("Bwliss: dock preview closed by compositor");
+            atomical::log_prod!("Bwliss: dock preview closed by compositor");
             return;
         }
         if self
@@ -334,7 +334,7 @@ impl LayerShellHandler for App {
             .is_some_and(|menu| menu.surface.layer.wl_surface() == layer.wl_surface())
         {
             self.destroy_session_menu();
-            eprintln!("Bwliss: session menu closed by compositor");
+            atomical::log_prod!("Bwliss: session menu closed by compositor");
             return;
         }
         if self
@@ -343,7 +343,7 @@ impl LayerShellHandler for App {
             .is_some_and(|overlay| overlay.surface.layer.wl_surface() == layer.wl_surface())
         {
             self.destroy_overview();
-            eprintln!("Bwliss: overview closed by compositor");
+            atomical::log_prod!("Bwliss: overview closed by compositor");
             return;
         }
         if self
@@ -352,7 +352,7 @@ impl LayerShellHandler for App {
             .is_some_and(|overlay| overlay.surface.layer.wl_surface() == layer.wl_surface())
         {
             self.destroy_switcher();
-            eprintln!("Bwliss: switcher closed by compositor");
+            atomical::log_prod!("Bwliss: switcher closed by compositor");
             return;
         }
         if self
@@ -361,7 +361,7 @@ impl LayerShellHandler for App {
             .is_some_and(|screen| screen.surface.matches_layer(layer))
         {
             self.destroy_lockscreen();
-            eprintln!("Bwliss: lockscreen surface closed by compositor");
+            atomical::log_prod!("Bwliss: lockscreen surface closed by compositor");
             return;
         }
         if self
@@ -370,7 +370,7 @@ impl LayerShellHandler for App {
             .is_some_and(|shot| shot.layer.wl_surface() == layer.wl_surface())
         {
             self.destroy_screenshot_surface();
-            eprintln!("Bwliss: screenshot overlay closed by compositor");
+            atomical::log_prod!("Bwliss: screenshot overlay closed by compositor");
             return;
         }
         if self
@@ -383,7 +383,7 @@ impl LayerShellHandler for App {
                 drop(popups.layer);
             }
             self.dirty_widgets = true;
-            eprintln!("Bwliss: widget popup surface closed by compositor; continuing");
+            atomical::log_prod!("Bwliss: widget popup surface closed by compositor; continuing");
             return;
         }
         if self
@@ -396,7 +396,7 @@ impl LayerShellHandler for App {
                 drop(sheets.layer);
             }
             self.dirty_widgets = true;
-            eprintln!("Bwliss: widget sheets surface closed by compositor; continuing");
+            atomical::log_prod!("Bwliss: widget sheets surface closed by compositor; continuing");
             return;
         }
         if self
@@ -409,7 +409,7 @@ impl LayerShellHandler for App {
                 drop(selection.layer);
             }
             self.dirty_widgets = true;
-            eprintln!("Bwliss: widget selection surface closed by compositor; continuing");
+            atomical::log_prod!("Bwliss: widget selection surface closed by compositor; continuing");
             return;
         }
         if self
@@ -436,7 +436,7 @@ impl LayerShellHandler for App {
             self.widgets = None;
             self.dirty_widgets = false;
             self.widget_render_error = None;
-            eprintln!(
+            atomical::log_prod!(
                 "Bwliss: widget layer surface closed by compositor; continuing without widgets"
             );
             return;
@@ -452,7 +452,7 @@ impl LayerShellHandler for App {
             }
             self.notifications_open = false;
             self.dirty_notifications = false;
-            eprintln!("Bwliss: notification overlay closed by compositor");
+            atomical::log_prod!("Bwliss: notification overlay closed by compositor");
             return;
         }
         if self
@@ -466,7 +466,7 @@ impl LayerShellHandler for App {
             }
             self.dirty_media_dialog = false;
             self.media_dialog_error = None;
-            eprintln!("Bwliss: media dialog closed by compositor");
+            atomical::log_prod!("Bwliss: media dialog closed by compositor");
             return;
         }
         if self
@@ -488,7 +488,7 @@ impl LayerShellHandler for App {
             }
             self.dirty_control_centre = false;
             self.control_centre_error = None;
-            eprintln!("Bwliss: control centre closed by compositor");
+            atomical::log_prod!("Bwliss: control centre closed by compositor");
             return;
         }
         if self
@@ -502,7 +502,7 @@ impl LayerShellHandler for App {
             }
             self.dirty_osd = false;
             self.osd_error = None;
-            eprintln!("Bwliss: OSD surface closed by compositor");
+            atomical::log_prod!("Bwliss: OSD surface closed by compositor");
             return;
         }
         if self
@@ -511,7 +511,7 @@ impl LayerShellHandler for App {
             .is_some_and(|polkit| polkit.layer.wl_surface() == layer.wl_surface())
         {
             self.destroy_polkit_surface();
-            eprintln!("Bwliss: polkit surface closed by compositor");
+            atomical::log_prod!("Bwliss: polkit surface closed by compositor");
             return;
         }
         if self
@@ -521,7 +521,7 @@ impl LayerShellHandler for App {
         {
             self.destroy_pin_surface();
             self.dirty_pins = false;
-            eprintln!("Bwliss: pin overlay closed by compositor");
+            atomical::log_prod!("Bwliss: pin overlay closed by compositor");
             return;
         }
         if self
@@ -538,7 +538,7 @@ impl LayerShellHandler for App {
             self.tray_anchor = None;
             self.tray_ui_state = TrayUiState::default();
             self.dirty_tray = false;
-            eprintln!("Bwliss: tray overlay closed by compositor");
+            atomical::log_prod!("Bwliss: tray overlay closed by compositor");
             return;
         }
         if self
@@ -554,7 +554,7 @@ impl LayerShellHandler for App {
             self.launcher_focus = false;
             self.launcher_apps = None;
             self.dirty_launcher = false;
-            eprintln!("Bwliss: launcher surface closed by compositor");
+            atomical::log_prod!("Bwliss: launcher surface closed by compositor");
             return;
         }
         if self
@@ -567,7 +567,7 @@ impl LayerShellHandler for App {
                 drop(emoji.layer);
             }
             self.dirty_emoji = false;
-            eprintln!("Bwliss: emoji surface closed by compositor");
+            atomical::log_prod!("Bwliss: emoji surface closed by compositor");
             return;
         }
         if self
@@ -580,7 +580,7 @@ impl LayerShellHandler for App {
                 drop(dock.layer);
             }
             self.dirty_dock = false;
-            eprintln!("Bwliss: dock layer surface closed by compositor; continuing without dock");
+            atomical::log_prod!("Bwliss: dock layer surface closed by compositor; continuing without dock");
             return;
         }
         if self
@@ -594,12 +594,12 @@ impl LayerShellHandler for App {
                 drop(strip.layer);
             }
             self.dirty_dock_visualiser = false;
-            eprintln!(
+            atomical::log_prod!(
                 "Bwliss: dock visualiser surface closed by compositor; continuing without it"
             );
             return;
         }
-        eprintln!("Bwliss: bar layer surface was closed by the compositor");
+        atomical::log_prod!("Bwliss: bar layer surface was closed by the compositor");
         self.running = false;
     }
 
@@ -1584,7 +1584,7 @@ impl WindowHandler for App {
         self.dirty_settings = true;
         if first {
             self.motion.start_settings_enter(1.0);
-            eprintln!("Bwliss: Configure System configured {width}x{height} (scale {scale})");
+            atomical::log_diag!("Bwliss: Configure System configured {width}x{height} (scale {scale})");
         }
     }
 }
@@ -1696,7 +1696,7 @@ impl KeyboardHandler for App {
         if focused && !self.settings_focus {
             self.settings_focus = true;
             self.dirty_settings = true;
-            eprintln!("Bwliss: Configure System has keyboard focus");
+            atomical::log_diag!("Bwliss: Configure System has keyboard focus");
         }
         let launcher_focused = self.launcher_is_visible()
             && self
@@ -1706,7 +1706,7 @@ impl KeyboardHandler for App {
         if launcher_focused && !self.launcher_focus {
             self.launcher_focus = true;
             self.dirty_launcher = true;
-            eprintln!("Bwliss: launcher has keyboard focus");
+            atomical::log_prod!("Bwliss: launcher has keyboard focus");
         }
     }
 

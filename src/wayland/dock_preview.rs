@@ -624,7 +624,7 @@ impl App {
     fn log_preview_fallback_once(&mut self) {
         if !self.dock_preview.protocol.logged_fallback {
             self.dock_preview.protocol.logged_fallback = true;
-            eprintln!(
+            atomical::log_warn_ii!(
                 "Bwliss: dock previews: per-window capture unavailable; showing icon fallback"
             );
         }
@@ -633,7 +633,7 @@ impl App {
     fn log_preview_failure_once(&mut self, message: String) {
         if !self.dock_preview.protocol.logged_failure {
             self.dock_preview.protocol.logged_failure = true;
-            eprintln!("Bwliss: dock previews: {message}");
+            atomical::log_prod!("Bwliss: dock previews: {message}");
         }
     }
 
@@ -1550,7 +1550,7 @@ impl App {
         self.cancel_preview_frames();
         if let Some(state) = self.dock_preview.surface.take() {
             Self::destroy_full_overlay(state.surface);
-            eprintln!("Bwliss: dock preview closed");
+            atomical::log_prod!("Bwliss: dock preview closed");
         }
         self.dock_preview.close_at = None;
         self.dock_preview.last_cards_sig.clear();
@@ -1636,7 +1636,7 @@ impl App {
             }
             self.dock_preview.close_at = None;
             self.dock_preview.last_cards_sig.clear();
-            eprintln!("Bwliss: dock preview open {} (switched)", item_key);
+            atomical::log_prod!("Bwliss: dock preview open {} (switched)", item_key);
             self.dock_preview.hover_candidate = Some((display_index, item_key, now));
             self.dirty_dock_preview = true;
             return;
@@ -1675,7 +1675,7 @@ impl App {
         });
         self.dock_preview.close_at = None;
         self.dock_preview.last_cards_sig.clear();
-        eprintln!("Bwliss: dock preview open {item_key}");
+        atomical::log_prod!("Bwliss: dock preview open {item_key}");
         self.dock_preview.hover_candidate = Some((display_index, item_key, now));
         self.dirty_dock_preview = true;
     }
@@ -1854,7 +1854,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.dock_preview.render_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: dock preview render failed: {message}");
+                    atomical::log_error!("Bwliss: dock preview render failed: {message}");
                     self.dock_preview.render_error = Some(message);
                 }
                 self.dirty_dock_preview = animating;

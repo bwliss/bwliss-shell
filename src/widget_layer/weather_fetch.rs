@@ -401,9 +401,7 @@ impl WeatherFetcher {
     fn start(&mut self, location: WeatherLocation) -> bool {
         let tx = self.tx.clone();
         let key = location.key();
-        let spawn = thread::Builder::new()
-            .name("bwliss-weather".to_string())
-            .spawn(move || {
+        let spawn = atomical::spawn_named("bwliss-weather".to_string(), move || {
                 let info = fetch_weather_blocking(&location);
                 let _ = tx.send(info);
             });

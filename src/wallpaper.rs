@@ -876,7 +876,7 @@ pub fn ensure_wallpaper_thumbnails(paths: &[PathBuf], cache: &WallpaperThumbCach
             }
             made += 1;
         } else {
-            eprintln!(
+            atomical::log_error!(
                 "Bwliss: wallpaper thumbnail unavailable for {}",
                 path.display()
             );

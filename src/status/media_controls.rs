@@ -2,7 +2,7 @@
 //! Non-blocking MPRIS capability, shuffle, loop and volume worker for the media dialog.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use systematics::media::{
@@ -46,9 +46,7 @@ impl MediaControlsWorker {
     pub fn spawn(pinned: Option<String>, fallback_name: Option<String>) -> Self {
         let (tx, req_rx) = mpsc::channel();
         let (snap_tx, rx) = mpsc::channel();
-        let thread = thread::Builder::new()
-            .name("bwliss-mpris-controls".to_owned())
-            .spawn(move || worker_loop(pinned, fallback_name, req_rx, snap_tx))
+        let thread = atomical::spawn_named("bwliss-mpris-controls".to_owned(), move || worker_loop(pinned, fallback_name, req_rx, snap_tx))
             .ok();
         Self { tx, rx, thread }
     }
@@ -189,7 +187,7 @@ fn worker_loop(
                     resolve_target(c, pinned.as_deref(), fallback_name.as_deref())
                 {
                     if let Err(err) = c.set_shuffle(instance, enabled) {
-                        eprintln!("Bwliss: media shuffle failed on {instance}: {err}");
+                        atomical::log_error!("Bwliss: media shuffle failed on {instance}: {err}");
                     }
                 }
                 push_snapshot(c, pinned.as_deref(), fallback_name.as_deref(), true);
@@ -199,7 +197,7 @@ fn worker_loop(
                     resolve_target(c, pinned.as_deref(), fallback_name.as_deref())
                 {
                     if let Err(err) = c.set_loop_status(instance, status) {
-                        eprintln!("Bwliss: media loop failed on {instance}: {err}");
+                        atomical::log_error!("Bwliss: media loop failed on {instance}: {err}");
                     }
                 }
                 push_snapshot(c, pinned.as_deref(), fallback_name.as_deref(), true);
@@ -209,7 +207,7 @@ fn worker_loop(
                     resolve_target(c, pinned.as_deref(), fallback_name.as_deref())
                 {
                     if let Err(err) = c.set_volume(instance, volume.clamp(0.0, 1.0)) {
-                        eprintln!("Bwliss: media volume failed on {instance}: {err}");
+                        atomical::log_error!("Bwliss: media volume failed on {instance}: {err}");
                     }
                 }
                 push_snapshot(c, pinned.as_deref(), fallback_name.as_deref(), true);
@@ -219,7 +217,7 @@ fn worker_loop(
                     resolve_target(c, pinned.as_deref(), fallback_name.as_deref())
                 {
                     if let Err(err) = c.play_pause(instance) {
-                        eprintln!("Bwliss: media play/pause failed on {instance}: {err}");
+                        atomical::log_error!("Bwliss: media play/pause failed on {instance}: {err}");
                     }
                 }
                 push_snapshot(c, pinned.as_deref(), fallback_name.as_deref(), true);
@@ -229,7 +227,7 @@ fn worker_loop(
                     resolve_target(c, pinned.as_deref(), fallback_name.as_deref())
                 {
                     if let Err(err) = c.previous(instance) {
-                        eprintln!("Bwliss: media previous failed on {instance}: {err}");
+                        atomical::log_error!("Bwliss: media previous failed on {instance}: {err}");
                     }
                 }
                 push_snapshot(c, pinned.as_deref(), fallback_name.as_deref(), true);
@@ -239,7 +237,7 @@ fn worker_loop(
                     resolve_target(c, pinned.as_deref(), fallback_name.as_deref())
                 {
                     if let Err(err) = c.next(instance) {
-                        eprintln!("Bwliss: media next failed on {instance}: {err}");
+                        atomical::log_error!("Bwliss: media next failed on {instance}: {err}");
                     }
                 }
                 push_snapshot(c, pinned.as_deref(), fallback_name.as_deref(), true);
@@ -249,7 +247,7 @@ fn worker_loop(
                     resolve_target(c, pinned.as_deref(), fallback_name.as_deref())
                 {
                     if let Err(err) = c.seek(instance, ms) {
-                        eprintln!("Bwliss: media seek failed on {instance}: {err}");
+                        atomical::log_error!("Bwliss: media seek failed on {instance}: {err}");
                     }
                 }
                 push_snapshot(c, pinned.as_deref(), fallback_name.as_deref(), true);
@@ -259,7 +257,7 @@ fn worker_loop(
                     resolve_target(c, pinned.as_deref(), fallback_name.as_deref())
                 {
                     if let Err(err) = c.raise(instance) {
-                        eprintln!("Bwliss: media raise failed on {instance}: {err}");
+                        atomical::log_error!("Bwliss: media raise failed on {instance}: {err}");
                     }
                 }
             }

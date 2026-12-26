@@ -10,9 +10,7 @@ fn queue_palette_job(job: PaletteJob) {
     static WORKER: OnceLock<mpsc::Sender<PaletteJob>> = OnceLock::new();
     let worker = WORKER.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<PaletteJob>();
-        let _ = thread::Builder::new()
-            .name("bwliss-palette".to_owned())
-            .spawn(move || {
+        let _ = atomical::spawn_named("bwliss-palette".to_owned(), move || {
                 while let Ok(mut job) = rx.recv() {
                     while let Ok(newer) = rx.try_recv() {
                         job = newer;
@@ -23,7 +21,7 @@ fn queue_palette_job(job: PaletteJob) {
         tx
     });
     if worker.send(job).is_err() {
-        eprintln!("Bwliss: palette worker is unavailable");
+        atomical::log_error!("Bwliss: palette worker is unavailable");
     }
 }
 
@@ -196,7 +194,7 @@ impl App {
 
         if self.settings.is_none() {
             if let Err(err) = self.create_settings_window() {
-                eprintln!("Bwliss: could not create Configure System: {err}");
+                atomical::log_error!("Bwliss: could not create Configure System: {err}");
                 return;
             }
         }
@@ -230,7 +228,7 @@ impl App {
                 settings.hover = None;
                 settings.pressed = None;
                 start_enter = settings.configured;
-                eprintln!("Bwliss: Configure System opened on {}", self.page.title());
+                atomical::log_prod!("Bwliss: Configure System opened on {}", self.page.title());
             }
             if settings.configured {
                 self.dirty_settings = true;
@@ -481,7 +479,7 @@ impl App {
                 // registered with the compositor.
                 drop(settings.target.take());
                 drop(settings.window);
-                eprintln!("Bwliss: Configure System closed");
+                atomical::log_prod!("Bwliss: Configure System closed");
             }
         }
         self.settings_focus = false;
@@ -1461,7 +1459,7 @@ impl App {
             return;
         }
         if let Err(err) = self.prefs.save() {
-            eprintln!("Bwliss: could not save adopted environment fonts: {err}");
+            atomical::log_error!("Bwliss: could not save adopted environment fonts: {err}");
             return;
         }
         self.refresh_prefs_after_save();
@@ -1492,7 +1490,7 @@ impl App {
 
     pub(super) fn save_preferences_direct(&mut self, prefs: Preferences) {
         if let Err(err) = prefs.save() {
-            eprintln!("Bwliss: could not save preferences: {err}");
+            atomical::log_error!("Bwliss: could not save preferences: {err}");
             return;
         }
         self.record_surface_preferences(&prefs);
@@ -1564,10 +1562,11 @@ impl App {
             BarHit::Privacy => self.open_control_centre(),
             BarHit::Power => self.open_control_centre(),
             BarHit::KeyboardLayout => {
+                if self.send_shm_command(atomical::ShmCommand::switch_kb_layout()) {
+                    return;
+                }
                 let (tx, rx) = mpsc::channel();
-                if thread::Builder::new()
-                    .name("bwliss-kb-switch".to_owned())
-                    .spawn(move || {
+                if atomical::spawn_named("bwliss-kb-switch".to_owned(), move || {
                         let _ = switch_keyboard_layout();
                         let _ = tx.send(query_keyboard_layout());
                     })
@@ -1575,7 +1574,7 @@ impl App {
                 {
                     self.keyboard_layout_rx = Some(rx);
                 }
-                self.keyboard_layout_checked = Instant::now();
+                self.keyboard_layout_checked.reset();
             }
         }
     }
@@ -1700,7 +1699,7 @@ impl App {
                         serde_json::Value::Bool(dynamic_hide),
                     );
                     if let Err(err) = prefs.save() {
-                        eprintln!("Bwliss: could not save dock hide mode: {err}");
+                        atomical::log_error!("Bwliss: could not save dock hide mode: {err}");
                         return;
                     }
                     self.prefs = prefs;
@@ -1986,7 +1985,7 @@ impl App {
         let mut prefs = self.prefs.clone();
         prefs.extra.insert(key.to_owned(), value.clone());
         if let Err(err) = prefs.save() {
-            eprintln!("Bwliss: could not save preference {key}: {err}");
+            atomical::log_error!("Bwliss: could not save preference {key}: {err}");
             return;
         }
         self.record_surface_preferences(&prefs);
@@ -2026,7 +2025,7 @@ impl App {
                     || result.context_menus_changed
                     || result.wallpaper_transition_changed
                 {
-                    eprintln!(
+                    atomical::log_prod!(
                         "Bwliss: settings applied (kit={}, titlebar={}, config={}, menus={}, transition={})",
                         result.overrides_changed,
                         result.titlebar_changed,
@@ -2036,23 +2035,24 @@ impl App {
                     );
                 }
                 if result.needs_reload {
-                    Self::spawn_kit_config_reload();
+                    self.dispatch_kit_config_reload();
                 }
             }
-            Err(err) => eprintln!("Bwliss: could not apply compositor settings: {err}"),
+            Err(err) => atomical::log_error!("Bwliss: could not apply compositor settings: {err}"),
         }
     }
 
-    fn spawn_kit_config_reload() {
-        let _ = thread::Builder::new()
-            .name("bwliss-kit-reload".to_owned())
-            .spawn(|| {
-                if let Ok(kit) = bwliss_shell::kit::Kit::from_env() {
-                    if let Err(err) = kit.reload_config() {
-                        eprintln!("Bwliss: Kit config reload request failed: {err}");
-                    }
+    fn dispatch_kit_config_reload(&mut self) {
+        if self.send_shm_command(atomical::ShmCommand::reload_config()) {
+            return;
+        }
+        let _ = atomical::spawn_named("bwliss-kit-reload".to_owned(), || {
+            if let Ok(kit) = bwliss_shell::kit::Kit::from_env() {
+                if let Err(err) = kit.reload_config() {
+                    atomical::log_error!("Bwliss: Kit config reload request failed: {err}");
                 }
-            });
+            }
+        });
     }
 
     /// Re-reads the palette cache; when it changed, starts the theme
@@ -2124,9 +2124,7 @@ impl App {
             "powerProfile" => {
                 if let Some(profile) = value.as_str().map(str::to_owned) {
                     if matches!(profile.as_str(), "power-saver" | "balanced" | "performance") {
-                        let _ = thread::Builder::new()
-                            .name("bwliss-power-profile".to_owned())
-                            .spawn(move || {
+                        let _ = atomical::spawn_named("bwliss-power-profile".to_owned(), move || {
                                 let _ = ProcessCommand::new("powerprofilesctl")
                                     .args(["set", profile.as_str()])
                                     .stdin(Stdio::null())
@@ -2168,9 +2166,7 @@ impl App {
                 if let Some(volume) = value.as_f64().filter(|v| v.is_finite()) {
                     let pct = volume.round().clamp(0.0, 100.0) as u8;
                     let level = format!("{:.2}", (volume / 100.0).clamp(0.0, 1.0));
-                    let _ = thread::Builder::new()
-                        .name("bwliss-audio-volume".to_owned())
-                        .spawn(move || {
+                    let _ = atomical::spawn_named("bwliss-audio-volume".to_owned(), move || {
                             let _ = ProcessCommand::new("wpctl")
                                 .args(["set-volume", "@DEFAULT_AUDIO_SINK@", level.as_str()])
                                 .stdin(Stdio::null())
@@ -2266,7 +2262,7 @@ impl App {
             }
         }
         if let Err(err) = prefs.save() {
-            eprintln!("Bwliss: could not save colour source mirror: {err}");
+            atomical::log_error!("Bwliss: could not save colour source mirror: {err}");
             return;
         }
         self.prefs = prefs;
@@ -2295,7 +2291,7 @@ impl App {
             .extra
             .insert("themeColour".to_owned(), serde_json::Value::String(hex));
         if let Err(err) = prefs.save() {
-            eprintln!("Bwliss: could not save custom colour seed: {err}");
+            atomical::log_error!("Bwliss: could not save custom colour seed: {err}");
             return;
         }
         self.prefs = prefs;
@@ -2361,13 +2357,13 @@ impl App {
             let cache = home.join(".cache");
             let set_mode = lucid.join("set-mode.sh");
             if !set_mode.is_file() {
-                eprintln!("Bwliss: palette regeneration needs {}", set_mode.display());
+                atomical::log_error!("Bwliss: palette regeneration needs {}", set_mode.display());
                 return;
             }
             if let Err(err) = fs::create_dir_all(&cache)
                 .and_then(|()| fs::write(cache.join("current_theme"), target))
             {
-                eprintln!("Bwliss: could not set colour source: {err}");
+                atomical::log_error!("Bwliss: could not set colour source: {err}");
                 return;
             }
             Self::mirror_lucid_palette_prefs(
@@ -2394,7 +2390,7 @@ impl App {
                     &source_image,
                     source_index,
                 ) {
-                    eprintln!("Bwliss: Matugen could not apply: {err}");
+                    atomical::log_error!("Bwliss: Matugen could not apply: {err}");
                 }
                 return;
             }
@@ -2410,8 +2406,8 @@ impl App {
                 .status()
             {
                 Ok(status) if status.success() => {}
-                Ok(status) => eprintln!("Bwliss: {target} palette regeneration failed ({status})"),
-                Err(err) => eprintln!("Bwliss: could not start palette regeneration: {err}"),
+                Ok(status) => atomical::log_error!("Bwliss: {target} palette regeneration failed ({status})"),
+                Err(err) => atomical::log_error!("Bwliss: could not start palette regeneration: {err}"),
             }
         }));
     }
@@ -2458,7 +2454,7 @@ impl App {
         if let Ok(next) = serde_json::to_string_pretty(&value) {
             if next != text {
                 if let Err(err) = fs::write(&path, next) {
-                    eprintln!(
+                    atomical::log_error!(
                         "Bwliss: could not mirror palette prefs to {}: {err}",
                         path.display()
                     );
@@ -2475,7 +2471,7 @@ impl App {
         let mut prefs = self.prefs.clone();
         prefs.extra.insert(setting.key().to_owned(), value);
         if let Err(err) = prefs.save() {
-            eprintln!("Bwliss: could not save notification settings: {err}");
+            atomical::log_error!("Bwliss: could not save notification settings: {err}");
             return;
         }
         self.prefs = prefs;
@@ -2492,7 +2488,7 @@ impl App {
         match Preferences::load() {
             Ok(loaded) => self.prefs = loaded,
             Err(err) => {
-                eprintln!("Bwliss: could not reload preferences after save: {err}");
+                atomical::log_error!("Bwliss: could not reload preferences after save: {err}");
                 self.prefs.logo_color_baseline = self.prefs.logo_color;
             }
         }
@@ -2506,9 +2502,7 @@ impl App {
             &serde_json::to_vec(&serde_json::Value::Object(self.prefs.extra.clone()))
                 .unwrap_or_default(),
         );
-        if let Some(pending) = Instant::now().checked_sub(WATCH_INTERVAL) {
-            self.prefs_checked = pending;
-        }
+        self.prefs_checked.fire_now();
     }
 
     pub(super) fn apply_look_config(&mut self, next_look: LookConfig) {
@@ -2737,13 +2731,13 @@ impl App {
         self.prefs.logo_color = choice;
         if let Err(err) = self.prefs.save() {
             self.prefs.logo_color = previous;
-            eprintln!("Bwliss: could not save preferences: {err}");
+            atomical::log_error!("Bwliss: could not save preferences: {err}");
             return;
         }
         self.refresh_prefs_after_save();
         self.dirty_bar = true;
         self.dirty_settings = true;
-        eprintln!(
+        atomical::log_prod!(
             "Bwliss: logo colour {} (saved)",
             self.prefs.logo_color.label()
         );
@@ -2760,6 +2754,9 @@ impl App {
     }
 
     pub(super) fn poll_keyboard_layout(&mut self) {
+        if self.atomical_shm_live {
+            return;
+        }
         if let Some(rx) = self.keyboard_layout_rx.take() {
             match rx.try_recv() {
                 Ok(layout) => {
@@ -2801,11 +2798,7 @@ impl App {
                 }
             }
         }
-        let now = Instant::now();
-        if self.keyboard_layout_rx.is_none()
-            && now.duration_since(self.keyboard_layout_checked) >= KEYBOARD_LAYOUT_INTERVAL
-        {
-            self.keyboard_layout_checked = now;
+        if self.keyboard_layout_rx.is_none() && self.keyboard_layout_checked.poll() {
             let (tx, rx) = mpsc::channel();
             if self.atomical_pool.submit_coalesced("kb-layout", false, move || {
                 let _ = tx.send(query_keyboard_layout());
@@ -2824,9 +2817,7 @@ impl App {
     }
 
     pub(super) fn poll_theme_and_preferences(&mut self) {
-        let now = Instant::now();
-        if now.duration_since(self.weather_checked) >= WEATHER_INTERVAL {
-            self.weather_checked = now;
+        if self.weather_checked.poll() {
             // First-party Open-Meteo fetch (15-minute freshness, background
             // thread); the fetcher writes Lucid's cache file, and the
             // readers below keep the last cached report while offline.
@@ -2838,13 +2829,11 @@ impl App {
             }
             self.refresh_weather();
         }
-        if now.duration_since(self.theme_checked) >= WATCH_INTERVAL {
-            self.theme_checked = now;
+        if self.theme_checked.poll() {
             self.refresh_palette_if_changed();
         }
 
-        if now.duration_since(self.prefs_checked) >= WATCH_INTERVAL {
-            self.prefs_checked = now;
+        if self.prefs_checked.poll() {
             let stamp = preferences_file_stamp();
             let mut extra_changed = false;
             if stamp != self.prefs_stamp {
@@ -2884,7 +2873,7 @@ impl App {
                     }
                     Err(err) => {
                         self.prefs_stamp = stamp;
-                        eprintln!("Bwliss: preferences reload failed: {err}");
+                        atomical::log_error!("Bwliss: preferences reload failed: {err}");
                     }
                 }
             }
@@ -2915,7 +2904,7 @@ impl App {
 
     pub(super) fn log_settings_render_error(&mut self, message: String) {
         if self.settings_render_error.as_deref() != Some(message.as_str()) {
-            eprintln!("Bwliss: Configure System render failed: {message}");
+            atomical::log_error!("Bwliss: Configure System render failed: {message}");
             self.settings_render_error = Some(message);
         }
     }
@@ -2972,7 +2961,7 @@ impl App {
                     if let Some(settings) = self.settings.as_mut() {
                         if settings.presented_page != Some(model.page) {
                             settings.presented_page = Some(model.page);
-                            eprintln!(
+                            atomical::log_prod!(
                                 "Bwliss: Configure System page presented: {}",
                                 model.page.slug()
                             );

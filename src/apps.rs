@@ -107,7 +107,7 @@ impl AppIndex {
                 if index == 0 {
                     return Err(err);
                 }
-                eprintln!(
+                atomical::log_warn_i!(
                     "Bwliss: skipping unreadable application directory under {}: {err}",
                     base.display()
                 );

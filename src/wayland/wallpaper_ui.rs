@@ -6,9 +6,7 @@ use super::*;
 impl App {
     pub(super) fn poll_wallpaper(&mut self) {
         self.poll_wallpaper_jobs();
-        let now = Instant::now();
-        if now.duration_since(self.wallpaper_checked) >= WATCH_INTERVAL {
-            self.wallpaper_checked = now;
+        if self.wallpaper_checked.poll() {
             self.refresh_wallpaper_snapshot();
             self.refresh_wallpaper_candidates();
         }
@@ -89,7 +87,7 @@ impl App {
             };
             let made = bwliss_shell::wallpaper::ensure_wallpaper_thumbnails(&candidates, &cache);
             if made > 0 {
-                eprintln!("Bwliss: wallpaper thumbnails cached: {made}");
+                atomical::log_prod!("Bwliss: wallpaper thumbnails cached: {made}");
             }
             running.store(false, Ordering::SeqCst);
         });
@@ -132,7 +130,7 @@ impl App {
                 self.wallpaper_jobs.push(job);
                 self.wallpaper_error = None;
                 self.dirty_settings = true;
-                eprintln!(
+                atomical::log_prod!(
                     "Bwliss: wallpaper request started (pid {pid}): {} (Lucid applies transition and matugen colours)",
                     path.display()
                 );
@@ -152,7 +150,7 @@ impl App {
             Ok(Some(status)) => {
                 let pid = job.pid();
                 if status.success() {
-                    eprintln!("Bwliss: wallpaper script finished (pid {pid})");
+                    atomical::log_prod!("Bwliss: wallpaper script finished (pid {pid})");
                     completed_ok = true;
                 } else {
                     // Non-zero exits and signals are surfaced inline, not
@@ -162,7 +160,7 @@ impl App {
                 false
             }
             Err(err) => {
-                eprintln!(
+                atomical::log_error!(
                     "Bwliss: could not check wallpaper script status (pid {}): {err}",
                     job.pid()
                 );
@@ -187,7 +185,7 @@ impl App {
     /// Configure System label/log only when the snapshot actually changes.
     pub(super) fn refresh_wallpaper_snapshot(&mut self) -> bool {
         if let Err(err) = self.wallpaper.refresh() {
-            eprintln!("Bwliss: wallpaper cache refresh failed: {err}");
+            atomical::log_error!("Bwliss: wallpaper cache refresh failed: {err}");
             return false;
         }
         let latest = self.wallpaper.snapshot().clone();
@@ -204,7 +202,7 @@ impl App {
                     .map(|path| path.display().to_string())
                     .unwrap_or_else(|| "none".to_owned())
             };
-            eprintln!(
+            atomical::log_prod!(
                 "Bwliss: wallpaper changed: {} -> {}",
                 describe(&previous),
                 describe(&self.wallpaper_snapshot)
@@ -232,7 +230,7 @@ impl App {
     }
 
     pub(super) fn set_wallpaper_error(&mut self, message: String) {
-        eprintln!("Bwliss: wallpaper: {message}");
+        atomical::log_prod!("Bwliss: wallpaper: {message}");
         self.wallpaper_error = Some(message);
         self.dirty_settings = true;
     }
@@ -269,11 +267,13 @@ impl App {
 
     pub(super) fn poll_workspaces(&mut self) {
         while let Some(update) = self.workspaces.try_next_update() {
-            self.apply_workspace_update(update);
+            if !self.atomical_shm_live {
+                self.apply_workspace_update(update);
+            }
         }
         for outcome in self.workspaces.poll_view_results() {
             if let Err(err) = outcome.result {
-                eprintln!("Bwliss: workspace {} view failed: {err}", outcome.id);
+                atomical::log_error!("Bwliss: workspace {} view failed: {err}", outcome.id);
             }
         }
     }
@@ -291,19 +291,19 @@ impl App {
                 );
                 if self.workspace_log.as_deref() != Some(log_key.as_str()) {
                     match selection.monitor.as_deref() {
-                        None => eprintln!("Bwliss: Kit all-tags returned no workspace monitors"),
+                        None => atomical::log_prod!("Bwliss: Kit all-tags returned no workspace monitors"),
                         Some(monitor) if selection.total == 0 => {
-                            eprintln!("Bwliss: workspaces on {monitor}: empty snapshot");
+                            atomical::log_prod!("Bwliss: workspaces on {monitor}: empty snapshot");
                         }
                         Some(monitor) => {
                             let shown = selection.bar.workspaces.len();
                             let hidden = selection.bar.hidden;
                             if selection.multi_output {
-                                eprintln!(
+                                atomical::log_prod!(
                                     "Bwliss: workspaces on {monitor}: {shown} shown ({hidden} hidden); multi-monitor snapshot, single bar renders this monitor only (per-output bars not implemented)"
                                 );
                             } else {
-                                eprintln!(
+                                atomical::log_prod!(
                                     "Bwliss: workspaces on {monitor}: {shown} shown ({hidden} hidden)"
                                 );
                             }
@@ -321,7 +321,7 @@ impl App {
             WorkspaceUpdate::Unavailable(reason) => {
                 let log_key = format!("unavailable:{reason}");
                 if self.workspace_log.as_deref() != Some(log_key.as_str()) {
-                    eprintln!("Bwliss: workspaces unavailable: {reason}");
+                    atomical::log_error!("Bwliss: workspaces unavailable: {reason}");
                     self.workspace_log = Some(log_key);
                 }
                 let empty = WorkspaceBar::default();

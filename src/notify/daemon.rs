@@ -423,9 +423,7 @@ impl NotificationService {
         let thread_conn = conn;
         let thread_error = last_error;
         let thread_handle_events = events_tx;
-        let spawn_result = thread::Builder::new()
-            .name("bwliss-notifications".to_string())
-            .spawn(move || {
+        let spawn_result = atomical::spawn_named("bwliss-notifications".to_string(), move || {
                 run_service_thread(
                     thread_state,
                     thread_events,

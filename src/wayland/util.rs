@@ -8,8 +8,8 @@ pub const BTN_RIGHT: u32 = 0x111;
 pub const BTN_MIDDLE: u32 = 0x112;
 /// Foreground animation cadence (~120 Hz) while any spring is unsettled.
 pub const ANIM_TICK: Duration = Duration::from_micros(8_333);
-/// Low idle cadence for polling and dirty-flag redraws when everything rests.
-pub const IDLE_TICK: Duration = Duration::from_millis(100);
+/// Idle cadence (~30 Hz) so lock-free SHM compositor changes stay responsive while settled.
+pub const IDLE_TICK: Duration = Duration::from_millis(33);
 pub const CLOCK_INTERVAL: Duration = Duration::from_secs(1);
 pub const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 pub const WEATHER_INTERVAL: Duration = Duration::from_secs(30);
@@ -121,9 +121,7 @@ pub fn spawn_pointer_watch() -> Option<(
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
     let (tx, rx) = mpsc::channel();
-    let handle = thread::Builder::new()
-        .name("bwliss-pointer-watch".to_owned())
-        .spawn(move || {
+    let handle = atomical::spawn_named("bwliss-pointer-watch", move || {
             let mut stream = match UnixStream::connect(&socket_path) {
                 Ok(stream) => stream,
                 Err(_) => return,
@@ -172,16 +170,14 @@ pub fn screenshot_copy_path(freeze_path: &Path) -> PathBuf {
 pub fn spawn_detached_path(program: &str, path: &Path) {
     let program = program.to_owned();
     let path = path.to_path_buf();
-    let _ = thread::Builder::new()
-        .name("bwliss-open-path".to_owned())
-        .spawn(move || {
-            let _ = ProcessCommand::new(program)
-                .arg(&path)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        });
+    atomical::io_pool().submit(move || {
+        let _ = ProcessCommand::new(program)
+            .arg(&path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    });
 }
 
 pub fn tick_delay(animating: bool) -> Duration {
@@ -705,9 +701,7 @@ pub fn probe_idle_capabilities() -> IdleCapabilities {
 pub fn start_window_poller() -> Option<Receiver<Vec<bwliss_shell::kit::KitClient>>> {
     let kit = bwliss_shell::kit::Kit::from_env().ok()?;
     let (tx, rx) = mpsc::channel();
-    let spawned = thread::Builder::new()
-        .name("bwliss-windows".to_owned())
-        .spawn(move || loop {
+    let spawned = atomical::spawn_named("bwliss-windows".to_owned(), move || loop {
             match kit.clients() {
                 Ok(clients) => {
                     if tx.send(clients).is_err() {

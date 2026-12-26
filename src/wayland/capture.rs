@@ -18,7 +18,7 @@ impl App {
 
     pub(super) fn log_screenshot_error(&mut self, message: String) {
         if self.screenshot_error.as_deref() != Some(message.as_str()) {
-            eprintln!("Bwliss: screenshot: {message}");
+            atomical::log_prod!("Bwliss: screenshot: {message}");
             self.screenshot_error = Some(message);
         }
     }
@@ -34,9 +34,7 @@ impl App {
         let output_name = self.screenshot_output_name();
         let (tx, rx) = mpsc::channel();
         let worker_path = path.clone();
-        let spawned = thread::Builder::new()
-            .name("bwliss-screenshot-freeze".to_owned())
-            .spawn(move || {
+        let spawned = atomical::spawn_named("bwliss-screenshot-freeze".to_owned(), move || {
                 let result = screenshot::freeze_screen(
                     &screenshot::SystemCommandRunner,
                     output_name.as_deref(),
@@ -264,7 +262,7 @@ impl App {
             toolbar_flip_tick: None,
         });
         self.dirty_screenshot = true;
-        eprintln!("Bwliss: screenshot overlay opened");
+        atomical::log_prod!("Bwliss: screenshot overlay opened");
         Ok(())
     }
 
@@ -383,7 +381,7 @@ impl App {
 
     pub(super) fn show_shot_card(&mut self, entry: screenshot::ShotCardEntry) {
         if let Err(err) = self.ensure_shot_card_surface(entry) {
-            eprintln!("Bwliss: could not create shot card: {err}");
+            atomical::log_error!("Bwliss: could not create shot card: {err}");
         }
     }
 
@@ -502,14 +500,14 @@ impl App {
                 if let Some(card) = self.shot_card.as_mut() {
                     if !card.presented_logged {
                         card.presented_logged = true;
-                        eprintln!("Bwliss: shot card presented");
+                        atomical::log_prod!("Bwliss: shot card presented");
                     }
                 }
             }
             Ok(RenderOutcome::Deferred) => {}
             Err(err) => {
                 let message = err.to_string();
-                eprintln!("Bwliss: shot card render failed: {message}");
+                atomical::log_error!("Bwliss: shot card render failed: {message}");
                 self.dirty_shot_card = false;
             }
         }
@@ -652,10 +650,10 @@ impl App {
                                 }
                                 self.dirty_shot_card = true;
                             }
-                            Err(err) => eprintln!("Bwliss: shot card save failed: {err}"),
+                            Err(err) => atomical::log_error!("Bwliss: shot card save failed: {err}"),
                         }
                     }
-                    Err(err) => eprintln!("Bwliss: shot card save failed: {err}"),
+                    Err(err) => atomical::log_error!("Bwliss: shot card save failed: {err}"),
                 }
             }
             ShotCardHit::Folder => {
@@ -702,7 +700,7 @@ impl App {
         let image = match screenshot::FrozenImage::load_png(path) {
             Ok(image) => image,
             Err(err) => {
-                eprintln!("Bwliss: markup preview failed: {err}");
+                atomical::log_error!("Bwliss: markup preview failed: {err}");
                 return false;
             }
         };
@@ -714,7 +712,7 @@ impl App {
         ) {
             Ok(()) => true,
             Err(err) => {
-                eprintln!("Bwliss: markup preview failed: {err}");
+                atomical::log_error!("Bwliss: markup preview failed: {err}");
                 false
             }
         }
@@ -780,16 +778,29 @@ impl App {
         let asset = self.bounce_icon_asset(icon);
         let baseline_ids: Vec<u64> = self.kit_windows.iter().map(|c| c.id).collect();
         let baseline_focused = self.kit_windows.iter().find(|c| c.focused).map(|c| c.id);
-        let cursor = match self.last_pointer {
-            Some(pos) => (pos, true),
-            None => {
-                let (w, h) = self.screen_logical_size().unwrap_or((1920, 1080));
-                (((w as f32 * 0.5), (h as f32 * 0.5)), true)
-            }
+        let shm_pointer = self
+            .atomical_reader
+            .as_ref()
+            .map(|r| r.read())
+            .filter(|s| s.is_compositor_alive());
+        let cursor = match shm_pointer {
+            Some(snap) => ((snap.pointer_x, snap.pointer_y), true),
+            None => match self.last_pointer {
+                Some(pos) => (pos, true),
+                None => {
+                    let (w, h) = self.screen_logical_size().unwrap_or((1920, 1080));
+                    (((w as f32 * 0.5), (h as f32 * 0.5)), true)
+                }
+            },
         };
         let (cursor_pos, cursor_known) = cursor;
-        let Some((watch_stop, watch_rx, watch_handle)) = spawn_pointer_watch() else {
-            return;
+        let (watch_stop, watch_rx, watch_handle) = if shm_pointer.is_some() {
+            (None, None, None)
+        } else {
+            let Some((stop, rx, handle)) = spawn_pointer_watch() else {
+                return;
+            };
+            (Some(stop), Some(rx), Some(handle))
         };
         // Overlay surface (click-through, above everything like Lucid's).
         let wl_surface = self.compositor_state.create_surface(&self.qh);
@@ -815,8 +826,10 @@ impl App {
         layer.commit();
         let (display_handle, window_handle) = raw_handles(&self.conn, layer.wl_surface());
         let Ok(wgpu_surface) = self.renderer.create_surface(display_handle, window_handle) else {
-            watch_stop.store(true, Ordering::Relaxed);
-            if let Some(handle) = Some(watch_handle) {
+            if let Some(stop) = watch_stop {
+                stop.store(true, Ordering::Relaxed);
+            }
+            if let Some(handle) = watch_handle {
                 let _ = handle.join();
             }
             return;
@@ -833,11 +846,15 @@ impl App {
             .renderer
             .create_target(wgpu_surface, true, logical_w, logical_h, 2.0)
         else {
-            watch_stop.store(true, Ordering::Relaxed);
-            let _ = watch_handle.join();
+            if let Some(stop) = watch_stop {
+                stop.store(true, Ordering::Relaxed);
+            }
+            if let Some(handle) = watch_handle {
+                let _ = handle.join();
+            }
             return;
         };
-        eprintln!("Bwliss: launch bounce started: {}", name.trim());
+        atomical::log_prod!("Bwliss: launch bounce started: {}", name.trim());
         self.launch_bounce = Some(LaunchBounceState {
             surface: LaunchBounceSurface {
                 layer,
@@ -860,15 +877,17 @@ impl App {
             baseline_focused,
             watch_stop,
             watch_rx,
-            watch_handle: Some(watch_handle),
+            watch_handle,
         });
         self.dirty_launch_bounce = true;
     }
 
     pub(super) fn destroy_launch_bounce(&mut self) {
         if let Some(mut state) = self.launch_bounce.take() {
-            eprintln!("Bwliss: launch bounce ended");
-            state.watch_stop.store(true, Ordering::Relaxed);
+            atomical::log_prod!("Bwliss: launch bounce ended");
+            if let Some(stop) = state.watch_stop.as_ref() {
+                stop.store(true, Ordering::Relaxed);
+            }
             if let Some(handle) = state.watch_handle.take() {
                 let _ = handle.join();
             }
@@ -879,12 +898,20 @@ impl App {
     }
 
     pub(super) fn tick_launch_bounce(&mut self) {
+        let shm_pos = self
+            .atomical_reader
+            .as_ref()
+            .map(|r| r.read())
+            .filter(|s| s.is_compositor_alive())
+            .map(|s| (s.pointer_x, s.pointer_y));
         let Some(state) = self.launch_bounce.as_mut() else {
             return;
         };
-        let mut cursor = None;
-        while let Ok(pos) = state.watch_rx.try_recv() {
-            cursor = Some(pos);
+        let mut cursor = shm_pos;
+        if let Some(rx) = state.watch_rx.as_ref() {
+            while let Ok(pos) = rx.try_recv() {
+                cursor = Some(pos);
+            }
         }
         if let Some(pos) = cursor {
             state.cursor = pos;
@@ -1088,7 +1115,7 @@ impl App {
             }
             Ok(RenderOutcome::Deferred) => {}
             Err(err) => {
-                eprintln!("Bwliss: launch bounce render failed: {err}");
+                atomical::log_error!("Bwliss: launch bounce render failed: {err}");
                 self.dirty_launch_bounce = false;
             }
         }
@@ -1142,7 +1169,7 @@ impl App {
         }
         self.destroy_screenshot_surface();
         if had_capture {
-            eprintln!("Bwliss: screenshot cancelled");
+            atomical::log_prod!("Bwliss: screenshot cancelled");
         }
     }
 
@@ -1267,7 +1294,7 @@ impl App {
                 let origin = (0.0, 0.0);
                 match self.recording.start(&folder, now_secs as i64, origin, None) {
                     Ok(path) => {
-                        eprintln!("Bwliss: recording started: {}", path.display());
+                        atomical::log_prod!("Bwliss: recording started: {}", path.display());
                         if let Some(surface) = self.screenshot.as_mut() {
                             if let Some(target) = surface.target.as_mut() {
                                 self.renderer.clear_backdrop(target);
@@ -1276,7 +1303,7 @@ impl App {
                         }
                     }
                     Err(err) => {
-                        eprintln!("Bwliss: recording failed: {err}");
+                        atomical::log_error!("Bwliss: recording failed: {err}");
                         self.destroy_screenshot_surface();
                     }
                 }
@@ -1288,7 +1315,7 @@ impl App {
                 self.dirty_screenshot = true;
             }
             if let Some(err) = self.recording.take_error() {
-                eprintln!("Bwliss: recording: {err}");
+                atomical::log_prod!("Bwliss: recording: {err}");
             }
             if matches!(
                 self.recording.state,
@@ -1314,7 +1341,7 @@ impl App {
                 if let Some(surface) = self.screenshot.as_ref() {
                     if surface.recording_hud {
                         if let Some(path) = self.recording.file.as_ref() {
-                            eprintln!("Bwliss: recording saved: {}", path.display());
+                            atomical::log_prod!("Bwliss: recording saved: {}", path.display());
                         }
                         self.destroy_screenshot_surface();
                     }
@@ -1381,7 +1408,7 @@ impl App {
             self.persist_pin_board();
             self.dirty_pins = true;
             self.destroy_screenshot_surface();
-            eprintln!("Bwliss: screenshot pinned");
+            atomical::log_prod!("Bwliss: screenshot pinned");
         }
     }
 
@@ -1390,7 +1417,7 @@ impl App {
             if let Err(err) = self.pin_board.save(&path) {
                 if self.pin_error.as_deref() != Some(err.to_string().as_str()) {
                     self.pin_error = Some(err.to_string());
-                    eprintln!("Bwliss: pin board save failed: {err}");
+                    atomical::log_error!("Bwliss: pin board save failed: {err}");
                 }
             }
         }
@@ -1418,9 +1445,7 @@ impl App {
             .state
             .set_toast("Reading text…", "document_scanner", false);
         self.dirty_screenshot = true;
-        if std::thread::Builder::new()
-            .name("bwliss-ocr".to_owned())
-            .spawn(move || {
+        if atomical::spawn_named("bwliss-ocr".to_owned(), move || {
                 let result = screenshot::extract_text(&crop, &lang);
                 if result.is_ok() {
                     let _ = screenshot::copy_ocr_result(&result);
@@ -1462,7 +1487,7 @@ impl App {
         match result.status {
             screenshot::OcrStatus::Ok => {
                 surface.state.notify_copied_text(&result.text);
-                eprintln!("Bwliss: OCR copied text");
+                atomical::log_prod!("Bwliss: OCR copied text");
             }
             screenshot::OcrStatus::NoTool => {
                 surface.state.notify_error("OCR needs tesseract installed");
@@ -1548,7 +1573,7 @@ impl App {
         }
         if self.pin_surface.is_none() {
             if let Err(err) = self.ensure_pin_surface() {
-                eprintln!("Bwliss: could not create pin overlay: {err}");
+                atomical::log_error!("Bwliss: could not create pin overlay: {err}");
                 return;
             }
         }
@@ -1628,13 +1653,13 @@ impl App {
                 if let Some(surface) = self.pin_surface.as_mut() {
                     if !surface.presented_logged {
                         surface.presented_logged = true;
-                        eprintln!("Bwliss: pin overlay presented");
+                        atomical::log_prod!("Bwliss: pin overlay presented");
                     }
                 }
             }
             Some(Ok(RenderOutcome::Deferred)) | None => {}
             Some(Err(err)) => {
-                eprintln!("Bwliss: pin overlay render failed: {err}");
+                atomical::log_error!("Bwliss: pin overlay render failed: {err}");
                 self.dirty_pins = false;
             }
         }
@@ -1772,7 +1797,7 @@ impl App {
         match result {
             Ok(path) => {
                 self.screenshot_error = None;
-                eprintln!("Bwliss: screenshot saved: {}", path.display());
+                atomical::log_prod!("Bwliss: screenshot saved: {}", path.display());
                 let entry = screenshot::FrozenImage::load_png(&path).ok().map(|image| {
                     screenshot::ShotCardEntry {
                         path: path.clone(),
@@ -1807,7 +1832,7 @@ impl App {
         match result {
             Ok(true) => {
                 self.screenshot_error = None;
-                eprintln!("Bwliss: screenshot copied");
+                atomical::log_prod!("Bwliss: screenshot copied");
                 let kept = scratch.with_file_name(format!(
                     "shot-card-{}-{}.png",
                     std::process::id(),
@@ -2198,7 +2223,7 @@ impl App {
                 if let Some(surface) = self.screenshot.as_mut() {
                     if !surface.presented_logged {
                         surface.presented_logged = true;
-                        eprintln!("Bwliss: screenshot overlay presented");
+                        atomical::log_prod!("Bwliss: screenshot overlay presented");
                     }
                 }
             }

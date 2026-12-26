@@ -107,7 +107,7 @@ impl App {
             win.done = true;
             match result {
                 Ok(asset) => win.asset = Some(std::sync::Arc::new(asset)),
-                Err(err) => eprintln!("Bwliss: reveal window capture skipped: {err}"),
+                Err(err) => atomical::log_prod!("Bwliss: reveal window capture skipped: {err}"),
             }
         }
         self.dirty_loading = true;
@@ -131,7 +131,7 @@ impl App {
                     win.asset = Some(std::sync::Arc::new(asset));
                     win.meta = Some(meta);
                 }
-                Err(err) => eprintln!("Bwliss: reveal framed window capture skipped: {err}"),
+                Err(err) => atomical::log_prod!("Bwliss: reveal framed window capture skipped: {err}"),
             }
         }
         self.dirty_loading = true;
@@ -338,11 +338,29 @@ impl App {
             })
             .collect();
 
-        let kit_blur = bwliss_shell::kit::Kit::from_env()
-            .and_then(|kit| kit.blur())
-            .unwrap_or_else(|err| {
-                eprintln!("Bwliss: reveal blur IPC fallback to defaults: {err}");
-                bwliss_shell::kit::KitBlurSettings::default()
+        let kit_blur = self
+            .atomical_reader
+            .as_ref()
+            .map(|r| r.read())
+            .filter(|s| s.is_compositor_alive())
+            .map(|s| bwliss_shell::kit::KitBlurSettings {
+                enabled: s.blur.enabled != 0,
+                passes: s.blur.passes,
+                radius: s.blur.radius,
+                xray: s.blur.xray != 0,
+                downsample: s.blur.downsample != 0,
+                layers: s.blur.layers != 0,
+                layer_xray: s.blur.layer_xray != 0,
+                noise: s.blur.noise,
+                noise_mono: s.blur.noise_mono != 0,
+            })
+            .unwrap_or_else(|| {
+                bwliss_shell::kit::Kit::from_env()
+                    .and_then(|kit| kit.blur())
+                    .unwrap_or_else(|err| {
+                        atomical::log_warn_ii!("Bwliss: reveal blur IPC fallback to defaults: {err}");
+                        bwliss_shell::kit::KitBlurSettings::default()
+                    })
             });
         let blur_cfg = RevealBlurConfig {
             enabled: kit_blur.enabled,
@@ -440,7 +458,7 @@ impl App {
         ) {
             Ok(reveal) => Some((reveal, window_rects, blur_cfg)),
             Err(err) => {
-                eprintln!("Bwliss: loading reveal capture failed: {err}");
+                atomical::log_error!("Bwliss: loading reveal capture failed: {err}");
                 None
             }
         }
@@ -513,7 +531,7 @@ impl App {
                     self.dirty_loading = true;
                 }
                 Err(err) => {
-                    eprintln!("Bwliss: unlock reveal handoff failed: {err}");
+                    atomical::log_error!("Bwliss: unlock reveal handoff failed: {err}");
                     if let Some(overlay) = self.loading.as_mut() {
                         overlay.pending_lock_unlock = false;
                     }
@@ -575,7 +593,7 @@ impl App {
                         overlay.state.mark_bake_started(bake_now);
                         frame = overlay.state.frame_at(bake_now, &self.look);
                     }
-                    eprintln!("Bwliss: loading desktop baked ({window_count} windows), revealing from black");
+                    atomical::log_prod!("Bwliss: loading desktop baked ({window_count} windows), revealing from black");
                 } else {
                     self.destroy_loading_surface();
                     return;
@@ -754,7 +772,7 @@ impl App {
                 }
             }
             Err(err) => {
-                eprintln!("Bwliss: loading render failed: {err}");
+                atomical::log_error!("Bwliss: loading render failed: {err}");
                 self.destroy_loading_surface();
             }
         }

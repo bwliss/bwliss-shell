@@ -250,12 +250,10 @@ impl Watcher {
     fn spawn(kind: WatcherKind, tx: SyncSender<StatusRequest>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
-        let thread = thread::Builder::new()
-            .name(match kind {
+        let thread = atomical::spawn_named(match kind {
                 WatcherKind::PlayerFollow => "bwliss-playerctl-follow".to_owned(),
                 WatcherKind::AudioSubscribe => "bwliss-pactl-subscribe".to_owned(),
-            })
-            .spawn(move || watcher_loop(kind, tx, thread_stop))
+            }, move || watcher_loop(kind, tx, thread_stop))
             .ok();
         Self { stop, thread }
     }
@@ -299,9 +297,7 @@ fn watcher_loop(kind: WatcherKind, tx: SyncSender<StatusRequest>, stop: Arc<Atom
         let started = Instant::now();
         let reader = child.stdout.take().map(|stdout| {
             let tx = tx.clone();
-            thread::Builder::new()
-                .name("bwliss-watcher-reader".to_owned())
-                .spawn(move || read_watcher_output(kind, stdout, tx))
+            atomical::spawn_named("bwliss-watcher-reader".to_owned(), move || read_watcher_output(kind, stdout, tx))
         });
         loop {
             if stop.load(Ordering::Acquire) {
@@ -404,9 +400,7 @@ impl StatusService {
     pub fn start(interval: Duration, runner: Arc<dyn CommandRunner>) -> Self {
         let (tx, rx) = mpsc::channel();
         let (requests, request_rx) = mpsc::sync_channel(16);
-        let worker = thread::Builder::new()
-            .name("bwliss-status".to_owned())
-            .spawn(move || worker_loop(interval, runner, tx, request_rx))
+        let worker = atomical::spawn_named("bwliss-status".to_owned(), move || worker_loop(interval, runner, tx, request_rx))
             .expect("spawn bwliss status worker");
         Self {
             rx: Mutex::new(rx),

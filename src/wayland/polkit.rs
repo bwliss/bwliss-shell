@@ -85,10 +85,10 @@ impl App {
                 if self.polkit_surface.is_none() {
                     if let Err(err) = self.ensure_polkit_surface() {
                         self.polkit_error = Some(err.clone());
-                        eprintln!("Bwliss: could not create polkit surface: {err}");
+                        atomical::log_error!("Bwliss: could not create polkit surface: {err}");
                     }
                 }
-                eprintln!("Bwliss: polkit authentication requested");
+                atomical::log_prod!("Bwliss: polkit authentication requested");
             }
             if next.open && next.prompting && !prev.prompting {
                 self.clear_polkit_input();
@@ -103,7 +103,7 @@ impl App {
                 self.polkit_focus = true;
             }
             if next.open && next.granted && !prev.granted {
-                eprintln!("Bwliss: polkit authorised");
+                atomical::log_prod!("Bwliss: polkit authorised");
             }
             if !next.open && prev.open {
                 self.clear_polkit_input();
@@ -487,7 +487,7 @@ impl App {
                 if let Some(surface) = self.polkit_surface.as_mut() {
                     if !surface.presented_logged {
                         surface.presented_logged = true;
-                        eprintln!("Bwliss: polkit surface presented");
+                        atomical::log_prod!("Bwliss: polkit surface presented");
                     }
                 }
             }
@@ -495,7 +495,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.polkit_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: polkit render failed: {message}");
+                    atomical::log_error!("Bwliss: polkit render failed: {message}");
                     self.polkit_error = Some(message);
                 }
                 self.dirty_polkit = false;

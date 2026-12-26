@@ -785,7 +785,7 @@ pub struct ControlCentreSurface {
     pub last_query: Option<ControlCentreQuery>,
     pub next_query_at: Instant,
     pub net_sample: Option<(String, u64, u64, Instant)>,
-    pub weather_checked: Instant,
+    pub weather_checked: atomical::PeriodicTimer,
     pub anim: Option<ControlCentreAnim>,
     pub presented_logged: bool,
     /// Caret blink phase and pointer selection drag for the Wi-Fi password field.
@@ -1141,8 +1141,8 @@ pub struct LaunchBounceState {
     pub cursor_known: bool,
     pub baseline_ids: Vec<u64>,
     pub baseline_focused: Option<u64>,
-    pub watch_stop: Arc<AtomicBool>,
-    pub watch_rx: Receiver<(f32, f32)>,
+    pub watch_stop: Option<Arc<AtomicBool>>,
+    pub watch_rx: Option<Receiver<(f32, f32)>>,
     pub watch_handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -1216,7 +1216,7 @@ pub struct ClockState {
     pub time: String,
     pub date: String,
     pub clock: BarClock,
-    pub last_fetch: Instant,
+    pub last_fetch: atomical::PeriodicTimer,
 }
 
 /// Owns every persistent spring in the shell and keeps the visible palette

@@ -40,15 +40,15 @@ impl App {
         let file = UserKeybindsFile { version: 1, binds };
         match save_user_keybinds(&file) {
             Ok(_) => {
-                if self.keybinds_sig.is_none() {
-                    self.keybinds_sig = atomical::KeybindsSignal::open_or_create_default();
+                if self.atomical_ctl.is_none() {
+                    self.atomical_ctl = atomical::ControlChannel::open_or_create_default();
                 }
-                if let Some(sig) = self.keybinds_sig.as_ref() {
-                    sig.bump();
+                if let Some(ctl) = self.atomical_ctl.as_ref() {
+                    ctl.bump_keybinds();
                 }
             }
             Err(err) => {
-                eprintln!("Bwliss: failed to save keybinds: {err}");
+                atomical::log_error!("Bwliss: failed to save keybinds: {err}");
                 if let Some(s) = self.settings.as_mut() {
                     s.keybinds.notice = Some(err);
                 }

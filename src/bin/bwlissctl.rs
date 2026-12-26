@@ -24,13 +24,13 @@ fn main() -> ExitCode {
         Ok(Action::Send(command)) => match send(&command) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
-                eprintln!("bwlissctl: {err}");
+                atomical::log_error!("bwlissctl: {err}");
                 ExitCode::from(1)
             }
         },
         Err(message) => {
-            eprintln!("bwlissctl: {message}");
-            eprintln!("{USAGE}");
+            atomical::log_error!("bwlissctl: {message}");
+            atomical::log_prod!("bwlissctl: {USAGE}");
             ExitCode::from(2)
         }
     }

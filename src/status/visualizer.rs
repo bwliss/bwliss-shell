@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub const VISUALIZER_MIN_BANDS: usize = 6;
@@ -514,9 +514,7 @@ impl VisualizerInner {
         self.shared.stop.store(false, Ordering::Release);
         let (done_tx, done_rx) = mpsc::channel();
         let shared = Arc::clone(&self.shared);
-        match thread::Builder::new()
-            .name("bwliss-visualizer".to_owned())
-            .spawn(move || {
+        match atomical::spawn_named("bwliss-visualizer".to_owned(), move || {
                 visualizer_thread(shared);
                 let _ = done_tx.send(());
             }) {

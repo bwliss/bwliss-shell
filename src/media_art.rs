@@ -332,9 +332,7 @@ impl RemoteFetcher {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if slot.is_none() {
             let shared = Arc::clone(&self.shared);
-            match thread::Builder::new()
-                .name("bwliss-remote-art".to_owned())
-                .spawn(move || remote_worker(shared))
+            match atomical::spawn_named("bwliss-remote-art".to_owned(), move || remote_worker(shared))
             {
                 Ok(handle) => *slot = Some(handle),
                 Err(_) => {

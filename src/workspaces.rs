@@ -4,8 +4,9 @@
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::thread;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::kit::{Kit, MonitorWorkspaces, Workspace};
@@ -148,6 +149,7 @@ pub struct WorkspaceService {
     view_results: Receiver<ViewOutcome>,
     view_results_tx: Sender<ViewOutcome>,
     pending_views: HashSet<u32>,
+    paused: Arc<AtomicBool>,
     stop: Option<Sender<WorkerSignal>>,
 }
 
@@ -161,25 +163,27 @@ impl WorkspaceService {
         let (updates_tx, updates) = mpsc::channel();
         let (view_results_tx, view_results) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
+        let paused = Arc::new(AtomicBool::new(false));
         let mut service = Self {
             kit: None,
             updates,
             view_results,
             view_results_tx,
             pending_views: HashSet::new(),
+            paused: Arc::clone(&paused),
             stop: None,
         };
         match kit {
             Ok(kit) => {
                 let poller_kit = kit.clone();
                 let poller_updates = updates_tx.clone();
-                let spawned = thread::Builder::new()
-                    .name("bwliss-kit-workspaces".to_owned())
-                    .spawn(move || {
+                let poller_paused = Arc::clone(&paused);
+                let spawned = atomical::spawn_named("bwliss-kit-workspaces".to_owned(), move || {
                         poll_loop(
                             poller_kit,
                             poller_updates,
                             stop_rx,
+                            poller_paused,
                             poll_interval,
                             max_retry,
                         );
@@ -201,6 +205,11 @@ impl WorkspaceService {
             }
         }
         service
+    }
+
+    /// Pauses or resumes legacy Unix-socket polling when shared memory is live.
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
     }
 
     pub fn try_next_update(&self) -> Option<WorkspaceUpdate> {
@@ -245,9 +254,7 @@ impl WorkspaceService {
             return DispatchOutcome::AlreadyPending;
         }
         let results = self.view_results_tx.clone();
-        let spawned = thread::Builder::new()
-            .name(format!("bwliss-kit-view-{id}"))
-            .spawn(move || {
+        let spawned = atomical::spawn_named(format!("bwliss-kit-view-{id}"), move || {
                 let result = kit.view(id).map_err(|err| err.to_string());
                 let _ = results.send(ViewOutcome { id, result });
             });
@@ -395,6 +402,7 @@ fn poll_loop(
     kit: Kit,
     updates: Sender<WorkspaceUpdate>,
     stop: Receiver<WorkerSignal>,
+    paused: Arc<AtomicBool>,
     poll_interval: Duration,
     max_retry: Duration,
 ) {
@@ -408,25 +416,32 @@ fn poll_loop(
     let mut watch_disabled = false;
     let mut initial_poll_error: Option<String> = None;
 
-    // Seed the bar with one `get all-tags` snapshot so startup never waits for
-    // a watch subscription before showing workspaces.
-    match kit.workspaces() {
-        Ok(snapshot) => {
-            initialized = true;
-            retry = poll_interval;
-            last_error = None;
-            if !emit_snapshot(&updates, snapshot, &mut last_sent_snapshot) {
-                return;
+    // Seed the bar with one `get all-tags` snapshot unless SHM already owns updates.
+    if !paused.load(Ordering::Relaxed) {
+        match kit.workspaces() {
+            Ok(snapshot) => {
+                initialized = true;
+                retry = poll_interval;
+                last_error = None;
+                if !emit_snapshot(&updates, snapshot, &mut last_sent_snapshot) {
+                    return;
+                }
             }
-        }
-        Err(err) => {
-            initial_poll_error = Some(format!("Kit IPC {}: {err}", kit.path().display()));
+            Err(err) => {
+                initial_poll_error = Some(format!("Kit IPC {}: {err}", kit.path().display()));
+            }
         }
     }
 
     loop {
         if stop_requested(&stop) {
             break;
+        }
+        if paused.load(Ordering::Relaxed) {
+            match wait_or_stop(&stop, Duration::from_millis(250)) {
+                WaitOutcome::Stop => break,
+                WaitOutcome::TimedOut | WaitOutcome::Refresh => continue,
+            }
         }
 
         let mut watch_failure: Option<String> = None;
@@ -437,6 +452,9 @@ fn poll_loop(
                     let failure = loop {
                         if stop_requested(&stop) {
                             return;
+                        }
+                        if paused.load(Ordering::Relaxed) {
+                            break None;
                         }
                         match watch.next_snapshot() {
                             Ok(Some(snapshot)) => {

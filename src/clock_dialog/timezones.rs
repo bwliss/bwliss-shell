@@ -413,9 +413,7 @@ impl ZoneFetcher {
             }
         }
         let tx = self.tx.clone();
-        let spawn = std::thread::Builder::new()
-            .name("bwliss-timezones".to_string())
-            .spawn(move || {
+        let spawn = atomical::spawn_named("bwliss-timezones".to_string(), move || {
                 let zones = fetch_iana_zones_blocking();
                 let _ = tx.send(zones);
             });
@@ -495,9 +493,7 @@ impl OffsetPrefetcher {
         }
         let tx = self.tx.clone();
         let list = zones.to_vec();
-        let spawn = std::thread::Builder::new()
-            .name("bwliss-tz-offsets".to_string())
-            .spawn(move || {
+        let spawn = atomical::spawn_named("bwliss-tz-offsets".to_string(), move || {
                 let mut out = Vec::with_capacity(list.len());
                 for zone in list {
                     if let Some(offset) = offset_minutes_at(&zone, unix) {

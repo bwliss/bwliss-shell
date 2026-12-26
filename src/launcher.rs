@@ -1186,7 +1186,7 @@ impl Launcher {
             self.selected = 0;
             self.error = Some(message);
         } else {
-            eprintln!("Bwliss: launcher app refresh failed, using cached apps: {message}");
+            atomical::log_warn_ii!("Bwliss: launcher app refresh failed, using cached apps: {message}");
         }
     }
 
@@ -1645,7 +1645,7 @@ impl Launcher {
                 self.clipboard_available = false;
                 self.clipboard.clear();
                 if !err.contains("not installed") && !err.contains("unavailable") {
-                    eprintln!("Bwliss: launcher clipboard: {err}");
+                    atomical::log_prod!("Bwliss: launcher clipboard: {err}");
                 }
             }
         }
@@ -1661,7 +1661,7 @@ impl Launcher {
             Ok(entries) => self.emoji = entries,
             Err(err) => {
                 self.emoji.clear();
-                eprintln!("Bwliss: launcher emoji: {err}");
+                atomical::log_prod!("Bwliss: launcher emoji: {err}");
             }
         }
         if self.mode() == LauncherMode::Emoji {

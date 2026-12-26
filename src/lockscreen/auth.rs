@@ -480,9 +480,7 @@ impl PamAuth {
         self.in_flight = Some(id);
         let backend = Arc::clone(&self.backend);
         let tx = self.tx.clone();
-        let spawned = thread::Builder::new()
-            .name("bwliss-pam-auth".into())
-            .spawn(move || {
+        let spawned = atomical::spawn_named("bwliss-pam-auth", move || {
                 let result = match backend.lock() {
                     Ok(mut guard) => guard.authenticate(&request),
                     Err(_) => AuthResult::Error("Authentication backend unavailable".into()),

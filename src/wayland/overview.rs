@@ -278,22 +278,17 @@ impl App {
                 } else {
                     layers.sort_by_key(|(_, _, z)| *z);
                     let gen = self.overview_ws_gen;
-                    let (tx, rx) = mpsc::channel();
                     let mw = mw.max(1) as f32;
                     let mh = mh.max(1) as f32;
-                    let spawned = thread::Builder::new()
-                        .name("bwliss-ws-composite".to_owned())
-                        .spawn(move || {
+                    self.overview_ws_composite_rx =
+                        Some(atomical::global_pool().submit_result(move || {
                             let image = composite_workspace_thumbnail(layers, mw, mh);
-                            let _ = tx.send(OverviewCompositeResult {
+                            OverviewCompositeResult {
                                 workspace: ws,
                                 gen,
                                 image,
-                            });
-                        });
-                    if spawned.is_ok() {
-                        self.overview_ws_composite_rx = Some(rx);
-                    }
+                            }
+                        }));
                 }
             }
         }
@@ -319,7 +314,7 @@ impl App {
                     });
                 }
                 Err(err) => {
-                    eprintln!("Bwliss: could not create workspace overview: {err}");
+                    atomical::log_error!("Bwliss: could not create workspace overview: {err}");
                     return;
                 }
             }
@@ -334,7 +329,7 @@ impl App {
         self.overview_last_prefetch_at = None;
         self.tick_overview_prefetch(now);
         self.dirty_overview = true;
-        eprintln!("Bwliss: overview opened");
+        atomical::log_prod!("Bwliss: overview opened");
     }
 
     pub(super) fn close_overview(&mut self) {
@@ -370,34 +365,36 @@ impl App {
         if window == 0 || !(1..=31).contains(&workspace) {
             return;
         }
-        let _ = thread::Builder::new()
-            .name("bwliss-move-window".to_owned())
-            .spawn(move || match bwliss_shell::kit::Kit::from_env() {
-                Ok(kit) => {
-                    if let Err(err) = kit.move_client_to_tag(window, workspace) {
-                        eprintln!(
-                            "Bwliss: move window {window} to workspace {workspace} failed: {err}"
-                        );
-                    }
+        if self.try_send_shm_command(atomical::ShmCommand::move_client_to_tag(window, workspace)) {
+            return;
+        }
+        atomical::io_pool().submit(move || match bwliss_shell::kit::Kit::from_env() {
+            Ok(kit) => {
+                if let Err(err) = kit.move_client_to_tag(window, workspace) {
+                    atomical::log_error!(
+                        "Bwliss: move window {window} to workspace {workspace} failed: {err}"
+                    );
                 }
-                Err(_) => eprintln!("Bwliss: move window failed: Kit IPC is unavailable"),
-            });
+            }
+            Err(_) => atomical::log_error!("Bwliss: move window failed: Kit IPC is unavailable"),
+        });
     }
 
     pub(super) fn dispatch_kit_close_window(&self, window: u64) {
         if window == 0 {
             return;
         }
-        let _ = thread::Builder::new()
-            .name("bwliss-close-window".to_owned())
-            .spawn(move || match bwliss_shell::kit::Kit::from_env() {
-                Ok(kit) => {
-                    if let Err(err) = kit.close_client(window) {
-                        eprintln!("Bwliss: close window {window} failed: {err}");
-                    }
+        if self.try_send_shm_command(atomical::ShmCommand::close_client(window)) {
+            return;
+        }
+        atomical::io_pool().submit(move || match bwliss_shell::kit::Kit::from_env() {
+            Ok(kit) => {
+                if let Err(err) = kit.close_client(window) {
+                    atomical::log_error!("Bwliss: close window {window} failed: {err}");
                 }
-                Err(_) => eprintln!("Bwliss: close window failed: Kit IPC is unavailable"),
-            });
+            }
+            Err(_) => atomical::log_error!("Bwliss: close window failed: Kit IPC is unavailable"),
+        });
     }
 
     pub(super) fn handle_overview_outcome(&mut self, outcome: OverviewOutcome) {
@@ -405,13 +402,13 @@ impl App {
             OverviewOutcome::FocusWorkspace { workspace, monitor } => {
                 self.dispatch_workspace_view(workspace);
                 if let Some(monitor) = monitor {
-                    eprintln!("Bwliss: overview focused workspace {workspace} on {monitor}");
+                    atomical::log_prod!("Bwliss: overview focused workspace {workspace} on {monitor}");
                 }
             }
             OverviewOutcome::NewWorkspace { workspace, monitor } => {
                 self.dispatch_workspace_view(workspace);
                 if let Some(monitor) = monitor {
-                    eprintln!("Bwliss: overview created workspace {workspace} on {monitor}");
+                    atomical::log_prod!("Bwliss: overview created workspace {workspace} on {monitor}");
                 }
             }
             OverviewOutcome::Close => self.close_overview(),
@@ -514,7 +511,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.overview_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: overview render failed: {message}");
+                    atomical::log_error!("Bwliss: overview render failed: {message}");
                     self.overview_error = Some(message);
                 }
                 self.dirty_overview = false;
@@ -580,11 +577,11 @@ impl App {
                         self.dispatch_kit_move_window(window, to_workspace);
                         self.overview_ws_dirty.insert(to_workspace);
                         if let Some(monitor) = to_monitor {
-                            eprintln!("Bwliss: moved window {window} to workspace {to_workspace} on {monitor}");
+                            atomical::log_prod!("Bwliss: moved window {window} to workspace {to_workspace} on {monitor}");
                         }
                     }
                     DragOutcome::Swapped { a, b } => {
-                        eprintln!(
+                        atomical::log_prod!(
                             "Bwliss: swap window {a} with {b} is not supported by this Kit version"
                         );
                     }
@@ -653,13 +650,16 @@ impl App {
         if window == 0 {
             return;
         }
+        if self.send_shm_command(atomical::ShmCommand::focus_client(window)) {
+            return;
+        }
         match self.dock.focus_client(window) {
             DispatchOutcome::Queued | DispatchOutcome::AlreadyPending => {}
             DispatchOutcome::Unavailable => {
-                eprintln!("Bwliss: focus window {window} failed: Kit IPC is unavailable")
+                atomical::log_error!("Bwliss: focus window {window} failed: Kit IPC is unavailable")
             }
             DispatchOutcome::Failed => {
-                eprintln!("Bwliss: focus window {window} failed: could not start focus worker")
+                atomical::log_error!("Bwliss: focus window {window} failed: could not start focus worker")
             }
         }
     }

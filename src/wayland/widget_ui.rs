@@ -91,7 +91,7 @@ impl App {
         let board = match WidgetBoard::load_default() {
             Ok(board) => board,
             Err(err) => {
-                eprintln!("Bwliss: widgets: {err}");
+                atomical::log_prod!("Bwliss: widgets: {err}");
                 return;
             }
         };
@@ -142,7 +142,7 @@ impl App {
             // The desktop field still exists with nothing placed: the
             // empty-desktop menu and widget panel need a surface to open
             // from even on an empty board (Lucid's Desktop layer).
-            eprintln!(
+            atomical::log_prod!(
                 "Bwliss: widgets: {count} configured, none visible on this screen; desktop field only"
             );
         }
@@ -218,7 +218,7 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        eprintln!("Bwliss: widgets loaded {count} widget(s) from config");
+        atomical::log_prod!("Bwliss: widgets loaded {count} widget(s) from config");
         self.widgets = Some(WidgetRuntime {
             board,
             data,
@@ -241,7 +241,7 @@ impl App {
         });
         self.dirty_widgets = true;
         if let Err(err) = self.create_widget_surface() {
-            eprintln!("Bwliss: could not create widget layer surface: {err}");
+            atomical::log_error!("Bwliss: could not create widget layer surface: {err}");
             self.widgets = None;
             self.widget_surface = None;
             self.widget_sheets_surface = None;
@@ -354,7 +354,7 @@ impl App {
             WidgetAction::GithubProfile => {
                 if let Some(widgets) = self.widgets.as_ref() {
                     if crate::widget_layer::open_github_profile(&uid, &widgets.board) {
-                        eprintln!("Bwliss: opened GitHub profile from widget {uid}");
+                        atomical::log_prod!("Bwliss: opened GitHub profile from widget {uid}");
                     }
                 }
             }
@@ -466,7 +466,7 @@ impl App {
                     self.sync_widget_status();
                     self.mark_widgets_dirty();
                 } else {
-                    eprintln!("Bwliss: unknown timer control {control}");
+                    atomical::log_warn_i!("Bwliss: unknown timer control {control}");
                 }
             }
             WidgetAction::PhotoNext => {
@@ -478,12 +478,12 @@ impl App {
     pub(super) fn spawn_detached(&mut self, argv: &[String], what: &str) -> bool {
         match Self::spawn_application(argv, false) {
             Ok(child) => {
-                eprintln!("Bwliss: {what} (pid {})", child.id());
+                atomical::log_prod!("Bwliss: {what} (pid {})", child.id());
                 self.launched_children.push(child);
                 true
             }
             Err(err) => {
-                eprintln!("Bwliss: could not {what}: {err}");
+                atomical::log_error!("Bwliss: could not {what}: {err}");
                 false
             }
         }
@@ -502,7 +502,7 @@ impl App {
             Ok(mut child) => {
                 if let Some(mut stdin) = child.stdin.take() {
                     if stdin.write_all(text.as_bytes()).is_err() {
-                        eprintln!("Bwliss: wl-copy write failed");
+                        atomical::log_error!("Bwliss: wl-copy write failed");
                         return false;
                     }
                 }
@@ -510,7 +510,7 @@ impl App {
                 true
             }
             Err(err) => {
-                eprintln!("Bwliss: wl-copy unavailable: {err}");
+                atomical::log_error!("Bwliss: wl-copy unavailable: {err}");
                 false
             }
         }
@@ -580,7 +580,7 @@ impl App {
                     temperature_k: temperature,
                 });
                 if !ok {
-                    eprintln!("Bwliss: night light toggle failed to start");
+                    atomical::log_error!("Bwliss: night light toggle failed to start");
                 }
             }
             "sound" => {
@@ -590,7 +590,7 @@ impl App {
                     muted: on,
                 });
                 if !ok {
-                    eprintln!("Bwliss: sound toggle failed to start");
+                    atomical::log_error!("Bwliss: sound toggle failed to start");
                 }
             }
             "mic" => {
@@ -600,11 +600,11 @@ impl App {
                     muted: on,
                 });
                 if !ok {
-                    eprintln!("Bwliss: microphone toggle failed to start");
+                    atomical::log_error!("Bwliss: microphone toggle failed to start");
                 }
             }
             other => {
-                eprintln!("Bwliss: unknown widget toggle {other}");
+                atomical::log_warn_i!("Bwliss: unknown widget toggle {other}");
                 return;
             }
         }
@@ -704,7 +704,7 @@ impl App {
                     let _ = self.spawn_detached(&argv, "game mode setup");
                 }
                 None => {
-                    eprintln!(
+                    atomical::log_prod!(
                         "Bwliss: game mode requested for {} but no gameModeOnRun is configured",
                         game.name
                     );
@@ -716,7 +716,7 @@ impl App {
             format!("steam://rungameid/{}", game.id),
         ];
         if self.spawn_detached(&argv, &format!("launch game {}", game.name)) {
-            eprintln!("Bwliss: launched game {} ({})", game.name, game.id);
+            atomical::log_prod!("Bwliss: launched game {} ({})", game.name, game.id);
         }
     }
 
@@ -724,12 +724,12 @@ impl App {
         let pinned = match bwliss_shell::dock::load_pinned_default() {
             Ok(pinned) => pinned,
             Err(err) => {
-                eprintln!("Bwliss: could not load pinned apps for shortcut: {err}");
+                atomical::log_error!("Bwliss: could not load pinned apps for shortcut: {err}");
                 return;
             }
         };
         let Some(app) = pinned.get(index).cloned() else {
-            eprintln!("Bwliss: shortcut index {index} out of range");
+            atomical::log_prod!("Bwliss: shortcut index {index} out of range");
             return;
         };
         if app.app_id == files::APP_ID || app.id == files::APP_ID {
@@ -739,7 +739,7 @@ impl App {
             return;
         }
         if app.command.is_empty() {
-            eprintln!("Bwliss: shortcut {} has no launch command", app.name);
+            atomical::log_prod!("Bwliss: shortcut {} has no launch command", app.name);
             return;
         }
         self.motion.bounce_dock(&app.id);
@@ -752,11 +752,11 @@ impl App {
     pub(super) fn widget_palette_copy(&mut self, id: usize) {
         let theme = *self.motion.theme();
         let Some(hex) = crate::widget_layer::palette_hex_for(&theme, id) else {
-            eprintln!("Bwliss: unknown palette colour id {id}");
+            atomical::log_warn_i!("Bwliss: unknown palette colour id {id}");
             return;
         };
         if self.spawn_wl_copy(&hex) {
-            eprintln!("Bwliss: copied palette colour {hex}");
+            atomical::log_prod!("Bwliss: copied palette colour {hex}");
             self.mark_widgets_dirty();
         }
     }
@@ -800,14 +800,14 @@ impl App {
             .map(|inst| inst.opts.device_id.trim().to_string())
             .filter(|device| !device.is_empty());
         let Some(device) = device else {
-            eprintln!("Bwliss: phone action {key} skipped: no device selected");
+            atomical::log_prod!("Bwliss: phone action {key} skipped: no device selected");
             return;
         };
         if !device
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
         {
-            eprintln!("Bwliss: phone action {key} skipped: invalid device id");
+            atomical::log_error!("Bwliss: phone action {key} skipped: invalid device id");
             return;
         }
         let cli = |extra: &[&str]| -> Vec<String> {
@@ -847,34 +847,40 @@ impl App {
             }
             "share" => {
                 let device = device.clone();
-                let spawned = std::thread::Builder::new()
-                    .name("bwliss-phone-share".to_string())
-                    .spawn(move || {
-                        let Ok(out) = ProcessCommand::new("zenity")
-                            .args(["--file-selection", "--multiple", "--title=Send to phone"])
-                            .output()
-                        else {
-                            return;
-                        };
-                        if !out.status.success() {
-                            return;
-                        }
-                        let text = String::from_utf8_lossy(&out.stdout);
-                        for path in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-                            let _ = ProcessCommand::new("kdeconnect-cli")
-                                .args(["-d", &device, "--share", path])
-                                .stdin(Stdio::null())
-                                .stdout(Stdio::null())
-                                .stderr(Stdio::null())
-                                .spawn();
-                        }
-                    });
-                if spawned.is_err() {
-                    eprintln!("Bwliss: could not start phone file picker");
-                }
+                let picker_bin = std::env::current_exe()
+                    .ok()
+                    .map(|p| p.with_file_name("bwliss-files"))
+                    .filter(|p| p.is_file())
+                    .unwrap_or_else(|| PathBuf::from("bwliss-files"));
+                atomical::io_pool().submit(move || {
+                    let out = ProcessCommand::new(&picker_bin)
+                        .args(["--chooser", "--multiple", "--title", "Send to phone"])
+                        .output()
+                        .or_else(|_| {
+                            ProcessCommand::new("zenity")
+                                .args(["--file-selection", "--multiple", "--title=Send to phone"])
+                                .output()
+                        });
+                    let Ok(out) = out else {
+                        atomical::log_error!("Bwliss: could not start phone file picker");
+                        return;
+                    };
+                    if !out.status.success() {
+                        return;
+                    }
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    for path in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                        let _ = ProcessCommand::new("kdeconnect-cli")
+                            .args(["-d", &device, "--share", path])
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn();
+                    }
+                });
             }
             other => {
-                eprintln!("Bwliss: unknown phone action {other}");
+                atomical::log_warn_i!("Bwliss: unknown phone action {other}");
             }
         }
     }
@@ -1053,7 +1059,7 @@ impl App {
         if route.board_changed {
             if let Some(widgets) = self.widgets.as_mut() {
                 if let Err(err) = widgets.adapter.save_board(&widgets.board) {
-                    eprintln!("Bwliss: could not save widget layout: {err}");
+                    atomical::log_error!("Bwliss: could not save widget layout: {err}");
                 }
             }
             // Board edits are the lifecycle signal for the dock
@@ -1182,9 +1188,7 @@ impl App {
             if let Some(item) = self.desktop_icon_menu_item() {
                 let path = item.path.clone();
                 let app = app.to_owned();
-                let _ = std::thread::Builder::new()
-                    .name("bwliss-open-with".to_owned())
-                    .spawn(move || {
+                let _ = atomical::spawn_named("bwliss-open-with".to_owned(), move || {
                         let _ = ProcessCommand::new("gio")
                             .arg("launch")
                             .arg(&app)
@@ -1499,9 +1503,7 @@ impl App {
                 .unwrap_or_else(|| PathBuf::from("/"))
         };
         let dir_string = dir.to_string_lossy().into_owned();
-        let _ = std::thread::Builder::new()
-            .name("bwliss-open-terminal".to_owned())
-            .spawn(move || {
+        let _ = atomical::spawn_named("bwliss-open-terminal".to_owned(), move || {
                 let mut cmd = if which_program("xdg-terminal-exec") {
                     let mut c = ProcessCommand::new("xdg-terminal-exec");
                     c.arg(format!("--dir={dir_string}"));
@@ -1564,7 +1566,7 @@ impl App {
             .spawn()
         {
             Ok(child) => self.launched_children.push(child),
-            Err(err) => eprintln!("Bwliss: could not start bwliss-files: {err}"),
+            Err(err) => atomical::log_error!("Bwliss: could not start bwliss-files: {err}"),
         }
     }
 
@@ -1606,7 +1608,7 @@ impl App {
             };
             let target = dest.join(name);
             if target.exists() {
-                eprintln!(
+                atomical::log_prod!(
                     "Bwliss: {} already exists in {}",
                     name.to_string_lossy(),
                     dest.to_string_lossy()
@@ -1614,7 +1616,7 @@ impl App {
                 continue;
             }
             if move_path(path, &target).is_err() {
-                eprintln!("Bwliss: moving {} failed", path.to_string_lossy());
+                atomical::log_error!("Bwliss: moving {} failed", path.to_string_lossy());
             }
         }
         if let Some(widgets) = self.widgets.as_mut() {
@@ -1635,9 +1637,7 @@ impl App {
         for path in paths {
             command.arg(path);
         }
-        let _ = std::thread::Builder::new()
-            .name("bwliss-open-with".to_owned())
-            .spawn(move || {
+        let _ = atomical::spawn_named("bwliss-open-with".to_owned(), move || {
                 let _ = command
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
@@ -1675,11 +1675,11 @@ impl App {
         match command.status() {
             Ok(status) if status.success() => {}
             Ok(status) => {
-                eprintln!("Bwliss: gio trash exited {status}; desktop icon left in place");
+                atomical::log_prod!("Bwliss: gio trash exited {status}; desktop icon left in place");
                 return;
             }
             Err(err) => {
-                eprintln!("Bwliss: could not run gio trash: {err}");
+                atomical::log_error!("Bwliss: could not run gio trash: {err}");
                 return;
             }
         }
@@ -1705,7 +1705,7 @@ impl App {
                 Err(err) => Err(err),
             };
             if let Err(err) = result {
-                eprintln!("Bwliss: deleting {} failed: {err}", path.to_string_lossy());
+                atomical::log_error!("Bwliss: deleting {} failed: {err}", path.to_string_lossy());
             }
         }
         if let Some(widgets) = self.widgets.as_mut() {
@@ -2088,7 +2088,7 @@ impl App {
                 }
             };
             if !sent {
-                eprintln!("Bwliss: could not dispatch desktop media action");
+                atomical::log_error!("Bwliss: could not dispatch desktop media action");
             }
         }
         if let Some((uid, action)) = pending_action {
@@ -2750,14 +2750,14 @@ impl App {
                 self.widget_render_error = None;
                 if !self.widgets_presented_logged {
                     self.widgets_presented_logged = true;
-                    eprintln!("Bwliss: widgets first frame presented");
+                    atomical::log_prod!("Bwliss: widgets first frame presented");
                 }
             }
             Some(Ok(RenderOutcome::Deferred)) | None => {}
             Some(Err(err)) => {
                 let message = err.to_string();
                 if self.widget_render_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: widgets render failed: {message}");
+                    atomical::log_error!("Bwliss: widgets render failed: {message}");
                     self.widget_render_error = Some(message);
                 }
                 self.dirty_widgets = false;

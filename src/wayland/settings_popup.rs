@@ -108,7 +108,7 @@ impl App {
         let positioner = match XdgPositioner::new(&self.xdg_shell) {
             Ok(positioner) => positioner,
             Err(err) => {
-                eprintln!("Bwliss: settings popup positioner: {err}");
+                atomical::log_prod!("Bwliss: settings popup positioner: {err}");
                 return;
             }
         };
@@ -145,7 +145,7 @@ impl App {
                     origin,
                 });
             }
-            Err(err) => eprintln!("Bwliss: settings popup create failed ({err})"),
+            Err(err) => atomical::log_error!("Bwliss: settings popup create failed ({err})"),
         }
     }
 
@@ -318,13 +318,13 @@ impl App {
                     ) {
                         Ok(target) => popup.target = Some(target),
                         Err(err) => {
-                            eprintln!("Bwliss: settings popup target: {err}");
+                            atomical::log_prod!("Bwliss: settings popup target: {err}");
                             popup.failed = true;
                         }
                     }
                 }
                 Err(err) => {
-                    eprintln!("Bwliss: settings popup surface: {err}");
+                    atomical::log_prod!("Bwliss: settings popup surface: {err}");
                     popup.failed = true;
                 }
             }
@@ -341,7 +341,7 @@ impl App {
             match self.renderer.render_layers(target, &[&scene, &rows]) {
                 Ok(RenderOutcome::Presented) => popup.dirty = false,
                 Ok(RenderOutcome::Deferred) => {}
-                Err(err) => eprintln!("Bwliss: settings popup render: {err}"),
+                Err(err) => atomical::log_prod!("Bwliss: settings popup render: {err}"),
             }
         }
         self.settings_popup = Some(popup);

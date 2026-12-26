@@ -197,7 +197,7 @@ impl App {
                 Err(_) => match self.create_full_overlay_surface("bwliss-lock") {
                     Ok(surface) => LockscreenSurface::Layer(surface),
                     Err(err) => {
-                        eprintln!("Bwliss: could not create lock surface: {err}");
+                        atomical::log_error!("Bwliss: could not create lock surface: {err}");
                         return;
                     }
                 },
@@ -239,7 +239,7 @@ impl App {
         }
         self.idle.set_locked(true);
         self.dirty_lockscreen = true;
-        eprintln!("Bwliss: lockscreen locked");
+        atomical::log_prod!("Bwliss: lockscreen locked");
     }
 
     pub(super) fn destroy_lockscreen(&mut self) {
@@ -289,7 +289,7 @@ impl App {
                     return;
                 }
                 Err(err) => {
-                    eprintln!("Bwliss: unlock reveal overlay skipped: {err}");
+                    atomical::log_prod!("Bwliss: unlock reveal overlay skipped: {err}");
                 }
             }
         }
@@ -398,7 +398,7 @@ impl App {
         changed |= tick.changed;
         if tick.released {
             self.destroy_lockscreen();
-            eprintln!("Bwliss: lockscreen released");
+            atomical::log_prod!("Bwliss: lockscreen released");
             return;
         }
         if changed || caret_changed {
@@ -551,7 +551,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.lockscreen_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: lockscreen render failed: {message}");
+                    atomical::log_error!("Bwliss: lockscreen render failed: {message}");
                     self.lockscreen_error = Some(message);
                 }
                 self.dirty_lockscreen = false;
@@ -740,12 +740,12 @@ impl App {
                 IdleAction::DpmsOn => self.run_idle_dpms(false),
                 IdleAction::Suspend => {
                     if !status::send_system_power_action(status::SystemPowerAction::Suspend) {
-                        eprintln!("Bwliss: idle suspend could not start systemctl");
+                        atomical::log_error!("Bwliss: idle suspend could not start systemctl");
                     }
                 }
                 IdleAction::Notify => {
                     if let Some(notice) = self.idle.last_notice.clone() {
-                        eprintln!("Bwliss: idle: {notice}");
+                        atomical::log_prod!("Bwliss: idle: {notice}");
                     }
                 }
             }
@@ -843,26 +843,134 @@ impl App {
         if self.atomical_reader.is_some() {
             return;
         }
-        if now.saturating_duration_since(self.atomical_reopen_at) < Duration::from_secs(2) {
+        if now.saturating_duration_since(self.atomical_reopen_at) < Duration::from_secs(1) {
             return;
         }
         self.atomical_reopen_at = now;
-        self.atomical_reader = atomical::SharedStateReader::open_default();
+        if let Some(reader) = atomical::SharedStateReader::open_default() {
+            let snap = reader.read();
+            if snap.is_compositor_alive() {
+                self.atomical_reader = Some(reader);
+                self.atomical_ctl = atomical::ControlChannel::open_or_create_default();
+                self.atomical_last_seq_version = u64::MAX;
+                self.atomical_last_workspace_rev = u64::MAX;
+                self.atomical_last_client_rev = u64::MAX;
+                self.atomical_last_osd_seq = snap.osd_event_seq;
+                self.atomical_last_genie_seq = snap.genie_done_seq;
+                self.atomical_last_compositor_pid = snap.compositor_pid;
+                self.atomical_shm_live = true;
+                self.workspaces.set_paused(true);
+                self.dock.set_paused(true);
+            }
+        }
+    }
+
+    /// Sends one command directly to KitWM via the lock-free SHM control ring.
+    pub(super) fn send_shm_command(&mut self, cmd: atomical::ShmCommand) -> bool {
+        if !self.atomical_shm_live {
+            return false;
+        }
+        if self.atomical_ctl.is_none() {
+            self.atomical_ctl = atomical::ControlChannel::open_or_create_default();
+        }
+        self.atomical_ctl
+            .as_ref()
+            .is_some_and(|ctl| ctl.push(cmd))
+    }
+
+    /// Lock-free `&self` variant for methods that do not need mutable `App` access.
+    pub(super) fn try_send_shm_command(&self, cmd: atomical::ShmCommand) -> bool {
+        self.atomical_shm_live
+            && self
+                .atomical_ctl
+                .as_ref()
+                .is_some_and(|ctl| ctl.push(cmd))
     }
 
     pub(super) fn poll_atomical_activity(&mut self) {
         let Some(reader) = self.atomical_reader.as_ref() else {
             return;
         };
-        let snap = reader.read();
-        if !snap.is_compositor_alive() {
-            self.atomical_reader = None;
+        let now = Instant::now();
+        let current_ver = reader.version();
+        if current_ver == self.atomical_last_seq_version {
+            if now.saturating_duration_since(self.atomical_alive_checked) >= Duration::from_secs(2)
+            {
+                self.atomical_alive_checked = now;
+                let snap = reader.read();
+                if !snap.is_compositor_alive() {
+                    self.disconnect_atomical_shm();
+                }
+            }
             return;
         }
-        if snap.client_rev != self.atomical_last_client_rev {
+        let Some((ver, snap)) = reader.read_if_newer(self.atomical_last_seq_version) else {
+            return;
+        };
+        if !snap.is_compositor_alive() {
+            self.disconnect_atomical_shm();
+            return;
+        }
+        self.atomical_last_seq_version = ver;
+        self.atomical_alive_checked = now;
+        if !self.atomical_shm_live {
+            self.atomical_shm_live = true;
+            self.workspaces.set_paused(true);
+            self.dock.set_paused(true);
+        }
+        if snap.compositor_pid != self.atomical_last_compositor_pid {
+            self.atomical_last_compositor_pid = snap.compositor_pid;
+            self.atomical_ctl = atomical::ControlChannel::open_or_create_default();
+            self.atomical_last_workspace_rev = u64::MAX;
+            self.atomical_last_client_rev = u64::MAX;
+            self.atomical_last_osd_seq = snap.osd_event_seq;
+            self.atomical_last_genie_seq = snap.genie_done_seq;
+        }
+
+        if snap.workspace_rev != self.atomical_last_workspace_rev
+            || snap.client_rev != self.atomical_last_client_rev
+        {
+            self.atomical_last_workspace_rev = snap.workspace_rev;
             self.atomical_last_client_rev = snap.client_rev;
+            let monitors = shm_workspaces_to_monitors(&snap);
+            self.apply_workspace_update(WorkspaceUpdate::Snapshot(monitors));
+            let clients = shm_clients_to_kit_clients(&snap);
+            self.apply_kit_windows(clients);
+            let dock_items =
+                bwliss_shell::dock::build_dock_items(self.dock.pinned(), &self.kit_windows);
+            self.dock.sync_items(dock_items.clone());
+            self.apply_dock_snapshot(dock_items);
             self.dirty_bar = true;
         }
+
+        let kb_raw = snap.kb_layout_str();
+        if !kb_raw.is_empty() {
+            let layout = Some(kb_raw.to_owned());
+            if layout != self.keyboard_layout {
+                let show_osd = self.keyboard_layout.is_some();
+                self.keyboard_layout = layout.clone();
+                self.dirty_bar = true;
+                if show_osd {
+                    if let Some(label) = layout.as_deref() {
+                        self.show_osd(OsdModel::keyboard_layout(label));
+                    }
+                }
+            }
+        }
+
+        if snap.genie_done_seq > self.atomical_last_genie_seq {
+            let done_events = snap.genie_done_since(self.atomical_last_genie_seq);
+            self.atomical_last_genie_seq = snap.genie_done_seq;
+            for ev in done_events {
+                let done = GenieDone {
+                    id: ev.client_id,
+                    app_id: ev.app_id_str().to_owned(),
+                    restore: ev.restore != 0,
+                };
+                self.handle_genie_done(&done);
+            }
+        }
+
         if snap.osd_event_seq > self.atomical_last_osd_seq {
             let events = snap.osd_events_since(self.atomical_last_osd_seq);
             self.atomical_last_osd_seq = snap.osd_event_seq;
@@ -881,6 +989,18 @@ impl App {
             if !actions.is_empty() {
                 self.execute_idle_actions(actions);
             }
+        }
+    }
+
+    fn disconnect_atomical_shm(&mut self) {
+        self.atomical_reader = None;
+        self.atomical_ctl = None;
+        self.atomical_shm_live = false;
+        self.atomical_last_seq_version = u64::MAX;
+        self.workspaces.set_paused(false);
+        self.dock.set_paused(false);
+        if self.window_events.is_none() {
+            self.window_events = start_window_poller();
         }
     }
 
@@ -978,6 +1098,74 @@ pub(super) fn lockscreen_network_label(
     } else {
         network.label.clone()
     }
+}
+
+pub(super) fn shm_workspaces_to_monitors(
+    snap: &atomical::CompositorSnapshot,
+) -> Vec<bwliss_shell::kit::MonitorWorkspaces> {
+    let count = snap.tag_count.clamp(1, 31);
+    let mut workspaces = Vec::with_capacity(count as usize);
+    for id in 1..=count {
+        let bit = 1u32 << (id - 1);
+        workspaces.push(bwliss_shell::kit::Workspace {
+            id,
+            focused: (snap.active_tags_mask & bit) != 0,
+            occupied: (snap.occupied_tags_mask & bit) != 0,
+        });
+    }
+    let monitor = {
+        let raw = snap.monitor_name_str();
+        if raw.is_empty() {
+            "primary".to_owned()
+        } else {
+            raw.to_owned()
+        }
+    };
+    vec![bwliss_shell::kit::MonitorWorkspaces {
+        monitor,
+        workspaces,
+    }]
+}
+
+pub(super) fn shm_clients_to_kit_clients(
+    snap: &atomical::CompositorSnapshot,
+) -> Vec<bwliss_shell::kit::KitClient> {
+    let tag_count = snap.tag_count.clamp(1, 31);
+    snap.clients_slice()
+        .iter()
+        .map(|c| {
+            let mut tags = Vec::new();
+            if c.is_scratchpad() {
+                tags.push(0);
+            } else {
+                for id in 1..=tag_count {
+                    if (c.tags_mask & (1u32 << (id - 1))) != 0 {
+                        tags.push(id);
+                    }
+                }
+            }
+            let app_id = c.app_id_str();
+            let title = c.title_str();
+            let monitor = c.monitor_str();
+            bwliss_shell::kit::KitClient {
+                id: c.id,
+                app_id: (!app_id.is_empty()).then(|| app_id.to_owned()),
+                title: (!title.is_empty()).then(|| title.to_owned()),
+                pid: (c.pid != 0).then_some(c.pid),
+                minimized: c.is_minimized(),
+                focused: c.is_focused(),
+                floating: c.is_floating(),
+                fullscreen: c.is_fullscreen(),
+                monitor: (!monitor.is_empty()).then(|| monitor.to_owned()),
+                tags,
+                x: c.x,
+                y: c.y,
+                width: c.width,
+                height: c.height,
+                z_order: Some(c.z_order),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

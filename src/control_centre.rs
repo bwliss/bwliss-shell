@@ -1207,26 +1207,42 @@ mod tests {
             hit_control_centre_target(&model, &layout, preset.1.cx(), preset.1.cy()),
             ControlCentreTarget::Studio(StudioAction::Preset(PanelPreset::Pair))
         );
-        let row = studio.block_rows[0];
+        let insp = studio.inspector.as_ref().expect("selected block inspector");
         assert_eq!(
-            hit_control_centre_target(&model, &layout, row.up.cx(), row.up.cy()),
+            hit_control_centre_target(&model, &layout, insp.up.cx(), insp.up.cy()),
             ControlCentreTarget::Studio(StudioAction::MoveBlockUp(0))
         );
         assert_eq!(
-            hit_control_centre_target(&model, &layout, row.down.cx(), row.down.cy()),
+            hit_control_centre_target(&model, &layout, insp.down.cx(), insp.down.cy()),
             ControlCentreTarget::Studio(StudioAction::MoveBlockDown(0))
         );
         assert_eq!(
-            hit_control_centre_target(&model, &layout, row.lie.cx(), row.lie.cy()),
+            hit_control_centre_target(&model, &layout, insp.lie.cx(), insp.lie.cy()),
             ControlCentreTarget::Studio(StudioAction::ToggleLie(0))
-        );
-        assert_eq!(
-            hit_control_centre_target(&model, &layout, studio.add_tile.cx(), studio.add_tile.cy()),
-            ControlCentreTarget::Studio(StudioAction::AddCustomTile)
         );
         assert_eq!(
             hit_control_centre_target(&model, &layout, studio.reset.cx(), studio.reset.cy()),
             ControlCentreTarget::Studio(StudioAction::ResetLayout)
+        );
+        // Switch to Tiles tab and hit + Custom tile.
+        let tiles_tab = studio.tab_buttons[1].1;
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, tiles_tab.cx(), tiles_tab.cy()),
+            ControlCentreTarget::Studio(StudioAction::SetTab(StudioTab::Tiles))
+        );
+        model.activate_target(ControlCentreTarget::Studio(StudioAction::SetTab(
+            StudioTab::Tiles,
+        )));
+        let tiles_layout = control_centre_layout(&model, &look);
+        let tiles_studio = tiles_layout.subview.studio.as_ref().unwrap();
+        assert_eq!(
+            hit_control_centre_target(
+                &model,
+                &tiles_layout,
+                tiles_studio.add_tile.cx(),
+                tiles_studio.add_tile.cy()
+            ),
+            ControlCentreTarget::Studio(StudioAction::AddCustomTile)
         );
         // Back button returns to main.
         assert_eq!(
@@ -1238,6 +1254,23 @@ mod tests {
             ),
             ControlCentreTarget::Back
         );
+    }
+
+    #[test]
+    fn studio_undo_redo_and_bento_reflow_work() {
+        let mut model = sample_model();
+        model.open_view(ControlCentreView::Studio);
+        let original = model.panel.clone();
+        model.activate_target(ControlCentreTarget::Studio(StudioAction::Preset(
+            PanelPreset::Wide,
+        )));
+        assert_ne!(model.panel, original);
+        assert_eq!(model.studio_undo.len(), 1);
+        model.activate_target(ControlCentreTarget::Studio(StudioAction::Undo));
+        assert_eq!(model.panel, original);
+        assert_eq!(model.studio_redo.len(), 1);
+        model.activate_target(ControlCentreTarget::Studio(StudioAction::Redo));
+        assert!(!model.panel.spot(ControlCentreBlockKind::Sliders).lie);
     }
 
     #[test]

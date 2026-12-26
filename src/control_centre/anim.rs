@@ -267,8 +267,9 @@ fn extra_slider_ids(model: &ControlCentreModel) -> Vec<ControlCentreSlider> {
     ids
 }
 
-/// Persistent animation state for Control Centre sliders and toggle tiles.
-#[derive(Clone, Debug, PartialEq)]
+/// Persistent animation state for Control Centre sliders, toggle tiles,
+/// and the PanelStudio spring-animated Bento canvas.
+#[derive(Clone, Debug)]
 pub struct ControlCentreAnim {
     pub sliders: [CcSliderAnim; 2],
     /// Animated state for mic/stream/warmth sliders, keyed by slider id.
@@ -315,6 +316,8 @@ pub struct ControlCentreAnim {
     pub password_reveal: CcScalar,
     /// Spring-driven press morph `0..=1` for the currently pressed Wi-Fi/BT row.
     pub network_row_press: CcScalar,
+    /// Per-block spatial & elevation springs for the PanelStudio Bento canvas.
+    pub studio_board: glint::bento::BentoSpringBoard,
 }
 
 impl ControlCentreAnim {
@@ -382,6 +385,7 @@ impl ControlCentreAnim {
             media_btn_scale_vel: [0.0; 3],
             media_seek_hot: 0.0,
             media_scrub: None,
+            studio_board: glint::bento::BentoSpringBoard::new(),
         }
     }
 
@@ -453,6 +457,34 @@ impl ControlCentreAnim {
             && !self.ripple_active()
             && !self.password_reveal.is_animating()
             && !self.network_row_press.is_animating()
+            && !self.studio_board.is_animating()
+    }
+
+    /// Synchronizes and steps the PanelStudio Bento spring board against the
+    /// latest layout targets.
+    pub fn advance_studio_board(
+        &mut self,
+        model: &ControlCentreModel,
+        layout: &ControlCentreLayout,
+        dt: f32,
+        reduced: bool,
+    ) -> bool {
+        let Some(studio) = layout.subview.studio.as_ref() else {
+            return false;
+        };
+        let targets: Vec<(u64, [f32; 4])> = studio
+            .grid_cells
+            .iter()
+            .map(|(index, rect)| (*index as u64, [rect.x, rect.y, rect.w, rect.h]))
+            .collect();
+        let selected = model.studio_selected.map(|i| i as u64);
+        let dragging = model
+            .studio_drag
+            .filter(|d| d.activated)
+            .map(|d| d.id);
+        self.studio_board
+            .sync_targets(&targets, selected, dragging, reduced);
+        self.studio_board.step(dt)
     }
 
     pub fn slider_index(kind: SliderKind) -> usize {
@@ -493,10 +525,10 @@ impl ControlCentreAnim {
         reduced: bool,
     ) -> bool {
         if reduced {
-            let next = Self::snap(model);
-            let changed = *self != next;
+            let mut next = Self::snap(model);
+            next.studio_board = self.studio_board.clone();
             *self = next;
-            return changed;
+            return false;
         }
         let mut active = false;
         let tile_dur = (look.ms(240.0) / 1000.0).max(0.0);
@@ -697,6 +729,10 @@ impl ControlCentreAnim {
         }
         if ripple_finished {
             self.ripple = None;
+        }
+        if model.view == ControlCentreView::Studio {
+            let layout = super::control_centre_layout(model, look);
+            active |= self.advance_studio_board(model, &layout, dt, reduced);
         }
         active
     }

@@ -124,7 +124,7 @@ impl App {
         let now = Instant::now();
         if self.osd.is_none() {
             if let Err(err) = self.ensure_osd_surface(model, now, true) {
-                eprintln!("Bwliss: could not create OSD surface: {err}");
+                atomical::log_error!("Bwliss: could not create OSD surface: {err}");
                 return;
             }
         } else {
@@ -194,7 +194,7 @@ impl App {
         drop(old.layer);
 
         if let Err(err) = self.ensure_osd_surface(model, started, true) {
-            eprintln!("Bwliss: could not raise OSD above launcher: {err}");
+            atomical::log_error!("Bwliss: could not raise OSD above launcher: {err}");
             self.dirty_osd = false;
             return;
         }
@@ -478,7 +478,7 @@ impl App {
             Err(err) => {
                 let message = err.to_string();
                 if self.osd_error.as_deref() != Some(message.as_str()) {
-                    eprintln!("Bwliss: OSD render failed: {message}");
+                    atomical::log_error!("Bwliss: OSD render failed: {message}");
                     self.osd_error = Some(message);
                 }
                 self.dirty_osd = false;
@@ -510,7 +510,7 @@ impl App {
             OsdKind::Microphone => status::AudioTarget::Source,
             OsdKind::Brightness => {
                 if !send_brightness_percent(value) {
-                    eprintln!("Bwliss: OSD: could not start brightnessctl");
+                    atomical::log_error!("Bwliss: OSD: could not start brightnessctl");
                 }
                 return;
             }
@@ -520,7 +520,7 @@ impl App {
                     if crate::osd::write_kbd_backlight(&state.path, level) {
                         state.level = level;
                     } else {
-                        eprintln!("Bwliss: OSD: could not write keyboard backlight");
+                        atomical::log_error!("Bwliss: OSD: could not write keyboard backlight");
                     }
                 }
                 return;
@@ -533,7 +533,7 @@ impl App {
         };
         let percent = value.min(100);
         if !enqueue_osd_audio_command(target, percent, unmute) {
-            eprintln!(
+            atomical::log_error!(
                 "Bwliss: OSD: could not start wpctl for {}",
                 kind.label().to_lowercase()
             );
@@ -833,9 +833,7 @@ fn enqueue_osd_audio_command(target: status::AudioTarget, percent: u8, unmute: b
             let pending: Arc<Mutex<Option<(status::AudioTarget, u8, bool)>>> =
                 Arc::new(Mutex::new(None));
             let thread_pending = Arc::clone(&pending);
-            std::thread::Builder::new()
-                .name("bwliss-osd-audio".to_owned())
-                .spawn(move || {
+            atomical::spawn_named("bwliss-osd-audio".to_owned(), move || {
                     while wake_rx.recv().is_ok() {
                         loop {
                             let next = {
