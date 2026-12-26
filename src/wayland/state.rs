@@ -121,6 +121,17 @@ pub struct SettingsState {
     /// instead of re-centring under the pointer and jumping.
     pub wallpaper_sb_drag: Option<WallpaperScrollbarDrag>,
     pub keybinds: crate::render::paint::KeybindsUiModel,
+    pub health_checks: Vec<bwliss_shell::health::HealthCheck>,
+    pub health_loading: bool,
+    pub health_fixing: Option<bwliss_shell::health::HealthFix>,
+    pub health_loaded: bool,
+    pub health_rx: Option<
+        std::sync::mpsc::Receiver<(
+            Option<bwliss_shell::health::HealthFix>,
+            Option<Result<String, String>>,
+            Vec<bwliss_shell::health::HealthCheck>,
+        )>,
+    >,
 }
 
 /// Click-and-drag state for the wallpaper picker strip: a press that

@@ -3,6 +3,40 @@
 
 use super::*;
 
+pub(super) fn expected_kit_pid() -> Option<u32> {
+    let raw = std::env::var("KIT_INSTANCE_SIGNATURE").ok()?;
+    let name = std::path::Path::new(&raw).file_name()?.to_str()?;
+    name.strip_prefix("kit-")?.strip_suffix(".sock")?.parse().ok()
+}
+
+pub(super) fn open_atomical_reader() -> Option<atomical::SharedStateReader> {
+    let expected = expected_kit_pid();
+    let matches_compositor = |reader: &atomical::SharedStateReader| {
+        let snap = reader.read();
+        snap.is_compositor_alive() && expected.is_none_or(|pid| snap.compositor_pid == pid)
+    };
+    if let Ok(display) = std::env::var("WAYLAND_DISPLAY") {
+        if let Some(reader) = atomical::SharedStateReader::open_for_display(&display) {
+            if matches_compositor(&reader) {
+                return Some(reader);
+            }
+        }
+    }
+    let reader = atomical::SharedStateReader::open_default()?;
+    matches_compositor(&reader).then_some(reader)
+}
+
+pub(super) fn open_atomical_ctl() -> Option<atomical::ControlChannel> {
+    if let Ok(display) = std::env::var("WAYLAND_DISPLAY") {
+        let has_scoped = atomical::state_path_for(&display).is_some_and(|p| p.exists())
+            || atomical::control_path_for(&display).is_some_and(|p| p.exists());
+        if has_scoped {
+            return atomical::ControlChannel::open_or_create_for_display(&display);
+        }
+    }
+    atomical::ControlChannel::open_or_create_default()
+}
+
 impl App {
     // -----------------------------------------------------------------
     // Lock screen, PAM and idle daemon
@@ -263,13 +297,8 @@ impl App {
                 Ok(surface) => {
                     surface
                         .layer
-                        .set_keyboard_interactivity(KeyboardInteractivity::None);
-                    if let Ok(region) = Region::new(&self.compositor_state) {
-                        surface
-                            .layer
-                            .wl_surface()
-                            .set_input_region(Some(region.wl_region()));
-                    }
+                        .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+                    surface.layer.wl_surface().set_input_region(None);
                     surface.layer.commit();
                     let mut state = crate::loading::LoadingState::new(0);
                     state.mark_ready(0);
@@ -849,11 +878,11 @@ impl App {
             return;
         }
         self.atomical_reopen_at = now;
-        if let Some(reader) = atomical::SharedStateReader::open_default() {
+        if let Some(reader) = open_atomical_reader() {
             let snap = reader.read();
             if snap.is_compositor_alive() {
                 self.atomical_reader = Some(reader);
-                self.atomical_ctl = atomical::ControlChannel::open_or_create_default();
+                self.atomical_ctl = open_atomical_ctl();
                 self.atomical_last_seq_version = u64::MAX;
                 self.atomical_last_workspace_rev = u64::MAX;
                 self.atomical_last_client_rev = u64::MAX;
@@ -873,7 +902,7 @@ impl App {
             return false;
         }
         if self.atomical_ctl.is_none() {
-            self.atomical_ctl = atomical::ControlChannel::open_or_create_default();
+            self.atomical_ctl = open_atomical_ctl();
         }
         self.atomical_ctl
             .as_ref()
@@ -922,7 +951,7 @@ impl App {
         }
         if snap.compositor_pid != self.atomical_last_compositor_pid {
             self.atomical_last_compositor_pid = snap.compositor_pid;
-            self.atomical_ctl = atomical::ControlChannel::open_or_create_default();
+            self.atomical_ctl = open_atomical_ctl();
             self.atomical_last_workspace_rev = u64::MAX;
             self.atomical_last_client_rev = u64::MAX;
             self.atomical_last_osd_seq = snap.osd_event_seq;

@@ -1791,12 +1791,10 @@ impl KeyboardHandler for App {
             self.lockscreen_key(&event);
             return;
         }
-        if self
-            .loading
-            .as_ref()
-            .is_some_and(|overlay| overlay.onboarding.is_some())
-        {
-            self.onboarding_key(&event);
+        if let Some(overlay) = self.loading.as_ref() {
+            if overlay.onboarding.is_some() {
+                self.onboarding_key(&event);
+            }
             return;
         }
         if self
@@ -2147,9 +2145,27 @@ impl PointerHandler for App {
                     }
                 }
             }
-            let shape = if matches!(event.kind, PointerEventKind::Leave { .. }) {
+            if matches!(event.kind, PointerEventKind::Leave { .. }) {
+                if matches!(surface_kind, SurfaceKind::Other)
+                    && self
+                        .loading
+                        .as_ref()
+                        .is_some_and(|o| o.onboarding.is_some() && o.surface.layer.wl_surface() == &event.surface)
+                {
+                    if let Some(ob) = self.loading.as_mut().and_then(|o| o.onboarding.as_mut()) {
+                        ob.on_pointer_leave();
+                    }
+                }
                 self.current_cursor_shape = None;
                 continue;
+            }
+            let shape = if matches!(surface_kind, SurfaceKind::Other)
+                && self
+                    .loading
+                    .as_ref()
+                    .is_some_and(|o| o.onboarding.is_some() && o.surface.layer.wl_surface() == &event.surface)
+            {
+                self.desired_onboarding_cursor_shape()
             } else {
                 self.desired_cursor_shape(surface_kind)
             };
@@ -2159,6 +2175,38 @@ impl PointerHandler for App {
 }
 
 impl App {
+    pub(super) fn desired_onboarding_cursor_shape(
+        &self,
+    ) -> wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape {
+        use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
+        let Some(ob) = self.loading.as_ref().and_then(|o| o.onboarding.as_ref()) else {
+            return Shape::Default;
+        };
+        if ob.fixing.is_some() || ob.matugen_generating {
+            Shape::Progress
+        } else if ob.active_slider.is_some()
+            || matches!(ob.hover, Some(crate::onboarding::OnboardingHit::Slider(..)))
+        {
+            Shape::EwResize
+        } else if ob.hover.is_some() {
+            Shape::Pointer
+        } else {
+            Shape::Default
+        }
+    }
+
+    pub(super) fn sync_onboarding_cursor_shape(&mut self) {
+        if !self.loading.as_ref().is_some_and(|o| o.onboarding.is_some()) {
+            return;
+        }
+        let Some(pointer) = self.pointer.clone() else {
+            return;
+        };
+        let qh = self.qh.clone();
+        let shape = self.desired_onboarding_cursor_shape();
+        self.set_cursor_shape(&pointer, &qh, shape);
+    }
+
     pub(super) fn sync_settings_cursor_shape(&mut self) {
         if !self.settings_is_visible() {
             return;
@@ -2233,7 +2281,15 @@ impl App {
                     Shape::Default
                 }
             }
-            SurfaceKind::Settings => match self.settings.as_ref().and_then(|s| s.hover.as_ref()) {
+            SurfaceKind::Settings => {
+                if self
+                    .settings
+                    .as_ref()
+                    .is_some_and(|s| s.health_loading || s.health_fixing.is_some())
+                {
+                    return Shape::Progress;
+                }
+                match self.settings.as_ref().and_then(|s| s.hover.as_ref()) {
                 Some(SettingsHit::SearchFocus | SettingsHit::PrefFontSearch(_)) => Shape::Text,
                 Some(SettingsHit::KeybindsFilterInput) => {
                     if self
@@ -2264,7 +2320,8 @@ impl App {
                 }
                 Some(_) => Shape::Pointer,
                 None => Shape::Default,
-            },
+                }
+            }
             SurfaceKind::ControlCentre => {
                 let Some(cc) = self.control_centre.as_ref() else {
                     return Shape::Default;

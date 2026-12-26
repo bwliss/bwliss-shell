@@ -543,8 +543,13 @@ impl App {
         }
 
         // Onboarding runs explicitly AFTER the loading exit fade and strictly
-        // BEFORE the 3D multi-plane desktop reveal.
-        if frame.done && black_presented && !has_reveal {
+        // BEFORE the 3D multi-plane desktop reveal (or immediately when reopened
+        // from Settings → About).
+        let ob_active_now = self
+            .loading
+            .as_ref()
+            .is_some_and(|o| o.onboarding.is_some());
+        if (ob_active_now || (frame.done && black_presented)) && !has_reveal {
             let from_unlock = self
                 .loading
                 .as_ref()
@@ -562,6 +567,9 @@ impl App {
             }
             if self.loading.as_ref().is_some_and(|o| o.onboarding.is_some()) {
                 self.poll_onboarding_thumbs();
+                self.poll_onboarding_palette();
+                self.poll_onboarding_fix();
+                self.poll_onboarding_folder();
                 let finished = self
                     .loading
                     .as_mut()
@@ -571,7 +579,6 @@ impl App {
                     self.finish_onboarding(exit);
                     return;
                 }
-                let theme = self.motion.theme().clone();
                 let outcome = {
                     let Some(overlay) = self.loading.as_mut() else {
                         return;
@@ -582,8 +589,9 @@ impl App {
                     let Some(ob) = overlay.onboarding.as_mut() else {
                         return;
                     };
-                    let scene = ob.build_scene(&theme, width, height);
-                    self.renderer.render(target, &scene)
+                    let layers = ob.build_layers(width, height);
+                    let refs: Vec<&Scene> = layers.iter().collect();
+                    self.renderer.render_layers(target, &refs)
                 };
                 if let Err(err) = outcome {
                     atomical::log_error!("Bwliss: onboarding render failed: {err}");

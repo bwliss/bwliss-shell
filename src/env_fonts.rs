@@ -998,6 +998,135 @@ pub fn apply_theme_settings_real(
     })
 }
 
+/// Icon theme lookup order for Bwliss Shell surfaces: user's chosen
+/// `envIconTheme` first, then standard fallbacks (`hicolor`, `Adwaita`).
+pub fn preferred_icon_themes(extra: &Map<String, Value>) -> Vec<String> {
+    let mut list = Vec::new();
+    let chosen = extra
+        .get("envIconTheme")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(theme) = chosen {
+        list.push(theme.to_owned());
+    } else {
+        list.push("MacTahoe-dark".to_owned());
+        list.push("MacTahoe".to_owned());
+    }
+    for fallback in ["hicolor", "Adwaita"] {
+        if !list.iter().any(|existing| existing == fallback) {
+            list.push(fallback.to_owned());
+        }
+    }
+    list
+}
+
+/// Applies an explicitly chosen icon theme to GTK 2/3/4, gsettings,
+/// qt5ct/qt6ct, and KDE globals so both GTK and Qt apps pick it up.
+pub fn apply_explicit_icon_theme(
+    theme: &str,
+    home: &Path,
+    set_gsettings: &mut dyn FnMut(&str, &str),
+) -> Vec<&'static str> {
+    let theme = theme.trim();
+    if theme.is_empty() {
+        return Vec::new();
+    }
+    let mut touched = Vec::new();
+    set_gsettings("icon-theme", theme);
+    touched.push("gsettings");
+
+    for (path, name) in [
+        (gtk3_settings_path(home), "gtk3"),
+        (gtk4_settings_path(home), "gtk4"),
+    ] {
+        if ini_set_file(&path, "Settings", &[("gtk-icon-theme-name", theme)]) {
+            touched.push(name);
+        }
+    }
+    let gtk2_val = format!("\"{theme}\"");
+    if gtk2_set_file(&gtk2_rc_path(home), &[("gtk-icon-theme-name", &gtk2_val)]) {
+        touched.push("gtk2");
+    }
+    for (path, name) in [(qt5ct_path(home), "qt5ct"), (qt6ct_path(home), "qt6ct")] {
+        if path.is_file() && ini_set_file(&path, "Appearance", &[("icon_theme", theme)]) {
+            touched.push(name);
+        }
+    }
+    let kdeglobals = home.join(".config/kdeglobals");
+    if kdeglobals.is_file() && ini_set_file(&kdeglobals, "Icons", &[("Theme", theme)]) {
+        touched.push("kdeglobals");
+    }
+    touched.sort();
+    touched.dedup();
+    touched
+}
+
+pub fn apply_explicit_icon_theme_real(theme: &str, home: &Path) -> Vec<&'static str> {
+    apply_explicit_icon_theme(theme, home, &mut |key, value| {
+        let _ = gsettings_set(key, value);
+    })
+}
+
+/// Applies an explicitly chosen cursor theme (and optional size) to
+/// gsettings, GTK 2/3/4, and `~/.icons/default/index.theme`.
+pub fn apply_explicit_cursor_theme(
+    theme: &str,
+    size: Option<u32>,
+    home: &Path,
+    set_gsettings: &mut dyn FnMut(&str, &str),
+) -> Vec<&'static str> {
+    let theme = theme.trim();
+    if theme.is_empty() {
+        return Vec::new();
+    }
+    let mut touched = Vec::new();
+    set_gsettings("cursor-theme", theme);
+    let size_str = size.filter(|&s| s >= 8 && s <= 128).map(|s| s.to_string());
+    if let Some(ref sz) = size_str {
+        set_gsettings("cursor-size", sz);
+    }
+    touched.push("gsettings");
+
+    let mut pairs = vec![("gtk-cursor-theme-name", theme)];
+    if let Some(ref sz) = size_str {
+        pairs.push(("gtk-cursor-theme-size", sz.as_str()));
+    }
+    for (path, name) in [
+        (gtk3_settings_path(home), "gtk3"),
+        (gtk4_settings_path(home), "gtk4"),
+    ] {
+        if ini_set_file(&path, "Settings", &pairs) {
+            touched.push(name);
+        }
+    }
+    let gtk2_name = format!("\"{theme}\"");
+    let mut gtk2_pairs = vec![("gtk-cursor-theme-name", gtk2_name.as_str())];
+    if let Some(ref sz) = size_str {
+        gtk2_pairs.push(("gtk-cursor-theme-size", sz.as_str()));
+    }
+    if gtk2_set_file(&gtk2_rc_path(home), &gtk2_pairs) {
+        touched.push("gtk2");
+    }
+    let default_cursor = home.join(".icons/default/index.theme");
+    if ini_set_file(&default_cursor, "Icon Theme", &[("Inherits", theme)]) {
+        touched.push("default-cursor");
+    }
+    touched.sort();
+    touched.dedup();
+    touched
+}
+
+pub fn apply_explicit_cursor_theme_real(
+    theme: &str,
+    size: Option<u32>,
+    home: &Path,
+) -> Vec<&'static str> {
+    apply_explicit_cursor_theme(theme, size, home, &mut |key, value| {
+        let _ = gsettings_set(key, value);
+    })
+}
+
 /// One queued font apply, stamped with the generation its submitter
 /// assigned. A job whose generation is no longer the latest submitted is
 /// stale and must not run.

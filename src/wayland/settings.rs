@@ -396,6 +396,11 @@ impl App {
                 binds: bwliss_shell::keybinds::load_user_keybinds().binds,
                 ..Default::default()
             },
+            health_checks: Vec::new(),
+            health_loading: false,
+            health_fixing: None,
+            health_loaded: false,
+            health_rx: None,
         });
         // First open starts at the saved fold state, with no fold animation.
         let collapsed = self
@@ -576,6 +581,9 @@ impl App {
                 caret_visible: self.caret_blink.visible(),
                 ..settings.keybinds.clone()
             }),
+            health_checks: settings.health_checks.clone(),
+            health_loading: settings.health_loading,
+            health_fixing: settings.health_fixing,
         })
     }
 
@@ -1861,14 +1869,14 @@ impl App {
                 self.dirty_settings = true;
             }
             SettingsHit::HealthRerun => {
-                self.dirty_settings = true;
+                self.spawn_settings_health(None);
             }
             SettingsHit::HealthFix(fix) => {
-                match bwliss_shell::health::apply_fix(fix) {
-                    Ok(msg) => atomical::log_prod!("Bwliss health: {msg}"),
-                    Err(err) => atomical::log_error!("Bwliss health fix failed: {err}"),
-                }
-                self.dirty_settings = true;
+                self.spawn_settings_health(Some(fix));
+            }
+            SettingsHit::ReopenOnboarding => {
+                self.close_settings();
+                self.reopen_onboarding();
             }
             SettingsHit::PrefAction("chooseTimeZone") => self.open_timezone_picker(),
             SettingsHit::PrefAction("openControlCentreStudio") => {
@@ -2211,6 +2219,28 @@ impl App {
         true
     }
 
+    pub(super) fn refresh_icon_theme(&mut self) {
+        self.icons = IconCache::new(env_fonts::preferred_icon_themes(&self.prefs.extra));
+        self.dock_icons.clear();
+        self.sync_dock_icons();
+        if let Some(widgets) = self.widgets.as_mut() {
+            widgets.adapter.set_desktop_icon_theme(
+                self.prefs
+                    .extra
+                    .get("envIconTheme")
+                    .and_then(serde_json::Value::as_str),
+            );
+        }
+        self.mark_widgets_dirty();
+        self.dirty_dock = true;
+        self.dirty_bar = true;
+        self.dirty_launcher = true;
+        self.dirty_notifications = true;
+        self.dirty_tray = true;
+        self.dirty_widgets = true;
+        self.dirty_settings = true;
+    }
+
     pub(super) fn apply_saved_preference_effect(&mut self, key: &str, value: &serde_json::Value) {
         match key {
             "widgetsEnabled" | "widgetsSnap" | "widgetsPinAll" | "widgetsHideFullscreen" => {
@@ -2289,6 +2319,40 @@ impl App {
             // settings files under the GTK scope and to existing
             // qt5ct/qt6ct configs under the Qt scope. Fire-and-forget on
             // a thread, as envtool's apply is.
+            "envIconTheme" => {
+                self.refresh_icon_theme();
+                if let Some(theme) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    let theme = theme.to_owned();
+                    let _ = atomical::spawn_named("bwliss-icon-theme".to_owned(), move || {
+                        if let Some(home) = env_fonts::home_dir() {
+                            let _ = env_fonts::apply_explicit_icon_theme_real(&theme, &home);
+                        }
+                    });
+                }
+            }
+            "envCursorTheme" | "cursorSize" => {
+                let theme = self
+                    .prefs
+                    .extra
+                    .get("envCursorTheme")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let size = self
+                    .prefs
+                    .extra
+                    .get("cursorSize")
+                    .and_then(serde_json::Value::as_f64)
+                    .map(|v| v.round().clamp(8.0, 128.0) as u32);
+                if let Some(theme) = theme {
+                    let _ = atomical::spawn_named("bwliss-cursor-theme".to_owned(), move || {
+                        if let Some(home) = env_fonts::home_dir() {
+                            let _ = env_fonts::apply_explicit_cursor_theme_real(&theme, size, &home);
+                        }
+                    });
+                }
+            }
             "fontFamily"
             | "envAppFont"
             | "envAppFontSize"
@@ -3058,7 +3122,81 @@ impl App {
         }
     }
 
+    fn spawn_settings_health(&mut self, fix: Option<bwliss_shell::health::HealthFix>) {
+        let extra = self.prefs.extra.clone();
+        let Some(settings) = self.settings.as_mut() else {
+            return;
+        };
+        if settings.health_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        settings.health_rx = Some(rx);
+        settings.health_loading = fix.is_none();
+        settings.health_fixing = fix;
+        settings.health_loaded = true;
+        let _ = atomical::spawn_named("bwliss-settings-health".to_owned(), move || {
+            let result = fix.map(bwliss_shell::health::apply_fix);
+            let checks = bwliss_shell::health::run_all_checks(&extra);
+            let _ = tx.send((fix, result, checks));
+        });
+        self.sync_settings_cursor_shape();
+        self.dirty_settings = true;
+    }
+
+    fn poll_settings_health(&mut self) {
+        let outcome = {
+            let Some(settings) = self.settings.as_ref() else {
+                return;
+            };
+            match settings.health_rx.as_ref() {
+                Some(rx) => match rx.try_recv() {
+                    Ok(item) => Some(Ok(item)),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(())),
+                },
+                None => None,
+            }
+        };
+        let Some(outcome) = outcome else {
+            return;
+        };
+        let mut refreshed_fonts = false;
+        if let Some(settings) = self.settings.as_mut() {
+            settings.health_rx = None;
+            settings.health_loading = false;
+            settings.health_fixing = None;
+            if let Ok((fix, result, checks)) = outcome {
+                if let Some(res) = result {
+                    match res {
+                        Ok(msg) => atomical::log_prod!("Bwliss health: {msg}"),
+                        Err(err) => atomical::log_error!("Bwliss health fix failed: {err}"),
+                    }
+                }
+                if fix == Some(bwliss_shell::health::HealthFix::RefreshFontCache) {
+                    refreshed_fonts = true;
+                }
+                settings.health_checks = checks;
+            }
+        }
+        if refreshed_fonts {
+            let family = self.look.font_family.clone();
+            self.renderer.set_font_family(&family);
+        }
+        self.sync_settings_cursor_shape();
+        self.dirty_settings = true;
+    }
+
     pub(super) fn render_settings(&mut self) {
+        self.poll_settings_health();
+        if self.page == SettingsPage::Health
+            && self
+                .settings
+                .as_ref()
+                .is_some_and(|s| s.visible && !s.health_loaded && s.health_rx.is_none())
+        {
+            self.spawn_settings_health(None);
+        }
         let adapter = self.adapter_label();
         let model = match self.settings.as_ref() {
             Some(settings) if settings.visible && settings.configured => {
@@ -3604,6 +3742,7 @@ impl App {
                                 | SettingsHit::MatugenRegenerate
                                 | SettingsHit::HealthRerun
                                 | SettingsHit::HealthFix(..)
+                                | SettingsHit::ReopenOnboarding
                         )
                     );
                     self.close_font_dropdown(!chrome);

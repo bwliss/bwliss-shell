@@ -3258,12 +3258,17 @@ pub fn apply_morph_scene(
         super::glass_alpha(look) * morph.alpha,
     );
     let border = color_alpha(rgba(theme.outline_variant, 1.0), 0.45 * morph.alpha);
-    frame.outlined_round_rect(
+    let radii = look.bar_panel_radii(
+        morph.radius,
+        (morph.panel.x, morph.panel.right()),
+        None,
+    );
+    frame.outlined_round_rect_radii(
         morph.panel.x,
         morph.panel.y,
         morph.panel.w,
         morph.panel.h,
-        morph.radius,
+        radii,
         1.0,
         fill,
         border,

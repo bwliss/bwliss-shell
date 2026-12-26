@@ -348,7 +348,7 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
         wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     > = globals.bind(&qh, 1..=2, ()).ok();
     let idle_epoch = Arc::new(atomical::IdleEpoch::new(atomical::monotonic_now_ns()));
-    let atomical_reader = atomical::SharedStateReader::open_default();
+    let atomical_reader = lockscreen::open_atomical_reader();
     let atomical_initial_snap = atomical_reader
         .as_ref()
         .map(|r| r.read())
@@ -357,7 +357,7 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     let atomical_last_osd_seq = atomical_initial_snap.as_ref().map_or(0, |s| s.osd_event_seq);
     let atomical_last_genie_seq = atomical_initial_snap.as_ref().map_or(0, |s| s.genie_done_seq);
     let atomical_last_compositor_pid = atomical_initial_snap.as_ref().map_or(0, |s| s.compositor_pid);
-    let atomical_ctl = atomical::ControlChannel::open_or_create_default();
+    let atomical_ctl = lockscreen::open_atomical_ctl();
     let atomical_pool = atomical::WorkerPool::new(atomical::WorkerPoolConfig {
         name: "bwliss-pool".to_owned(),
         threads: 2,
@@ -421,12 +421,7 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     let (polkit, polkit_events) = PolkitHandle::spawn();
     let initial_polkit_snapshot = polkit.snapshot();
     let media_art = MediaArtResolver::new(640);
-    let icons = IconCache::new(vec![
-        "MacTahoe-dark".to_owned(),
-        "MacTahoe".to_owned(),
-        "hicolor".to_owned(),
-        "Adwaita".to_owned(),
-    ]);
+    let icons = IconCache::new(env_fonts::preferred_icon_themes(&prefs.extra));
 
     let wl_surface = compositor_state.create_surface(&qh);
     let layer =
@@ -848,6 +843,10 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
         launched_children: Vec::new(),
         force_onboarding,
         onboarding_thumbs_rx: None,
+        onboarding_palette_rx: None,
+        onboarding_fix_rx: None,
+        onboarding_folder_rx: None,
+        onboarding_gen: 0,
     };
     if app.atomical_shm_live {
         app.workspaces.set_paused(true);
@@ -861,13 +860,8 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
         Ok(surface) => {
             surface
                 .layer
-                .set_keyboard_interactivity(KeyboardInteractivity::None);
-            if let Ok(region) = Region::new(&app.compositor_state) {
-                surface
-                    .layer
-                    .wl_surface()
-                    .set_input_region(Some(region.wl_region()));
-            }
+                .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+            surface.layer.wl_surface().set_input_region(None);
             surface.layer.commit();
             app.preload_files();
             app.loading = Some(LoadingOverlay {
@@ -1358,6 +1352,17 @@ pub struct App {
     launched_children: Vec<Child>,
     force_onboarding: bool,
     onboarding_thumbs_rx: Option<Receiver<(usize, Arc<IconAsset>)>>,
+    onboarding_palette_rx: Option<Receiver<(u64, bwliss_shell::theme::ThemePalette)>>,
+    onboarding_folder_rx: Option<Receiver<Option<String>>>,
+    onboarding_fix_rx: Option<
+        Receiver<(
+            bwliss_shell::health::HealthFix,
+            Result<String, String>,
+            Vec<bwliss_shell::health::HealthCheck>,
+            bool,
+        )>,
+    >,
+    onboarding_gen: u64,
     /// Kept last so every Wayland proxy and wgpu surface target is dropped
     /// before the connection disconnects and frees the proxy objects.
     conn: Connection,

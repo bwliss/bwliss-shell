@@ -955,12 +955,17 @@ pub fn paint_dialog_panel(
         glass_alpha(look) * fill_alpha_scale.clamp(0.0, 1.0),
     );
     let panel_border = rgba(theme.outline_variant, 0.45);
-    scene.outlined_round_rect(
+    let panel_radii = look.bar_panel_radii(
+        layout.radius,
+        (layout.panel.x, layout.panel.right()),
+        None,
+    );
+    scene.outlined_round_rect_radii(
         layout.panel.x,
         layout.panel.y,
         layout.panel.w,
         layout.panel.h,
-        layout.radius,
+        panel_radii,
         1.0,
         panel_fill,
         panel_border,

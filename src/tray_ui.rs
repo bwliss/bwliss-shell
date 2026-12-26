@@ -828,12 +828,13 @@ pub fn build_tray_panel(
 
     let mut scene = Scene::new([0.0, 0.0, 0.0, 0.0]);
     scene.clip = Some([panel_x, panel_y, panel_w, panel_h]);
-    scene.outlined_round_rect(
+    let panel_radii = look.bar_panel_radii(radius, (panel_x, panel_x + panel_w), None);
+    scene.outlined_round_rect_radii(
         panel_x,
         panel_y,
         panel_w,
         panel_h,
-        radius,
+        panel_radii,
         1.0,
         panel_surface(theme, look),
         outline(theme),

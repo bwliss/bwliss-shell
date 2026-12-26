@@ -465,12 +465,13 @@ pub fn build_shade(
         .clamp(look.dp(14.0), look.dp(32.0))
         .min(panel_h * 0.4);
 
-    background.outlined_round_rect(
+    let panel_radii = look.bar_panel_radii(panel_radius, (panel_x, panel_x + panel_w), None);
+    background.outlined_round_rect_radii(
         panel_x,
         top,
         panel_w,
         panel_h,
-        panel_radius,
+        panel_radii,
         1.0,
         panel_surface(theme, look),
         panel_outline(theme),

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Health / Doctor tab directly above About in Settings.
+//! Health / Doctor tab directly above About in Settings. Uses cached checks
+//! populated asynchronously so painting and clicking fixes never block the shell.
 
 use bwliss_shell::health::{self, HealthFix, HealthStatus};
 use bwliss_shell::typography::TypeRole;
 
 use super::{Palette, Rect, Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel};
-use crate::render::{icon_vcenter, with_alpha, FontFamily, TextAnchor};
+use crate::render::{icon_vcenter, text_vcenter, with_alpha, FontFamily, TextAnchor};
 
 fn fix_label(fix: HealthFix) -> &'static str {
     match fix {
@@ -16,26 +17,19 @@ fn fix_label(fix: HealthFix) -> &'static str {
     }
 }
 
-#[allow(dead_code)]
-pub fn content_height(model: &SettingsModel, layout: &SettingsLayout) -> f32 {
-    let checks = health::run_all_checks(&model.pref_extra);
-    layout.pane.y + 104.0 + 116.0 + 20.0 + checks.len() as f32 * 72.0 + 48.0
-}
-
 pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Option<SettingsHit> {
     let top = layout.pane.y + 104.0;
     let cx = layout.content_x;
     let cw = layout.content_w;
     let rerun = Rect::new(cx + cw - 156.0, top + 38.0, 134.0, 40.0);
-    if rerun.contains(x, y) {
+    if rerun.contains(x, y) && !model.health_loading && model.health_fixing.is_none() {
         return Some(SettingsHit::HealthRerun);
     }
-    let checks = health::run_all_checks(&model.pref_extra);
     let mut row_y = top + 136.0;
-    for check in checks {
+    for check in &model.health_checks {
         if let Some(fix) = check.fix {
             let btn = Rect::new(cx + cw - 158.0, row_y + 15.0, 138.0, 34.0);
-            if btn.contains(x, y) {
+            if btn.contains(x, y) && model.health_fixing.is_none() {
                 return Some(SettingsHit::HealthFix(fix));
             }
         }
@@ -51,15 +45,18 @@ pub fn paint(
     layout: &SettingsLayout,
     _anim: &SettingsAnim,
 ) {
-    let checks = health::run_all_checks(&model.pref_extra);
-    let (ok, warn, fail) = health::summarize(&checks);
+    let checks = &model.health_checks;
+    let (ok, warn, fail) = health::summarize(checks);
     let top = layout.pane.y + 104.0;
     let x = layout.content_x;
     let w = layout.content_w;
 
     // Summary hero card
     scene.round_rect(x, top, w, 116.0, 24.0, palette.container_high);
-    let hero_col = if fail > 0 {
+    let busy = model.health_loading || model.health_fixing.is_some();
+    let hero_col = if busy {
+        palette.primary
+    } else if fail > 0 {
         palette.error
     } else if warn > 0 {
         palette.secondary
@@ -70,7 +67,9 @@ pub fn paint(
     scene.text_anchored(
         x + 46.0,
         icon_vcenter(top + 58.0, 24.0),
-        if fail > 0 {
+        if busy {
+            "sync"
+        } else if fail > 0 {
             "error"
         } else if warn > 0 {
             "health_and_safety"
@@ -83,7 +82,11 @@ pub fn paint(
         FontFamily::Icons,
         TextAnchor::Center,
     );
-    let headline = if fail > 0 {
+    let headline = if model.health_loading && checks.is_empty() {
+        "Checking system health…".to_owned()
+    } else if model.health_fixing.is_some() {
+        "Applying fix…".to_owned()
+    } else if fail > 0 {
         format!("{fail} check(s) need attention")
     } else if warn > 0 {
         format!("Ready with {warn} warning(s)")
@@ -92,17 +95,22 @@ pub fn paint(
     };
     scene.text(
         x + 84.0,
-        top + 30.0,
+        text_vcenter(top + 44.0, palette.role_size(TypeRole::TitleLarge)),
         headline,
         palette.role_size(TypeRole::TitleLarge),
         TypeRole::TitleLarge.weight(),
         palette.on_surface,
         FontFamily::Sans,
     );
+    let sub = if checks.is_empty() && model.health_loading {
+        "Scanning binaries, fonts, portals, and compositor IPC…".to_owned()
+    } else {
+        format!("{ok} passing · {warn} warnings · {fail} failing")
+    };
     scene.text(
         x + 84.0,
-        top + 62.0,
-        format!("{ok} passing · {warn} warnings · {fail} failing"),
+        text_vcenter(top + 74.0, 13.5),
+        sub,
         13.5,
         450,
         palette.on_surface_variant,
@@ -111,17 +119,43 @@ pub fn paint(
 
     let rerun = Rect::new(x + w - 156.0, top + 38.0, 134.0, 40.0);
     let rerun_hov = model.hover == Some(SettingsHit::HealthRerun);
-    scene.round_rect(rerun.x, rerun.y, rerun.w, rerun.h, 20.0, palette.primary);
-    if rerun_hov {
-        scene.round_rect(rerun.x, rerun.y, rerun.w, rerun.h, 20.0, with_alpha(palette.on_primary, 0.1));
+    scene.round_rect(
+        rerun.x,
+        rerun.y,
+        rerun.w,
+        rerun.h,
+        20.0,
+        if busy {
+            palette.secondary_container
+        } else {
+            palette.primary
+        },
+    );
+    if rerun_hov && !busy {
+        scene.round_rect(
+            rerun.x,
+            rerun.y,
+            rerun.w,
+            rerun.h,
+            20.0,
+            with_alpha(palette.on_primary, 0.1),
+        );
     }
     scene.text_anchored(
         rerun.cx(),
-        rerun.cy() - 6.0,
-        "Re-run checks",
+        text_vcenter(rerun.cy(), 13.0),
+        if model.health_loading {
+            "Checking…"
+        } else {
+            "Re-run checks"
+        },
         13.0,
         650,
-        palette.on_primary,
+        if busy {
+            palette.on_secondary_container
+        } else {
+            palette.on_primary
+        },
         FontFamily::Sans,
         TextAnchor::Center,
     );
@@ -158,7 +192,7 @@ pub fn paint(
         );
         scene.text(
             x + 54.0,
-            row_y + 13.0,
+            text_vcenter(row_y + 22.0, 14.5),
             check.title,
             14.5,
             620,
@@ -167,7 +201,7 @@ pub fn paint(
         );
         scene.text(
             x + 54.0,
-            row_y + 36.0,
+            text_vcenter(row_y + 44.0, 12.5),
             &check.detail,
             12.5,
             420,
@@ -175,6 +209,7 @@ pub fn paint(
             FontFamily::Sans,
         );
         if let Some(fix) = check.fix {
+            let is_fixing = model.health_fixing == Some(fix);
             let btn = Rect::new(x + w - 158.0, row_y + 15.0, 138.0, 34.0);
             let hov = model.hover == Some(SettingsHit::HealthFix(fix));
             scene.round_rect(
@@ -183,9 +218,13 @@ pub fn paint(
                 btn.w,
                 btn.h,
                 17.0,
-                palette.secondary_container,
+                if is_fixing {
+                    palette.container_high
+                } else {
+                    palette.secondary_container
+                },
             );
-            if hov {
+            if hov && !is_fixing {
                 scene.round_rect(
                     btn.x,
                     btn.y,
@@ -197,11 +236,19 @@ pub fn paint(
             }
             scene.text_anchored(
                 btn.cx(),
-                btn.cy() - 6.0,
-                fix_label(fix),
+                text_vcenter(btn.cy(), 12.5),
+                if is_fixing {
+                    "Working…"
+                } else {
+                    fix_label(fix)
+                },
                 12.5,
                 620,
-                palette.on_secondary_container,
+                if is_fixing {
+                    palette.on_surface_variant
+                } else {
+                    palette.on_secondary_container
+                },
                 FontFamily::Sans,
                 TextAnchor::Center,
             );

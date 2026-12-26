@@ -852,7 +852,9 @@ pub(super) fn paint_wallpaper_picker(
             );
         }
         // Applied badge: a filled accent disc (image, so it draws above
-        // the photo like Lucid's) with the check glyph over it.
+        // the photo like Lucid's) with the check glyph over it. Respects
+        // both vertical and horizontal edge gradient fades + viewport clip
+        // so the checkmark never pops outside faded cards.
         if item.applied {
             let wide = rect.w >= px(70.0);
             let disc_rgb = [
@@ -860,6 +862,29 @@ pub(super) fn paint_wallpaper_picker(
                 (palette.primary[1].clamp(0.0, 1.0) * 255.0).round() as u8,
                 (palette.primary[2].clamp(0.0, 1.0) * 255.0).round() as u8,
             ];
+            let area = layout.picker_area;
+            let badge_edge_fade = |b: Rect| -> f32 {
+                let fade_span = if is_vertical {
+                    (area.h * 0.16).max(px(28.0))
+                } else {
+                    (area.w * 0.16).max(px(28.0))
+                };
+                if is_vertical {
+                    if b.bottom() <= area.y || b.y >= area.bottom() {
+                        return 0.0;
+                    }
+                    let top_f = ((b.cy() - area.y) / fade_span).clamp(0.0, 1.0);
+                    let bot_f = ((area.bottom() - b.cy()) / fade_span).clamp(0.0, 1.0);
+                    top_f.min(bot_f)
+                } else {
+                    if b.right() <= area.x || b.x >= area.right() {
+                        return 0.0;
+                    }
+                    let left_f = ((b.cx() - area.x) / fade_span).clamp(0.0, 1.0);
+                    let right_f = ((area.right() - b.cx()) / fade_span).clamp(0.0, 1.0);
+                    left_f.min(right_f)
+                }
+            };
             if wide {
                 let size = if is_tiles {
                     look.dp(22.0)
@@ -873,37 +898,49 @@ pub(super) fn paint_wallpaper_picker(
                     w: size,
                     h: size,
                 };
-                scene.image_rounded(
-                    badge.x,
-                    badge.y,
-                    badge.w,
-                    badge.h,
-                    size * 0.5,
-                    accent_disc_asset(disc_rgb),
-                    opacity,
-                );
-                let check_size = look.dp(15.0);
-                scene.text_anchored(
-                    badge.cx(),
-                    icon_vcenter(badge.cy(), check_size),
-                    "check",
-                    check_size,
-                    400,
-                    with_alpha(palette.fg_on_fill, opacity),
-                    FontFamily::Icons,
-                    TextAnchor::Center,
-                );
+                let badge_alpha = opacity * badge_edge_fade(badge) * (1.0 - depth_dim * 0.55);
+                if badge_alpha > 0.01 {
+                    scene.image_rounded(
+                        badge.x,
+                        badge.y,
+                        badge.w,
+                        badge.h,
+                        size * 0.5,
+                        accent_disc_asset(disc_rgb),
+                        badge_alpha,
+                    );
+                    let check_size = look.dp(15.0);
+                    scene.text_anchored(
+                        badge.cx(),
+                        icon_vcenter(badge.cy(), check_size),
+                        "check",
+                        check_size,
+                        400,
+                        with_alpha(palette.fg_on_fill, badge_alpha),
+                        FontFamily::Icons,
+                        TextAnchor::Center,
+                    );
+                }
             } else {
                 let size = look.dp(8.0);
-                scene.image_rounded(
-                    rect.cx() - size * 0.5,
-                    rect.bottom() - look.dp(8.0) - size,
-                    size,
-                    size,
-                    size * 0.5,
-                    accent_disc_asset(disc_rgb),
-                    opacity,
-                );
+                let badge = Rect {
+                    x: rect.cx() - size * 0.5,
+                    y: rect.bottom() - look.dp(8.0) - size,
+                    w: size,
+                    h: size,
+                };
+                let badge_alpha = opacity * badge_edge_fade(badge) * (1.0 - depth_dim * 0.55);
+                if badge_alpha > 0.01 {
+                    scene.image_rounded(
+                        badge.x,
+                        badge.y,
+                        badge.w,
+                        badge.h,
+                        size * 0.5,
+                        accent_disc_asset(disc_rgb),
+                        badge_alpha,
+                    );
+                }
             }
         }
     }

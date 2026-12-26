@@ -576,6 +576,7 @@ pub enum SettingsHit {
     MatugenRegenerate,
     HealthRerun,
     HealthFix(bwliss_shell::health::HealthFix),
+    ReopenOnboarding,
     /// Collapse or expand the navigation rail.
     ToggleRail,
     /// Focus the rail's settings search.
@@ -859,6 +860,7 @@ pub fn settings_hit_rect(
             .iter()
             .find_map(|row| row.module_open.filter(|(i, _)| i == index).map(|(_, r)| (r, false))),
         SettingsHit::BarWidgetBack => bar_breadcrumb_back_rect(&layout).map(|rect| (rect, false)),
+        SettingsHit::ReopenOnboarding => Some((about_reopen_button_rect(&layout), false)),
         SettingsHit::ResetPref(key) => pref_page::glass_action_layouts(model, &layout)
             .iter()
             .find(|(candidate, _, _)| matches!(candidate, SettingsHit::ResetPref(k) if k == key))
@@ -991,6 +993,10 @@ pub struct SettingsModel {
     pub user_avatar: Option<std::sync::Arc<crate::icons::IconAsset>>,
     /// State for the folded Keybinds editor rendered inside `SettingsPage::Input`.
     pub keybinds: Option<super::KeybindsUiModel>,
+    /// Cached doctor health checks so paint/hit never block on subprocesses.
+    pub health_checks: Vec<bwliss_shell::health::HealthCheck>,
+    pub health_loading: bool,
+    pub health_fixing: Option<bwliss_shell::health::HealthFix>,
 }
 
 impl SettingsModel {
@@ -1051,6 +1057,9 @@ impl SettingsModel {
             user_initials: String::new(),
             user_avatar: None,
             keybinds: None,
+            health_checks: Vec::new(),
+            health_loading: false,
+            health_fixing: None,
         }
     }
 }
@@ -1856,6 +1865,32 @@ pub fn bar_breadcrumb_back_rect(layout: &SettingsLayout) -> Option<Rect> {
     Some(Rect::new(layout.content_x, y, 46.0, 46.0))
 }
 
+/// Vertical extent occupied by a `paint_license_group` block.
+pub fn license_group_height(item_count: usize) -> f32 {
+    let row_h = 54.0;
+    let gap = 3.0;
+    24.0 + item_count as f32 * row_h + item_count.saturating_sub(1) as f32 * gap + 18.0
+}
+
+/// Centered pill button rect at the very bottom of the About page.
+pub fn about_reopen_button_rect(layout: &SettingsLayout) -> Rect {
+    let top = layout.pane.y + 104.0;
+    let y = top
+        + 176.0
+        + 28.0
+        + 24.0
+        + (84.0 + 6.0) * 2.0
+        + 84.0
+        + 30.0
+        + license_group_height(8)
+        + license_group_height(9)
+        + license_group_height(6)
+        + 14.0;
+    let w = 186.0_f32.min(layout.content_w);
+    let h = 36.0;
+    Rect::new(layout.content_x + (layout.content_w - w) * 0.5, y, w, h)
+}
+
 pub fn settings_hit(model: &SettingsModel, x: f32, y: f32) -> Option<SettingsHit> {
     settings_hit_scrolled(model, x, y, model.height, 0.0)
 }
@@ -2246,6 +2281,12 @@ pub fn settings_hit_scrolled(
     }
     if model.page == SettingsPage::Health {
         return health_settings::hit(model, &layout, x, y);
+    }
+    if model.page == SettingsPage::About {
+        if about_reopen_button_rect(&layout).contains(x, y) {
+            return Some(SettingsHit::ReopenOnboarding);
+        }
+        return None;
     }
     if model.page == SettingsPage::Search {
         let field = settings_search_field_rect(&layout);

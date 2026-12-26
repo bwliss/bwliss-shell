@@ -874,7 +874,11 @@ impl App {
         }
 
         if self.loading.is_some() {
-            if self.bar_presented_once {
+            let onboarding_active = self
+                .loading
+                .as_ref()
+                .is_some_and(|overlay| overlay.onboarding.is_some());
+            if self.bar_presented_once && !onboarding_active {
                 let now_ms = unix_millis_now();
                 // Dismiss only once the startup prefetch is fully
                 // drained (app discovery, wallpaper candidates +
@@ -1032,6 +1036,10 @@ impl App {
     }
 
     pub(super) fn handle_command(&mut self, command: Command) {
+        if self.loading.is_some() && !matches!(command, Command::Lock | Command::Unlock) {
+            atomical::log_prod!("Bwliss: ignored command while loading/onboarding active");
+            return;
+        }
         match command {
             Command::SettingsToggle => {
                 if self.settings_is_visible() {

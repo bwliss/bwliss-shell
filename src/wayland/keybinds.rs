@@ -41,7 +41,7 @@ impl App {
         match save_user_keybinds(&file) {
             Ok(_) => {
                 if self.atomical_ctl.is_none() {
-                    self.atomical_ctl = atomical::ControlChannel::open_or_create_default();
+                    self.atomical_ctl = super::lockscreen::open_atomical_ctl();
                 }
                 if let Some(ctl) = self.atomical_ctl.as_ref() {
                     ctl.bump_keybinds();

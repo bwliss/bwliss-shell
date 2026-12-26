@@ -211,6 +211,7 @@ pub fn uses_press_shape(hit: &SettingsHit) -> bool {
             | SettingsHit::ToggleRail
             | SettingsHit::WallpaperPrev
             | SettingsHit::WallpaperNext
+            | SettingsHit::ReopenOnboarding
     )
 }
 
@@ -1790,6 +1791,7 @@ pub fn paint_hit_ripple(
     }
     let tint = match hit {
         SettingsHit::WallpaperNext => palette.on_primary,
+        SettingsHit::ReopenOnboarding => palette.primary,
         SettingsHit::Nav(page) if ripple.surface == RippleSurface::Window => palette.on_surface,
         _ => palette.on_surface,
     };
@@ -4357,7 +4359,7 @@ pub fn paint_about_page(
     palette: &Palette,
     model: &SettingsModel,
     layout: &SettingsLayout,
-    _anim: &SettingsAnim,
+    anim: &SettingsAnim,
 ) {
     let specs = host_specs();
     let top = layout.pane.y + 104.0;
@@ -4535,7 +4537,7 @@ pub fn paint_about_page(
         ],
     );
 
-    paint_license_group(
+    let end_y = paint_license_group(
         scene,
         palette,
         x,
@@ -4550,5 +4552,54 @@ pub fn paint_about_page(
             ("Material Symbols Rounded", "Icon glyph family by Google", "Apache-2.0"),
             ("Material 3 Expressive", "Motion tokens & colour system reference", "Google spec"),
         ],
+    );
+
+    // Small pill-shaped "Reopen Onboarding" button, centered with accent outline,
+    // size-based spring press morph, corner-radius morph, and click ripple.
+    let base_rect = Rect::new(x + (w - 186.0_f32.min(w)) * 0.5, end_y + 14.0, 186.0_f32.min(w), 36.0);
+    let hit = SettingsHit::ReopenOnboarding;
+    let hov = anim.layer(&hit).unwrap_or(if model.hover == Some(hit.clone()) { 1.0 } else { 0.0 });
+    let press = anim.press(&hit).unwrap_or(if model.pressed == Some(hit.clone()) { 1.0 } else { 0.0 });
+    let scale_w = 1.0 + 0.025 * hov - 0.055 * press;
+    let scale_h = 1.0 + 0.02 * hov - 0.07 * press;
+    let bw = base_rect.w * scale_w;
+    let bh = base_rect.h * scale_h;
+    let bx = base_rect.cx() - bw * 0.5;
+    let by = base_rect.cy() - bh * 0.5;
+    // Pill morphs toward a softer rounded rect under spring press.
+    let br = (bh * 0.5) * (1.0 - 0.42 * press) + 9.0 * press;
+    let fill = if hov > 0.01 || press > 0.01 {
+        with_alpha(palette.primary, (0.09 * hov + 0.14 * press).clamp(0.0, 0.24))
+    } else {
+        [0.0; 4]
+    };
+    scene.outlined_round_rect(
+        bx,
+        by,
+        bw,
+        bh,
+        br,
+        1.5 + 0.4 * hov,
+        fill,
+        with_alpha(palette.primary, (0.78 + 0.22 * hov).clamp(0.0, 1.0)),
+    );
+    paint_hit_ripple(
+        scene,
+        anim,
+        palette,
+        &hit,
+        RippleSurface::Content,
+        Rect::new(bx, by, bw, bh),
+        [br; 4],
+    );
+    scene.text_anchored(
+        base_rect.cx(),
+        text_vcenter(base_rect.cy(), 12.5),
+        "Reopen Onboarding",
+        12.5,
+        620,
+        palette.primary,
+        FontFamily::Sans,
+        TextAnchor::Center,
     );
 }
