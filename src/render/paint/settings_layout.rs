@@ -14,6 +14,7 @@ pub enum SettingsPage {
     Environment,
     Bar,
     Dock,
+    Osd,
     Launcher,
     Widgets,
     Windows,
@@ -43,7 +44,7 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 35] = [
+    pub const ALL: [SettingsPage; 36] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Glass,
@@ -53,6 +54,7 @@ impl SettingsPage {
         SettingsPage::Environment,
         SettingsPage::Bar,
         SettingsPage::Dock,
+        SettingsPage::Osd,
         SettingsPage::Launcher,
         SettingsPage::Widgets,
         SettingsPage::Windows,
@@ -92,6 +94,7 @@ impl SettingsPage {
             Self::Environment => "environment",
             Self::Bar => "bar",
             Self::Dock => "dock",
+            Self::Osd => "osd",
             Self::Launcher => "launcher",
             Self::Widgets => "widgets",
             Self::Windows => "windows",
@@ -131,6 +134,7 @@ impl SettingsPage {
             "environment" | "env" | "fonts" => Self::Environment,
             "bar" | "bar-layout" => Self::Bar,
             "dock" => Self::Dock,
+            "osd" => Self::Osd,
             "launcher" => Self::Launcher,
             "widgets" | "desktop" => Self::Widgets,
             "windows" | "window" | "workspaces" | "workspace" => Self::Windows,
@@ -167,6 +171,7 @@ impl SettingsPage {
             Self::Environment => "Environment",
             Self::Bar => "Bar",
             Self::Dock => "Dock",
+            Self::Osd => "OSD",
             Self::Launcher => "Launcher",
             Self::Widgets => "Desktop & Widgets",
             Self::Windows => "Windows",
@@ -210,6 +215,7 @@ impl SettingsPage {
             Self::Environment => "Cursors, icons, fonts and application themes across GTK, Qt and the compositor.",
             Self::Bar => "The status bar, its modules and how they open.",
             Self::Dock => "The floating dock, its magnification and how icons appear.",
+            Self::Osd => "On-screen popups for volume, brightness and other quick changes.",
             Self::Launcher => "The Spotlight launcher panel, its modes and results.",
             Self::Widgets => "Cards you place on the desktop and arrange yourself.",
             Self::Windows => "How windows are drawn, decorated, animated and tiled, and how KitWM hands them the focus.",
@@ -243,7 +249,7 @@ impl SettingsPage {
 /// Every settings page, in rail order (hidden pages first/last; see
 /// [`NAV_PAGES`]). This is the registry: icons, header group eyebrow and
 /// slug/title coverage look pages up here.
-pub const PAGES: [(SettingsPage, &str, &str); 35] = [
+pub const PAGES: [(SettingsPage, &str, &str); 36] = [
     (SettingsPage::Users, "Account", "account_circle"),
     (SettingsPage::General, "Appearance", "tune"),
     (SettingsPage::Theme, "Appearance", "wallpaper"),
@@ -254,6 +260,7 @@ pub const PAGES: [(SettingsPage, &str, &str); 35] = [
     (SettingsPage::Environment, "Appearance", "format_paint"),
     (SettingsPage::Bar, "Shell", "toolbar"),
     (SettingsPage::Dock, "Shell", "dock_to_bottom"),
+    (SettingsPage::Osd, "Shell", "sliders"),
     (SettingsPage::Launcher, "Shell", "search"),
     (SettingsPage::Widgets, "Shell", "widgets"),
     (SettingsPage::Notifications, "Shell", "notifications"),
@@ -295,12 +302,13 @@ pub const PAGES: [(SettingsPage, &str, &str); 35] = [
 /// into Network; Idle/Lock into Power & Lock) likewise have no entry:
 /// their sections live on their host page and their old slugs resolve to
 /// the host in [`SettingsPage::from_slug`].
-pub const NAV_PAGES: [(SettingsPage, &str, &str); 20] = [
+pub const NAV_PAGES: [(SettingsPage, &str, &str); 21] = [
     (SettingsPage::Appearance, "Appearance", "palette"),
     (SettingsPage::General, "Appearance", "wallpaper"),
     (SettingsPage::Environment, "Appearance", "format_paint"),
     (SettingsPage::Bar, "Shell", "toolbar"),
     (SettingsPage::Dock, "Shell", "dock_to_bottom"),
+    (SettingsPage::Osd, "Shell", "sliders"),
     (SettingsPage::Launcher, "Shell", "search"),
     (SettingsPage::Widgets, "Shell", "widgets"),
     (SettingsPage::Notifications, "Shell", "notifications"),
@@ -341,6 +349,7 @@ impl SettingsPage {
             Self::Environment => "Environment",
             Self::Bar => "Bar",
             Self::Dock => "Dock",
+            Self::Osd => "OSD",
             Self::Launcher => "Launcher",
             Self::Widgets => "Desktop",
             Self::Windows => "Windows",

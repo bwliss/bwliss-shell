@@ -328,6 +328,7 @@ fn morph_bounds_radii_content_blur_and_origin_rects() {
         picker_sb_hover: 0.0,
         picker_sb_press: 0.0,
         picker_sb_pos: None,
+        clip_enter: Vec::new(),
     };
     let start_scene = docked_launcher_scene(&model, &theme, &anim_at(0.0, 0.0), &look, dock);
     let panel0 = &start_scene.rects[0];

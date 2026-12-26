@@ -976,7 +976,10 @@ fn font_panel_layout(
         .map(|(index, _)| index)
         .collect();
     let total = indices.len();
-    let overhead = FONT_PANEL_PAD * 2.0 + FONT_SEARCH_H + 4.0;
+    let has_search = dropdown.families.len() > 8 || !dropdown.filter.is_empty();
+    let search_h = if has_search { FONT_SEARCH_H } else { 0.0 };
+    let search_gap = if has_search { 4.0 } else { 0.0 };
+    let overhead = FONT_PANEL_PAD * 2.0 + search_h + search_gap;
     let visible_bottom = model.height - super::PANE_INSET + model.content_scroll;
     let visible_top = super::PANE_INSET + model.content_scroll;
     let below_space = (visible_bottom - trigger.bottom() - 4.0).max(0.0);
@@ -1006,12 +1009,16 @@ fn font_panel_layout(
     let search = Rect {
         x: panel.x + FONT_PANEL_PAD,
         y: panel.y + FONT_PANEL_PAD,
-        w: panel.w - FONT_PANEL_PAD * 2.0,
-        h: FONT_SEARCH_H,
+        w: if has_search {
+            panel.w - FONT_PANEL_PAD * 2.0
+        } else {
+            0.0
+        },
+        h: search_h,
     };
     let list = Rect {
         x: panel.x + FONT_PANEL_PAD,
-        y: search.bottom() + 4.0,
+        y: search.bottom() + search_gap,
         w: panel.w - FONT_PANEL_PAD * 2.0,
         h: rows as f32 * FONT_ITEM_H,
     };

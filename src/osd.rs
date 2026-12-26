@@ -330,6 +330,8 @@ impl OsdFrame {
             return None;
         }
         let notch = look.osd_style == "notch";
+        let top = look.osd_position.starts_with("top_");
+        let dir = if top { -1.0 } else { 1.0 };
         let travel = if notch { card_h } else { look.dp(16.0) };
         if elapsed < timing.enter {
             let t = if timing.enter > 0.0 {
@@ -346,7 +348,7 @@ impl OsdFrame {
             return Some(Self {
                 opacity: eased,
                 scale,
-                rise: (1.0 - eased) * travel,
+                rise: (1.0 - eased) * travel * dir,
             });
         }
         if elapsed < timing.enter + timing.hold {
@@ -366,7 +368,7 @@ impl OsdFrame {
         Some(Self {
             opacity: (1.0 - eased).clamp(0.0, 1.0),
             scale: if notch { 1.0 } else { 1.0 - 0.1 * eased },
-            rise: eased * travel,
+            rise: eased * travel * dir,
         })
     }
 }
@@ -418,6 +420,35 @@ fn toggle_card_width_for(kind: OsdKind, custom_label: Option<&str>, look: &LookC
     (look.dp(76.0) + text_w).max(look.dp(172.0))
 }
 
+fn osd_card_origin(
+    width: f32,
+    height: f32,
+    screen_w: f32,
+    screen_h: f32,
+    look: &LookConfig,
+) -> (f32, f32) {
+    let notch = look.osd_style == "notch";
+    let margin_x = if notch { 0.0 } else { look.dp(24.0) };
+    let pos = look.osd_position.as_str();
+    let x = if pos.ends_with("_left") {
+        margin_x
+    } else if pos.ends_with("_right") {
+        (screen_w - width - margin_x).max(0.0)
+    } else {
+        (screen_w - width) * 0.5
+    };
+    let top = pos.starts_with("top_");
+    let y = if notch {
+        if top { 0.0 } else { (screen_h - height).max(0.0) }
+    } else if top {
+        look.dp(56.0)
+    } else {
+        let center_y = screen_h - look.dp(96.0) - height * 0.5;
+        (center_y - height * 0.5).max(look.dp(16.0))
+    };
+    (x.round(), y.round())
+}
+
 /// Card geometry for a full model (toggle width follows its custom label).
 pub fn osd_card_rect_for_model(
     model: &OsdModel,
@@ -430,16 +461,10 @@ pub fn osd_card_rect_for_model(
     }
     let width = toggle_card_width_for(model.kind, model.custom_label(), look);
     let height = look.dp(56.0);
-    let notch = look.osd_style == "notch";
-    let y = if notch {
-        (screen_h - height).max(0.0)
-    } else {
-        let center_y = screen_h - look.dp(96.0) - height * 0.5;
-        (center_y - height * 0.5).max(look.dp(16.0))
-    };
+    let (x, y) = osd_card_origin(width, height, screen_w, screen_h, look);
     crate::render::paint::Rect {
-        x: ((screen_w - width) * 0.5).round(),
-        y: y.round(),
+        x,
+        y,
         w: width.round(),
         h: height.round(),
     }
@@ -459,16 +484,10 @@ pub fn osd_card_rect_for(
     } else {
         (look.dp(260.0), look.dp(50.0))
     };
-    let notch = look.osd_style == "notch";
-    let y = if notch {
-        (screen_h - height).max(0.0)
-    } else {
-        let center_y = screen_h - look.dp(96.0) - height * 0.5;
-        (center_y - height * 0.5).max(look.dp(16.0))
-    };
+    let (x, y) = osd_card_origin(width, height, screen_w, screen_h, look);
     crate::render::paint::Rect {
-        x: ((screen_w - width) * 0.5).round(),
-        y: y.round(),
+        x,
+        y,
         w: width.round(),
         h: height.round(),
     }
@@ -1095,9 +1114,17 @@ pub fn osd_scene_with_state(
     let mut local = Scene::new([0.0; 4]);
     let glass = look.glass_alpha.clamp(0.0, 1.0);
     let notch = look.osd_style == "notch";
+    let top = look.osd_position.starts_with("top_");
     let radius = look.pill(card.h);
     let card_radii = if notch {
-        [radius, radius, 0.0, 0.0]
+        match look.osd_position.as_str() {
+            "top_left" => [0.0, 0.0, radius, 0.0],
+            "top_right" => [0.0, 0.0, 0.0, radius],
+            "bottom_left" => [0.0, radius, 0.0, 0.0],
+            "bottom_right" => [radius, 0.0, 0.0, 0.0],
+            _ if top => [0.0, 0.0, radius, radius],
+            _ => [radius, radius, 0.0, 0.0],
+        }
     } else {
         [radius; 4]
     };

@@ -267,6 +267,7 @@ impl App {
             popup_pad: FONT_PANEL_PAD,
             font_size: 13.5,
             search_size: 13.0,
+            show_search: None,
         };
         let settings = self.settings.as_ref();
         let scrolling = settings
