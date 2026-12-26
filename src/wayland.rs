@@ -640,6 +640,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         launcher_apps: None,
         launcher_wallpapers_rx: None,
         launcher_clipboard_rx: None,
+        launcher_clipboard_last_poll: Instant::now(),
         launcher_emoji_rx: None,
         net_prefetch_rx: None,
         net_prefetch_cache: HashMap::new(),
@@ -1134,6 +1135,7 @@ pub struct App {
     launcher_apps: Option<Receiver<Result<AppIndex, String>>>,
     launcher_wallpapers_rx: Option<Receiver<Vec<PathBuf>>>,
     launcher_clipboard_rx: Option<Receiver<Result<Vec<ClipboardEntry>, String>>>,
+    launcher_clipboard_last_poll: Instant,
     launcher_emoji_rx: Option<Receiver<Result<Vec<EmojiEntry>, String>>>,
     /// Startup prefetch of Wi-Fi/Bluetooth query results so the
     /// Control Centre lists are instant on first open.

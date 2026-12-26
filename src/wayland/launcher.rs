@@ -201,10 +201,10 @@ impl App {
     pub(super) fn spawn_launcher_clipboard(&mut self) {
         // Startup prefetch may already be loading the history; don't
         // duplicate the cliphist decode thread while it's in flight.
-        // (A completed load still refreshes on the next open.)
         if self.launcher_clipboard_rx.is_some() {
             return;
         }
+        self.launcher_clipboard_last_poll = Instant::now();
         self.launcher_clipboard_rx =
             Some(atomical::io_pool().submit_result(load_clipboard_default));
     }
@@ -235,8 +235,52 @@ impl App {
         if let Some(rx) = self.launcher_clipboard_rx.take() {
             match rx.try_recv() {
                 Ok(result) => {
-                    self.launcher_state.set_clipboard(result);
-                    self.dirty_launcher = true;
+                    let had_loaded = self.launcher_state.clipboard_loaded;
+                    let prev_ids: Vec<String> = self
+                        .launcher_state
+                        .clipboard
+                        .iter()
+                        .map(|e| e.id.clone())
+                        .collect();
+                    let unchanged = match &result {
+                        Ok(entries) => {
+                            had_loaded
+                                && entries.len() == prev_ids.len()
+                                && entries.iter().zip(&prev_ids).all(|(e, id)| e.id == *id)
+                        }
+                        Err(_) => false,
+                    };
+                    if !unchanged {
+                        let new_ids: Vec<String> = match &result {
+                            Ok(entries) if had_loaded && !prev_ids.is_empty() => entries
+                                .iter()
+                                .filter(|e| !prev_ids.iter().any(|old| old == &e.id))
+                                .map(|e| e.id.clone())
+                                .collect(),
+                            _ => Vec::new(),
+                        };
+                        self.launcher_state.set_clipboard(result);
+                        if !new_ids.is_empty()
+                            && self.launcher_is_visible()
+                            && self.launcher_state.mode() == LauncherMode::Clipboard
+                        {
+                            let new_indices: Vec<usize> = self
+                                .launcher_state
+                                .results
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, r)| match &r.action {
+                                    Some(LauncherAction::ClipboardCopy { id, .. }) => {
+                                        new_ids.iter().any(|nid| nid == id)
+                                    }
+                                    _ => false,
+                                })
+                                .map(|(i, _)| i)
+                                .collect();
+                            self.motion.launcher.trigger_clip_enter(&new_indices);
+                        }
+                        self.dirty_launcher = true;
+                    }
                 }
                 Err(TryRecvError::Empty) => self.launcher_clipboard_rx = Some(rx),
                 Err(TryRecvError::Disconnected) => {
@@ -245,6 +289,11 @@ impl App {
                     self.dirty_launcher = true;
                 }
             }
+        } else if self.launcher_is_visible()
+            && self.launcher_state.mode() == LauncherMode::Clipboard
+            && self.launcher_clipboard_last_poll.elapsed() >= Duration::from_millis(700)
+        {
+            self.spawn_launcher_clipboard();
         }
         if let Some(rx) = self.launcher_emoji_rx.take() {
             match rx.try_recv() {
@@ -1017,22 +1066,33 @@ impl App {
 
     pub(super) fn launcher_clear_clipboard(&mut self) {
         self.close_confirm_clear_clipboard();
-        let child = ProcessCommand::new("cliphist")
-            .arg("wipe")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        match child {
-            Ok(child) => {
-                atomical::log_prod!("Bwliss: cleared clipboard history");
-                self.launched_children.push(child);
-                self.launcher_state.set_clipboard(Ok(Vec::new()));
-                self.spawn_launcher_clipboard();
-                self.dirty_launcher = true;
+        // Cancel any in-flight list poll so it cannot restore wiped items.
+        self.launcher_clipboard_rx = None;
+        self.launcher_clipboard_last_poll = Instant::now();
+        self.launcher_state.set_clipboard(Ok(Vec::new()));
+        self.dirty_launcher = true;
+        self.launcher_clipboard_rx = Some(atomical::io_pool().submit_result(|| {
+            match ProcessCommand::new("cliphist")
+                .arg("wipe")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
+                Ok(status) if status.success() => {
+                    atomical::log_prod!("Bwliss: cleared clipboard history");
+                    Ok(Vec::new())
+                }
+                Ok(status) => {
+                    atomical::log_error!("Bwliss: cliphist wipe exited with {status}");
+                    load_clipboard_default()
+                }
+                Err(err) => {
+                    atomical::log_error!("Bwliss: could not clear clipboard history: {err}");
+                    load_clipboard_default()
+                }
             }
-            Err(err) => self.launcher_error(format!("Could not clear clipboard history: {err}")),
-        }
+        }));
     }
 
     pub(super) fn launcher_remove_clipboard(&mut self, id: &str) {

@@ -1355,6 +1355,14 @@ pub(super) fn paint_launcher_body(
         else {
             continue;
         };
+        let enter = anim.clip_enter(row.result_index);
+        let mut row_scene = Scene::new([0.0; 4]);
+        let outer_scene: &mut Scene = scene;
+        let scene: &mut Scene = if enter < 0.999 {
+            &mut row_scene
+        } else {
+            &mut *outer_scene
+        };
         if row.header {
             if row.name.is_empty() {
                 continue;
@@ -1655,6 +1663,9 @@ pub(super) fn paint_launcher_body(
                 FontFamily::Icons,
                 TextAnchor::End,
             );
+        }
+        if enter < 0.999 {
+            outer_scene.append_transformed(&row_scene, (0.0, -(1.0 - enter) * px(12.0)), enter);
         }
     }
 

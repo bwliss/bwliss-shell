@@ -2139,6 +2139,38 @@ impl App {
                     self.dirty_control_centre = true;
                 }
             }
+            "gpsEnabled" => {
+                let location = WeatherLocation::from_prefs_extra(&self.prefs.extra);
+                self.weather_fetcher.request(&location);
+                self.dirty_bar = true;
+                if self.control_centre.is_some() {
+                    self.dirty_control_centre = true;
+                }
+            }
+            "weatherCity" => {
+                if let Some(city) = value.as_str() {
+                    if let Some((lat, lon, label)) =
+                        configure_system::prefs_schema::weather_city_coords(city)
+                    {
+                        self.prefs
+                            .extra
+                            .insert("locationLat".to_owned(), serde_json::Value::from(lat));
+                        self.prefs
+                            .extra
+                            .insert("locationLon".to_owned(), serde_json::Value::from(lon));
+                        self.prefs
+                            .extra
+                            .insert("locationLabel".to_owned(), serde_json::Value::from(label));
+                        let _ = self.prefs.save();
+                        let location = WeatherLocation::from_prefs_extra(&self.prefs.extra);
+                        self.weather_fetcher.request(&location);
+                        self.dirty_bar = true;
+                        if self.control_centre.is_some() {
+                            self.dirty_control_centre = true;
+                        }
+                    }
+                }
+            }
             "bluetoothEnabled" => {
                 if let Some(enabled) = value.as_bool() {
                     let _ = status::send_radio_command(status::RadioCommand::Bluetooth(enabled));

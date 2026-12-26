@@ -101,6 +101,8 @@ pub struct LauncherAnim {
     pub picker_sb_press: f32,
     /// Animated picker scrollbar thumb fraction 0..1 (`None` = snap to index).
     pub picker_sb_pos: Option<f32>,
+    /// Per-row entrance progress 0..1 for newly arrived clipboard entries.
+    pub clip_enter: Vec<(usize, f32)>,
 }
 
 impl LauncherAnim {
@@ -141,6 +143,7 @@ impl LauncherAnim {
             picker_sb_pos: None,
             panel_w: None,
             panel_h: None,
+            clip_enter: Vec::new(),
         }
     }
 
@@ -174,6 +177,14 @@ impl LauncherAnim {
             .iter()
             .find(|(candidate, _, _)| *candidate == mode)
             .map(|(_, scale, alpha)| (*scale, *alpha))
+    }
+
+    /// Eased entrance progress 0..1 for a newly arrived clipboard row.
+    pub fn clip_enter(&self, entry: usize) -> f32 {
+        self.clip_enter
+            .iter()
+            .find(|(candidate, _)| *candidate == entry)
+            .map_or(1.0, |(_, p)| lucid_out_cubic(p.clamp(0.0, 1.0)))
     }
 }
 
@@ -248,6 +259,8 @@ pub struct LauncherMotion {
     picker_sb_pos: Spring,
     picker_sb_pos_initialized: bool,
     picker_sb_drag_frac: Option<f32>,
+    /// Newly arrived clipboard rows animating in (`(result_index, progress 0..1)`).
+    clip_enter: Vec<(usize, f32)>,
 }
 
 /// Direction (+1 enters from the right, -1 from the left) for a switch from
@@ -353,6 +366,7 @@ impl LauncherMotion {
             ),
             picker_sb_pos_initialized: false,
             picker_sb_drag_frac: None,
+            clip_enter: Vec::new(),
         }
     }
 
@@ -885,6 +899,17 @@ impl LauncherMotion {
                 && (!self.panel_w.is_settled() || !self.panel_h.is_settled()))
             || self.picker_sb.is_animating()
             || (self.picker_sb_pos_initialized && !self.picker_sb_pos.is_settled())
+            || !self.clip_enter.is_empty()
+    }
+
+    pub fn trigger_clip_enter(&mut self, indices: &[usize]) {
+        for &index in indices {
+            if let Some(entry) = self.clip_enter.iter_mut().find(|(i, _)| *i == index) {
+                entry.1 = 0.0;
+            } else {
+                self.clip_enter.push((index, 0.0));
+            }
+        }
     }
 
     pub fn advance(&mut self, dt: f32) -> bool {
@@ -928,6 +953,13 @@ impl LauncherMotion {
             self.panel_h.step(tab_dt);
             self.picker_sb.advance(dt);
             self.picker_sb_pos.step(tab_dt);
+            if !self.clip_enter.is_empty() {
+                let step = (dt.max(0.0) / (0.28 * self.motion_scale.max(0.05))).max(0.0);
+                for (_, p) in &mut self.clip_enter {
+                    *p = (*p + step).min(1.0);
+                }
+                self.clip_enter.retain(|(_, p)| *p < 1.0);
+            }
             self.out_slide.step(tab_dt);
             self.out_fade.step(tab_dt);
             if self.outgoing_model.is_some()
@@ -1074,6 +1106,7 @@ impl LauncherMotion {
             picker_sb_pos: self
                 .picker_sb_pos_initialized
                 .then_some((self.picker_sb_pos.value / PROGRESS_SPRING_SCALE).clamp(0.0, 1.0)),
+            clip_enter: self.clip_enter.clone(),
         }
     }
 }
