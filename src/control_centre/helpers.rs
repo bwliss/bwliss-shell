@@ -218,6 +218,37 @@ pub fn build_small_tile(cell: Rect, box_size: f32, look: &LookConfig) -> SmallTi
 /// System pill, centers on it, clamps inside the output and caps its width at
 /// Lucid's 400 dp panel size.
 pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> ControlCentreLayout {
+    layout_at(model, look, model.view, None)
+}
+
+pub(super) fn main_page_width(model: &ControlCentreModel, look: &LookConfig) -> f32 {
+    let screen_w = finite_positive(model.screen_w).unwrap_or(1280.0);
+    let side = look.dp(17.0).max(8.0);
+    let pad_x = look.dp(16.0).max(10.0);
+    // Lucid's laid-out grid sizes the panel to the columns in use
+    // (`gridPanelWidth`); the single column is capped at 400dp.
+    let grid_cols = if model.panel.grid_laid_out() {
+        let used = model.panel.grid_used_cols().len() as f32;
+        let grid_w = used * look.dp(52.0) + (used - 1.0).max(0.0) * look.dp(12.0);
+        let grid_panel_w = grid_w + pad_x * 2.0;
+        (screen_w >= grid_panel_w + look.dp(34.0)).then_some(grid_panel_w)
+    } else {
+        None
+    };
+    grid_cols
+        .unwrap_or_else(|| look.dp(PANEL_MAX_WIDTH))
+        .min((screen_w - side * 2.0).max(220.0))
+        .max(200.0)
+}
+
+/// Studio embeds the same main page at its own origin. The enclosing
+/// viewport handles overflow, so the embedded page keeps its full height.
+pub(super) fn layout_at(
+    model: &ControlCentreModel,
+    look: &LookConfig,
+    view: ControlCentreView,
+    preview_origin: Option<(f32, f32)>,
+) -> ControlCentreLayout {
     let screen_w = finite_positive(model.screen_w).unwrap_or(1280.0);
     let screen_h = finite_positive(model.screen_h).unwrap_or(800.0);
     let side = look.dp(17.0).max(8.0);
@@ -228,24 +259,14 @@ pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> C
     let gap = look.dp(12.0).max(6.0);
     let inner_gap = look.dp(8.0).max(4.0);
     let radius = look.rad(28.0).max(look.dp(16.0));
-    // Lucid's laid-out grid sizes the panel to the columns in use
-    // (`gridPanelWidth`); the single column is capped at 400dp.
-    let grid_cols = if model.view == ControlCentreView::Main && model.panel.grid_laid_out() {
-        let used = model.panel.grid_used_cols().len() as f32;
-        let grid_w = used * look.dp(52.0) + (used - 1.0).max(0.0) * look.dp(12.0);
-        let grid_panel_w = grid_w + pad_x * 2.0;
-        (screen_w >= grid_panel_w + look.dp(34.0)).then_some(grid_panel_w)
+    let base_panel_w = if matches!(view, ControlCentreView::Main | ControlCentreView::Studio) {
+        main_page_width(model, look)
     } else {
-        None
-    };
-    let base_panel_w = grid_cols
-        .unwrap_or_else(|| look.dp(PANEL_MAX_WIDTH))
-        .min((screen_w - side * 2.0).max(220.0))
-        .max(200.0);
-    let panel_w = if model.view == ControlCentreView::Studio {
-        look.dp(PANEL_MAX_WIDTH * 1.8)
+        look.dp(PANEL_MAX_WIDTH)
             .min((screen_w - side * 2.0).max(220.0))
-            .max(base_panel_w)
+    };
+    let panel_w = if view == ControlCentreView::Studio {
+        (base_panel_w + 2.0 * pad_x).min((screen_w - 2.0 * side).max(220.0))
     } else {
         base_panel_w
     };
@@ -275,14 +296,14 @@ pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> C
 
     // Only the old built-in column keeps the legacy painting; every other
     // configuration (Lucid defaults included) uses the configurable layout.
-    let default_main = model.view == ControlCentreView::Main && model.panel.is_legacy_layout();
+    let default_main = view == ControlCentreView::Main && model.panel.is_legacy_layout();
     let power_profiles = model.active_power_profiles();
     let power_block_h = if default_main && power_profiles.len() > 1 {
         look.dp(26.0) + look.dp(48.0)
     } else {
         0.0
     };
-    let content_h = if model.view == ControlCentreView::Main {
+    let content_h = if view == ControlCentreView::Main {
         if default_main {
             pad_y
                 + pad_x
@@ -307,10 +328,17 @@ pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> C
             pad_y + pad_x + header_h + look.dp(4.) + probe.height
         }
     } else {
-        let probe = views::build_subview(model, look, 0.0, 0.0, content_w);
+        let probe = views::build_subview(model, look, 0.0, 0.0, content_w, None);
         pad_y + pad_x + probe.height
     };
 
+    let max_scroll = if preview_origin.is_none() {
+        (content_h - (screen_h - margin_top - margin_bottom).max(1.0)).max(0.0)
+    } else {
+        0.0
+    };
+    let content_h = content_h - max_scroll;
+    let scroll = model.scroll.clamp(0.0, max_scroll);
     let desired_x = match model.anchor {
         Some(anchor) => anchor.cx() - panel_w * 0.5,
         None => (screen_w - panel_w) * 0.5,
@@ -326,6 +354,7 @@ pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> C
     };
     let max_y = (screen_h - margin_bottom - content_h).max(margin_top);
     let panel_y = desired_y.clamp(margin_top, max_y.max(margin_top));
+    let (panel_x, panel_y) = preview_origin.unwrap_or((panel_x, panel_y));
     let panel = Rect {
         x: panel_x,
         y: panel_y,
@@ -336,7 +365,7 @@ pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> C
     let content_x = panel.x + pad_x;
     let header = Rect {
         x: content_x,
-        y: panel.y + pad_y,
+        y: panel.y + pad_y - scroll,
         w: content_w,
         h: header_h,
     };
@@ -550,12 +579,19 @@ pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> C
         (None, Vec::new())
     };
 
-    let subview = if model.view != ControlCentreView::Main {
-        views::build_subview(model, look, content_x, panel.y + pad_y, content_w)
+    let subview = if view != ControlCentreView::Main {
+        views::build_subview(
+            model,
+            look,
+            content_x,
+            panel.y + pad_y - scroll,
+            content_w,
+            Some(panel),
+        )
     } else {
         SubviewLayout::default()
     };
-    let custom = if model.view == ControlCentreView::Main && !default_main {
+    let custom = if view == ControlCentreView::Main && !default_main {
         let y = header.bottom() + look.dp(4.);
         Some(views::build_custom_main(
             model, look, content_x, y, content_w,
@@ -566,6 +602,7 @@ pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> C
 
     ControlCentreLayout {
         panel,
+        max_scroll,
         radius,
         pad: pad_x,
         header,
@@ -589,7 +626,7 @@ pub fn control_centre_layout(model: &ControlCentreModel, look: &LookConfig) -> C
         power_profile_buttons,
         actions,
         quick,
-        view: model.view,
+        view,
         subview,
         custom,
     }

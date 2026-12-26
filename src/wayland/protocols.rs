@@ -2249,15 +2249,26 @@ impl App {
                 Some(_) => Shape::Pointer,
                 None => Shape::Default,
             },
-            SurfaceKind::ControlCentre => match self
-                .control_centre
-                .as_ref()
-                .and_then(|cc| cc.state.hover_target.as_ref())
-            {
-                Some(ControlCentreTarget::WifiPasswordField) => Shape::Text,
-                Some(target) if target.is_control() => Shape::Pointer,
-                _ => Shape::Default,
-            },
+            SurfaceKind::ControlCentre => {
+                let Some(cc) = self.control_centre.as_ref() else {
+                    return Shape::Default;
+                };
+                if let Some(drag) = cc.state.studio_drag.as_ref() {
+                    return if drag.resizing {
+                        Shape::SeResize
+                    } else {
+                        Shape::Grabbing
+                    };
+                }
+                match cc.state.hover_target.as_ref() {
+                    Some(ControlCentreTarget::WifiPasswordField) => Shape::Text,
+                    Some(ControlCentreTarget::Studio(
+                        crate::control_centre::StudioAction::SelectBlock(_),
+                    )) => Shape::Grab,
+                    Some(target) if target.is_control() => Shape::Pointer,
+                    _ => Shape::Default,
+                }
+            }
             SurfaceKind::Launcher => {
                 if self.launcher.as_ref().is_some_and(|l| l.hover.is_some()) {
                     Shape::Pointer

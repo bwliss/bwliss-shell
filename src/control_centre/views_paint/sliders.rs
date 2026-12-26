@@ -21,8 +21,11 @@ pub fn paint_generic_horizontal_slider(
 ) {
     let _ = percent;
     let state = anim.slider(model, target_slider);
-    let icon_slider =
-        (!matches!(target_slider, ControlCentreSlider::Brightness)).then_some(target_slider);
+    let icon_slider = (!matches!(
+        target_slider,
+        ControlCentreSlider::Brightness | ControlCentreSlider::Volume | ControlCentreSlider::Mic
+    ))
+    .then_some(target_slider);
     paint_lucid_horizontal_slider(
         scene,
         model,
@@ -95,7 +98,11 @@ pub fn paint_vertical_slider(
         state_alpha: state.state.value().clamp(0.0, 1.0) * STATE_HOVER,
         glyph: (!glyph.is_empty()).then_some(glyph),
         glyph_size: look.dp(20.0).max(12.0),
-        glyph_active_ink: rgba(theme.on_primary, 1.0),
+        glyph_active_ink: if muted {
+            rgba(theme.on_surface, 1.0)
+        } else {
+            rgba(theme.on_primary, 1.0)
+        },
         glyph_idle_ink: rgba(theme.on_secondary_container, 1.0),
         bubble,
         outer_radius: look.dp(12.0).max(4.0),

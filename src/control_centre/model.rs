@@ -46,6 +46,24 @@ pub enum QuickAction {
 }
 
 impl QuickAction {
+    pub const ALL: [QuickAction; 5] = [
+        Self::Edit,
+        Self::Configure,
+        Self::Lock,
+        Self::Suspend,
+        Self::PowerOff,
+    ];
+
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Edit => "edit",
+            Self::Configure => "settings",
+            Self::Lock => "lock",
+            Self::Suspend => "suspend",
+            Self::PowerOff => "power",
+        }
+    }
+
     #[allow(dead_code)]
     pub const fn label(self) -> &'static str {
         match self {
@@ -198,15 +216,25 @@ pub struct ControlCentreModel {
     pub network_stats: Option<NetworkStats>,
     pub agenda: Vec<AgendaEntry>,
     pub panel: PanelConfig,
+    pub scroll: f32,
+    pub previous_scroll: f32,
     pub studio_selected: Option<usize>,
+    pub studio_properties: Option<ControlCentreBlockKind>,
+    pub studio_library: bool,
     pub studio_notice: Option<String>,
     pub studio_tab: StudioTab,
     pub studio_undo: Vec<PanelConfig>,
     pub studio_redo: Vec<PanelConfig>,
-    pub studio_drag: Option<glint::bento::BentoDragState>,
+    pub studio_drag: Option<StudioDrag>,
     pub studio_tile_editor: Option<CustomTileEditorState>,
+    pub studio_selected_tile: Option<usize>,
     pub studio_tile_scroll: usize,
+    pub studio_tile_scroll_target: f32,
+    pub studio_tile_scroll_px: f32,
+    pub studio_scrollbar_hover: bool,
+    pub studio_scrollbar_press: bool,
     pub custom_tile_states: Vec<bool>,
+    pub system_header_buttons: String,
 }
 
 impl ControlCentreModel {
@@ -290,15 +318,25 @@ impl ControlCentreModel {
             network_stats: None,
             agenda: Vec::new(),
             panel: PanelConfig::default(),
+            scroll: 0.0,
+            previous_scroll: 0.0,
             studio_selected: None,
+            studio_properties: None,
+            studio_library: false,
             studio_notice: None,
             studio_tab: StudioTab::Blocks,
             studio_undo: Vec::new(),
             studio_redo: Vec::new(),
             studio_drag: None,
             studio_tile_editor: None,
+            studio_selected_tile: None,
             studio_tile_scroll: 0,
+            studio_tile_scroll_target: 0.0,
+            studio_tile_scroll_px: 0.0,
+            studio_scrollbar_hover: false,
+            studio_scrollbar_press: false,
             custom_tile_states: Vec::new(),
+            system_header_buttons: "edit,settings,lock,power".to_owned(),
         }
     }
 
@@ -413,6 +451,7 @@ pub struct QuickActionLayout {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlCentreLayout {
     pub panel: Rect,
+    pub max_scroll: f32,
     pub radius: f32,
     pub pad: f32,
     pub header: Rect,
@@ -448,6 +487,13 @@ pub struct ControlCentreLayout {
 }
 
 impl ControlCentreLayout {
+    pub fn active_media(&self) -> MediaLayout {
+        self.custom
+            .as_ref()
+            .and_then(|c| c.blocks.iter().find_map(|b| b.media))
+            .unwrap_or(self.media)
+    }
+
     /// True when the panel is showing the configurable PanelStudio column.
     pub fn is_custom_layout(&self) -> bool {
         self.custom.is_some()

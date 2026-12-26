@@ -793,6 +793,7 @@ pub struct ControlCentreSurface {
     pub caret_visible: bool,
     pub password_text_drag: bool,
     pub last_password_click: Option<Instant>,
+    pub tile_scrollbar_drag: bool,
 }
 
 /// Shared bookkeeping for full-output modal layer surfaces used by the

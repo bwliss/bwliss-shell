@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Lively Material 3 PanelStudio painting powered by `glint::bento::BentoSpringBoard`.
+//! The live Control Centre with a selection layer and editing controls.
 
 use super::super::{
     capped_text, ControlCentreAnim, ControlCentreBlockKind, CustomTileField, GaugeRole,
-    PanelPreset, PanelStudioLayout, SliderRole, StudioAction, StudioInspectorLayout, StudioTab,
-    StudioTileEditorLayout, StudioTileRowLayout,
+    PanelStudioLayout, SliderRole, StudioAction, StudioContextLayout, StudioInspectorLayout,
+    StudioTab, StudioTileEditorLayout, StudioTileRowLayout,
 };
 use super::controls::{paint_icon_button, paint_small_chip};
 use super::*;
@@ -20,28 +20,42 @@ pub fn paint_studio(
     let Some(studio) = layout.subview.studio.as_ref() else {
         return;
     };
-    let sub = &layout.subview;
+    super::controls::paint_text_button(
+        scene,
+        studio.done,
+        "Done",
+        model,
+        &ControlCentreTarget::Back,
+        theme,
+        look,
+        true,
+    );
 
-    // 1. Top Studio Action Bar: Presets + Cards + Undo/Redo + Reset
+    let mut preset_layout = model.panel.clone();
     for (preset, rect) in &studio.preset_buttons {
         let target = ControlCentreTarget::Studio(StudioAction::Preset(*preset));
-        let active = match preset {
-            PanelPreset::Column => model.panel.grid_is_columnar(),
-            PanelPreset::Pair => {
-                !model.panel.grid_is_columnar()
-                    && model.panel.spot(ControlCentreBlockKind::Sliders).lie
-            }
-            PanelPreset::Wide => {
-                !model.panel.grid_is_columnar()
-                    && !model.panel.spot(ControlCentreBlockKind::Sliders).lie
-            }
-        };
-        paint_small_chip(scene, *rect, preset.label(), model, &target, theme, look, active);
+        preset_layout.apply_preset(*preset);
+        let active = !model.panel.blocks.is_empty()
+            && model
+                .panel
+                .blocks
+                .iter()
+                .all(|kind| model.panel.spot(*kind) == preset_layout.spot(*kind));
+        paint_small_chip(
+            scene,
+            *rect,
+            preset.label(),
+            model,
+            &target,
+            theme,
+            look,
+            active,
+        );
     }
     paint_small_chip(
         scene,
         studio.cards_toggle,
-        "Cards",
+        "Block backgrounds",
         model,
         &ControlCentreTarget::Studio(StudioAction::ToggleCards),
         theme,
@@ -79,87 +93,254 @@ pub fn paint_studio(
         false,
     );
 
-    // 2. Hero Interactive Bento Canvas
-    paint_bento_canvas(scene, model, theme, look, studio, anim);
+    paint_live_panel(scene, model, theme, look, studio, anim);
 
-    // 3. Selected Block Inspector Strip
-    if let Some(insp) = studio.inspector.as_ref() {
-        paint_studio_inspector(scene, model, theme, look, insp);
+    paint_small_chip(
+        scene,
+        studio.library,
+        "+ Add widgets",
+        model,
+        &ControlCentreTarget::Studio(StudioAction::ToggleLibrary),
+        theme,
+        look,
+        model.studio_library,
+    );
+    let size = look.fs(10.5).max(8.0);
+    let hint = model
+        .studio_notice
+        .as_deref()
+        .filter(|notice| notice.starts_with("Could not"))
+        .unwrap_or("Drag to move · Hover × to remove · Right-click to edit");
+    let x = studio.library.right() + look.dp(10.0);
+    scene.text(
+        x,
+        studio.notice_y,
+        capped_text(hint, studio.body.right() - x, size),
+        size,
+        500,
+        rgba(theme.on_surface_variant, 0.90),
+        FontFamily::Sans,
+    );
+}
+
+pub fn paint_studio_context_overlay(
+    scene: &mut Scene,
+    tile_list_scene: &mut Scene,
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    anim: &ControlCentreAnim,
+) {
+    if model.view != super::super::ControlCentreView::Studio
+        || (!model.studio_library && model.studio_properties.is_none())
+    {
+        return;
+    }
+    let layout = super::super::control_centre_layout(model, look);
+    let Some(studio) = layout.subview.studio.as_ref() else {
+        return;
+    };
+    let Some(ctx) = studio.context.as_ref() else {
+        return;
+    };
+    let panel = layout.panel;
+    let open_t = anim.studio_context_alpha.clamp(0.05, 1.0);
+    let mut ov = Scene::new([0.0; 4]);
+    let p = ctx.panel;
+    let radius = look.rad(20.0).max(12.0);
+    ov.soft_shadow_round_rect(
+        p.x,
+        p.y + look.dp(4.0),
+        p.w,
+        p.h,
+        radius,
+        9.0,
+        [0.0, 0.0, 0.0, 0.48],
+    );
+    ov.outlined_round_rect(
+        p.x,
+        p.y,
+        p.w,
+        p.h,
+        radius,
+        1.0,
+        rgba(theme.surface_container, 1.0),
+        rgba(theme.outline, 0.75),
+    );
+    let title = if model.studio_library {
+        match model.studio_tab {
+            StudioTab::Blocks => "Add widgets",
+            StudioTab::Tiles => "Manage & custom tiles",
+            StudioTab::Sliders => "Sliders",
+            StudioTab::Gauges => "Gauges",
+        }
+    } else {
+        "Widget properties"
+    };
+    let size = look.fs(13.0).max(10.0);
+    ov.text(
+        p.x + look.dp(14.0),
+        text_vcenter(ctx.close.cy(), size),
+        title,
+        size,
+        650,
+        rgba(theme.on_surface, 1.0),
+        FontFamily::Display,
+    );
+    paint_icon_button(
+        &mut ov,
+        ctx.close,
+        "",
+        Some("close"),
+        model,
+        &ControlCentreTarget::Studio(StudioAction::CloseTools),
+        theme,
+        look,
+    );
+    for &(tab, r) in &ctx.tab_buttons {
+        let label = match tab {
+            StudioTab::Blocks => "Widgets",
+            StudioTab::Tiles => "Tiles",
+            StudioTab::Sliders => "Sliders",
+            StudioTab::Gauges => "Gauges",
+        };
+        paint_small_chip(
+            &mut ov,
+            r,
+            label,
+            model,
+            &ControlCentreTarget::Studio(StudioAction::SetTab(tab)),
+            theme,
+            look,
+            model.studio_tab == tab,
+        );
+    }
+    if let Some(insp) = ctx.inspector.as_ref() {
+        paint_studio_inspector(
+            &mut ov,
+            model,
+            theme,
+            look,
+            insp,
+            studio.height_rows(insp.index, look),
+        );
     }
 
-    // 4. 4-Tab Library Bar
-    paint_studio_tabs(scene, model, theme, look, studio);
-
-    // 5. Active Library Drawer
     match model.studio_tab {
-        StudioTab::Blocks => paint_blocks_drawer(scene, model, theme, look, studio),
-        StudioTab::Sliders => paint_sliders_drawer(scene, model, theme, look, studio),
-        StudioTab::Gauges => paint_gauges_drawer(scene, model, theme, look, studio),
+        StudioTab::Blocks if model.studio_library => {
+            paint_blocks_drawer(&mut ov, model, theme, look, ctx)
+        }
+        StudioTab::Blocks => {}
+        StudioTab::Sliders => paint_sliders_drawer(&mut ov, model, theme, look, ctx),
+        StudioTab::Gauges => paint_gauges_drawer(&mut ov, model, theme, look, ctx),
         StudioTab::Tiles => {
-            if let Some(editor) = studio.tile_editor.as_ref() {
-                paint_custom_tile_editor(scene, model, theme, look, editor);
+            if let Some(editor) = ctx.tile_editor.as_ref() {
+                paint_custom_tile_editor(&mut ov, model, theme, look, editor);
             } else {
-                for row in &studio.tile_rows {
-                    paint_studio_tile_row(scene, model, theme, look, row);
+                let vp = ctx.tile_viewport;
+                // Crisp hairline divider above the scrollable tile list.
+                ov.round_rect(
+                    vp.x,
+                    vp.y - look.dp(4.0),
+                    vp.w,
+                    1.0,
+                    0.5,
+                    color_alpha(rgba(theme.outline_variant, 1.0), 0.35),
+                );
+                let mut list_scene = Scene::new([0.0; 4]);
+                for row in &ctx.tile_rows {
+                    if row.rect.bottom() < vp.y - 2.0 || row.rect.y > vp.bottom() + 2.0 {
+                        continue;
+                    }
+                    paint_studio_tile_row(&mut list_scene, model, theme, look, row);
+                }
+                let lift_dy = (1.0 - open_t) * look.dp(8.0);
+                let clip_y0 = vp.y.max(panel.y);
+                let clip_y1 = vp.bottom().min(panel.bottom());
+                tile_list_scene.append_transformed(&list_scene, (0.0, lift_dy), open_t);
+                tile_list_scene.clip = Some([
+                    vp.x.max(panel.x),
+                    clip_y0,
+                    (vp.right().min(panel.right()) - vp.x.max(panel.x)).max(0.0),
+                    (clip_y1 - clip_y0).max(0.0),
+                ]);
+
+                // Animated Material 3 scrollbar beside the tile list when content overflows.
+                if let Some(metrics) = ctx.tile_scrollbar {
+                    glint::widgets::scrollbar_animated(
+                        &mut ov,
+                        metrics,
+                        theme,
+                        anim.studio_scrollbar_hover_t,
+                        anim.studio_scrollbar_press_t,
+                        look.dp(3.0).max(2.0),
+                        look.dp(6.0).max(4.0),
+                    );
+                }
+
+                // Hairline divider separating the scrollable list from [+ Custom tile].
+                ov.round_rect(
+                    vp.x,
+                    vp.bottom() + look.dp(3.5),
+                    vp.w,
+                    1.0,
+                    0.5,
+                    color_alpha(rgba(theme.outline_variant, 1.0), 0.35),
+                );
+
+                for (index, label, r) in &ctx.restore_tiles {
+                    paint_small_chip(
+                        &mut ov,
+                        *r,
+                        label,
+                        model,
+                        &ControlCentreTarget::Studio(StudioAction::RestoreTile(*index)),
+                        theme,
+                        look,
+                        false,
+                    );
                 }
                 let add_target = ControlCentreTarget::Studio(StudioAction::AddCustomTile);
-                paint_small_chip(
-                    scene,
-                    studio.add_tile,
-                    "+ Custom tile",
-                    model,
-                    &add_target,
-                    theme,
-                    look,
-                    false,
+                let add_r = ctx.add_tile;
+                let add_rad = look.rad(11.0).max(7.0);
+                ov.outlined_round_rect(
+                    add_r.x,
+                    add_r.y,
+                    add_r.w,
+                    add_r.h,
+                    add_rad,
+                    1.0,
+                    color_alpha(rgba(theme.primary_container, 1.0), 0.72),
+                    color_alpha(rgba(theme.primary, 1.0), 0.45),
                 );
-                if let Some(up_r) = studio.tile_scroll_up {
-                    paint_icon_button(
-                        scene,
-                        up_r,
-                        "",
-                        Some("expand_less"),
-                        model,
-                        &ControlCentreTarget::Studio(StudioAction::ScrollTiles(-1)),
-                        theme,
-                        look,
+                if let Some(alpha) = target_state(model, &add_target) {
+                    ov.round_rect(
+                        add_r.x,
+                        add_r.y,
+                        add_r.w,
+                        add_r.h,
+                        add_rad,
+                        rgba(theme.primary, alpha * 0.65),
                     );
                 }
-                if let Some(dn_r) = studio.tile_scroll_down {
-                    paint_icon_button(
-                        scene,
-                        dn_r,
-                        "",
-                        Some("expand_more"),
-                        model,
-                        &ControlCentreTarget::Studio(StudioAction::ScrollTiles(1)),
-                        theme,
-                        look,
-                    );
-                }
+                let lbl = "+ New custom tile";
+                let lbl_sz = look.fs(11.5).max(9.5);
+                ov.text_anchored(
+                    add_r.cx(),
+                    text_vcenter(add_r.cy(), lbl_sz),
+                    lbl,
+                    lbl_sz,
+                    620,
+                    rgba(theme.on_primary_container, 1.0),
+                    FontFamily::Sans,
+                    TextAnchor::Center,
+                );
             }
         }
     }
-
-    // 6. Status / Hint Footer
-    let default_hint = if model.studio_tile_editor.is_some() {
-        "Tab switches fields · Enter saves · Esc closes"
-    } else {
-        "Drag blocks to move · Drag corners to resize · Ctrl+Z to undo"
-    };
-    scene.text(
-        sub.header.x + look.dp(4.0),
-        studio.notice_y,
-        model
-            .studio_notice
-            .as_deref()
-            .map(|n| capped_text(n, sub.header.w - 8.0, look.fs(9.5).max(8.0)))
-            .unwrap_or_else(|| capped_text(default_hint, sub.header.w - 8.0, look.fs(9.5).max(8.0))),
-        look.fs(9.5).max(8.0),
-        500,
-        rgba(theme.on_surface_variant, 0.85),
-        FontFamily::Sans,
-    );
+    scene.clip = Some([panel.x, panel.y, panel.w, panel.h]);
+    let lift_dy = (1.0 - open_t) * look.dp(8.0);
+    scene.append_transformed(&ov, (0.0, lift_dy), open_t);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -190,6 +371,7 @@ fn paint_studio_history_btn(
             scene.round_rect(r.x, r.y, r.w, r.h, radius, rgba(theme.on_surface, alpha));
         }
     }
+    focus_outline(scene, r, target, model, theme, radius);
     let icon_size = look.dp(15.0).max(12.0);
     draw_icon(
         scene,
@@ -200,7 +382,7 @@ fn paint_studio_history_btn(
     );
 }
 
-fn paint_bento_canvas(
+fn paint_live_panel(
     scene: &mut Scene,
     model: &ControlCentreModel,
     theme: &ThemePalette,
@@ -208,398 +390,343 @@ fn paint_bento_canvas(
     studio: &PanelStudioLayout,
     anim: &ControlCentreAnim,
 ) {
-    let radius = look.rad(16.0).max(10.0);
-    scene.outlined_round_rect(
-        studio.grid_rect.x,
-        studio.grid_rect.y,
-        studio.grid_rect.w,
-        studio.grid_rect.h,
-        radius,
-        1.0,
-        color_alpha(rgba(theme.surface_container_low, 1.0), 0.72),
-        color_alpha(rgba(theme.outline_variant, 1.0), 0.35),
-    );
-
-    // Subtle 16-column dot-matrix grid for crisp spatial orientation.
-    let m = studio.grid_metrics;
-    let cw = m.cell_w();
-    let ch = m.cell_h();
-    let dot_r = look.dp(1.25).max(1.0);
-    let dot_col = rgba(theme.on_surface_variant, 0.22);
-    for row in 0..=m.rows {
-        let dy = m.y + f32::from(row) * ch;
-        for col in (0..=m.cols).step_by(2) {
-            let dx = m.x + f32::from(col) * cw;
-            scene.circle(dx, dy, dot_r, dot_col);
+    let page = studio
+        .draft
+        .as_ref()
+        .map_or(&*studio.preview, |draft| &*draft.page);
+    super::super::paint_panel_shell(scene, page.panel, page.radius, theme, look);
+    let actions_left = studio
+        .header_buttons
+        .first()
+        .map_or(page.actions.x, |(_, _, r)| r.x);
+    super::super::paint_main_header_title(scene, model, theme, look, page, actions_left);
+    let quick_icon_size = look.dp(19.0).max(15.0);
+    let badge_d = look.dp(14.0).clamp(12.0, 17.0);
+    let badge_r = badge_d * 0.5;
+    let badge_glyph_sz = look.dp(10.0).clamp(8.5, 12.0);
+    for &(action, enabled, r) in &studio.header_buttons {
+        let target = ControlCentreTarget::Studio(StudioAction::ToggleHeaderButton(action));
+        let hovered = target_state(model, &target).is_some() || focused(model, &target);
+        let is_power = action == super::super::QuickAction::PowerOff;
+        let alpha = if enabled { 1.0 } else { 0.30 };
+        let radius = r.h * 0.5;
+        if is_power {
+            scene.round_rect(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                radius,
+                rgba(theme.secondary_container, alpha),
+            );
+        }
+        if let Some(state_alpha) = target_state(model, &target) {
+            let ink = if is_power {
+                theme.on_secondary_container
+            } else {
+                theme.on_surface
+            };
+            scene.round_rect(r.x, r.y, r.w, r.h, radius, rgba(ink, state_alpha));
+        }
+        let fg = if is_power {
+            rgba(theme.on_secondary_container, alpha)
+        } else {
+            rgba(theme.on_surface_variant, alpha)
+        };
+        draw_icon(scene, r, action.icon(), quick_icon_size, fg);
+        if !enabled {
+            let bx = r.right() - badge_r * 0.7;
+            let by = r.y + badge_r * 0.7;
+            scene.circle(bx, by, badge_r, rgba(theme.primary, 1.0));
+            let br = Rect {
+                x: bx - badge_r,
+                y: by - badge_r,
+                w: badge_d,
+                h: badge_d,
+            };
+            draw_icon(scene, br, "add", badge_glyph_sz, rgba(theme.on_primary, 1.0));
+        } else if hovered {
+            let bx = r.right() - badge_r * 0.7;
+            let by = r.y + badge_r * 0.7;
+            scene.circle(bx, by, badge_r, rgba(theme.error, 1.0));
+            let br = Rect {
+                x: bx - badge_r,
+                y: by - badge_r,
+                w: badge_d,
+                h: badge_d,
+            };
+            draw_icon(scene, br, "close", badge_glyph_sz, rgba(theme.on_error, 1.0));
         }
     }
-
-    // Animated drop-target outline while dragging or resizing a block.
-    if let Some(drag) = model.studio_drag.filter(|d| d.activated) {
-        let [tx, ty, tw, th] =
-            m.slot_rect(drag.preview_col, drag.preview_row, drag.preview_w, drag.preview_h);
-        let r_card = look.rad(12.0).max(6.0);
-        scene.outlined_round_rect(
-            tx,
-            ty,
-            tw,
-            th,
-            r_card,
-            2.0,
-            color_alpha(rgba(theme.primary, 1.0), 0.14),
-            color_alpha(rgba(theme.primary, 1.0), 0.85),
-        );
+    if page.custom.is_none() {
+        // The legacy page can show an extra power row when supported.
+        super::super::paint_power_block(scene, model, page, theme, look, anim);
     }
-
-    // Paint settled/neighbor cards first, then the actively dragged card on top.
-    let dragging_id = model.studio_drag.filter(|d| d.activated).map(|d| d.id);
-    for pass in 0..2 {
-        for &(index, layout_cell) in &studio.grid_cells {
-            let is_dragged = dragging_id == Some(index as u64);
-            if (pass == 0 && is_dragged) || (pass == 1 && !is_dragged) {
-                continue;
-            }
-            let Some(kind) = model.panel.blocks.get(index).copied() else {
-                continue;
-            };
-            let animated = anim
-                .studio_board
-                .rect_for(index as u64)
-                .map(|[x, y, w, h]| rect(x, y, w, h))
-                .unwrap_or(layout_cell);
-            let lift = anim.studio_board.lift_for(index as u64);
-            let sel_blend = anim.studio_board.select_for(index as u64);
-            let card_rect = if is_dragged {
-                if let Some(drag) = model.studio_drag {
-                    match drag.mode {
-                        glint::bento::BentoDragMode::Move { grab_dx, grab_dy } => {
-                            let scale = 1.0 + 0.025 * lift;
-                            let w = animated.w * scale;
-                            let h = animated.h * scale;
-                            let cx = (drag.pointer_x - grab_dx) + animated.w * 0.5;
-                            let cy = (drag.pointer_y - grab_dy) + animated.h * 0.5 - look.dp(3.0) * lift;
-                            rect(cx - w * 0.5, cy - h * 0.5, w, h)
-                        }
-                        glint::bento::BentoDragMode::Resize(_) => {
-                            let [rx, ry, rw, rh] = m.slot_rect(
-                                drag.preview_col,
-                                drag.preview_row,
-                                drag.preview_w,
-                                drag.preview_h,
-                            );
-                            rect(rx, ry, rw, rh)
-                        }
-                    }
-                } else {
-                    animated
-                }
-            } else {
-                animated
-            };
-            paint_bento_card(
-                scene,
-                model,
-                theme,
-                look,
-                index,
-                kind,
-                card_rect,
-                sel_blend,
-                lift,
-                is_dragged,
+    let drag = model.studio_drag.as_ref().filter(|drag| drag.activated);
+    // Animated dimmed destination ghost preview showing where the dragged widget will land.
+    if anim.studio_ghost_alpha > 0.01 {
+        if let Some([gx, gy, gw, gh]) = anim.studio_ghost_rect {
+            let ga = anim.studio_ghost_alpha.clamp(0.0, 1.0);
+            let scale = 0.94 + 0.06 * ga;
+            let dw = gw * scale;
+            let dh = gh * scale;
+            let dx = gx + (gw - dw) * 0.5;
+            let dy = gy + (gh - dh) * 0.5;
+            let r_ghost = look.rad(16.0).min(dh * 0.5);
+            scene.outlined_round_rect(
+                dx,
+                dy,
+                dw,
+                dh,
+                r_ghost,
+                2.0,
+                color_alpha(rgba(theme.primary, 1.0), 0.14 * ga),
+                color_alpha(rgba(theme.primary, 1.0), 0.85 * ga),
             );
         }
     }
-
-    // Floating W × H pill badge during drag or resize.
-    if let Some(drag) = model.studio_drag.filter(|d| d.activated) {
-        let [tx, ty, tw, _] =
-            m.slot_rect(drag.preview_col, drag.preview_row, drag.preview_w, drag.preview_h);
-        let badge = format!("{} × {}", drag.preview_w, drag.preview_h);
-        let fs = look.fs(10.0).max(8.5);
-        let bw = look.dp(46.0).max(38.0);
-        let bh = look.dp(20.0).max(16.0);
-        let bx = (tx + tw - bw).clamp(studio.grid_rect.x + 4.0, studio.grid_rect.right() - bw - 4.0);
-        let by = (ty - bh - 4.0).max(studio.grid_rect.y + 4.0);
-        scene.round_rect(bx, by, bw, bh, bh * 0.5, rgba(theme.inverse_surface, 0.96));
-        scene.text_anchored(
-            bx + bw * 0.5,
-            text_vcenter(by + bh * 0.5, fs),
-            badge,
-            fs,
-            650,
-            rgba(theme.inverse_on_surface, 1.0),
-            FontFamily::Sans,
-            TextAnchor::Center,
+    for (kind, target_rect) in studio.painted_cells(&model.panel) {
+        let Some(index) = model.panel.block_index(kind) else {
+            continue;
+        };
+        let is_dragged_move = drag.is_some_and(|d| d.index == index && !d.resizing);
+        let [x, y, ..] = anim.studio_board.rect_for(kind as u64).unwrap_or([
+            target_rect.x,
+            target_rect.y,
+            target_rect.w,
+            target_rect.h,
+        ]);
+        let r = Rect {
+            x,
+            y,
+            ..target_rect
+        };
+        let target = ControlCentreTarget::Studio(StudioAction::SelectBlock(index));
+        let selected = drag.map_or(model.studio_selected == Some(index), |drag| {
+            drag.index == index
+        });
+        let hot =
+            drag.is_none() && (target_state(model, &target).is_some() || focused(model, &target));
+        let lift = anim.studio_board.lift_for(kind as u64);
+        let mut block = Scene::new([0.0; 4]);
+        super::super::paint_main_blocks(&mut block, model, theme, look, anim, page, |item| {
+            item == kind
+        });
+        let block_alpha = if is_dragged_move {
+            0.28
+        } else {
+            1.0 - lift * 0.55
+        };
+        scene.append_transformed(&block, (x - target_rect.x, y - target_rect.y), block_alpha);
+        let pad = look.dp(3.0);
+        let radius = look.rad(17.0).min(r.h * 0.5);
+        let alpha = if selected {
+            0.95
+        } else if hot {
+            0.72
+        } else {
+            0.2
+        };
+        scene.outlined_round_rect(
+            r.x - pad,
+            r.y - pad,
+            r.w + pad * 2.0,
+            r.h + pad * 2.0,
+            radius,
+            if selected { 2.0 } else { 1.0 },
+            rgba(theme.primary, lift * 0.10),
+            rgba(theme.primary, alpha * (1.0 - 0.35 * lift)),
         );
+        // Floating hover/selected controls: `×` remove (top-left), `edit` (top-right), resize (bottom-right).
+        let badge_t = anim
+            .studio_hover_badge(kind)
+            .max(if selected && drag.is_none() { 1.0 } else { 0.0 });
+        if badge_t > 0.02 && drag.is_none() {
+            if model.panel.blocks.len() > 1 {
+                let rem = super::super::studio::studio_remove_badge(r, look);
+                let rem_hit = ControlCentreTarget::Studio(StudioAction::RemoveBlock(index));
+                let rem_hot = model.hover_target.as_ref() == Some(&rem_hit);
+                let rad = (rem.w * 0.5) * (0.45 + 0.55 * badge_t);
+                scene.circle(
+                    rem.cx(),
+                    rem.cy(),
+                    rad,
+                    color_alpha(
+                        rgba(
+                            if rem_hot {
+                                theme.error
+                            } else {
+                                theme.error_container
+                            },
+                            1.0,
+                        ),
+                        badge_t,
+                    ),
+                );
+                if badge_t > 0.35 {
+                    draw_icon(
+                        scene,
+                        rem,
+                        "close",
+                        (rem.w * 0.60) * badge_t,
+                        color_alpha(
+                            rgba(
+                                if rem_hot {
+                                    theme.on_error
+                                } else {
+                                    theme.on_error_container
+                                },
+                                1.0,
+                            ),
+                            badge_t,
+                        ),
+                    );
+                }
+            }
+            let ed = super::super::studio::studio_edit_badge(r, look);
+            let ed_hit = ControlCentreTarget::Studio(StudioAction::OpenProperties(index));
+            let ed_hot = model.hover_target.as_ref() == Some(&ed_hit);
+            let ed_rad = (ed.w * 0.5) * (0.45 + 0.55 * badge_t);
+            scene.circle(
+                ed.cx(),
+                ed.cy(),
+                ed_rad,
+                color_alpha(
+                    rgba(
+                        if ed_hot {
+                            theme.primary
+                        } else {
+                            theme.secondary_container
+                        },
+                        1.0,
+                    ),
+                    badge_t,
+                ),
+            );
+            if badge_t > 0.35 {
+                draw_icon(
+                    scene,
+                    ed,
+                    "tune",
+                    (ed.w * 0.58) * badge_t,
+                    color_alpha(
+                        rgba(
+                            if ed_hot {
+                                theme.on_primary
+                            } else {
+                                theme.on_secondary_container
+                            },
+                            1.0,
+                        ),
+                        badge_t,
+                    ),
+                );
+            }
+            let grip = super::super::studio_resize_grip(r, look);
+            let g_rad = (grip.w * 0.5) * (0.45 + 0.55 * badge_t);
+            scene.circle(
+                grip.cx(),
+                grip.cy(),
+                g_rad,
+                color_alpha(rgba(theme.primary, 1.0), badge_t),
+            );
+            if badge_t > 0.35 {
+                draw_icon(
+                    scene,
+                    grip,
+                    "south_east",
+                    (grip.w * 0.62) * badge_t,
+                    color_alpha(rgba(theme.on_primary, 1.0), badge_t),
+                );
+            }
+        }
+        // Floating W × H badge pill while resizing this widget.
+        if let Some(d) = drag.filter(|d| d.resizing && d.index == index) {
+            let spot = d
+                .resize_target_spot()
+                .unwrap_or_else(|| model.panel.spot(kind));
+            let badge = format!("{} × {}", spot.w, spot.h);
+            let b_fs = look.fs(11.0).max(9.0);
+            let bw = (crate::render::paint::full_text_width(&badge, b_fs, 0.0) + look.dp(16.0))
+                .max(look.dp(46.0));
+            let bh = look.dp(24.0).max(20.0);
+            let bx = (r.right() - bw).max(r.x);
+            let by = (r.bottom() + look.dp(6.0)).min(page.panel.bottom() - bh);
+            scene.round_rect(bx, by, bw, bh, bh * 0.5, rgba(theme.inverse_surface, 0.96));
+            scene.text_anchored(
+                bx + bw * 0.5,
+                text_vcenter(by + bh * 0.5, b_fs),
+                &badge,
+                b_fs,
+                650,
+                rgba(theme.inverse_on_surface, 1.0),
+                FontFamily::Sans,
+                TextAnchor::Center,
+            );
+        }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_bento_card(
+pub fn paint_studio_drag_overlay(
     scene: &mut Scene,
     model: &ControlCentreModel,
     theme: &ThemePalette,
     look: &LookConfig,
-    index: usize,
-    kind: ControlCentreBlockKind,
-    cell: Rect,
-    sel_blend: f32,
-    lift: f32,
-    is_dragged: bool,
+    anim: &ControlCentreAnim,
 ) {
-    let selected = model.studio_selected == Some(index);
-    let r = look.rad(12.0).max(6.0);
-    let target = ControlCentreTarget::Studio(StudioAction::SelectBlock(index));
-
-    // Soft elevation shadow while lifted or selected.
-    if lift > 0.02 || is_dragged {
-        let spread = look.dp(4.0) * lift.max(0.5);
-        scene.round_rect(
-            cell.x - spread * 0.4,
-            cell.y + look.dp(4.0) * lift.max(0.5),
-            cell.w + spread * 0.8,
-            cell.h + spread * 0.4,
-            r + 2.0,
-            [0.0, 0.0, 0.0, 0.24 * lift.max(0.4)],
-        );
-    }
-
-    let base_fill = if selected || sel_blend > 0.5 {
-        color_alpha(rgba(theme.secondary_container, 1.0), 0.92)
-    } else {
-        color_alpha(rgba(theme.surface_container_high, 1.0), 0.86)
+    let Some(drag) = model
+        .studio_drag
+        .as_ref()
+        .filter(|drag| drag.activated && !drag.resizing)
+    else {
+        return;
     };
-    let border_col = if selected || is_dragged {
-        rgba(theme.primary, 0.95)
-    } else {
-        color_alpha(rgba(theme.outline_variant, 1.0), 0.45)
+    let layout = super::super::control_centre_layout(model, look);
+    let Some(studio) = layout.subview.studio.as_ref() else {
+        return;
     };
+    let Some((_, source)) = studio
+        .grid_cells
+        .iter()
+        .find(|(index, _)| *index == drag.index)
+    else {
+        return;
+    };
+    let floating = drag.floating_rect();
+    let panel = layout.panel;
+    scene.clip = Some([panel.x, panel.y, panel.w, panel.h]);
+    let radius = look.rad(16.0);
+    scene.soft_shadow_round_rect(
+        floating.x,
+        floating.y + 4.0,
+        floating.w,
+        floating.h,
+        radius,
+        10.0,
+        [0.0, 0.0, 0.0, 0.25],
+    );
     scene.outlined_round_rect(
-        cell.x,
-        cell.y,
-        cell.w,
-        cell.h,
-        r,
-        if selected || is_dragged { 1.8 } else { 1.0 },
-        base_fill,
-        border_col,
+        floating.x,
+        floating.y,
+        floating.w,
+        floating.h,
+        radius,
+        1.5,
+        rgba(theme.surface_container, 1.0),
+        rgba(theme.primary, 1.0),
     );
-    if let Some(alpha) = target_state(model, &target) {
-        scene.round_rect(cell.x, cell.y, cell.w, cell.h, r, rgba(theme.on_surface, alpha * 0.45));
-    }
-
-    // Header label strip inside the card
-    let pad = look.dp(6.0).max(4.0);
-    let hdr_h = look.dp(15.0).max(12.0);
-    let label_size = look.fs(9.0).max(7.5);
-    let ink = if selected {
-        rgba(theme.on_secondary_container, 1.0)
-    } else {
-        rgba(theme.on_surface, 0.92)
-    };
-    let icon_sz = look.dp(11.5).max(9.5);
-    if cell.w >= look.dp(56.0) {
-        draw_icon(
-            scene,
-            rect(cell.x + pad, cell.y + pad * 0.7, icon_sz, icon_sz),
-            kind.icon(),
-            icon_sz,
-            rgba(theme.primary, 0.95),
-        );
-        scene.text(
-            cell.x + pad + icon_sz + look.dp(3.0),
-            text_vcenter(cell.y + pad * 0.7 + icon_sz * 0.5, label_size),
-            capped_text(kind.label(), (cell.w - pad * 2.0 - icon_sz - 6.0).max(10.0), label_size),
-            label_size,
-            620,
-            ink,
-            FontFamily::Sans,
-        );
-    } else {
-        draw_icon(scene, cell, kind.icon(), icon_sz * 1.2, rgba(theme.primary, 0.95));
-    }
-
-    // Live miniature Material 3 content preview inside the card body
-    let body = rect(
-        cell.x + pad,
-        cell.y + pad + hdr_h,
-        (cell.w - pad * 2.0).max(0.0),
-        (cell.h - pad * 2.0 - hdr_h).max(0.0),
+    let kind = model.panel.blocks[drag.index];
+    let mut block = Scene::new([0.0; 4]);
+    super::super::paint_main_blocks(
+        &mut block,
+        model,
+        theme,
+        look,
+        anim,
+        &studio.preview,
+        |block| block == kind,
     );
-    if body.w >= 16.0 && body.h >= 10.0 {
-        paint_mini_block_preview(scene, model, theme, look, kind, body);
-    }
-
-    // Tactile bottom-right resize grip dots on selected/hovered card
-    if (selected || model.hover_target.as_ref() == Some(&target)) && cell.w >= 26.0 && cell.h >= 22.0 {
-        let grip = look.dp(8.0).max(6.0);
-        let gx = cell.right() - grip - 2.0;
-        let gy = cell.bottom() - grip - 2.0;
-        let gcol = rgba(theme.primary, if is_dragged { 1.0 } else { 0.72 });
-        scene.circle(gx + grip * 0.75, gy + grip * 0.75, 1.4, gcol);
-        scene.circle(gx + grip * 0.25, gy + grip * 0.75, 1.4, gcol);
-        scene.circle(gx + grip * 0.75, gy + grip * 0.25, 1.4, gcol);
-    }
-}
-
-fn paint_mini_block_preview(
-    scene: &mut Scene,
-    model: &ControlCentreModel,
-    theme: &ThemePalette,
-    look: &LookConfig,
-    kind: ControlCentreBlockKind,
-    body: Rect,
-) {
-    let primary = rgba(theme.primary, 0.88);
-    let track = color_alpha(rgba(theme.surface_container_highest, 1.0), 0.9);
-    let pill = color_alpha(rgba(theme.tertiary_container, 1.0), 0.82);
-
-    match kind {
-        ControlCentreBlockKind::Sliders => {
-            let lie = model.panel.spot(kind).lie;
-            let count = model.panel.sliders.len().clamp(1, 3);
-            if lie {
-                let gap = 3.0;
-                let h = ((body.h - gap * (count - 1) as f32) / count as f32).clamp(4.0, 10.0);
-                for i in 0..count {
-                    let y = body.y + i as f32 * (h + gap);
-                    let frac = match i {
-                        0 => 0.72,
-                        1 => 0.48,
-                        _ => 0.62,
-                    };
-                    scene.round_rect(body.x, y, body.w, h, h * 0.5, track);
-                    scene.round_rect(body.x, y, (body.w * frac).max(h), h, h * 0.5, primary);
-                }
-            } else {
-                let gap = 4.0;
-                let w = ((body.w - gap * (count - 1) as f32) / count as f32).clamp(6.0, 16.0);
-                for i in 0..count {
-                    let x = body.x + i as f32 * (w + gap);
-                    let frac = match i {
-                        0 => 0.72,
-                        1 => 0.52,
-                        _ => 0.66,
-                    };
-                    scene.round_rect(x, body.y, w, body.h, w * 0.45, track);
-                    let fh = (body.h * frac).max(w);
-                    scene.round_rect(x, body.bottom() - fh, w, fh, w * 0.45, primary);
-                }
-            }
-        }
-        ControlCentreBlockKind::BigTiles => {
-            let gap = 4.0;
-            let w = ((body.w - gap) * 0.5).max(8.0);
-            let h = body.h.min(look.dp(22.0));
-            let y = body.cy() - h * 0.5;
-            scene.round_rect(body.x, y, w, h, h * 0.45, primary);
-            scene.round_rect(body.x + w + gap, y, w, h, h * 0.45, track);
-        }
-        ControlCentreBlockKind::Tiles => {
-            let cols = ((body.w / look.dp(18.0)).floor() as usize).clamp(2, 6);
-            let gap = 3.0;
-            let sz = ((body.w - gap * (cols - 1) as f32) / cols as f32)
-                .min(body.h)
-                .clamp(6.0, 16.0);
-            let y = body.cy() - sz * 0.5;
-            for i in 0..cols {
-                let x = body.x + i as f32 * (sz + gap);
-                let col = if i % 3 == 0 { primary } else { track };
-                scene.round_rect(x, y, sz, sz, sz * 0.42, col);
-            }
-        }
-        ControlCentreBlockKind::Media => {
-            let art = body.h.clamp(10.0, 26.0);
-            scene.round_rect(body.x, body.cy() - art * 0.5, art, art, 4.0, pill);
-            let tx = body.x + art + 5.0;
-            let tw = (body.right() - tx - art * 0.9).max(8.0);
-            if tw > 8.0 {
-                scene.round_rect(tx, body.cy() - 4.5, tw * 0.85, 3.5, 1.75, rgba(theme.on_surface, 0.55));
-                scene.round_rect(tx, body.cy() + 1.5, tw * 0.55, 3.0, 1.5, rgba(theme.on_surface_variant, 0.4));
-            }
-            let play = (art * 0.72).clamp(8.0, 18.0);
-            scene.circle(body.right() - play * 0.5, body.cy(), play * 0.5, primary);
-        }
-        ControlCentreBlockKind::Gauges => {
-            let count = model.panel.gauges.len().clamp(1, 4);
-            let gap = 4.0;
-            let d = ((body.w - gap * (count - 1) as f32) / count as f32)
-                .min(body.h)
-                .clamp(8.0, 20.0);
-            let step = body.w / count as f32;
-            for i in 0..count {
-                let cx = body.x + step * (i as f32 + 0.5);
-                let cy = body.cy();
-                scene.outlined_round_rect(
-                    cx - d * 0.5,
-                    cy - d * 0.5,
-                    d,
-                    d,
-                    d * 0.5,
-                    2.0,
-                    [0.0; 4],
-                    if i % 2 == 0 { primary } else { pill },
-                );
-            }
-        }
-        ControlCentreBlockKind::Weather => {
-            let r = (body.h * 0.36).clamp(4.0, 9.0);
-            scene.circle(body.x + r + 2.0, body.cy(), r, pill);
-            let bar_x = body.x + r * 2.0 + 8.0;
-            if body.right() > bar_x + 10.0 {
-                scene.round_rect(bar_x, body.cy() - 3.0, (body.right() - bar_x) * 0.7, 6.0, 3.0, track);
-            }
-        }
-        ControlCentreBlockKind::Network => {
-            let bars = 6usize;
-            let gap = 2.0;
-            let bw = ((body.w - gap * (bars - 1) as f32) / bars as f32).max(2.0);
-            let heights = [0.35, 0.62, 0.48, 0.88, 0.7, 0.55];
-            for (i, &h_frac) in heights.iter().enumerate() {
-                let bh = (body.h * h_frac).max(3.0);
-                scene.round_rect(
-                    body.x + i as f32 * (bw + gap),
-                    body.bottom() - bh,
-                    bw,
-                    bh,
-                    bw * 0.4,
-                    if i >= 3 { primary } else { track },
-                );
-            }
-        }
-        ControlCentreBlockKind::Power => {
-            let gap = 3.0;
-            let w = ((body.w - gap * 2.0) / 3.0).max(6.0);
-            let h = body.h.min(look.dp(16.0));
-            let y = body.cy() - h * 0.5;
-            for i in 0..3 {
-                scene.round_rect(
-                    body.x + i as f32 * (w + gap),
-                    y,
-                    w,
-                    h,
-                    h * 0.5,
-                    if i == 1 { primary } else { track },
-                );
-            }
-        }
-        ControlCentreBlockKind::Agenda => {
-            let h = (body.h * 0.36).clamp(3.0, 7.0);
-            scene.round_rect(body.x, body.y + 1.0, 3.0, body.h - 2.0, 1.5, primary);
-            scene.round_rect(body.x + 6.0, body.y + 2.0, (body.w - 8.0) * 0.8, h, h * 0.5, track);
-            if body.h > 14.0 {
-                scene.round_rect(
-                    body.x + 6.0,
-                    body.y + h + 5.0,
-                    (body.w - 8.0) * 0.55,
-                    h * 0.85,
-                    h * 0.4,
-                    track,
-                );
-            }
-        }
-    }
+    scene.append_transformed(&block, (floating.x - source.x, floating.y - source.y), 1.0);
 }
 
 fn paint_studio_inspector(
@@ -608,6 +735,7 @@ fn paint_studio_inspector(
     theme: &ThemePalette,
     look: &LookConfig,
     insp: &StudioInspectorLayout,
+    rows: u16,
 ) {
     let Some(kind) = model.panel.blocks.get(insp.index).copied() else {
         return;
@@ -634,8 +762,8 @@ fn paint_studio_inspector(
         icon_sz,
         rgba(theme.primary, 1.0),
     );
-    let title_sz = look.fs(11.0).max(9.0);
-    let title = format!("{}  ·  {}×{}", kind.label(), spot.w, spot.h);
+    let title_sz = look.fs(13.0).max(10.0);
+    let title = kind.label();
     let left_edge = if insp.lie.w > 0.0 {
         insp.lie.x
     } else {
@@ -644,7 +772,11 @@ fn paint_studio_inspector(
     scene.text(
         insp.rect.x + pad + icon_sz + look.dp(6.0),
         text_vcenter(top_cy, title_sz),
-        capped_text(&title, (left_edge - insp.rect.x - pad - icon_sz - 12.0).max(20.0), title_sz),
+        capped_text(
+            title,
+            (left_edge - insp.rect.x - pad - icon_sz - 12.0).max(20.0),
+            title_sz,
+        ),
         title_sz,
         620,
         rgba(theme.on_surface, 1.0),
@@ -655,7 +787,7 @@ fn paint_studio_inspector(
         paint_small_chip(
             scene,
             insp.lie,
-            if spot.lie { "Horiz" } else { "Stand" },
+            if spot.lie { "Horizontal" } else { "Vertical" },
             model,
             &ControlCentreTarget::Studio(StudioAction::ToggleLie(insp.index)),
             theme,
@@ -669,27 +801,73 @@ fn paint_studio_inspector(
             paint_icon_button(scene, $r, "", Some($g), model, &target, theme, look);
         }};
     }
-    ctrl!(insp.up, "expand_less", StudioAction::MoveBlockUp(insp.index));
-    ctrl!(insp.down, "expand_more", StudioAction::MoveBlockDown(insp.index));
+    let _ = rows;
+    let size = look.fs(11.5).max(9.5);
+    let (min_w, max_w, min_h, max_h) = super::super::PanelConfig::size_limits(kind, spot.lie);
+    for (x, button, label, value, lo, hi) in [
+        (insp.rect.x + pad, insp.shrink_w, "Width", spot.w, min_w, max_w),
+        (insp.rect.cx() + pad, insp.shrink_h, "Height", spot.h, min_h, max_h),
+    ] {
+        let text = if button.x - x < look.dp(74.0) {
+            format!("{label} {value}")
+        } else {
+            format!("{label} {value} ({lo}-{hi})")
+        };
+        scene.text(
+            x,
+            text_vcenter(button.cy(), size),
+            text,
+            size,
+            560,
+            rgba(theme.on_surface_variant, 1.0),
+            FontFamily::Sans,
+        );
+    }
+    ctrl!(
+        insp.up,
+        "expand_less",
+        StudioAction::MoveBlockUp(insp.index)
+    );
+    ctrl!(
+        insp.down,
+        "expand_more",
+        StudioAction::MoveBlockDown(insp.index)
+    );
     ctrl!(
         insp.shrink_w,
-        "chevron_left",
-        StudioAction::ResizeBlock { index: insp.index, dw: -1, dh: 0 }
+        "remove",
+        StudioAction::ResizeBlock {
+            index: insp.index,
+            dw: -1,
+            dh: 0
+        }
     );
     ctrl!(
         insp.grow_w,
-        "chevron_right",
-        StudioAction::ResizeBlock { index: insp.index, dw: 1, dh: 0 }
+        "add",
+        StudioAction::ResizeBlock {
+            index: insp.index,
+            dw: 1,
+            dh: 0
+        }
     );
     ctrl!(
         insp.shrink_h,
         "remove",
-        StudioAction::ResizeBlock { index: insp.index, dw: 0, dh: -1 }
+        StudioAction::ResizeBlock {
+            index: insp.index,
+            dw: 0,
+            dh: -1
+        }
     );
     ctrl!(
         insp.grow_h,
         "add",
-        StudioAction::ResizeBlock { index: insp.index, dw: 0, dh: 1 }
+        StudioAction::ResizeBlock {
+            index: insp.index,
+            dw: 0,
+            dh: 1
+        }
     );
     ctrl!(insp.remove, "delete", StudioAction::RemoveBlock(insp.index));
 
@@ -724,62 +902,28 @@ fn paint_studio_inspector(
     }
 }
 
-fn paint_studio_tabs(
-    scene: &mut Scene,
-    model: &ControlCentreModel,
-    theme: &ThemePalette,
-    look: &LookConfig,
-    studio: &PanelStudioLayout,
-) {
-    for &(tab, r) in &studio.tab_buttons {
-        let active = model.studio_tab == tab;
-        let target = ControlCentreTarget::Studio(StudioAction::SetTab(tab));
-        let rad = r.h * 0.5;
-        let fill = if active {
-            rgba(theme.primary_container, 1.0)
-        } else {
-            color_alpha(rgba(theme.surface_container_high, 1.0), 0.65)
-        };
-        scene.round_rect(r.x, r.y, r.w, r.h, rad, fill);
-        if let Some(alpha) = target_state(model, &target) {
-            scene.round_rect(r.x, r.y, r.w, r.h, rad, rgba(theme.on_surface, alpha * 0.5));
-        }
-        let ink = if active {
-            rgba(theme.on_primary_container, 1.0)
-        } else {
-            rgba(theme.on_surface_variant, 0.92)
-        };
-        let icon_sz = look.dp(14.0).max(11.0);
-        let text_sz = look.fs(10.5).max(8.5);
-        draw_icon(
-            scene,
-            rect(r.x + look.dp(10.0), r.cy() - icon_sz * 0.5, icon_sz, icon_sz),
-            tab.icon(),
-            icon_sz,
-            ink,
-        );
-        scene.text(
-            r.x + look.dp(10.0) + icon_sz + look.dp(5.0),
-            text_vcenter(r.cy(), text_sz),
-            tab.label(),
-            text_sz,
-            if active { 650 } else { 520 },
-            ink,
-            FontFamily::Sans,
-        );
-    }
-}
-
 fn paint_blocks_drawer(
     scene: &mut Scene,
     model: &ControlCentreModel,
     theme: &ThemePalette,
     look: &LookConfig,
-    studio: &PanelStudioLayout,
+    studio: &StudioContextLayout,
 ) {
+    if studio.block_chips.is_empty() {
+        let size = look.fs(11.0).max(9.0);
+        scene.text(
+            studio.drawer_rect.x,
+            studio.drawer_rect.y,
+            "All widgets are on the panel",
+            size,
+            500,
+            rgba(theme.on_surface_variant, 1.0),
+            FontFamily::Sans,
+        );
+    }
     for &(kind, r) in &studio.block_chips {
         let active = model.panel.block_visible(kind);
-        let target = ControlCentreTarget::Studio(StudioAction::ToggleBlock(kind));
+        let target = ControlCentreTarget::Studio(StudioAction::AddBlock(kind));
         let rad = look.rad(11.0).max(6.0);
         scene.outlined_round_rect(
             r.x,
@@ -800,8 +944,16 @@ fn paint_blocks_drawer(
             },
         );
         if let Some(alpha) = target_state(model, &target) {
-            scene.round_rect(r.x, r.y, r.w, r.h, rad, rgba(theme.on_surface, alpha * 0.45));
+            scene.round_rect(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                rad,
+                rgba(theme.on_surface, alpha * 0.45),
+            );
         }
+        focus_outline(scene, r, &target, model, theme, rad);
         let icon_sz = look.dp(15.0).max(12.0);
         let ink = if active {
             rgba(theme.on_secondary_container, 1.0)
@@ -813,9 +965,13 @@ fn paint_blocks_drawer(
             rect(r.x + look.dp(8.0), r.cy() - icon_sz * 0.5, icon_sz, icon_sz),
             if active { "check" } else { "add" },
             icon_sz,
-            if active { rgba(theme.primary, 1.0) } else { ink },
+            if active {
+                rgba(theme.primary, 1.0)
+            } else {
+                ink
+            },
         );
-        let fs = look.fs(10.5).max(8.5);
+        let fs = look.fs(11.5).max(9.0);
         scene.text(
             r.x + look.dp(8.0) + icon_sz + look.dp(5.0),
             text_vcenter(r.cy(), fs),
@@ -833,7 +989,7 @@ fn paint_sliders_drawer(
     model: &ControlCentreModel,
     theme: &ThemePalette,
     look: &LookConfig,
-    studio: &PanelStudioLayout,
+    studio: &StudioContextLayout,
 ) {
     for &(role, r) in &studio.slider_chips {
         let active = model.panel.sliders.contains(&role);
@@ -865,7 +1021,16 @@ fn paint_sliders_drawer(
             .block_index(ControlCentreBlockKind::Sliders)
             .map(|i| ControlCentreTarget::Studio(StudioAction::ToggleLie(i)))
             .unwrap_or(ControlCentreTarget::Panel);
-        paint_small_chip(scene, r, label, model, &target, theme, look, is_lie == lie_opt);
+        paint_small_chip(
+            scene,
+            r,
+            label,
+            model,
+            &target,
+            theme,
+            look,
+            is_lie == lie_opt,
+        );
     }
 }
 
@@ -874,7 +1039,7 @@ fn paint_gauges_drawer(
     model: &ControlCentreModel,
     theme: &ThemePalette,
     look: &LookConfig,
-    studio: &PanelStudioLayout,
+    studio: &StudioContextLayout,
 ) {
     for &(role, r) in &studio.gauge_chips {
         let active = model.panel.gauges.contains(&role);
@@ -973,7 +1138,7 @@ fn paint_custom_tile_editor(
     );
 
     // Interactive Text Fields (with caret blink on the active field)
-    let text_sz = look.fs(10.5).max(8.5);
+    let text_sz = look.fs(11.5).max(9.0);
     for &(field, fr) in &editor_layout.fields {
         let focused_field = editor.field == field;
         let frad = look.rad(8.0).max(4.0);
@@ -1032,7 +1197,14 @@ fn paint_custom_tile_editor(
             let cx = (val_x + crate::render::paint::full_text_width(before, text_sz, 0.0))
                 .min(fr.right() - pad_x);
             let ch = (fr.h * 0.58).max(10.0);
-            scene.round_rect(cx, fr.cy() - ch * 0.5, 1.6, ch, 0.8, rgba(theme.primary, 1.0));
+            scene.round_rect(
+                cx,
+                fr.cy() - ch * 0.5,
+                1.6,
+                ch,
+                0.8,
+                rgba(theme.primary, 1.0),
+            );
         }
     }
 
@@ -1054,7 +1226,14 @@ fn paint_custom_tile_editor(
             },
         );
         if let Some(alpha) = target_state(model, &target) {
-            scene.round_rect(ir.x, ir.y, ir.w, ir.h, irad, rgba(theme.on_surface, alpha * 0.45));
+            scene.round_rect(
+                ir.x,
+                ir.y,
+                ir.w,
+                ir.h,
+                irad,
+                rgba(theme.on_surface, alpha * 0.45),
+            );
         }
         draw_icon(
             scene,
@@ -1093,15 +1272,31 @@ pub fn paint_studio_tile_row(
         return;
     };
     let radius = look.rad(10.0).max(6.0);
-    scene.round_rect(
-        row.rect.x,
-        row.rect.y,
-        row.rect.w,
-        row.rect.h,
-        radius,
-        color_alpha(rgba(theme.surface_container_high, 1.0), 0.6),
-    );
-    let target = ControlCentreTarget::Studio(StudioAction::ToggleTileBig(row.index));
+    let bg = if model.studio_selected_tile == Some(row.index) {
+        rgba(theme.primary, 0.22)
+    } else if tile.custom {
+        color_alpha(rgba(theme.primary_container, 1.0), 0.36)
+    } else {
+        rgba(theme.surface_container_high, 0.62)
+    };
+    scene.round_rect(row.rect.x, row.rect.y, row.rect.w, row.rect.h, radius, bg);
+    if tile.custom {
+        scene.outlined_round_rect(
+            row.rect.x,
+            row.rect.y,
+            row.rect.w,
+            row.rect.h,
+            radius,
+            1.0,
+            [0.0; 4],
+            color_alpha(rgba(theme.primary, 1.0), 0.32),
+        );
+    }
+    let target = ControlCentreTarget::Studio(if tile.custom {
+        StudioAction::EditCustomTile(row.index)
+    } else {
+        StudioAction::ToggleTileBig(row.index)
+    });
     if let Some(alpha) = target_state(model, &target) {
         scene.round_rect(
             row.rect.x,
@@ -1120,26 +1315,50 @@ pub fn paint_studio_tile_row(
     };
     draw_icon(
         scene,
-        rect(row.select.x + look.dp(8.0), row.rect.cy() - icon_sz * 0.5, icon_sz, icon_sz),
+        rect(
+            row.select.x + look.dp(8.0),
+            row.rect.cy() - icon_sz * 0.5,
+            icon_sz,
+            icon_sz,
+        ),
         glyph,
         icon_sz,
         rgba(theme.primary, 0.92),
     );
-    let title_size = look.fs(10.5).max(8.5);
+    let title_size = look.fs(11.5).max(9.0);
     let title = if tile.custom {
         format!("{} · custom", tile.label)
     } else {
         tile.label.clone()
     };
+    let text_x = row.select.x + look.dp(8.0) + icon_sz + look.dp(6.0);
+    let dot_reserve = if tile.custom { look.dp(12.0) } else { 0.0 };
     scene.text(
-        row.select.x + look.dp(8.0) + icon_sz + look.dp(6.0),
+        text_x,
         text_vcenter(row.rect.cy(), title_size),
-        capped_text(&title, (row.select.w - icon_sz - look.dp(18.0)).max(20.0), title_size),
+        capped_text(
+            &title,
+            (row.select.right() - text_x - dot_reserve - look.dp(4.0)).max(20.0),
+            title_size,
+        ),
         title_size,
-        550,
+        if tile.custom { 620 } else { 550 },
         rgba(theme.on_surface, 1.0),
         FontFamily::Sans,
     );
+    if tile.custom {
+        let wired = !tile.on_command.trim().is_empty() || !tile.off_command.trim().is_empty();
+        scene.circle(
+            row.select.right() - look.dp(6.0),
+            row.rect.cy(),
+            look.dp(3.0).max(2.5),
+            if wired {
+                rgba(theme.primary, 0.95)
+            } else {
+                rgba(theme.outline, 0.55)
+            },
+        );
+    }
     macro_rules! ctrl {
         ($r:expr, $g:expr, $a:expr $(,)?) => {{
             let target = ControlCentreTarget::Studio($a);
@@ -1150,7 +1369,11 @@ pub fn paint_studio_tile_row(
         ctrl!(row.edit, "edit", StudioAction::EditCustomTile(row.index));
     }
     ctrl!(row.up, "expand_less", StudioAction::MoveTileUp(row.index));
-    ctrl!(row.down, "expand_more", StudioAction::MoveTileDown(row.index));
+    ctrl!(
+        row.down,
+        "expand_more",
+        StudioAction::MoveTileDown(row.index)
+    );
     paint_small_chip(
         scene,
         row.big,
@@ -1161,5 +1384,31 @@ pub fn paint_studio_tile_row(
         look,
         tile.big,
     );
-    ctrl!(row.remove, "delete", StudioAction::RemoveTile(row.index));
+    let rem_target = ControlCentreTarget::Studio(StudioAction::RemoveTile(row.index));
+    let rem_hot = model.hover_target.as_ref() == Some(&rem_target);
+    let rem_rad = row.remove.h * 0.5;
+    if rem_hot {
+        scene.round_rect(
+            row.remove.x,
+            row.remove.y,
+            row.remove.w,
+            row.remove.h,
+            rem_rad,
+            rgba(theme.error_container, 1.0),
+        );
+    }
+    draw_icon(
+        scene,
+        row.remove,
+        "delete",
+        look.dp(15.0).max(12.0),
+        rgba(
+            if rem_hot {
+                theme.on_error_container
+            } else {
+                theme.on_surface_variant
+            },
+            if rem_hot { 1.0 } else { 0.85 },
+        ),
+    );
 }

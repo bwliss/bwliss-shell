@@ -38,7 +38,7 @@ impl ControlCentreView {
             Self::Weather => "Weather",
             Self::Network => "Network",
             Self::Agenda => "Up next",
-            Self::Studio => "Panel studio",
+            Self::Studio => "Edit Control Centre",
         }
     }
 
@@ -1349,6 +1349,8 @@ impl ControlCentreModel {
         if self.view == view {
             return;
         }
+        self.previous_scroll = self.scroll;
+        self.scroll = 0.0;
         self.view = view;
         self.hover = None;
         self.pressed = None;
@@ -1357,13 +1359,7 @@ impl ControlCentreModel {
         self.focus = None;
         self.dragging_ext = None;
         self.studio_drag = None;
-        if view == ControlCentreView::Studio {
-            if self.studio_selected.is_none() && !self.panel.blocks.is_empty() {
-                self.studio_selected = Some(0);
-            }
-        } else {
-            self.studio_tile_editor = None;
-        }
+        self.close_studio_tools();
         if view != ControlCentreView::Wifi {
             self.wifi_password = None;
         }
@@ -1617,14 +1613,17 @@ impl ControlCentreModel {
     }
 
     pub fn save_studio_panel(&mut self, ok_notice: &str) {
+        // Model tests exercise real edit actions. Only the application may
+        // persist those actions to the signed-in user's configuration.
+        #[cfg(not(test))]
         if let Err(err) = self.panel.save_default() {
             self.studio_notice = Some(format!("Could not save layout: {err}"));
-        } else {
-            self.studio_notice = Some(ok_notice.to_owned());
+            return;
         }
+        self.studio_notice = Some(ok_notice.to_owned());
     }
 
-    fn push_studio_undo(&mut self, snapshot: super::PanelConfig) {
+    pub(super) fn push_studio_undo(&mut self, snapshot: super::PanelConfig) {
         const MAX_UNDO: usize = 32;
         if self.studio_undo.len() >= MAX_UNDO {
             self.studio_undo.remove(0);
@@ -1969,21 +1968,55 @@ impl ControlCentreModel {
             }
             ControlCentreTarget::OpenSettings => None,
             ControlCentreTarget::Studio(action) => {
+                let active_tile = self
+                    .studio_selected_tile
+                    .and_then(|i| self.panel.tiles.get(i))
+                    .map(|tile| tile.key.clone());
+                let previous_tiles = self.panel.tiles.clone();
                 match action {
-                    super::StudioAction::SetTab(tab) => {
-                        self.studio_tab = tab;
-                        if tab != super::StudioTab::Tiles {
-                            self.studio_tile_editor = None;
+                    super::StudioAction::SelectBlock(index) => self.select_studio_block(index),
+                    super::StudioAction::ToggleLibrary => {
+                        let open = !self.studio_library;
+                        self.close_studio_tools();
+                        self.studio_library = open;
+                        if open && self.studio_tab == super::StudioTab::Tiles {
+                            self.studio_tile_scroll = 0;
+                            self.studio_tile_scroll_target = 0.0;
+                            self.studio_tile_scroll_px = 0.0;
                         }
                     }
+                    super::StudioAction::SetTab(tab) => {
+                        self.studio_tab = tab;
+                        self.studio_tile_editor = None;
+                        if tab == super::StudioTab::Tiles {
+                            self.studio_tile_scroll = 0;
+                            self.studio_tile_scroll_target = 0.0;
+                            self.studio_tile_scroll_px = 0.0;
+                        }
+                    }
+                    super::StudioAction::OpenProperties(index) => {
+                        if let Some(kind) = self.panel.blocks.get(index).copied() {
+                            self.close_studio_tools();
+                            self.select_studio_block(index);
+                            self.studio_properties = Some(kind);
+                        }
+                    }
+                    super::StudioAction::CloseTools => self.close_studio_tools(),
                     super::StudioAction::ScrollTiles(delta) => {
-                        let max_scroll = self.panel.tiles.len().saturating_sub(5);
+                        let max_scroll = self.panel.tiles.len().saturating_sub(6);
+                        let step_px = 37.0_f32;
                         if delta < 0 {
-                            self.studio_tile_scroll =
-                                self.studio_tile_scroll.saturating_sub(delta.unsigned_abs() as usize);
+                            self.studio_tile_scroll = self
+                                .studio_tile_scroll
+                                .saturating_sub(delta.unsigned_abs() as usize);
+                            self.studio_tile_scroll_target = (self.studio_tile_scroll_target
+                                - (delta.unsigned_abs() as f32) * step_px)
+                                .max(0.0);
                         } else {
                             self.studio_tile_scroll =
                                 (self.studio_tile_scroll + delta as usize).min(max_scroll);
+                            self.studio_tile_scroll_target =
+                                self.studio_tile_scroll_target + (delta as f32) * step_px;
                         }
                     }
                     super::StudioAction::Undo => {
@@ -2017,6 +2050,9 @@ impl ControlCentreModel {
                     super::StudioAction::EditCustomTile(index) => {
                         if let Some(tile) = self.panel.tiles.get(index).filter(|t| t.custom) {
                             self.studio_tab = super::StudioTab::Tiles;
+                            if !self.studio_library && self.studio_properties.is_none() {
+                                self.studio_library = true;
+                            }
                             self.studio_tile_editor =
                                 Some(super::CustomTileEditorState::new(index, tile.label.len()));
                         }
@@ -2062,11 +2098,10 @@ impl ControlCentreModel {
                         let new_idx = self.panel.tiles.len().saturating_sub(1);
                         self.push_studio_undo(prev);
                         self.studio_tab = super::StudioTab::Tiles;
-                        let len = self
-                            .panel
-                            .tiles
-                            .get(new_idx)
-                            .map_or(0, |t| t.label.len());
+                        if !self.studio_library && self.studio_properties.is_none() {
+                            self.studio_library = true;
+                        }
+                        let len = self.panel.tiles.get(new_idx).map_or(0, |t| t.label.len());
                         self.studio_tile_editor =
                             Some(super::CustomTileEditorState::new(new_idx, len));
                         self.save_studio_panel("Added custom tile");
@@ -2078,7 +2113,11 @@ impl ControlCentreModel {
                             &mut self.studio_selected,
                             &other,
                         );
-                        if changed {
+                        if changed && self.panel != prev {
+                            self.studio_selected = self
+                                .studio_selected
+                                .or(Some(0))
+                                .filter(|i| *i < self.panel.blocks.len());
                             self.push_studio_undo(prev);
                             if self
                                 .studio_tile_editor
@@ -2090,6 +2129,33 @@ impl ControlCentreModel {
                             self.save_studio_panel("Saved");
                         }
                     }
+                }
+                if self
+                    .studio_properties
+                    .is_some_and(|kind| !self.panel.blocks.contains(&kind))
+                {
+                    self.close_studio_tools();
+                }
+                if previous_tiles != self.panel.tiles {
+                    // State belongs to the tile key, even across moves and undo.
+                    self.custom_tile_states = self
+                        .panel
+                        .tiles
+                        .iter()
+                        .map(|t| {
+                            previous_tiles
+                                .iter()
+                                .position(|prev| prev.key == t.key)
+                                .and_then(|i| self.custom_tile_states.get(i))
+                                .copied()
+                                .unwrap_or(false)
+                        })
+                        .collect();
+                    self.studio_selected_tile =
+                        active_tile.and_then(|key| self.panel.tile_index(&key));
+                    self.studio_tile_scroll = self
+                        .studio_tile_scroll
+                        .min(self.panel.tiles.len().saturating_sub(5));
                 }
                 None
             }

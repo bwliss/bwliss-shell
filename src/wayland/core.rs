@@ -620,13 +620,39 @@ impl App {
             let reduced = self.motion.reduced;
             let mut dirty = false;
             if let Some(surface) = self.control_centre.as_mut() {
-                let model = surface.state.clone();
-                let anim = surface
-                    .anim
-                    .get_or_insert_with(|| ControlCentreAnim::snap(&model));
-                if anim.advance(&model, dt, &look, reduced) {
-                    dirty = true;
+                if surface.state.view == ControlCentreView::Studio
+                    && surface.state.studio_tab == crate::control_centre::StudioTab::Tiles
+                {
+                    let layout = control_centre_layout(&surface.state, &look);
+                    let max_scroll = layout
+                        .subview
+                        .studio
+                        .as_ref()
+                        .and_then(|s| s.context.as_ref())
+                        .map_or(0.0, |c| c.tile_max_scroll);
+                    surface.state.studio_tile_scroll_target = surface
+                        .state
+                        .studio_tile_scroll_target
+                        .clamp(0.0, max_scroll);
+                    let diff =
+                        surface.state.studio_tile_scroll_target - surface.state.studio_tile_scroll_px;
+                    if diff.abs() > 0.25 {
+                        if reduced {
+                            surface.state.studio_tile_scroll_px =
+                                surface.state.studio_tile_scroll_target;
+                        } else {
+                            let k = 1.0 - (-18.0 * dt.clamp(0.0, 0.05)).exp();
+                            surface.state.studio_tile_scroll_px += diff * k;
+                            dirty = true;
+                        }
+                    } else {
+                        surface.state.studio_tile_scroll_px =
+                            surface.state.studio_tile_scroll_target;
+                    }
                 }
+                let model = &surface.state;
+                let anim = surface.anim.get_or_insert_with(|| ControlCentreAnim::snap(model));
+                dirty |= anim.advance(model, dt, &look, reduced);
             }
             if dirty {
                 self.dirty_control_centre = true;

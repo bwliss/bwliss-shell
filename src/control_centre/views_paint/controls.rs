@@ -112,7 +112,7 @@ pub fn paint_small_chip(
         color_alpha(rgba(theme.surface_container_high, 1.0), 0.7)
     };
     let radius = look.rad(10.0).max(6.0);
-    let size = look.fs(10.0).max(8.0);
+    let size = look.fs(11.5).max(9.0);
     glint::widgets::label_button(
         scene,
         rect,

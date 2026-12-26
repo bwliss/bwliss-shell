@@ -276,6 +276,8 @@ pub struct ControlCentreAnim {
     pub extras: Vec<(ControlCentreSlider, CcSliderAnim)>,
     /// Checked blend `0..=1` for Wifi, Bluetooth, Dnd, Mic, Sound.
     pub tiles: [f32; 5],
+    /// Expressive spring toggle state for every tile by key (wifi, bluetooth, dnd, custom...).
+    pub tile_toggles: Vec<(String, CcScalar)>,
     /// View currently painted (target view while the slide settles).
     pub view_shown: ControlCentreView,
     /// View the current slide is coming from.
@@ -318,6 +320,19 @@ pub struct ControlCentreAnim {
     pub network_row_press: CcScalar,
     /// Per-block spatial & elevation springs for the PanelStudio Bento canvas.
     pub studio_board: glint::bento::BentoSpringBoard,
+    /// Animated `0..=1` visibility for each widget's hover `×` / `edit` badges in edit mode.
+    pub studio_hover_badges: Vec<(ControlCentreBlockKind, f32)>,
+    /// Animated `0..=1` opacity/scale for the dimmed destination ghost preview while dragging.
+    pub studio_ghost_alpha: f32,
+    /// Smoothly gliding destination ghost preview rect `[x, y, w, h]`.
+    pub studio_ghost_rect: Option<[f32; 4]>,
+    /// Smooth `0..=1` fade/scale for the Studio popover (`+ Add widgets` / `Widget properties`).
+    pub studio_context_alpha: f32,
+    /// Animated `0..=1` hover & press widening for the Tiles list scrollbar.
+    pub studio_scrollbar_hover_t: f32,
+    pub studio_scrollbar_press_t: f32,
+    /// Whether the most recent `advance()` frame still had active motion.
+    pub last_active: bool,
 }
 
 impl ControlCentreAnim {
@@ -344,6 +359,7 @@ impl ControlCentreAnim {
                 if !model.mic_muted { 1.0 } else { 0.0 },
                 if !model.volume_muted { 1.0 } else { 0.0 },
             ],
+            tile_toggles: snapshot_tile_toggles(model),
             view_shown: model.view,
             view_from: model.view,
             view_progress: 1.0,
@@ -360,7 +376,11 @@ impl ControlCentreAnim {
             loading_t: 0.0,
             subview_switch: subview_switch_target(model),
             password_reveal: CcScalar::new(
-                if model.wifi_password.is_some() { 1.0 } else { 0.0 },
+                if model.wifi_password.is_some() {
+                    1.0
+                } else {
+                    0.0
+                },
                 CcCurve::FastSpatial,
             ),
             network_row_press: CcScalar::new(0.0, CcCurve::FastSpatial),
@@ -386,7 +406,47 @@ impl ControlCentreAnim {
             media_seek_hot: 0.0,
             media_scrub: None,
             studio_board: glint::bento::BentoSpringBoard::new(),
+            studio_hover_badges: Vec::new(),
+            studio_ghost_alpha: 0.0,
+            studio_ghost_rect: None,
+            studio_context_alpha: 0.0,
+            studio_scrollbar_hover_t: 0.0,
+            studio_scrollbar_press_t: 0.0,
+            last_active: false,
         }
+    }
+
+    /// Clamped `0.0..=1.0` fill/ink blend for any tile key.
+    pub fn tile_blend(&self, key: &str, checked: bool) -> f32 {
+        self.tile_toggles
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or(if checked { 1.0 } else { 0.0 }, |(_, s)| s.value().clamp(0.0, 1.0))
+    }
+
+    /// Spring-overshoot blend for corner morphs on any tile key.
+    pub fn tile_radius_t(&self, key: &str, checked: bool) -> f32 {
+        self.tile_toggles
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or(if checked { 1.0 } else { 0.0 }, |(_, s)| s.value().clamp(-0.12, 1.15))
+    }
+
+    /// Subtle icon scale pop pulse (`0.0..=1.0`) peaking mid-toggle.
+    pub fn tile_pop(&self, key: &str) -> f32 {
+        self.tile_toggles
+            .iter()
+            .find(|(k, _)| k == key)
+            .filter(|(_, s)| s.is_animating())
+            .map_or(0.0, |(_, s)| (s.t.clamp(0.0, 1.0) * PI).sin())
+    }
+
+    /// Hover badge fade/scale factor (`0.0..=1.0`) for a widget block in edit mode.
+    pub fn studio_hover_badge(&self, kind: ControlCentreBlockKind) -> f32 {
+        self.studio_hover_badges
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map_or(0.0, |(_, v)| v.clamp(0.0, 1.0))
     }
 
     /// Selection blend for a power profile (1 = current target).
@@ -453,11 +513,14 @@ impl ControlCentreAnim {
     }
 
     pub fn is_settled(&self) -> bool {
-        self.view_progress >= 0.999
+        !self.last_active
+            && self.view_progress >= 0.999
             && !self.ripple_active()
             && !self.password_reveal.is_animating()
             && !self.network_row_press.is_animating()
             && !self.studio_board.is_animating()
+            && !self.tile_toggles.iter().any(|(_, s)| s.is_animating())
+            && self.studio_ghost_alpha <= 0.001
     }
 
     /// Synchronizes and steps the PanelStudio Bento spring board against the
@@ -473,15 +536,20 @@ impl ControlCentreAnim {
             return false;
         };
         let targets: Vec<(u64, [f32; 4])> = studio
-            .grid_cells
-            .iter()
-            .map(|(index, rect)| (*index as u64, [rect.x, rect.y, rect.w, rect.h]))
+            .painted_cells(&model.panel)
+            .into_iter()
+            .map(|(kind, rect)| (kind as u64, [rect.x, rect.y, rect.w, rect.h]))
             .collect();
-        let selected = model.studio_selected.map(|i| i as u64);
+        let selected = model
+            .studio_selected
+            .and_then(|i| model.panel.blocks.get(i))
+            .map(|kind| *kind as u64);
         let dragging = model
             .studio_drag
-            .filter(|d| d.activated)
-            .map(|d| d.id);
+            .as_ref()
+            .filter(|drag| drag.activated && !drag.resizing)
+            .and_then(|drag| model.panel.blocks.get(drag.index))
+            .map(|kind| *kind as u64);
         self.studio_board
             .sync_targets(&targets, selected, dragging, reduced);
         self.studio_board.step(dt)
@@ -525,18 +593,36 @@ impl ControlCentreAnim {
         reduced: bool,
     ) -> bool {
         if reduced {
-            let mut next = Self::snap(model);
-            next.studio_board = self.studio_board.clone();
-            *self = next;
+            *self = Self::snap(model);
             return false;
         }
         let mut active = false;
         let tile_dur = (look.ms(240.0) / 1000.0).max(0.0);
         let view_dur = (look.bar_ms(320.0) / 1000.0).max(0.01);
         if self.view_shown != model.view {
+            // A quick Back reverses at the current pixel position. Invert
+            // the easing curve only on a reversal, never per frame.
+            let mut progress = 0.0;
+            if model.view == self.view_from && self.view_progress < 1.0 {
+                let target = 1.0 - self.view_eased();
+                let (mut lo, mut hi) = (0.0, 1.0);
+                for _ in 0..16 {
+                    self.view_progress = (lo + hi) * 0.5;
+                    if self.view_eased() < target {
+                        lo = self.view_progress;
+                    } else {
+                        hi = self.view_progress;
+                    }
+                }
+                progress = self.view_progress;
+            }
+            if self.view_shown == ControlCentreView::Studio {
+                self.studio_board = glint::bento::BentoSpringBoard::new();
+            }
             self.view_from = self.view_shown;
             self.view_shown = model.view;
-            self.view_progress = 0.0;
+            self.view_progress = progress;
+            self.ripple = None;
             active = true;
         }
         if self.view_progress < 1.0 {
@@ -550,7 +636,11 @@ impl ControlCentreAnim {
         let wave_target = if playing { 3.5 } else { 0.0 };
         let wave_dur = (look.ms(280.0) / 1000.0).max(0.0);
         active |= cc_step(&mut self.wave_amp, wave_target, dt, wave_dur);
-        if model.view == ControlCentreView::Main && (playing || self.wave_amp > 0.01) {
+        if matches!(
+            model.view,
+            ControlCentreView::Main | ControlCentreView::Studio
+        ) && (playing || self.wave_amp > 0.01)
+        {
             self.wave_phase = (self.wave_phase + dt.max(0.0) * PI) % TAU;
             active = true;
         }
@@ -629,6 +719,20 @@ impl ControlCentreAnim {
         for (cur, target) in self.tiles.iter_mut().zip(tile_targets) {
             active |= cc_step(cur, target, dt, tile_dur);
         }
+        let toggle_dur = (look.ms(320.0) / 1000.0).max(0.01);
+        for (index, tile) in model.panel.tiles.iter().enumerate() {
+            let checked = tile_checked_state(model, index, tile);
+            let goal = if checked { 1.0 } else { 0.0 };
+            if let Some((_, scalar)) = self.tile_toggles.iter_mut().find(|(k, _)| k == &tile.key) {
+                active |= scalar.retarget(goal, toggle_dur);
+                active |= scalar.advance(dt);
+            } else {
+                self.tile_toggles
+                    .push((tile.key.clone(), CcScalar::new(goal, CcCurve::FastSpatial)));
+            }
+        }
+        self.tile_toggles
+            .retain(|(k, _)| model.panel.tiles.iter().any(|t| &t.key == k));
         for profile in model.active_power_profiles() {
             let target = if profile == model.power_profile {
                 1.0
@@ -733,9 +837,136 @@ impl ControlCentreAnim {
         if model.view == ControlCentreView::Studio {
             let layout = super::control_centre_layout(model, look);
             active |= self.advance_studio_board(model, &layout, dt, reduced);
+            let hovered_block = match (&model.hover_target, &model.studio_drag) {
+                (_, Some(_)) => None,
+                (Some(ControlCentreTarget::Studio(StudioAction::SelectBlock(i))), None)
+                | (Some(ControlCentreTarget::Studio(StudioAction::RemoveBlock(i))), None)
+                | (Some(ControlCentreTarget::Studio(StudioAction::OpenProperties(i))), None) => {
+                    model.panel.blocks.get(*i).copied()
+                }
+                _ => None,
+            };
+            let badge_dur = (look.ms(160.0) / 1000.0).max(0.01);
+            for &kind in &model.panel.blocks {
+                let goal = if hovered_block == Some(kind)
+                    && model.studio_library == false
+                    && model.studio_properties.is_none()
+                {
+                    1.0
+                } else {
+                    0.0
+                };
+                if let Some((_, val)) = self.studio_hover_badges.iter_mut().find(|(k, _)| *k == kind) {
+                    active |= cc_step(val, goal, dt, badge_dur);
+                } else if goal > 0.0 {
+                    self.studio_hover_badges.push((kind, 0.0));
+                    if let Some((_, val)) = self.studio_hover_badges.last_mut() {
+                        active |= cc_step(val, goal, dt, badge_dur);
+                    }
+                }
+            }
+            self.studio_hover_badges
+                .retain(|(k, v)| *v > 0.001 || hovered_block == Some(*k));
+
+            // Smooth destination ghost preview tracking the dragged widget's drop slot.
+            let target_ghost = model
+                .studio_drag
+                .as_ref()
+                .filter(|d| d.activated && !d.resizing && d.has_drop())
+                .and_then(|d| {
+                    let kind = model.panel.blocks.get(d.index).copied()?;
+                    let studio = layout.subview.studio.as_ref()?;
+                    let (_, r) = studio
+                        .painted_cells(&model.panel)
+                        .into_iter()
+                        .find(|(k, _)| *k == kind)?;
+                    Some([r.x, r.y, r.w, r.h])
+                });
+            let ghost_dur = (look.ms(150.0) / 1000.0).max(0.01);
+            if let Some(target_r) = target_ghost {
+                active |= cc_step(&mut self.studio_ghost_alpha, 1.0, dt, ghost_dur);
+                if let Some(cur) = self.studio_ghost_rect.as_mut() {
+                    let move_dur = (look.ms(120.0) / 1000.0).max(0.01);
+                    for i in 0..4 {
+                        active |= cc_step(&mut cur[i], target_r[i], dt, move_dur);
+                    }
+                } else {
+                    self.studio_ghost_rect = Some(target_r);
+                }
+            } else {
+                active |= cc_step(&mut self.studio_ghost_alpha, 0.0, dt, ghost_dur);
+                if self.studio_ghost_alpha <= 0.001 {
+                    self.studio_ghost_rect = None;
+                }
+            }
+            let ctx_goal = if model.studio_library || model.studio_properties.is_some() {
+                1.0
+            } else {
+                0.0
+            };
+            let ctx_dur = (look.ms(160.0) / 1000.0).max(0.01);
+            active |= cc_step(&mut self.studio_context_alpha, ctx_goal, dt, ctx_dur);
+            let sb_dur = (look.ms(130.0) / 1000.0).max(0.01);
+            active |= cc_step(
+                &mut self.studio_scrollbar_hover_t,
+                if model.studio_scrollbar_hover { 1.0 } else { 0.0 },
+                dt,
+                sb_dur,
+            );
+            active |= cc_step(
+                &mut self.studio_scrollbar_press_t,
+                if model.studio_scrollbar_press { 1.0 } else { 0.0 },
+                dt,
+                sb_dur,
+            );
+        } else {
+            self.studio_hover_badges.clear();
+            self.studio_ghost_alpha = 0.0;
+            self.studio_ghost_rect = None;
+            self.studio_context_alpha = 0.0;
+            self.studio_scrollbar_hover_t = 0.0;
+            self.studio_scrollbar_press_t = 0.0;
         }
+        self.last_active = active;
         active
     }
+}
+
+fn tile_checked_state(model: &ControlCentreModel, index: usize, tile: &super::PanelTileConfig) -> bool {
+    if tile.custom {
+        return model.custom_tile_states.get(index).copied().unwrap_or(false);
+    }
+    match tile.key.as_str() {
+        "wifi" => model.wifi_checked(),
+        "bluetooth" => model.bluetooth_checked(),
+        "dnd" => model.dnd,
+        "awake" => model.keep_awake,
+        "dark" => model.dark_mode,
+        "airplane" => model.airplane_mode,
+        "location" => model.gps_enabled,
+        "mic" => !model.mic_muted,
+        "sound" => !model.volume_muted,
+        "record" => model.recording_active,
+        "nightlight" => model.night_light_active,
+        _ => false,
+    }
+}
+
+fn snapshot_tile_toggles(model: &ControlCentreModel) -> Vec<(String, CcScalar)> {
+    model
+        .panel
+        .tiles
+        .iter()
+        .enumerate()
+        .map(|(i, tile)| {
+            let v = if tile_checked_state(model, i, tile) {
+                1.0
+            } else {
+                0.0
+            };
+            (tile.key.clone(), CcScalar::new(v, CcCurve::FastSpatial))
+        })
+        .collect()
 }
 
 pub fn subview_switch_target(model: &ControlCentreModel) -> f32 {

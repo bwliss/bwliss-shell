@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ControlCentreBlockKind, GaugeRole, SliderRole};
+use super::{ControlCentreBlockKind, GaugeRole, LookConfig, PanelStudioLayout, Rect, SliderRole};
 
 const MAX_CONFIG_BYTES: usize = 256 * 1024;
 const GRID_COLS: u16 = 16;
@@ -208,28 +208,6 @@ pub enum StudioTab {
     Gauges,
 }
 
-impl StudioTab {
-    pub const ALL: [Self; 4] = [Self::Blocks, Self::Tiles, Self::Sliders, Self::Gauges];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Blocks => "Blocks",
-            Self::Tiles => "Tiles",
-            Self::Sliders => "Sliders",
-            Self::Gauges => "Gauges",
-        }
-    }
-
-    pub const fn icon(self) -> &'static str {
-        match self {
-            Self::Blocks => "dashboard_customize",
-            Self::Tiles => "grid_view",
-            Self::Sliders => "tune",
-            Self::Gauges => "speed",
-        }
-    }
-}
-
 /// Editable text field inside the PanelStudio custom tile editor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CustomTileField {
@@ -319,13 +297,25 @@ pub const STUDIO_QUICK_ICONS: &[&str] = &[
     "tune",
 ];
 
-/// Visual surface style choices per block in PanelStudio.
-pub const BLOCK_STYLE_CHOICES: &[(&str, &str)] = &[
-    ("", "Default"),
-    ("shapes", "Shapes"),
-    ("pills", "Pills"),
-    ("cards", "Cards"),
-];
+pub(super) fn block_styles(
+    kind: ControlCentreBlockKind,
+    standing: bool,
+) -> &'static [(&'static str, &'static str)] {
+    use ControlCentreBlockKind::*;
+    match kind {
+        Sliders if !standing => &[("", "Normal"), ("thin", "Thin"), ("bold", "Bold")],
+        Tiles => &[
+            ("", "Round"),
+            ("square", "Square"),
+            ("shapes", "Shapes"),
+            ("icons", "Icons"),
+        ],
+        BigTiles => &[("", "Normal"), ("compact", "Compact"), ("shapes", "Shapes")],
+        Gauges => &[("", "Rings"), ("compact", "Compact"), ("tiles", "Spaced")],
+        Power => &[("", "Full"), ("list", "Compact"), ("icons", "Icons")],
+        _ => &[],
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StudioAction {
@@ -335,29 +325,413 @@ pub enum StudioAction {
     RemoveBlock(usize),
     AddBlock(ControlCentreBlockKind),
     ToggleBlock(ControlCentreBlockKind),
-    NudgeBlock { index: usize, dx: i8, dy: i8 },
-    ResizeBlock { index: usize, dw: i8, dh: i8 },
-    PlaceBlock { index: usize, x: u16, y: u16, w: u16, h: u16 },
+    NudgeBlock {
+        index: usize,
+        dx: i8,
+        dy: i8,
+    },
+    ResizeBlock {
+        index: usize,
+        dw: i8,
+        dh: i8,
+    },
+    PlaceBlock {
+        index: usize,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+    },
     ToggleLie(usize),
     ToggleSlider(SliderRole),
     ToggleGauge(GaugeRole),
     ToggleCards,
-    SetBlockStyle { index: usize, style: String },
-    SetTab(StudioTab),
+    SetBlockStyle {
+        index: usize,
+        style: String,
+    },
+    ToggleLibrary,
+    CloseTools,
     Undo,
     Redo,
+    SetTab(StudioTab),
+    OpenProperties(usize),
     MoveTileUp(usize),
     MoveTileDown(usize),
     ToggleTileBig(usize),
     RemoveTile(usize),
+    RestoreTile(usize),
     AddCustomTile,
     EditCustomTile(usize),
     CloseCustomTileEditor,
     FocusCustomTileField(CustomTileField),
     PickCustomTileIcon(&'static str),
     ScrollTiles(i8),
+    ToggleHeaderButton(super::QuickAction),
     ResetLayout,
     Preset(PanelPreset),
+}
+
+/// The panel stays in place until the pointer releases the block.
+#[derive(Clone, Debug)]
+pub struct StudioDrag {
+    pub index: usize,
+    pub activated: bool,
+    pub resizing: bool,
+    origin: (f32, f32),
+    pointer: (f32, f32),
+    source: Rect,
+    drop: Option<StudioDrop>,
+}
+
+#[derive(Clone, Debug)]
+enum StudioDrop {
+    Move {
+        order: Vec<ControlCentreBlockKind>,
+        col: u16,
+    },
+    Resize(PanelGridSpot),
+}
+
+pub(super) fn studio_resize_grip(cell: Rect, look: &LookConfig) -> Rect {
+    let radius = look.dp(11.0).min(cell.w * 0.18).min(cell.h * 0.25);
+    super::views::rect(
+        cell.right() - radius * 1.65,
+        cell.bottom() - radius * 1.65,
+        radius * 2.0,
+        radius * 2.0,
+    )
+}
+
+/// Floating circular remove (`×`) badge sitting at a widget's top-left corner in edit mode.
+pub(super) fn studio_remove_badge_sz(cell: Rect, sz: f32) -> Rect {
+    super::views::rect(cell.x - sz * 0.36, cell.y - sz * 0.36, sz, sz)
+}
+
+pub(super) fn studio_remove_badge(cell: Rect, look: &LookConfig) -> Rect {
+    studio_remove_badge_sz(cell, look.dp(22.0).clamp(18.0, 26.0))
+}
+
+/// Floating circular customize (`edit`) badge sitting at a widget's top-right corner in edit mode.
+pub(super) fn studio_edit_badge_sz(cell: Rect, sz: f32) -> Rect {
+    super::views::rect(cell.right() - sz * 0.64, cell.y - sz * 0.36, sz, sz)
+}
+
+pub(super) fn studio_edit_badge(cell: Rect, look: &LookConfig) -> Rect {
+    studio_edit_badge_sz(cell, look.dp(22.0).clamp(18.0, 26.0))
+}
+
+impl StudioDrag {
+    pub(super) fn floating_rect(&self) -> Rect {
+        Rect {
+            x: self.source.x + self.pointer.0 - self.origin.0,
+            y: self.source.y + self.pointer.1 - self.origin.1,
+            ..self.source
+        }
+    }
+
+    pub(super) fn resize_target_spot(&self) -> Option<PanelGridSpot> {
+        match self.drop.as_ref()? {
+            StudioDrop::Resize(spot) => Some(*spot),
+            StudioDrop::Move { .. } => None,
+        }
+    }
+
+    pub(super) fn has_drop(&self) -> bool {
+        self.drop.is_some()
+    }
+
+    pub(super) fn draft_panel(&self, original: &PanelConfig) -> Option<PanelConfig> {
+        let drop = self.drop.as_ref()?;
+        let mut panel = original.clone();
+        let kind = original.blocks[self.index];
+        match drop {
+            StudioDrop::Move { order, col } => {
+                if !panel.grid.is_empty() {
+                    for (row, &block) in order.iter().enumerate() {
+                        let mut spot = panel.spot(block);
+                        spot.y = row as u16;
+                        if block == kind {
+                            spot.x = *col;
+                        }
+                        panel.set_spot(block, spot);
+                    }
+                }
+                panel.blocks.clone_from(order);
+            }
+            StudioDrop::Resize(spot) => {
+                panel.place_block_with_reflow(self.index, spot.x, spot.y, spot.w, spot.h);
+            }
+        }
+        (panel != *original).then_some(panel)
+    }
+
+    fn resize_drop(
+        &self,
+        panel: &super::PanelConfig,
+        cell: Rect,
+        look: &LookConfig,
+    ) -> Option<StudioDrop> {
+        let kind = panel.blocks[self.index];
+        let spot = panel.spot(kind);
+        let gap = look.dp(12.0).max(6.0);
+        let pitch_x = look.dp(52.0).max(36.0) + gap;
+        let pitch_y = look.dp(20.0).max(12.0) + gap;
+        let width_delta = (self.pointer.0 - self.origin.0 - (cell.x - self.source.x)) / pitch_x;
+        let height_delta = (self.pointer.1 - self.origin.1 - (cell.y - self.source.y)) / pitch_y;
+        let visible_rows = ((cell.h + gap) / pitch_y).ceil().clamp(1.0, 12.0) as u16;
+        let height_delta = height_delta.round() as i16;
+        let h = if height_delta == 0 {
+            spot.h
+        } else {
+            visible_rows.saturating_add_signed(height_delta)
+        };
+        let target = PanelConfig::clamp_spot(
+            kind,
+            PanelGridSpot {
+                w: spot.w.saturating_add_signed(width_delta.round() as i16),
+                h,
+                ..spot
+            },
+        );
+        (spot != target).then_some(StudioDrop::Resize(target))
+    }
+
+    fn move_drop(
+        &self,
+        panel: &PanelConfig,
+        studio: &PanelStudioLayout,
+        look: &LookConfig,
+    ) -> Option<StudioDrop> {
+        let (x, y) = self.pointer;
+        // Allow the grabbed block to cross the drawer without treating it as a drop.
+        let preview = studio.preview.panel;
+        let margin = look.dp(8.0);
+        if x < preview.x - margin
+            || x > preview.right() + margin
+            || y < preview.y - margin
+            || y > preview.bottom() + margin
+        {
+            return None;
+        }
+
+        let kind = panel.blocks[self.index];
+        let spot = panel.spot(kind);
+        let floating = self.floating_rect();
+        let mut col = spot.x;
+        let grid = studio
+            .preview
+            .custom
+            .as_ref()
+            .and_then(|layout| layout.grid.as_ref());
+        if let Some(grid) = grid {
+            let closest = ((floating.x - grid.x) / grid.pitch).round().max(0.0) as usize;
+            col = grid.cols[closest.min(grid.cols.len() - 1)].min(GRID_COLS.saturating_sub(spot.w));
+        }
+
+        if col == spot.x
+            && studio
+                .grid_cells
+                .iter()
+                .any(|(index, cell)| *index == self.index && cell.contains(x, y))
+        {
+            return None;
+        }
+        let original_order = panel.column_order();
+        let mut order = original_order.clone();
+        order.retain(|block| *block != kind);
+        let mut before: Option<(ControlCentreBlockKind, Rect)> = None;
+        let mut after: Option<(ControlCentreBlockKind, Rect)> = None;
+        for &(index, r) in &studio.grid_cells {
+            if index == self.index {
+                continue;
+            }
+            let other = panel.blocks[index];
+            let slot = panel.spot(other);
+            if grid.is_some() && (slot.x >= col + spot.w || slot.x + slot.w <= col) {
+                continue;
+            }
+            // Blocks in different columns can have different screen positions
+            // even when they share a saved row. Use their visible midpoints.
+            if y < r.cy() {
+                if before.is_none_or(|(_, next)| r.cy() < next.cy()) {
+                    before = Some((other, r));
+                }
+            } else if after.is_none_or(|(_, previous)| r.cy() > previous.cy()) {
+                after = Some((other, r));
+            }
+        }
+        let insertion = if let Some((other, _)) = before {
+            order.iter().position(|b| *b == other)?
+        } else if let Some((other, _)) = after {
+            order.iter().position(|b| *b == other)? + 1
+        } else {
+            original_order.iter().position(|b| *b == kind)?
+        };
+        order.insert(insertion, kind);
+        (order != original_order || col != spot.x).then_some(StudioDrop::Move { order, col })
+    }
+}
+
+impl super::ControlCentreModel {
+    pub fn select_studio_block(&mut self, index: usize) {
+        let Some(kind) = self.panel.blocks.get(index) else {
+            return;
+        };
+        self.studio_selected = Some(index);
+        self.studio_tile_editor = None;
+        self.studio_selected_tile = None;
+        self.studio_tab = match kind {
+            ControlCentreBlockKind::Sliders => StudioTab::Sliders,
+            ControlCentreBlockKind::Tiles | ControlCentreBlockKind::BigTiles => StudioTab::Tiles,
+            ControlCentreBlockKind::Gauges => StudioTab::Gauges,
+            _ => StudioTab::Blocks,
+        };
+        if self.studio_tab == StudioTab::Tiles {
+            // Custom tiles are pinned at index 0, so always start scrolled to the top.
+            self.studio_tile_scroll = 0;
+            self.studio_tile_scroll_target = 0.0;
+            self.studio_tile_scroll_px = 0.0;
+        }
+    }
+
+    pub fn close_studio_tools(&mut self) {
+        self.studio_properties = None;
+        self.studio_library = false;
+        self.studio_selected_tile = None;
+        self.studio_tile_editor = None;
+        self.studio_scrollbar_hover = false;
+        self.studio_scrollbar_press = false;
+        self.focus = None;
+        self.hover_target = None;
+        self.pressed_target = None;
+    }
+
+    pub fn open_studio_properties(
+        &mut self,
+        studio: &PanelStudioLayout,
+        index: usize,
+        x: f32,
+        y: f32,
+    ) {
+        let Some(kind) = self.panel.blocks.get(index).copied() else {
+            return;
+        };
+        self.close_studio_tools();
+        self.select_studio_block(index);
+        self.studio_properties = Some(kind);
+        let tile = studio
+            .preview
+            .custom
+            .as_ref()
+            .and_then(|page| page.blocks.iter().find(|block| block.kind == kind))
+            .and_then(|block| {
+                block
+                    .big_tiles
+                    .iter()
+                    .find(|(_, tile)| tile.rect.contains(x, y))
+                    .map(|(tile, _)| tile.tile_index)
+                    .or_else(|| {
+                        block
+                            .small_tiles
+                            .iter()
+                            .find(|(_, tile)| tile.cell.contains(x, y))
+                            .map(|(tile, _)| tile.tile_index)
+                    })
+            });
+        if let Some(tile) = tile {
+            let prefer_big = match kind {
+                ControlCentreBlockKind::BigTiles => Some(true),
+                ControlCentreBlockKind::Tiles => Some(false),
+                _ => None,
+            };
+            let mut order: Vec<usize> = (0..self.panel.tiles.len()).collect();
+            order.sort_by_key(|&i| {
+                let t = &self.panel.tiles[i];
+                let size_mismatch = prefer_big.is_some_and(|want| t.big != want);
+                (!t.custom, size_mismatch)
+            });
+            let pos = order.iter().position(|&i| i == tile).unwrap_or(0);
+            self.studio_tile_scroll = pos.min(self.panel.tiles.len().saturating_sub(6));
+            let pitch = 37.0_f32;
+            self.studio_tile_scroll_target = (pos.saturating_sub(2) as f32) * pitch;
+            self.studio_tile_scroll_px = self.studio_tile_scroll_target;
+            self.studio_selected_tile = Some(tile);
+            if self.panel.tiles[tile].custom {
+                self.studio_tile_editor = Some(CustomTileEditorState::new(
+                    tile,
+                    self.panel.tiles[tile].label.len(),
+                ));
+            }
+        }
+    }
+
+    pub fn start_studio_drag(
+        &mut self,
+        studio: &super::PanelStudioLayout,
+        index: usize,
+        x: f32,
+        y: f32,
+        look: &super::LookConfig,
+    ) {
+        let Some(&(_, r)) = studio.grid_cells.iter().find(|(i, _)| *i == index) else {
+            return;
+        };
+        self.studio_drag = Some(StudioDrag {
+            index,
+            activated: false,
+            resizing: studio_resize_grip(r, look).contains(x, y),
+            origin: (x, y),
+            pointer: (x, y),
+            source: r,
+            drop: None,
+        });
+    }
+
+    pub fn update_studio_drag(
+        &mut self,
+        studio: &PanelStudioLayout,
+        x: f32,
+        y: f32,
+        look: &LookConfig,
+    ) {
+        let Some(drag) = self.studio_drag.as_mut() else {
+            return;
+        };
+        let (dx, dy) = (x - drag.origin.0, y - drag.origin.1);
+        if !drag.activated && dx.hypot(dy) < look.dp(5.0).max(4.0) {
+            return;
+        }
+        drag.activated = true;
+        drag.pointer = (x, y);
+        drag.drop = if drag.resizing {
+            studio
+                .grid_cells
+                .iter()
+                .find(|(i, _)| *i == drag.index)
+                .and_then(|(_, cell)| drag.resize_drop(&self.panel, *cell, look))
+        } else {
+            drag.move_drop(&self.panel, studio, look)
+        };
+    }
+
+    pub fn finish_studio_drag(&mut self, cancel: bool) -> bool {
+        let Some(drag) = self.studio_drag.take() else {
+            return false;
+        };
+        if cancel {
+            return true;
+        }
+        if !drag.activated {
+            self.select_studio_block(drag.index);
+        } else if let Some(panel) = drag.draft_panel(&self.panel) {
+            let before = std::mem::replace(&mut self.panel, panel);
+            self.studio_selected = self.panel.block_index(before.blocks[drag.index]);
+            self.push_studio_undo(before);
+            self.save_studio_panel("Saved layout");
+        }
+        true
+    }
 }
 
 impl PanelConfig {
@@ -368,7 +742,13 @@ impl PanelConfig {
     /// True for the old built-in column: the legacy block order with the
     /// Wi-Fi/Bluetooth big tiles and the DND/Mic/Sound small tiles.
     pub fn is_legacy_layout(&self) -> bool {
-        self.blocks == default_blocks() && is_legacy_tiles(&self.tiles)
+        self.blocks == default_blocks()
+            && is_legacy_tiles(&self.tiles)
+            && self.grid.is_empty()
+            && self.sliders == default_sliders()
+            && self.gauges == default_gauges()
+            && !self.cards
+            && self.block_styles.is_empty()
     }
 
     /// The saved grid spot for a block, when the layout carries one.
@@ -462,16 +842,32 @@ impl PanelConfig {
         }
     }
 
-    fn clamp_spot(kind: ControlCentreBlockKind, spot: PanelGridSpot) -> PanelGridSpot {
-        let min_w = match kind {
-            ControlCentreBlockKind::Gauges => 2,
-            ControlCentreBlockKind::Agenda => 4,
-            ControlCentreBlockKind::Media => 4,
-            _ => 3,
+    /// Strict `(min_w, max_w, min_h, max_h)` grid bounds so widgets stay legible and stable.
+    pub const fn size_limits(kind: ControlCentreBlockKind, lie: bool) -> (u16, u16, u16, u16) {
+        use ControlCentreBlockKind::*;
+        match kind {
+            Sliders if !lie => (2, 6, 2, 8),
+            Sliders => (4, 12, 1, 4),
+            BigTiles => (3, 12, 1, 4),
+            Tiles => (4, 12, 1, 5),
+            Media => (4, 10, 1, 4),
+            Gauges => (3, 10, 1, 4),
+            Power => (3, 10, 1, 2),
+            Weather => (3, 10, 1, 4),
+            Network => (3, 10, 1, 5),
+            Agenda => (4, 10, 1, 5),
+        }
+    }
+
+    pub fn clamp_spot(kind: ControlCentreBlockKind, spot: PanelGridSpot) -> PanelGridSpot {
+        let (min_w, max_w, min_h, max_h) = Self::size_limits(kind, spot.lie);
+        let w = if kind == ControlCentreBlockKind::BigTiles {
+            ((spot.w.saturating_add(1) / 3) * 3).clamp(min_w, max_w)
+        } else {
+            spot.w.clamp(min_w, max_w)
         };
-        let w = spot.w.clamp(min_w, GRID_COLS);
         let x = spot.x.min(GRID_COLS.saturating_sub(w));
-        let h = spot.h.clamp(1, 12);
+        let h = spot.h.clamp(min_h, max_h);
         PanelGridSpot {
             x,
             y: spot.y.min(64),
@@ -537,11 +933,33 @@ impl PanelConfig {
         placed
     }
 
+    fn exchange_blocks(&mut self, a: usize, b: usize) {
+        let (first, second) = (self.blocks[a], self.blocks[b]);
+        if !self.grid.is_empty() {
+            let (left, right) = (self.spot(first), self.spot(second));
+            self.set_spot(
+                first,
+                PanelGridSpot {
+                    lie: left.lie,
+                    ..right
+                },
+            );
+            self.set_spot(
+                second,
+                PanelGridSpot {
+                    lie: right.lie,
+                    ..left
+                },
+            );
+        }
+        self.blocks.swap(a, b);
+    }
+
     pub fn move_block_up(&mut self, index: usize) -> bool {
         if index == 0 || index >= self.blocks.len() {
             return false;
         }
-        self.blocks.swap(index - 1, index);
+        self.exchange_blocks(index - 1, index);
         true
     }
 
@@ -549,7 +967,7 @@ impl PanelConfig {
         if index + 1 >= self.blocks.len() {
             return false;
         }
-        self.blocks.swap(index, index + 1);
+        self.exchange_blocks(index, index + 1);
         true
     }
 
@@ -573,6 +991,21 @@ impl PanelConfig {
         self.tiles.iter().position(|t| t.key == key)
     }
 
+    pub fn missing_tiles(&self) -> impl Iterator<Item = (usize, PanelTileConfig)> + '_ {
+        default_tiles()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, t)| self.tile_index(&t.key).is_none())
+    }
+
+    fn ensure_tile_block(&mut self, big: bool) {
+        self.add_block(if big {
+            ControlCentreBlockKind::BigTiles
+        } else {
+            ControlCentreBlockKind::Tiles
+        });
+    }
+
     pub fn move_tile_up(&mut self, index: usize) -> bool {
         if index == 0 || index >= self.tiles.len() {
             return false;
@@ -594,6 +1027,8 @@ impl PanelConfig {
             return false;
         };
         tile.big = !tile.big;
+        let big = tile.big;
+        self.ensure_tile_block(big);
         true
     }
 
@@ -619,6 +1054,7 @@ impl PanelConfig {
 
     /// Adds a custom small tile and returns its key.
     pub fn add_custom_tile(&mut self) -> String {
+        self.ensure_tile_block(false);
         let key = self.next_custom_tile_key();
         self.tiles.push(PanelTileConfig {
             key: key.clone(),
@@ -721,7 +1157,11 @@ impl PanelConfig {
     pub fn set_block_style(&mut self, kind: ControlCentreBlockKind, style: &str) -> bool {
         let key = kind.key().to_owned();
         let trimmed = style.trim();
-        let current = self.block_styles.get(&key).map(String::as_str).unwrap_or("");
+        let current = self
+            .block_styles
+            .get(&key)
+            .map(String::as_str)
+            .unwrap_or("");
         if current == trimmed {
             return false;
         }
@@ -734,11 +1174,7 @@ impl PanelConfig {
     }
 
     pub fn min_grid_width(kind: ControlCentreBlockKind) -> u16 {
-        match kind {
-            ControlCentreBlockKind::Gauges => 2,
-            ControlCentreBlockKind::Agenda | ControlCentreBlockKind::Media => 4,
-            _ => 3,
-        }
+        Self::size_limits(kind, true).0
     }
 
     /// Places or resizes `blocks[index]` onto `(x, y, w, h)` and pushes any
@@ -774,14 +1210,15 @@ impl PanelConfig {
                 } else {
                     Self::clamp_spot(kind, self.spot(kind))
                 };
+                let (min_w, _, min_h, _) = Self::size_limits(kind, s.lie);
                 glint::bento::BentoSlot {
                     id: i as u64,
                     col: s.x,
                     row: s.y,
                     w: s.w,
                     h: s.h,
-                    min_w: Self::min_grid_width(kind),
-                    min_h: 1,
+                    min_w,
+                    min_h,
                 }
             })
             .collect();
@@ -830,7 +1267,7 @@ impl PanelConfig {
                 } else {
                     self.sliders.len() as u16 * 2
                 }
-                .clamp(3, 6);
+                .clamp(3, 5);
                 let spots = [
                     (ControlCentreBlockKind::Sliders, 0, 0, slider_w, 3, false),
                     (ControlCentreBlockKind::BigTiles, slider_w, 0, 6, 1, true),
@@ -1442,6 +1879,11 @@ pub fn apply_studio_action(
             };
             let mut spot = PanelConfig::clamp_spot(kind, panel.spot(kind));
             let old = spot;
+            let dw = if kind == ControlCentreBlockKind::BigTiles {
+                dw.saturating_mul(3)
+            } else {
+                dw
+            };
             if dw < 0 {
                 spot.w = spot.w.saturating_sub(dw.unsigned_abs() as u16);
             } else {
@@ -1471,8 +1913,14 @@ pub fn apply_studio_action(
             panel.set_spot(kind, spot);
             true
         }
-        StudioAction::ToggleSlider(role) => panel.toggle_slider_role(role),
-        StudioAction::ToggleGauge(role) => panel.toggle_gauge_role(role),
+        StudioAction::ToggleSlider(role) => {
+            panel.add_block(ControlCentreBlockKind::Sliders);
+            panel.toggle_slider_role(role)
+        }
+        StudioAction::ToggleGauge(role) => {
+            let added = panel.add_block(ControlCentreBlockKind::Gauges);
+            panel.toggle_gauge_role(role) || added
+        }
         StudioAction::ToggleCards => {
             panel.cards = !panel.cards;
             true
@@ -1487,6 +1935,17 @@ pub fn apply_studio_action(
         StudioAction::MoveTileDown(index) => panel.move_tile_down(index),
         StudioAction::ToggleTileBig(index) => panel.toggle_tile_big(index),
         StudioAction::RemoveTile(index) => panel.remove_tile(index),
+        StudioAction::RestoreTile(index) => {
+            let Some(tile) = default_tiles().into_iter().nth(index) else {
+                return false;
+            };
+            if panel.tile_index(&tile.key).is_some() {
+                return false;
+            }
+            panel.ensure_tile_block(tile.big);
+            panel.tiles.insert(index.min(panel.tiles.len()), tile);
+            true
+        }
         StudioAction::AddCustomTile => {
             panel.add_custom_tile();
             true
@@ -1500,14 +1959,18 @@ pub fn apply_studio_action(
             panel.apply_preset(preset);
             true
         }
-        StudioAction::SetTab(_)
+        StudioAction::ToggleLibrary
+        | StudioAction::CloseTools
         | StudioAction::Undo
         | StudioAction::Redo
         | StudioAction::EditCustomTile(_)
         | StudioAction::CloseCustomTileEditor
         | StudioAction::FocusCustomTileField(_)
         | StudioAction::PickCustomTileIcon(_)
-        | StudioAction::ScrollTiles(_) => false,
+        | StudioAction::SetTab(_)
+        | StudioAction::OpenProperties(_)
+        | StudioAction::ScrollTiles(_)
+        | StudioAction::ToggleHeaderButton(_) => false,
     }
 }
 

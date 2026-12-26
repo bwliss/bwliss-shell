@@ -16,12 +16,13 @@ pub fn paint_custom_main(
     look: &LookConfig,
     layout: &ControlCentreLayout,
     anim: &ControlCentreAnim,
+    includes: impl Fn(ControlCentreBlockKind) -> bool,
 ) {
     let Some(custom) = layout.custom.as_ref() else {
         return;
     };
     let readings = gauge_readings(model);
-    for block in &custom.blocks {
+    for block in custom.blocks.iter().filter(|block| includes(block.kind)) {
         let carded = model.panel.cards
             || matches!(
                 block.kind,
@@ -51,12 +52,12 @@ pub fn paint_custom_main(
             }
             ControlCentreBlockKind::BigTiles => {
                 for (tile, big_layout) in &block.big_tiles {
-                    paint_tile(scene, model, theme, look, tile, Some(big_layout), None);
+                    paint_tile(scene, model, anim, theme, look, tile, Some(big_layout), None);
                 }
             }
             ControlCentreBlockKind::Tiles => {
                 for (tile, small_layout) in &block.small_tiles {
-                    paint_tile(scene, model, theme, look, tile, None, Some(small_layout));
+                    paint_tile(scene, model, anim, theme, look, tile, None, Some(small_layout));
                 }
             }
             ControlCentreBlockKind::Media => {
@@ -525,9 +526,11 @@ pub fn tile_visual(model: &ControlCentreModel, tile: &CustomTileLayout) -> TileV
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn paint_tile(
     scene: &mut Scene,
     model: &ControlCentreModel,
+    anim: &ControlCentreAnim,
     theme: &ThemePalette,
     look: &LookConfig,
     tile: &CustomTileLayout,
@@ -538,6 +541,9 @@ pub fn paint_tile(
         return;
     };
     let visual = tile_visual(model, tile);
+    let ct = anim.tile_blend(&config.key, visual.checked);
+    let rt = anim.tile_radius_t(&config.key, visual.checked);
+    let pop = 1.0 + 0.14 * anim.tile_pop(&config.key);
     let target = views::tile_target(model, tile, true);
     let state = target_state(model, &target).or_else(|| {
         if tile.big {
@@ -549,31 +555,29 @@ pub fn paint_tile(
     });
     if let Some(big) = big_layout {
         let on_primary = rgba(theme.on_primary, 1.0);
-        let fill = if visual.checked {
-            rgba(theme.primary, 1.0)
-        } else {
-            color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88)
-        };
-        let radius = if visual.checked {
-            look.rad(20.0).max(12.0)
-        } else {
-            big.rect.h * 0.5
-        };
+        let fill = mix_rgba(
+            color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88),
+            rgba(theme.primary, 1.0),
+            ct,
+        );
+        let pill_r = big.rect.h * 0.5;
+        let active_r = look.rad(20.0).max(12.0);
+        let radius = (pill_r + (active_r - pill_r) * rt).clamp(look.dp(10.0), pill_r);
         scene.round_rect(big.rect.x, big.rect.y, big.rect.w, big.rect.h, radius, fill);
         if let Some(alpha) = state {
-            let ink = if visual.checked {
-                rgba(theme.on_primary, alpha * 0.8)
-            } else {
-                rgba(theme.on_surface, alpha * 0.8)
-            };
+            let ink = mix_rgba(
+                rgba(theme.on_surface, alpha * 0.8),
+                rgba(theme.on_primary, alpha * 0.8),
+                ct,
+            );
             scene.round_rect(big.rect.x, big.rect.y, big.rect.w, big.rect.h, radius, ink);
         }
         focus_outline(scene, big.rect, &target, model, theme, radius);
-        let bubble_fill = if visual.checked {
-            color_alpha(on_primary, 0.2)
-        } else {
-            color_alpha(rgba(theme.on_surface, 1.0), 0.1)
-        };
+        let bubble_fill = mix_rgba(
+            color_alpha(rgba(theme.on_surface, 1.0), 0.1),
+            color_alpha(on_primary, 0.2),
+            ct,
+        );
         draw_shape_morph_tile(
             scene,
             big.bubble,
@@ -583,16 +587,17 @@ pub fn paint_tile(
             tile_shapes_enabled(model, "bigtiles"),
             big.bubble.w * 0.5,
         );
-        let fg = if visual.checked {
-            on_primary
-        } else {
-            rgba(theme.on_surface, 1.0)
-        };
+        let fg = mix_rgba(rgba(theme.on_surface, 1.0), on_primary, ct);
+        let sub_fg = mix_rgba(
+            rgba(theme.on_surface_variant, 1.0),
+            color_alpha(on_primary, 0.78),
+            ct,
+        );
         draw_icon(
             scene,
             big.icon,
             &visual.glyph,
-            look.dp(22.0).max(15.0).min(big.icon.w),
+            (look.dp(22.0).max(15.0).min(big.icon.w) * pop).min(big.bubble.w * 0.78),
             fg,
         );
         let name_size = look.fs(13.0).max(10.0);
@@ -615,11 +620,7 @@ pub fn paint_tile(
             capped_text(&visual.subtitle, big.text_w, sub_size),
             sub_size,
             450,
-            if visual.checked {
-                color_alpha(on_primary, 0.78)
-            } else {
-                rgba(theme.on_surface_variant, 1.0)
-            },
+            sub_fg,
             FontFamily::Sans,
         );
         if visual.has_page {
@@ -634,19 +635,19 @@ pub fn paint_tile(
                 ),
                 "chevron_right",
                 chev_size,
-                if visual.checked {
-                    color_alpha(on_primary, 0.85)
-                } else {
-                    rgba(theme.on_surface_variant, 0.72)
-                },
+                mix_rgba(
+                    rgba(theme.on_surface_variant, 0.72),
+                    color_alpha(on_primary, 0.85),
+                    ct,
+                ),
             );
         }
     } else if let Some(small) = small_layout {
-        let fill = if visual.checked {
-            rgba(theme.primary, 1.0)
-        } else {
-            color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88)
-        };
+        let fill = mix_rgba(
+            color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88),
+            rgba(theme.primary, 1.0),
+            ct,
+        );
         let shapes = tile_shapes_enabled(model, "tiles");
         let tiles_style = model
             .panel
@@ -655,9 +656,10 @@ pub fn paint_tile(
             .map(String::as_str)
             .unwrap_or("");
         let square = tiles_style == "square";
-        let checked_radius = look.rad(16.0).min(small.shape_rect.w * 0.5);
+        let pill_r = small.shape_rect.w * 0.5;
+        let checked_radius = look.rad(16.0).min(pill_r);
+        let morph_r = (pill_r + (checked_radius - pill_r) * rt).clamp(look.dp(8.0), pill_r);
         if square && !shapes {
-            // The square look keeps its rounded square on and off alike.
             scene.round_rect(
                 small.shape_rect.x,
                 small.shape_rect.y,
@@ -673,13 +675,33 @@ pub fn paint_tile(
                     small.shape_rect.w,
                     small.shape_rect.h,
                     checked_radius,
-                    rgba(
-                        if visual.checked {
-                            theme.on_primary
-                        } else {
-                            theme.on_surface
-                        },
-                        alpha * 0.8,
+                    mix_rgba(
+                        rgba(theme.on_surface, alpha * 0.8),
+                        rgba(theme.on_primary, alpha * 0.8),
+                        ct,
+                    ),
+                );
+            }
+        } else if !shapes {
+            scene.round_rect(
+                small.shape_rect.x,
+                small.shape_rect.y,
+                small.shape_rect.w,
+                small.shape_rect.h,
+                morph_r,
+                fill,
+            );
+            if let Some(alpha) = state {
+                scene.round_rect(
+                    small.shape_rect.x,
+                    small.shape_rect.y,
+                    small.shape_rect.w,
+                    small.shape_rect.h,
+                    morph_r,
+                    mix_rgba(
+                        rgba(theme.on_surface, alpha * 0.8),
+                        rgba(theme.on_primary, alpha * 0.8),
+                        ct,
                     ),
                 );
             }
@@ -691,14 +713,14 @@ pub fn paint_tile(
                 visual.checked,
                 fill,
                 shapes,
-                checked_radius,
+                morph_r,
             );
             if let Some(alpha) = state {
-                let ink = if visual.checked {
-                    rgba(theme.on_primary, alpha * 0.8)
-                } else {
-                    rgba(theme.on_surface, alpha * 0.8)
-                };
+                let ink = mix_rgba(
+                    rgba(theme.on_surface, alpha * 0.8),
+                    rgba(theme.on_primary, alpha * 0.8),
+                    ct,
+                );
                 draw_shape_morph_tile(
                     scene,
                     small.shape_rect,
@@ -706,7 +728,7 @@ pub fn paint_tile(
                     visual.checked,
                     ink,
                     shapes,
-                    checked_radius,
+                    morph_r,
                 );
             }
         }
@@ -716,20 +738,15 @@ pub fn paint_tile(
             &target,
             model,
             theme,
-            small.shape_rect.w * 0.5,
+            morph_r,
         );
         draw_icon(
             scene,
             small.icon,
             &visual.glyph,
-            look.dp(22.0).max(15.0).min(small.icon.w),
-            if visual.checked {
-                rgba(theme.on_primary, 1.0)
-            } else {
-                rgba(theme.on_surface, 1.0)
-            },
+            (look.dp(22.0).max(15.0).min(small.icon.w) * pop).min(small.shape_rect.w * 0.72),
+            mix_rgba(rgba(theme.on_surface, 1.0), rgba(theme.on_primary, 1.0), ct),
         );
-        // The icons look drops the name (it shows on hover instead).
         if tiles_style != "icons" {
             let label_size = look.fs(11.0).max(8.5);
             let label_y = small.shape_rect.bottom() + look.dp(4.0).max(2.0);
@@ -739,11 +756,11 @@ pub fn paint_tile(
                 capped_text(&visual.label, small.cell.w, label_size),
                 label_size,
                 560,
-                if visual.checked {
-                    rgba(theme.on_surface, 1.0)
-                } else {
-                    rgba(theme.on_surface_variant, 1.0)
-                },
+                mix_rgba(
+                    rgba(theme.on_surface_variant, 1.0),
+                    rgba(theme.on_surface, 1.0),
+                    ct,
+                ),
                 FontFamily::Sans,
                 TextAnchor::Center,
             );

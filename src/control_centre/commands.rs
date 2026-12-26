@@ -284,39 +284,69 @@ pub fn spawn_control_centre_command(command: &ControlCentreCommand) -> bool {
         return false;
     }
     let timeout = command_timeout(command);
-    atomical::io_pool().submit(move || {
-        let Some((program, args)) = argv.split_first() else {
-            return;
-        };
-        let mut process = Command::new(program);
-        process
-            .args(args)
-            .env("LC_ALL", "C")
-            .env("LANG", "C")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        apply_pdeathsig(&mut process);
-        let Ok(mut child) = process.spawn() else {
-            return;
-        };
-        let deadline = atomical::Deadline::after(timeout);
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) => {
-                    if deadline.expired() {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(25));
-                }
-                Err(_) => break,
+    match command {
+        ControlCentreCommand::VolumeSet { target, percent } => {
+            queue_slider_command(format!("volume:{}", target.node()), argv);
+            if *target == AudioVolumeTarget::MasterSink {
+                queue_slider_command(
+                    "effects-volume".into(),
+                    vec![
+                        "pactl".into(),
+                        "set-sink-volume".into(),
+                        "easyeffects_sink".into(),
+                        format!("{}%", (*percent).min(100)),
+                    ],
+                );
             }
         }
-    });
+        ControlCentreCommand::SetBrightness(_) => queue_slider_command("brightness".into(), argv),
+        _ => atomical::io_pool().submit(move || run_command(&argv, timeout)),
+    }
     true
+}
+
+// One writer per device. Slow helpers may skip intermediate positions,
+// but a stale process can never overwrite the final drag value.
+fn queue_slider_command(key: String, argv: Vec<String>) {
+    static WRITES: OnceLock<atomical::KeyedCoalescer<String, Vec<String>>> = OnceLock::new();
+    WRITES
+        .get_or_init(Default::default)
+        .push(atomical::io_pool(), key, argv, |_, args| {
+            run_command(&args, COMMAND_TIMEOUT);
+        });
+}
+
+fn run_command(argv: &[String], timeout: Duration) {
+    let Some((program, args)) = argv.split_first() else {
+        return;
+    };
+    let mut process = Command::new(program);
+    process
+        .args(args)
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    apply_pdeathsig(&mut process);
+    let Ok(mut child) = process.spawn() else {
+        return;
+    };
+    let deadline = atomical::Deadline::after(timeout);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if deadline.expired() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                thread::sleep(Duration::from_millis(8));
+            }
+            Err(_) => break,
+        }
+    }
 }
 
 /// Runs a query with a hard timeout and bounded stdout capture. Intended for
@@ -561,15 +591,15 @@ fn system_worker() -> Option<&'static SystemWorker> {
             let latest: Arc<Mutex<Option<SystemInfo>>> = Arc::new(Mutex::new(None));
             let thread_latest = Arc::clone(&latest);
             let thread = atomical::spawn_named("bwliss-cc-system".to_owned(), move || {
-                    let mut sampler = SystemSampler::new();
-                    while rx.recv().is_ok() {
-                        let info = sampler.sample();
-                        let mut guard = thread_latest
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        *guard = Some(info);
-                    }
-                });
+                let mut sampler = SystemSampler::new();
+                while rx.recv().is_ok() {
+                    let info = sampler.sample();
+                    let mut guard = thread_latest
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    *guard = Some(info);
+                }
+            });
             match thread {
                 Ok(_) => Some(SystemWorker { tx, latest }),
                 Err(_) => None,
@@ -632,8 +662,8 @@ fn _type_checks() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
     use crate::control_centre::AudioVolumeTarget;
+    use std::time::Instant;
 
     #[test]
     fn command_argv_uses_expected_tools_without_shell_injection() {

@@ -46,9 +46,17 @@ pub fn paint_lucid_horizontal_slider(
     );
     let bubble_alpha = anim.bubble_opacity.value().clamp(0.0, 1.0);
     let label = format!("{}%", pct.round().clamp(0.0, 100.0) as i32);
-    let _ = bubble_alpha;
-    let _ = label;
-    let bubble = None;
+    // Main-page bubbles are composited once above all controls.
+    let bubble = (model.view != ControlCentreView::Main && bubble_alpha > 0.001).then_some(
+        glint::sliders::LucidBubble {
+            label: &label,
+            opacity: bubble_alpha,
+            scale: anim.bubble_scale.value(),
+            fill: rgba(theme.inverse_surface, 1.0),
+            ink: rgba(theme.inverse_on_surface, 1.0),
+            font_size: look.fs(13.0).max(10.0),
+        },
+    );
     let glyph_active_ink = if muted {
         rgba(theme.on_surface, 1.0)
     } else {
@@ -71,8 +79,8 @@ pub fn paint_lucid_horizontal_slider(
         outer_radius: look.dp(12.0).max(4.0),
         inner_radius: look.dp(2.0).max(1.0),
         gap: look.dp(5.0).max(2.0),
-        track_rest: look.dp(38.0).max(16.0),
-        handle_rest: look.dp(50.0).max(32.0),
+        track_rest: look.dp(38.0).max(16.0).min(row.h * 0.8),
+        handle_rest: look.dp(50.0).max(32.0).min(row.h),
         track_grow: look.dp(2.0).max(1.0),
         handle_grow: look.dp(4.0).max(2.0),
         stop_dot: true,
@@ -216,12 +224,38 @@ pub fn paint_slider_bubbles_overlay(
     theme: &ThemePalette,
     look: &LookConfig,
 ) {
+    if model.view != ControlCentreView::Main {
+        return;
+    }
+    if anim.view_progress() < 0.999
+        || (anim
+            .sliders
+            .iter()
+            .all(|s| s.bubble_opacity.value() <= 0.001)
+            && anim
+                .extras
+                .iter()
+                .all(|(_, s)| s.bubble_opacity.value() <= 0.001))
+    {
+        return;
+    }
     let layout = control_centre_layout(model, look);
-    for (kind, slider) in [
-        (SliderKind::Brightness, &layout.brightness),
-        (SliderKind::Volume, &layout.volume),
-    ] {
-        let s = anim.sliders[ControlCentreAnim::slider_index(kind)];
+    let sliders: Vec<_> = if let Some(custom) = layout.custom.as_ref() {
+        custom
+            .blocks
+            .iter()
+            .flat_map(|b| &b.sliders)
+            .filter(|entry| !entry.vertical)
+            .map(|entry| (entry.slider, &entry.layout))
+            .collect()
+    } else {
+        vec![
+            (ControlCentreSlider::Brightness, &layout.brightness),
+            (ControlCentreSlider::Volume, &layout.volume),
+        ]
+    };
+    for (id, slider) in sliders {
+        let s = anim.slider(model, id);
         let opacity = s.bubble_opacity.value().clamp(0.0, 1.0);
         if opacity <= 0.001 {
             continue;
@@ -239,7 +273,8 @@ pub fn paint_slider_bubbles_overlay(
         let scale = s.bubble_scale.value().clamp(0.3, 1.4);
         let bw = full_w * scale;
         let bh = full_h * scale;
-        let bottom = slider.row.y - 8.0;
+        let bottom = (slider.row.y - 8.0).max(layout.panel.y + bh + 4.0);
+        let handle_x = handle_x.clamp(layout.panel.x + 0.5 * bw, layout.panel.right() - 0.5 * bw);
         let bx = handle_x - bw * 0.5;
         let by = bottom - bh;
         let fill = rgba(theme.inverse_surface, opacity);
@@ -274,10 +309,12 @@ pub fn draw_big_tile(
 ) {
     let hit = ControlCentreHit::Tile(tile);
     let on_primary = rgba(theme.on_primary, 1.0);
-    let ct = anim.tiles[ControlCentreAnim::tile_index(tile)].clamp(0.0, 1.0);
+    let ct = anim.tile_blend(key, checked);
+    let rt = anim.tile_radius_t(key, checked);
+    let pop = 1.0 + 0.14 * anim.tile_pop(key);
     let pill_r = layout.rect.h * 0.5;
     let active_r = look.rad(20.0).max(12.0);
-    let radius = pill_r + (active_r - pill_r) * ct;
+    let radius = (pill_r + (active_r - pill_r) * rt).clamp(look.dp(10.0), pill_r);
     let fill = mix_rgba(
         color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88),
         rgba(theme.primary, 1.0),
@@ -326,7 +363,7 @@ pub fn draw_big_tile(
         color_alpha(on_primary, 0.78),
         ct,
     );
-    let icon_size = look.dp(22.0).max(15.0).min(layout.icon.w);
+    let icon_size = (look.dp(22.0).max(15.0).min(layout.icon.w) * pop).min(layout.bubble.w * 0.78);
     draw_icon(scene, layout.icon, glyph, icon_size, fg);
 
     let name_size = look.fs(13.0).max(10.0);
@@ -386,40 +423,67 @@ pub fn draw_small_tile(
     look: &LookConfig,
 ) {
     let hit = ControlCentreHit::Tile(tile);
-    let ct = anim.tiles[ControlCentreAnim::tile_index(tile)].clamp(0.0, 1.0);
+    let ct = anim.tile_blend(key, checked);
+    let rt = anim.tile_radius_t(key, checked);
+    let pop = 1.0 + 0.14 * anim.tile_pop(key);
     let fill = mix_rgba(
         color_alpha(rgba(theme.surface_container_highest, 1.0), 0.88),
         rgba(theme.primary, 1.0),
         ct,
     );
     let shapes = tile_shapes_enabled(model, "tiles");
-    let checked_radius = look.rad(16.0).min(layout.shape_rect.w * 0.5);
-    draw_shape_morph_tile(
-        scene,
-        layout.shape_rect,
-        key,
-        checked,
-        fill,
-        shapes,
-        checked_radius,
-    );
+    let pill_r = layout.shape_rect.w * 0.5;
+    let checked_radius = look.rad(16.0).min(pill_r);
+    let morph_r = (pill_r + (checked_radius - pill_r) * rt).clamp(look.dp(8.0), pill_r);
+    if shapes {
+        draw_shape_morph_tile(
+            scene,
+            layout.shape_rect,
+            key,
+            checked,
+            fill,
+            shapes,
+            morph_r,
+        );
+    } else {
+        scene.round_rect(
+            layout.shape_rect.x,
+            layout.shape_rect.y,
+            layout.shape_rect.w,
+            layout.shape_rect.h,
+            morph_r,
+            fill,
+        );
+    }
     if let Some(alpha) = state_layer(model, hit) {
         let layer = mix_rgba(
             rgba(theme.on_surface, alpha),
             rgba(theme.on_primary, alpha),
             ct,
         );
-        draw_shape_morph_tile(
-            scene,
-            layout.shape_rect,
-            key,
-            checked,
-            layer,
-            shapes,
-            checked_radius,
-        );
+        if shapes {
+            draw_shape_morph_tile(
+                scene,
+                layout.shape_rect,
+                key,
+                checked,
+                layer,
+                shapes,
+                morph_r,
+            );
+        } else {
+            scene.round_rect(
+                layout.shape_rect.x,
+                layout.shape_rect.y,
+                layout.shape_rect.w,
+                layout.shape_rect.h,
+                morph_r,
+                layer,
+            );
+        }
     }
-    let icon_size = look.dp(22.0).max(15.0).min(layout.icon.w);
+    let icon_size =
+        (look.dp(22.0).max(15.0).min(layout.icon.w) * pop).min(layout.shape_rect.w * 0.72);
     draw_icon(
         scene,
         layout.icon,
@@ -843,67 +907,76 @@ pub fn control_centre_scene(
     control_centre_scene_animated(model, theme, look, &ControlCentreAnim::snap(model))
 }
 
-/// Paints header and body of the control centre (no panel background), used
-/// both by the normal scene and the morph transition. During a view switch
-/// the outgoing and incoming views slide side by side, as in Lucid.
-pub fn control_centre_content_scene(
+/// Each page keeps its own width. Their shared edge moves across the
+/// interpolated viewport, including when the anchor changes sides.
+pub(super) fn slide_geometry(from: Rect, to: Rect, t: f32, back: bool) -> (Rect, f32, f32) {
+    let mix = |a: f32, b: f32| a + (b - a) * t;
+    let panel = Rect {
+        x: mix(from.x, to.x),
+        y: mix(from.y, to.y),
+        w: mix(from.w, to.w),
+        h: mix(from.h, to.h),
+    };
+    let (outgoing_x, incoming_x) = if back {
+        let edge = panel.x + to.w * t;
+        (edge, edge - to.w)
+    } else {
+        let edge = panel.x + from.w * (1.0 - t);
+        (edge - from.w, edge)
+    };
+    (panel, outgoing_x, incoming_x)
+}
+
+fn page_content(
     model: &ControlCentreModel,
     theme: &ThemePalette,
     look: &LookConfig,
     anim: &ControlCentreAnim,
     layout: &ControlCentreLayout,
 ) -> Scene {
-    let progress = anim.view_progress();
-    let from = anim.view_from();
-    let to = model.view;
-    if progress >= 0.999 || from == to {
-        return paint_view_scene(model, theme, look, anim, layout);
+    let mut page = paint_view_scene(model, theme, look, anim, layout);
+    if layout.max_scroll > 0.0 {
+        let r = layout.panel;
+        let rail = (r.h - 2.0 * layout.radius).max(1.0);
+        let thumb = (rail * r.h / (r.h + layout.max_scroll)).max(16.0).min(rail);
+        let y = r.y
+            + layout.radius
+            + (rail - thumb) * (model.scroll / layout.max_scroll).clamp(0.0, 1.0);
+        page.round_rect(
+            r.right() - 7.0,
+            y,
+            3.0,
+            thumb,
+            1.5,
+            rgba(theme.on_surface_variant, 0.55),
+        );
     }
-    // Lucid System.qml: mainView and subView sit one panel width apart and
-    // trade places on the emphasized-deceleration curve. Nothing scales:
-    // each page keeps its intrinsic layout size and is clipped by the panel.
-    let eased = anim.view_eased();
-    let slide_w = layout.panel.w.max(1.0);
-    let from_main = from == ControlCentreView::Main;
-    let to_main = to == ControlCentreView::Main;
-    let (from_start, from_end) = if from_main {
-        (0.0, -slide_w)
-    } else if to_main {
-        (0.0, slide_w)
-    } else {
-        (0.0, -slide_w)
-    };
-    let (to_start, to_end) = if to_main {
-        (-slide_w, 0.0)
-    } else {
-        (slide_w, 0.0)
-    };
-    let from_x = from_start + (from_end - from_start) * eased;
-    let to_x = to_start + (to_end - to_start) * eased;
+    page
+}
+
+fn sliding_content(
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    anim: &ControlCentreAnim,
+    layout: &ControlCentreLayout,
+) -> (Scene, Rect) {
+    let mut old = model.clone();
+    old.view = anim.view_from();
+    old.scroll = model.previous_scroll;
+    let from = control_centre_layout(&old, look);
+    let (panel, old_x, new_x) = slide_geometry(
+        from.panel,
+        layout.panel,
+        anim.view_eased(),
+        model.view == ControlCentreView::Main,
+    );
     let mut scene = Scene::new([0.0; 4]);
-    for (view, offset_x) in [(from, from_x), (to, to_x)] {
-        if offset_x.abs() >= slide_w {
-            continue;
-        }
-        let (page, view_layout) = if view == to {
-            (
-                paint_view_scene(model, theme, look, anim, layout),
-                layout.clone(),
-            )
-        } else {
-            let mut view_model = model.clone();
-            view_model.view = view;
-            let view_layout = control_centre_layout(&view_model, look);
-            let page = paint_view_scene(&view_model, theme, look, anim, &view_layout);
-            (page, view_layout)
-        };
-        // Normalize to the target panel origin, then offset horizontally so
-        // the two pages sit cleanly side by side during the slide.
-        let dx = layout.panel.x - view_layout.panel.x + offset_x;
-        let dy = layout.panel.y - view_layout.panel.y;
-        scene.append_transformed(&page, (dx, dy), 1.0);
+    for (m, page, x) in [(&old, &from, old_x), (model, layout, new_x)] {
+        let contents = page_content(m, theme, look, anim, page);
+        scene.append_transformed(&contents, (x - page.panel.x, panel.y - page.panel.y), 1.0);
     }
-    scene
+    (scene, panel)
 }
 
 /// Paints the in-flight press ripple into its parent element (Lucid
@@ -920,7 +993,7 @@ fn paint_target_ripple(
     anim: &ControlCentreAnim,
     layout: &ControlCentreLayout,
 ) {
-    if anim.view_progress() < 0.999 {
+    if layout.view != model.view || anim.view_progress() < 0.999 {
         return;
     }
     let Some((target, index, local, tween)) = &anim.ripple else {
@@ -951,22 +1024,53 @@ pub fn paint_view_scene(
     layout: &ControlCentreLayout,
 ) -> Scene {
     let mut scene = Scene::new([0.0; 4]);
-    if model.view != ControlCentreView::Main {
+    if layout.view != ControlCentreView::Main {
         views::paint_subview_scene(&mut scene, model, theme, look, layout, anim);
         paint_target_ripple(&mut scene, model, theme, look, anim, layout);
         return scene;
     }
 
-    // Header: title and close button.
+    paint_main_page(&mut scene, model, theme, look, anim, layout, None);
+    paint_target_ripple(&mut scene, model, theme, look, anim, layout);
+    scene
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_main_page(
+    scene: &mut Scene,
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    anim: &ControlCentreAnim,
+    layout: &ControlCentreLayout,
+    omit: Option<ControlCentreBlockKind>,
+) {
+    paint_main_header(scene, model, theme, look, layout);
+    paint_main_blocks(scene, model, theme, look, anim, layout, |kind| {
+        omit != Some(kind)
+    });
+}
+
+pub(super) fn paint_main_header_title(
+    scene: &mut Scene,
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    layout: &ControlCentreLayout,
+    actions_x: f32,
+) {
+    // Header: title and uptime.
     let title_size = look.fs(16.0).max(12.5);
+    let title = if model.date.is_empty() {
+        "Control Centre"
+    } else {
+        &model.date
+    };
+    let title_width = (actions_x - layout.title_x - look.dp(4.0)).max(1.0);
     scene.text(
         layout.title_x,
         layout.title_y,
-        if model.date.is_empty() {
-            "Control Centre"
-        } else {
-            &model.date
-        },
+        capped_text(title, title_width, title_size),
         title_size,
         600,
         rgba(theme.on_surface, 1.0),
@@ -977,13 +1081,23 @@ pub fn paint_view_scene(
         scene.text(
             layout.title_x,
             text_vcenter(layout.header.cy() + look.dp(10.), size),
-            model.uptime.clone(),
+            capped_text(&model.uptime, title_width, size),
             size,
             450,
             rgba(theme.on_surface_variant, 1.),
             FontFamily::Sans,
         );
     }
+}
+
+pub(super) fn paint_main_header(
+    scene: &mut Scene,
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    layout: &ControlCentreLayout,
+) {
+    paint_main_header_title(scene, model, theme, look, layout, layout.actions.x);
     // Lucid-style header action buttons (settings, lock, suspend, tonal power).
     let quick_icon_size = look.dp(19.0).max(15.0);
     for quick in &layout.quick {
@@ -1036,13 +1150,7 @@ pub fn paint_view_scene(
         } else {
             rgba(theme.on_surface_variant, 1.0)
         };
-        draw_icon(
-            &mut scene,
-            quick.rect,
-            quick.action.icon(),
-            quick_icon_size,
-            fg,
-        );
+        draw_icon(scene, quick.rect, quick.action.icon(), quick_icon_size, fg);
         if armed {
             let warn = look.fs(10.0);
             scene.text_anchored(
@@ -1057,165 +1165,185 @@ pub fn paint_view_scene(
             );
         }
     }
+}
 
+/// Paints selected blocks with their normal geometry, including when the
+/// editor lifts a single block into a separate layer.
+pub(super) fn paint_main_blocks(
+    scene: &mut Scene,
+    model: &ControlCentreModel,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    anim: &ControlCentreAnim,
+    layout: &ControlCentreLayout,
+    includes: impl Fn(ControlCentreBlockKind) -> bool,
+) {
     if layout.custom.is_some() {
-        views::paint_custom_main_scene(&mut scene, model, theme, look, layout, anim);
-        paint_target_ripple(&mut scene, model, theme, look, anim, layout);
-        return scene;
+        super::views_paint::paint_custom_main(scene, model, theme, look, layout, anim, includes);
+        return;
     }
 
-    // Sliders sit directly on the panel glass, matching Lucid's CcLyingSlider:
-    // brightness first, then volume with its output-picker foot button.
-    draw_slider(
-        &mut scene,
-        model,
-        anim,
-        &layout.brightness,
-        SliderKind::Brightness,
-        model.brightness_percent,
-        false,
-        theme,
-        look,
-    );
-    draw_slider(
-        &mut scene,
-        model,
-        anim,
-        &layout.volume,
-        SliderKind::Volume,
-        model.volume_percent,
-        model.volume_muted,
-        theme,
-        look,
-    );
+    if includes(ControlCentreBlockKind::Sliders) {
+        // Sliders sit directly on the panel glass, matching Lucid's CcLyingSlider:
+        // brightness first, then volume with its output-picker foot button.
+        draw_slider(
+            scene,
+            model,
+            anim,
+            &layout.brightness,
+            SliderKind::Brightness,
+            model.brightness_percent,
+            false,
+            theme,
+            look,
+        );
+        draw_slider(
+            scene,
+            model,
+            anim,
+            &layout.volume,
+            SliderKind::Volume,
+            model.volume_percent,
+            model.volume_muted,
+            theme,
+            look,
+        );
+    }
 
-    // Big tiles: Wi-Fi and Bluetooth.
-    let wifi_checked = model.wifi_checked();
-    let wifi_glyph = if model.wifi_wired {
-        "lan"
-    } else if wifi_checked {
-        if model.wifi_enabled == Some(true) && model.wifi_label.trim().is_empty() {
-            "signal_wifi_0_bar"
+    if includes(ControlCentreBlockKind::BigTiles) {
+        // Big tiles: Wi-Fi and Bluetooth.
+        let wifi_checked = model.wifi_checked();
+        let wifi_glyph = if model.wifi_wired {
+            "lan"
+        } else if wifi_checked {
+            if model.wifi_enabled == Some(true) && model.wifi_label.trim().is_empty() {
+                "signal_wifi_0_bar"
+            } else {
+                "wifi"
+            }
         } else {
-            "wifi"
+            "wifi_off"
+        };
+        let wifi_name = if model.wifi_wired {
+            "Ethernet"
+        } else {
+            "Wi-Fi"
+        };
+        let wifi_subtitle = model.wifi_subtitle();
+        draw_big_tile(
+            scene,
+            model,
+            anim,
+            &layout.wifi,
+            ControlTile::Wifi,
+            "wifi",
+            wifi_name,
+            &wifi_subtitle,
+            wifi_glyph,
+            wifi_checked,
+            theme,
+            look,
+        );
+        let bluetooth_checked = model.bluetooth_checked();
+        let bluetooth_glyph = if !bluetooth_checked {
+            "bluetooth_disabled"
+        } else if model.bluetooth_connected > 0 {
+            "bluetooth_connected"
+        } else {
+            "bluetooth"
+        };
+        let bluetooth_subtitle = model.bluetooth_subtitle();
+        draw_big_tile(
+            scene,
+            model,
+            anim,
+            &layout.bluetooth,
+            ControlTile::Bluetooth,
+            "bluetooth",
+            "Bluetooth",
+            &bluetooth_subtitle,
+            bluetooth_glyph,
+            bluetooth_checked,
+            theme,
+            look,
+        );
+    }
+
+    if includes(ControlCentreBlockKind::Tiles) {
+        // Small tiles: DND, Mic, Sound.
+        draw_small_tile(
+            scene,
+            model,
+            anim,
+            &layout.dnd,
+            ControlTile::Dnd,
+            "dnd",
+            "DND",
+            if model.dnd {
+                "notifications_off"
+            } else {
+                "notifications"
+            },
+            model.dnd,
+            theme,
+            look,
+        );
+        draw_small_tile(
+            scene,
+            model,
+            anim,
+            &layout.mic_tile,
+            ControlTile::Mic,
+            "mic",
+            "Mic",
+            if model.mic_muted { "mic_off" } else { "mic" },
+            !model.mic_muted,
+            theme,
+            look,
+        );
+        draw_small_tile(
+            scene,
+            model,
+            anim,
+            &layout.sound_tile,
+            ControlTile::Sound,
+            "sound",
+            "Sound",
+            if model.volume_muted {
+                "volume_off"
+            } else {
+                "volume_up"
+            },
+            !model.volume_muted,
+            theme,
+            look,
+        );
+    }
+
+    if includes(ControlCentreBlockKind::Media) {
+        // Media block.
+        draw_media(scene, model, anim, &layout.media, theme, look);
+    }
+
+    if includes(ControlCentreBlockKind::Gauges) {
+        // Gauges block.
+        scene.round_rect(
+            layout.gauges.x,
+            layout.gauges.y,
+            layout.gauges.w,
+            layout.gauges.h,
+            look.rad(16.0).max(12.0),
+            color_alpha(rgba(theme.surface_container_high, 1.0), 0.72),
+        );
+        let readings = gauge_readings(model);
+        for (gauge_layout, reading) in layout.gauges_layout.iter().zip(readings.iter()) {
+            paint_gauge(scene, gauge_layout, reading, model, theme, look);
         }
-    } else {
-        "wifi_off"
-    };
-    let wifi_name = if model.wifi_wired {
-        "Ethernet"
-    } else {
-        "Wi-Fi"
-    };
-    let wifi_subtitle = model.wifi_subtitle();
-    draw_big_tile(
-        &mut scene,
-        model,
-        anim,
-        &layout.wifi,
-        ControlTile::Wifi,
-        "wifi",
-        wifi_name,
-        &wifi_subtitle,
-        wifi_glyph,
-        wifi_checked,
-        theme,
-        look,
-    );
-    let bluetooth_checked = model.bluetooth_checked();
-    let bluetooth_glyph = if !bluetooth_checked {
-        "bluetooth_disabled"
-    } else if model.bluetooth_connected > 0 {
-        "bluetooth_connected"
-    } else {
-        "bluetooth"
-    };
-    let bluetooth_subtitle = model.bluetooth_subtitle();
-    draw_big_tile(
-        &mut scene,
-        model,
-        anim,
-        &layout.bluetooth,
-        ControlTile::Bluetooth,
-        "bluetooth",
-        "Bluetooth",
-        &bluetooth_subtitle,
-        bluetooth_glyph,
-        bluetooth_checked,
-        theme,
-        look,
-    );
-
-    // Small tiles: DND, Mic, Sound.
-    draw_small_tile(
-        &mut scene,
-        model,
-        anim,
-        &layout.dnd,
-        ControlTile::Dnd,
-        "dnd",
-        "DND",
-        if model.dnd {
-            "notifications_off"
-        } else {
-            "notifications"
-        },
-        model.dnd,
-        theme,
-        look,
-    );
-    draw_small_tile(
-        &mut scene,
-        model,
-        anim,
-        &layout.mic_tile,
-        ControlTile::Mic,
-        "mic",
-        "Mic",
-        if model.mic_muted { "mic_off" } else { "mic" },
-        !model.mic_muted,
-        theme,
-        look,
-    );
-    draw_small_tile(
-        &mut scene,
-        model,
-        anim,
-        &layout.sound_tile,
-        ControlTile::Sound,
-        "sound",
-        "Sound",
-        if model.volume_muted {
-            "volume_off"
-        } else {
-            "volume_up"
-        },
-        !model.volume_muted,
-        theme,
-        look,
-    );
-
-    // Media block.
-    draw_media(&mut scene, model, anim, &layout.media, theme, look);
-
-    // Gauges block.
-    scene.round_rect(
-        layout.gauges.x,
-        layout.gauges.y,
-        layout.gauges.w,
-        layout.gauges.h,
-        look.rad(16.0).max(12.0),
-        color_alpha(rgba(theme.surface_container_high, 1.0), 0.72),
-    );
-    let readings = gauge_readings(model);
-    for (gauge_layout, reading) in layout.gauges_layout.iter().zip(readings.iter()) {
-        paint_gauge(&mut scene, gauge_layout, reading, model, theme, look);
     }
 
-    paint_power_block(&mut scene, model, layout, theme, look, anim);
-
-    paint_target_ripple(&mut scene, model, theme, look, anim, layout);
-    scene
+    if includes(ControlCentreBlockKind::Power) {
+        paint_power_block(scene, model, layout, theme, look, anim);
+    }
 }
 
 pub fn paint_power_block(
@@ -1345,11 +1473,8 @@ pub fn control_centre_scene_animated(
     look: &LookConfig,
     anim: &ControlCentreAnim,
 ) -> Scene {
-    let layout = control_centre_layout(model, look);
-    let mut scene = Scene::new([0.0; 4]);
-    paint_panel_shell(&mut scene, layout.panel, layout.radius, theme, look);
-    let content = control_centre_content_scene(model, theme, look, anim, &layout);
-    scene.append_transformed(&content, (0.0, 0.0), 1.0);
+    let mut scene = control_centre_scene_morph(model, theme, look, anim, 60.0, false, false);
+    paint_slider_bubbles_overlay(&mut scene, model, anim, theme, look);
     scene
 }
 
@@ -1367,28 +1492,33 @@ pub fn control_centre_scene_morph(
     reduced: bool,
 ) -> Scene {
     let layout = control_centre_layout(model, look);
-    let content = control_centre_content_scene(model, theme, look, anim, &layout);
     let mut morph = views::control_centre_morph(model, &layout, look, elapsed, closing, reduced);
     let sliding =
         !closing && !reduced && anim.view_progress() < 0.999 && anim.view_from() != model.view;
-    if sliding {
-        let mut from_model = model.clone();
-        from_model.view = anim.view_from();
-        let from_layout = control_centre_layout(&from_model, look);
-        let t = anim.view_eased();
-        let lerp = |a: f32, b: f32| a + (b - a) * t;
-        morph.panel = Rect {
-            x: lerp(from_layout.panel.x, layout.panel.x),
-            y: lerp(from_layout.panel.y, layout.panel.y),
-            w: lerp(from_layout.panel.w, layout.panel.w),
-            h: lerp(from_layout.panel.h, layout.panel.h),
-        };
-    }
+    let content = if sliding {
+        let (content, panel) = sliding_content(model, theme, look, anim, &layout);
+        morph.panel = panel;
+        content
+    } else {
+        page_content(model, theme, look, anim, &layout)
+    };
     let mut frame = views::apply_morph_scene(content, &layout, theme, look, &morph);
     // Lucid's panel shell has `clip: true`: content is always clipped to the
     // panel, and during a slide that also keeps the pages inside its bounds.
-    frame.clip = Some([morph.panel.x, morph.panel.y, morph.panel.w, morph.panel.h]);
-    frame
+    let rect = [morph.panel.x, morph.panel.y, morph.panel.w, morph.panel.h];
+    frame.clip = Some(rect);
+    if sliding && morph.blur <= 0.25 {
+        frame.clipped_rounded(
+            0.0,
+            crate::render::BlurClip {
+                rect,
+                radius: morph.radius,
+                feather: 0.0,
+            },
+        )
+    } else {
+        frame
+    }
 }
 
 /// Target-based pointer routing (main view + subviews + PanelStudio).

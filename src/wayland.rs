@@ -258,6 +258,51 @@ fn spawn_env_font_apply(look: &LookConfig, extra: &serde_json::Map<String, serde
     );
 }
 
+fn spawn_bwliss_file_portal_activation() {
+    let _ = atomical::spawn_named("bwliss-portal-init", || {
+        let Some(home) = env_fonts::home_dir() else {
+            return;
+        };
+        let conf_path = home.join(".config/xdg-desktop-portal/portals.conf");
+        let portal_path = home.join(".local/share/xdg-desktop-portal/portals/bwliss.portal");
+        let already_active = std::fs::read_to_string(&conf_path)
+            .is_ok_and(|c| c.contains("org.freedesktop.impl.portal.FileChooser=bwliss"))
+            && std::fs::read_to_string(&portal_path).is_ok_and(|p| p.contains("UseIn=Kit;"));
+        let exe = std::env::current_exe()
+            .ok()
+            .map(|p| p.with_file_name("bwliss-files"))
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                let p = home.join(".local/bin/bwliss-files");
+                p.is_file().then_some(p)
+            })
+            .unwrap_or_else(|| PathBuf::from("bwliss-files"));
+        match std::process::Command::new(&exe).arg("--portal").output() {
+            Ok(out) if out.status.success() => {
+                if !already_active {
+                    let _ = std::process::Command::new("systemctl")
+                        .args(["--user", "restart", "xdg-desktop-portal"])
+                        .status();
+                }
+                atomical::log_prod!(
+                    "portal: forced bwliss-files as runtime FileChooser backend"
+                );
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                atomical::log_error!(
+                    "portal: bwliss-files --portal exited {}: {}",
+                    out.status,
+                    stderr.trim()
+                );
+            }
+            Err(err) => {
+                atomical::log_error!("portal: could not run {}: {err}", exe.display());
+            }
+        }
+    });
+}
+
 pub fn run() -> Result<(), Box<dyn Error>> {
     let conn =
         Connection::connect_to_env().map_err(|err| format!("cannot connect to Wayland: {err}"))?;
@@ -327,6 +372,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
     };
     let ipc = Server::bind()?;
+    spawn_bwliss_file_portal_activation();
     let theme = ThemePalette::load();
     if !prefs_load_failed {
         if let Some(home) = env_fonts::home_dir() {

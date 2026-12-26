@@ -25,6 +25,7 @@ pub use commands::*;
 pub use panels::*;
 pub use studio::*;
 pub use views::*;
+pub use views_paint::{paint_studio_context_overlay, paint_studio_drag_overlay};
 
 mod anim;
 mod helpers;
@@ -43,6 +44,357 @@ pub use paint::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a graphics adapter and BWLISS_PROOF_DIR"]
+    fn render_studio_proofs() {
+        let dir = std::path::PathBuf::from(std::env::var_os("BWLISS_PROOF_DIR").unwrap());
+        let mut renderer = crate::render::Renderer::new_embedded().unwrap();
+        renderer.set_font_family("Allo Variable");
+        let mut look = LookConfig::default();
+        let theme = ThemePalette::default();
+        for (name, width, height, preset, scale) in [
+            ("column", 1280, 800, PanelPreset::Column, 1.0),
+            ("pair", 1280, 800, PanelPreset::Pair, 1.0),
+            ("wide", 1920, 1080, PanelPreset::Wide, 0.85),
+            ("small", 400, 660, PanelPreset::Column, 1.0),
+        ] {
+            let mut model = sample_model();
+            model.screen_w = width as f32;
+            model.screen_h = height as f32;
+            model.date = "Saturday, 26 December".into();
+            model.uptime = "Up for 3 hours".into();
+            model.brightness_percent = 65;
+            model.panel.apply_preset(preset);
+            model.open_view(ControlCentreView::Studio);
+            look.ui_scale = scale;
+            if name == "small" {
+                model.scroll = 10000.0;
+            }
+            let scene = control_centre_scene(&model, &theme, &look);
+            let panel = control_centre_layout(&model, &look).panel;
+            let mut frame = Scene::new([0.0; 4]);
+            frame.append_transformed(&scene, (12.0 - panel.x, 12.0 - panel.y), 1.0);
+            frame.clip = Some([12.0, 12.0, panel.w, panel.h]);
+            renderer
+                .render_to_image(
+                    &frame,
+                    panel.w.ceil() as u32 + 24,
+                    panel.h.ceil() as u32 + 24,
+                )
+                .unwrap()
+                .save_png(dir.join(format!("{name}.png")))
+                .unwrap();
+        }
+    }
+    #[test]
+    fn studio_uses_live_blocks_and_intercepts_their_actions() {
+        let mut look = LookConfig::default();
+        look.system_header_buttons = "edit,settings,lock,suspend,power".to_owned();
+        let theme = ThemePalette::default();
+        for width in [380.0, 1100.0, 1920.0] {
+            for preset in PanelPreset::ALL {
+                let mut model = sample_model();
+                model.system_header_buttons = look.system_header_buttons.clone();
+                model.screen_w = width;
+                model.screen_h = 1440.0;
+                model.panel.apply_preset(preset);
+                let main = control_centre_layout(&model, &look);
+                let live = control_centre_scene(&model, &theme, &look);
+                model.open_view(ControlCentreView::Studio);
+                let layout = control_centre_layout(&model, &look);
+                let studio = layout.subview.studio.as_ref().unwrap();
+                let page = &studio.preview;
+                assert_eq!(main.panel.w, page.panel.w);
+                assert!((main.panel.h - page.panel.h).abs() < 0.1);
+                let offset = (page.panel.x - main.panel.x, page.panel.y - main.panel.y);
+                let editor = control_centre_scene(&model, &theme, &look);
+                for item in &live.texts {
+                    assert!(
+                        editor.texts.iter().any(|t| t.text == item.text
+                            && (item.x + offset.0 - t.x).abs() < 0.1
+                            && (item.y + offset.1 - t.y).abs() < 0.1),
+                        "missing {}",
+                        item.text
+                    );
+                }
+                let blocks = &main.custom.as_ref().unwrap().blocks;
+                assert_eq!(studio.grid_cells.len(), blocks.len());
+                for (block, &(index, cell)) in blocks.iter().zip(&studio.grid_cells) {
+                    assert_eq!(model.panel.blocks[index], block.kind);
+                    assert!((cell.x - block.rect.x - offset.0).abs() < 0.1);
+                    assert!((cell.y - block.rect.y - offset.1).abs() < 0.1);
+                    assert_eq!(
+                        hit_control_centre_target(&model, &layout, cell.cx(), cell.cy()),
+                        ControlCentreTarget::Studio(StudioAction::SelectBlock(index))
+                    );
+                }
+                assert_eq!(
+                    hit_control_centre_target(&model, &layout, studio.done.cx(), studio.done.cy()),
+                    ControlCentreTarget::Back
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn studio_drag_is_reversible_and_selection_preserves_redo() {
+        let look = LookConfig::default();
+        for preset in PanelPreset::ALL {
+            let mut model = sample_model();
+            model.screen_w = 1920.0;
+            model.panel.apply_preset(preset);
+            model.open_view(ControlCentreView::Studio);
+            let before = model.panel.clone();
+            let layout = control_centre_layout(&model, &look);
+            let studio = layout.subview.studio.as_ref().unwrap();
+            let (index, cell) = studio.grid_cells[0];
+            let other = studio.grid_cells[1].1;
+            model.start_studio_drag(studio, index, cell.cx(), cell.cy(), &look);
+            let drop_y = other.bottom() - 2.0;
+            model.update_studio_drag(studio, other.cx(), drop_y, &look);
+            let drag = model.studio_drag.as_ref().unwrap();
+            assert!(drag.draft_panel(&before).is_some());
+            let floating = drag.floating_rect();
+            assert!((floating.cx() - other.cx()).abs() < 0.01);
+            assert!((floating.cy() - drop_y).abs() < 0.01);
+            let mut overlay = Scene::new([0.0; 4]);
+            paint_studio_drag_overlay(
+                &mut overlay,
+                &model,
+                &ThemePalette::default(),
+                &look,
+                &ControlCentreAnim::snap(&model),
+            );
+            assert!(overlay.rects.len() > 2);
+            assert!((overlay.rects[1].x - floating.x).abs() < 0.01);
+            assert!((overlay.rects[1].y - floating.y).abs() < 0.01);
+            assert_eq!(model.panel, before);
+            let preview = control_centre_layout(&model, &look);
+            let draft = preview
+                .subview
+                .studio
+                .as_ref()
+                .unwrap()
+                .draft
+                .as_ref()
+                .unwrap();
+            if preset == PanelPreset::Column {
+                let other_kind = before.blocks[studio.grid_cells[1].0];
+                let (.., destination) = draft
+                    .cells
+                    .iter()
+                    .find(|(kind, _)| *kind == other_kind)
+                    .unwrap();
+                let id = other_kind as u64;
+                let mut anim = ControlCentreAnim::snap(&model);
+                anim.advance_studio_board(&model, &layout, 0.0, false);
+                let initial_y = anim.studio_board.rect_for(id).unwrap()[1];
+                anim.advance_studio_board(&model, &preview, 0.016, false);
+                let animated_y = anim.studio_board.rect_for(id).unwrap()[1];
+                assert!((initial_y - destination.y).abs() > 1.0);
+                assert!((animated_y - destination.y).abs() < (initial_y - destination.y).abs());
+                assert!(anim.studio_board.lift_for(before.blocks[index] as u64) > 0.0);
+            }
+            model.update_studio_drag(studio, cell.cx(), cell.cy(), &look);
+            assert!(model
+                .studio_drag
+                .as_ref()
+                .unwrap()
+                .draft_panel(&before)
+                .is_none());
+            model.update_studio_drag(studio, other.cx(), drop_y, &look);
+            model.finish_studio_drag(false);
+            assert_ne!(model.panel, before);
+            for kind in before.blocks.iter().copied() {
+                let old = before.spot(kind);
+                let new = model.panel.spot(kind);
+                assert_eq!((old.w, old.h, old.lie), (new.w, new.h, new.lie));
+            }
+            assert_eq!(model.studio_undo.len(), 1);
+            model.activate_target(ControlCentreTarget::Studio(StudioAction::Undo));
+            assert_eq!(model.panel, before);
+            model.start_studio_drag(studio, index, cell.cx(), cell.cy(), &look);
+            model.finish_studio_drag(false);
+            assert_eq!(model.studio_tab, StudioTab::Sliders);
+            assert_eq!(model.studio_redo.len(), 1);
+            model.start_studio_drag(studio, index, cell.cx(), cell.cy(), &look);
+            model.update_studio_drag(studio, studio.preview.panel.x - 32.0, drop_y, &look);
+            assert!(model
+                .studio_drag
+                .as_ref()
+                .unwrap()
+                .draft_panel(&before)
+                .is_none());
+            model.finish_studio_drag(false);
+            assert_eq!(model.panel, before);
+            assert_eq!(model.studio_redo.len(), 1);
+            model.start_studio_drag(
+                studio,
+                index,
+                cell.right() - 2.0,
+                cell.bottom() - 2.0,
+                &look,
+            );
+            model.update_studio_drag(studio, cell.right() + 64.0, cell.bottom() + 32.0, &look);
+            let drag = model.studio_drag.as_ref().unwrap();
+            assert!(drag.resizing && drag.draft_panel(&before).is_some());
+            assert_eq!(model.panel, before);
+            model.finish_studio_drag(true);
+            assert_eq!(model.panel, before);
+            assert_eq!(model.studio_redo.len(), 1);
+        }
+    }
+
+    #[test]
+    fn tile_properties_find_the_matching_row_and_removed_defaults_can_return() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.open_view(ControlCentreView::Studio);
+        let layout = control_centre_layout(&model, &look);
+        let studio = layout.subview.studio.unwrap();
+        let (tile, small) = studio
+            .preview
+            .custom
+            .as_ref()
+            .unwrap()
+            .blocks
+            .iter()
+            .flat_map(|b| &b.small_tiles)
+            .last()
+            .unwrap();
+        let i = tile.tile_index;
+        let block = model
+            .panel
+            .block_index(ControlCentreBlockKind::Tiles)
+            .unwrap();
+        model.start_studio_drag(&studio, block, small.cell.cx(), small.cell.cy(), &look);
+        model.finish_studio_drag(false);
+        assert!(control_centre_layout(&model, &look)
+            .subview
+            .studio
+            .unwrap()
+            .context
+            .is_none());
+        model.open_studio_properties(&studio, block, small.cell.cx(), small.cell.cy());
+        assert_eq!(model.studio_selected_tile, Some(i));
+        let drawer = control_centre_layout(&model, &look)
+            .subview
+            .studio
+            .unwrap()
+            .context
+            .unwrap();
+        assert!(drawer.tile_rows.iter().any(|row| row.index == i));
+        let before = model.panel.clone();
+        model.activate_target(ControlCentreTarget::Studio(StudioAction::RemoveTile(i)));
+        let drawer = control_centre_layout(&model, &look)
+            .subview
+            .studio
+            .unwrap()
+            .context
+            .unwrap();
+        let (idx, _, _) = &drawer.restore_tiles[0];
+        model.activate_target(ControlCentreTarget::Studio(StudioAction::RestoreTile(*idx)));
+        assert_eq!(model.panel, before);
+    }
+
+    #[test]
+    fn short_output_scrolls_to_the_last_editor_control() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.screen_w = 390.0;
+        model.screen_h = 540.0;
+        model.open_view(ControlCentreView::Studio);
+        let top = control_centre_layout(&model, &look);
+        assert!(top.panel.bottom() <= model.screen_h);
+        assert!(top.max_scroll > 0.0);
+        model.scroll = top.max_scroll;
+        let bottom = control_centre_layout(&model, &look);
+        let studio = bottom.subview.studio.as_ref().unwrap();
+        let i = model
+            .panel
+            .block_index(ControlCentreBlockKind::Tiles)
+            .unwrap();
+        model.open_studio_properties(studio, i, 0.0, 0.0);
+        let bottom = control_centre_layout(&model, &look);
+        let add = bottom
+            .subview
+            .studio
+            .as_ref()
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap()
+            .add_tile;
+        assert_eq!(
+            hit_control_centre_target(&model, &bottom, add.cx(), add.cy()),
+            ControlCentreTarget::Studio(StudioAction::AddCustomTile)
+        );
+        model.back();
+        assert_eq!(model.scroll, 0.0);
+    }
+
+    #[test]
+    fn slides_share_an_edge_across_widths_and_reverse_without_jumping() {
+        let mut model = sample_model();
+        let mut look = LookConfig::default();
+        model.panel.apply_preset(PanelPreset::Wide);
+        for position in ["top", "bottom"] {
+            look.bar.position = position.into();
+            model.anchor.as_mut().unwrap().y = if position == "bottom" { 750.0 } else { 8.0 };
+            for page in [
+                ControlCentreView::Audio,
+                ControlCentreView::Studio,
+                ControlCentreView::Wifi,
+            ] {
+                model.open_view(ControlCentreView::Main);
+                let from = control_centre_layout(&model, &look).panel;
+                let mut anim = ControlCentreAnim::snap(&model);
+                model.open_view(page);
+                let to = control_centre_layout(&model, &look).panel;
+                for t in [0.0, 0.2, 0.5, 0.9, 1.0] {
+                    let (viewport, a, b) = slide_geometry(from, to, t, false);
+                    assert!((a + from.w - b).abs() < 0.01);
+                    assert!(a <= viewport.x + 0.01 && b + to.w >= viewport.right() - 0.01);
+                    let (rev, rb, ra) = slide_geometry(to, from, 1.0 - t, true);
+                    assert!(
+                        (rev.y - viewport.y).abs() < 0.01
+                            && (rb - b).abs() < 0.01
+                            && (ra - a).abs() < 0.01
+                    );
+                }
+                anim.advance(&model, 0.025, &look, false);
+                let old = anim.view_eased();
+                model.back();
+                anim.advance(&model, 0.0, &look, false);
+                assert!((old + anim.view_eased() - 1.0).abs() < 0.002);
+                anim.advance(&model, 0.016, &look, true);
+                assert!(anim.is_settled());
+            }
+        }
+    }
+
+    #[test]
+    fn wide_layout_seeks_the_painted_track_and_grabs_the_handle_edges() {
+        let mut model = sample_model();
+        model.panel.apply_preset(PanelPreset::Wide);
+        let look = LookConfig::default();
+        let layout = control_centre_layout(&model, &look);
+        let track = layout.active_media().progress;
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, track.cx(), track.cy()),
+            ControlCentreTarget::Main(ControlCentreHit::MediaSeek)
+        );
+        let s = &layout.custom.as_ref().unwrap().blocks[0].sliders[0];
+        let r = s.layout.track;
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, r.right() + 3.0, r.cy()),
+            ControlCentreTarget::Slider(s.slider)
+        );
+        model.dragging_ext = Some(s.slider);
+        let scene = control_centre_scene(&model, &ThemePalette::default(), &look);
+        assert_eq!(scene.texts.iter().filter(|t| t.text == "0%").count(), 1);
+    }
 
     fn sample_model() -> ControlCentreModel {
         let mut model = ControlCentreModel::new(1280.0, 800.0);
@@ -1207,34 +1559,67 @@ mod tests {
             hit_control_centre_target(&model, &layout, preset.1.cx(), preset.1.cy()),
             ControlCentreTarget::Studio(StudioAction::Preset(PanelPreset::Pair))
         );
-        let insp = studio.inspector.as_ref().expect("selected block inspector");
+        assert!(studio.context.is_none());
+        model.open_studio_properties(studio, 0, 0.0, 0.0);
+        let properties = control_centre_layout(&model, &look);
+        assert_eq!(properties.panel, layout.panel);
+        let insp = properties
+            .subview
+            .studio
+            .as_ref()
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap()
+            .inspector
+            .as_ref()
+            .unwrap();
         assert_eq!(
-            hit_control_centre_target(&model, &layout, insp.up.cx(), insp.up.cy()),
+            hit_control_centre_target(&model, &properties, insp.up.cx(), insp.up.cy()),
             ControlCentreTarget::Studio(StudioAction::MoveBlockUp(0))
         );
         assert_eq!(
-            hit_control_centre_target(&model, &layout, insp.down.cx(), insp.down.cy()),
+            hit_control_centre_target(&model, &properties, insp.down.cx(), insp.down.cy()),
             ControlCentreTarget::Studio(StudioAction::MoveBlockDown(0))
         );
         assert_eq!(
-            hit_control_centre_target(&model, &layout, insp.lie.cx(), insp.lie.cy()),
+            hit_control_centre_target(&model, &properties, insp.lie.cx(), insp.lie.cy()),
             ControlCentreTarget::Studio(StudioAction::ToggleLie(0))
         );
         assert_eq!(
             hit_control_centre_target(&model, &layout, studio.reset.cx(), studio.reset.cy()),
             ControlCentreTarget::Studio(StudioAction::ResetLayout)
         );
-        // Switch to Tiles tab and hit + Custom tile.
-        let tiles_tab = studio.tab_buttons[1].1;
-        assert_eq!(
-            hit_control_centre_target(&model, &layout, tiles_tab.cx(), tiles_tab.cy()),
-            ControlCentreTarget::Studio(StudioAction::SetTab(StudioTab::Tiles))
-        );
-        model.activate_target(ControlCentreTarget::Studio(StudioAction::SetTab(
-            StudioTab::Tiles,
-        )));
+        assert_eq!(studio.header_buttons.len(), 5);
+        for &(action, enabled, rect) in &studio.header_buttons {
+            let expected = configure_system::prefs_schema::header_button_enabled(
+                &model.system_header_buttons,
+                action.token(),
+            );
+            assert_eq!(enabled, expected);
+            assert_eq!(
+                hit_control_centre_target(&model, &layout, rect.cx(), rect.cy()),
+                ControlCentreTarget::Studio(StudioAction::ToggleHeaderButton(action))
+            );
+            assert_eq!(
+                hit_control_centre_target(&model, &layout, rect.right() + 1.0, rect.y - 1.0),
+                ControlCentreTarget::Studio(StudioAction::ToggleHeaderButton(action))
+            );
+        }
+        let index = model
+            .panel
+            .block_index(ControlCentreBlockKind::Tiles)
+            .unwrap();
+        model.open_studio_properties(studio, index, 0.0, 0.0);
         let tiles_layout = control_centre_layout(&model, &look);
-        let tiles_studio = tiles_layout.subview.studio.as_ref().unwrap();
+        let tiles_studio = tiles_layout
+            .subview
+            .studio
+            .as_ref()
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap();
         assert_eq!(
             hit_control_centre_target(
                 &model,
@@ -1244,6 +1629,7 @@ mod tests {
             ),
             ControlCentreTarget::Studio(StudioAction::AddCustomTile)
         );
+        model.close_studio_tools();
         // Back button returns to main.
         assert_eq!(
             hit_control_centre_target(
@@ -1271,6 +1657,168 @@ mod tests {
         assert_eq!(model.studio_redo.len(), 1);
         model.activate_target(ControlCentreTarget::Studio(StudioAction::Redo));
         assert!(!model.panel.spot(ControlCentreBlockKind::Sliders).lie);
+    }
+
+    #[test]
+    fn mic_slider_icon_has_no_mute_hitbox() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.panel.sliders = vec![SliderRole::Brightness, SliderRole::Volume, SliderRole::Mic];
+        model.panel.apply_preset(PanelPreset::Wide);
+        let layout = control_centre_layout(&model, &look);
+        let custom = layout.custom.as_ref().expect("custom layout");
+        let sliders = custom
+            .blocks
+            .iter()
+            .find(|b| b.kind == ControlCentreBlockKind::Sliders)
+            .expect("sliders block");
+        let mic = sliders
+            .sliders
+            .iter()
+            .find(|s| s.slider == ControlCentreSlider::Mic)
+            .expect("mic slider");
+        let hit = hit_control_centre_target(
+            &model,
+            &layout,
+            mic.layout.icon.cx(),
+            mic.layout.icon.cy(),
+        );
+        assert_ne!(hit, ControlCentreTarget::SliderIcon(ControlCentreSlider::Mic));
+    }
+
+    #[test]
+    fn big_tiles_animate_toggle_springs_and_stay_unsettled_until_done() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.wifi_enabled = Some(false);
+        model.bluetooth_enabled = Some(false);
+        model.dnd = false;
+        let mut anim = ControlCentreAnim::snap(&model);
+        assert_eq!(anim.tile_blend("wifi", false), 0.0);
+        assert_eq!(anim.tile_blend("dnd", false), 0.0);
+
+        model.wifi_enabled = Some(true);
+        model.bluetooth_enabled = Some(true);
+        model.dnd = true;
+        let active = anim.advance(&model, 0.06, &look, false);
+        assert!(active);
+        assert!(!anim.is_settled());
+        let wifi_mid = anim.tile_blend("wifi", true);
+        let bt_mid = anim.tile_blend("bluetooth", true);
+        let dnd_mid = anim.tile_blend("dnd", true);
+        assert!(wifi_mid > 0.05 && wifi_mid < 1.0, "wifi_mid={wifi_mid}");
+        assert!(bt_mid > 0.05 && bt_mid < 1.0, "bt_mid={bt_mid}");
+        assert!(dnd_mid > 0.05 && dnd_mid < 1.0, "dnd_mid={dnd_mid}");
+        assert!(anim.tile_pop("wifi") > 0.0);
+
+        for _ in 0..80 {
+            anim.advance(&model, 0.016, &look, false);
+        }
+        assert!((anim.tile_blend("wifi", true) - 1.0).abs() < 0.01);
+        assert!((anim.tile_blend("dnd", true) - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn studio_hover_badges_custom_tiles_top_and_size_limits() {
+        let look = LookConfig::default();
+        let mut model = sample_model();
+        model.open_view(ControlCentreView::Studio);
+        let custom_key = model.panel.add_custom_tile();
+        let custom_idx = model.panel.tile_index(&custom_key).unwrap();
+        model.panel.tiles[custom_idx].label = "VPN Toggle".into();
+
+        // Size limits clamp absurd widths/heights.
+        let clamped = PanelConfig::clamp_spot(
+            ControlCentreBlockKind::Media,
+            PanelGridSpot {
+                x: 0,
+                y: 0,
+                w: 16,
+                h: 12,
+                lie: true,
+            },
+        );
+        assert_eq!((clamped.w, clamped.h), (10, 4));
+        let min_clamped = PanelConfig::clamp_spot(
+            ControlCentreBlockKind::Sliders,
+            PanelGridSpot {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1,
+                lie: false,
+            },
+        );
+        assert_eq!((min_clamped.w, min_clamped.h), (2, 2));
+
+        // Opening the gallery and switching to Tiles pins custom tiles at the top.
+        model.activate_target(ControlCentreTarget::Studio(StudioAction::ToggleLibrary));
+        model.activate_target(ControlCentreTarget::Studio(StudioAction::SetTab(
+            StudioTab::Tiles,
+        )));
+        let lib_layout = control_centre_layout(&model, &look);
+        let ctx = lib_layout
+            .subview
+            .studio
+            .as_ref()
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap();
+        assert_eq!(ctx.tab_buttons.len(), 4);
+        assert_eq!(ctx.tile_rows[0].index, custom_idx);
+
+        // Hovering a widget exposes both the `×` remove badge and `edit` badge.
+        model.close_studio_tools();
+        model.hover_target = Some(ControlCentreTarget::Studio(StudioAction::SelectBlock(0)));
+        let layout = control_centre_layout(&model, &look);
+        let studio = layout.subview.studio.as_ref().unwrap();
+        let cell = studio.grid_cells[0].1;
+        let rem = studio::studio_remove_badge_sz(cell, studio.badge_size);
+        let ed = studio::studio_edit_badge_sz(cell, studio.badge_size);
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, rem.cx(), rem.cy()),
+            ControlCentreTarget::Studio(StudioAction::RemoveBlock(0))
+        );
+        assert_eq!(
+            hit_control_centre_target(&model, &layout, ed.cx(), ed.cy()),
+            ControlCentreTarget::Studio(StudioAction::OpenProperties(0))
+        );
+
+        // Opening Widget properties on Tiles with custom tiles must keep scroll at 0
+        // and show the custom tile first.
+        let tiles_block_idx = model
+            .panel
+            .block_index(ControlCentreBlockKind::Tiles)
+            .unwrap();
+        model.activate_target(ControlCentreTarget::Studio(StudioAction::OpenProperties(
+            tiles_block_idx,
+        )));
+        assert_eq!(model.studio_tile_scroll, 0);
+        let props_layout = control_centre_layout(&model, &look);
+        let props_ctx = props_layout
+            .subview
+            .studio
+            .as_ref()
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap();
+        assert_eq!(props_ctx.tile_rows[0].index, custom_idx);
+        assert!(props_ctx.tile_scrollbar.is_some());
+        assert!(props_ctx.tile_max_scroll > 0.0);
+        let y0 = props_ctx.tile_rows[0].rect.y;
+        model.studio_tile_scroll_px = 20.0;
+        let scrolled_layout = control_centre_layout(&model, &look);
+        let scrolled_ctx = scrolled_layout
+            .subview
+            .studio
+            .as_ref()
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap();
+        assert!((scrolled_ctx.tile_rows[0].rect.y - (y0 - 20.0)).abs() < 0.01);
     }
 
     #[test]

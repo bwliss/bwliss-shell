@@ -1623,13 +1623,37 @@ impl App {
                 }
             }
             SettingsHit::PrefToggle(key) => {
-                let current = bwliss_shell::prefs_schema::current_bool_with(
-                    &self.look,
-                    &self.prefs.extra,
-                    key,
-                )
-                .unwrap_or(false);
-                self.save_look_preference(key, serde_json::Value::Bool(!current));
+                if let Some(token) = match key {
+                    "ccHeaderEdit" => Some("edit"),
+                    "ccHeaderSettings" => Some("settings"),
+                    "ccHeaderLock" => Some("lock"),
+                    "ccHeaderSuspend" => Some("suspend"),
+                    "ccHeaderPower" => Some("power"),
+                    _ => None,
+                } {
+                    let enabled = !bwliss_shell::prefs_schema::header_button_enabled(
+                        &self.look.system_header_buttons,
+                        token,
+                    );
+                    let updated = bwliss_shell::prefs_schema::toggle_header_button(
+                        &self.look.system_header_buttons,
+                        token,
+                        enabled,
+                    );
+                    self.save_look_preference(
+                        "systemHeaderButtons",
+                        serde_json::Value::String(updated),
+                    );
+                    self.dirty_control_centre = true;
+                } else {
+                    let current = bwliss_shell::prefs_schema::current_bool_with(
+                        &self.look,
+                        &self.prefs.extra,
+                        key,
+                    )
+                    .unwrap_or(false);
+                    self.save_look_preference(key, serde_json::Value::Bool(!current));
+                }
             }
             SettingsHit::PrefValue(key, value) => {
                 let current = bwliss_shell::prefs_schema::current_number_with(
@@ -1758,6 +1782,10 @@ impl App {
             }
             SettingsHit::PrefAction("chooseThemeColor") => self.open_settings_colour(false),
             SettingsHit::PrefAction("chooseTimeZone") => self.open_timezone_picker(),
+            SettingsHit::PrefAction("openControlCentreStudio") => {
+                self.close_settings();
+                self.open_control_centre_studio();
+            }
             SettingsHit::PrefAction(key) => {
                 if action_confirmed {
                     // Lucid's confirm dialog resolving to its action:
