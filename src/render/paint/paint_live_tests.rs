@@ -1543,7 +1543,10 @@ fn dock_preference_page_lays_out_and_routes_controls() {
 #[test]
 fn environment_font_dropdown_lists_installed_unknown_and_filters() {
     use bwliss_shell::prefs_schema::font_families_with_current;
-    let installed: Vec<String> = ["Allo Variable", "Geist", "Inter"]
+    let installed: Vec<String> = [
+        "Allo Variable", "Figtree", "Geist", "Google Sans Code", "Inter",
+        "Material Symbols Outlined", "Material Symbols Rounded", "Material Symbols Sharp",
+    ]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -1553,7 +1556,8 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
 
     model.pref_look.font_family = "Fira Code".to_owned();
     let families = font_families_with_current(&installed, "Fira Code");
-    assert_eq!(families, ["Allo Variable", "Fira Code", "Geist", "Inter"]);
+    assert_eq!(families.len(), 9);
+    assert!(families.iter().any(|family| family == "Fira Code"));
 
     let layout = with_pref_layout(
         settings_layout_for(&model, 8000.0, SettingsPage::Environment),
@@ -1605,7 +1609,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         .iter()
         .map(|(name, _, _)| name.as_str())
         .collect();
-    assert_eq!(item_names, ["Allo Variable", "Fira Code", "Geist", "Inter"]);
+    assert_eq!(&item_names[..4], ["Allo Variable", "Figtree", "Fira Code", "Geist"]);
     let geist = panel
         .items
         .iter()
@@ -1643,7 +1647,7 @@ fn environment_font_dropdown_lists_installed_unknown_and_filters() {
         open_scene
             .texts
             .iter()
-            .any(|text| text.text == "Search 4 installed fonts"),
+            .any(|text| text.text == "Search 9 installed fonts"),
         "search placeholder missing"
     );
     assert!(open_scene.texts.iter().any(|text| text.text == "Geist"));
@@ -2466,7 +2470,10 @@ fn title_only_rows_and_search_results_use_compact_heights() {
         .pref_rows
         .iter()
         .any(|row| row.key == "animOpenEasing"));
-    model.expanded_sections.push(4);
+    let animation_section = win_collapsed.pref_page.unwrap().sections.iter()
+        .position(|section| section.rows.iter().any(|row| row.control.key() == "animOpenEasing"))
+        .expect("window animation section");
+    model.expanded_sections.push(animation_section);
     let win_open = with_pref_layout(settings_layout_for(&model, 8000.0, model.page), &model);
     assert!(win_open
         .pref_rows

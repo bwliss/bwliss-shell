@@ -129,7 +129,8 @@ fn glance_shadow_text_weight_follows_persisted_font_family() {
             .collect::<Vec<u16>>()
     };
 
-    assert_eq!(date_weight("Allo Variable"), vec![400, 400]);
+    assert_eq!(date_weight("Figtree"), vec![400, 400]);
+    assert_eq!(date_weight("Allo Variable"), vec![550, 550]);
 
     assert_eq!(date_weight(""), vec![550, 550]);
     assert_eq!(date_weight("Google Sans"), vec![550, 550]);

@@ -1094,7 +1094,7 @@ pub fn font_dropdown_hit(layout: &SettingsLayout, x: f32, y: f32) -> Option<Sett
         .iter()
         .find(|row| row.font_panel.is_some())?;
     let panel = row.font_panel.as_ref().unwrap();
-    if panel.search.contains(x, y) {
+    if panel.search.w > 0.0 && panel.search.contains(x, y) {
         return Some(SettingsHit::PrefFontSearch(row.key));
     }
     if panel.thumb.h > 0.0 && panel.track.contains(x, y) {
@@ -2267,119 +2267,121 @@ pub fn paint_font_dropdown(
         palette.outline_variant,
     );
 
-    scene.outlined_round_rect(
-        panel.search.x,
-        panel.search.y,
-        panel.search.w,
-        panel.search.h,
-        panel.search.h * 0.5,
-        2.0,
-        palette.container_low,
-        palette.primary,
-    );
-    if let Some(overlay) = overlay_for(
-        model,
-        anim,
-        &SettingsHit::PrefFontSearch(dropdown.key),
-        palette,
-    ) {
-        scene.round_rect(
+    if panel.search.w > 0.0 {
+        scene.outlined_round_rect(
             panel.search.x,
             panel.search.y,
             panel.search.w,
             panel.search.h,
             panel.search.h * 0.5,
-            overlay,
+            2.0,
+            palette.container_low,
+            palette.primary,
         );
-    }
+        if let Some(overlay) = overlay_for(
+            model,
+            anim,
+            &SettingsHit::PrefFontSearch(dropdown.key),
+            palette,
+        ) {
+            scene.round_rect(
+                panel.search.x,
+                panel.search.y,
+                panel.search.w,
+                panel.search.h,
+                panel.search.h * 0.5,
+                overlay,
+            );
+        }
 
-    let filter = &dropdown.filter;
-    let clamp_idx = |idx: usize| {
-        let mut i = idx.min(filter.len());
-        while i > 0 && !filter.is_char_boundary(i) {
-            i -= 1;
-        }
-        i
-    };
-    let sel_start = clamp_idx(dropdown.filter_anchor.min(dropdown.filter_cursor));
-    let sel_end = clamp_idx(dropdown.filter_anchor.max(dropdown.filter_cursor));
-    if dropdown.filter.is_empty() {
-        let placeholder = capped_text(
-            &format!("Search {} installed fonts", dropdown.families.len()),
-            (panel.search.w - 24.0).max(40.0),
-            13.0,
-        );
-        scene.text_anchored(
-            panel.search.x + 14.0,
-            text_vcenter(panel.search.cy(), 13.0),
-            &placeholder,
-            13.0,
-            420,
-            palette.on_surface_variant,
-            FontFamily::Sans,
-            TextAnchor::Start,
-        );
-        glint::widgets::text_caret(
-            scene,
-            panel.search.x + 14.0,
-            panel.search.cy(),
-            16.0,
-            1.5,
-            palette.primary,
-            model.caret_visible,
-        );
-    } else {
-        let text_x = panel.search.x + 14.0;
-        let max_text_x = (panel.search.x + panel.search.w - 12.0).max(text_x);
-        if sel_end > sel_start {
-            let sx = (text_x + super::full_text_width(&filter[..sel_start], 13.0, 0.0))
-                .clamp(text_x, max_text_x);
-            let ex = (text_x + super::full_text_width(&filter[..sel_end], 13.0, 0.0))
-                .clamp(text_x, max_text_x);
-            if ex - sx > 0.5 {
-                scene.round_rect(
-                    sx,
-                    panel.search.cy() - 9.0,
-                    ex - sx,
-                    18.0,
-                    4.0,
-                    with_alpha(palette.primary, 0.35),
-                );
+        let filter = &dropdown.filter;
+        let clamp_idx = |idx: usize| {
+            let mut i = idx.min(filter.len());
+            while i > 0 && !filter.is_char_boundary(i) {
+                i -= 1;
             }
+            i
+        };
+        let sel_start = clamp_idx(dropdown.filter_anchor.min(dropdown.filter_cursor));
+        let sel_end = clamp_idx(dropdown.filter_anchor.max(dropdown.filter_cursor));
+        if dropdown.filter.is_empty() {
+            let placeholder = capped_text(
+                &format!("Search {} installed fonts", dropdown.families.len()),
+                (panel.search.w - 24.0).max(40.0),
+                13.0,
+            );
+            scene.text_anchored(
+                panel.search.x + 14.0,
+                text_vcenter(panel.search.cy(), 13.0),
+                &placeholder,
+                13.0,
+                420,
+                palette.on_surface_variant,
+                FontFamily::Sans,
+                TextAnchor::Start,
+            );
+            glint::widgets::text_caret(
+                scene,
+                panel.search.x + 14.0,
+                panel.search.cy(),
+                16.0,
+                1.5,
+                palette.primary,
+                model.caret_visible,
+            );
+        } else {
+            let text_x = panel.search.x + 14.0;
+            let max_text_x = (panel.search.x + panel.search.w - 12.0).max(text_x);
+            if sel_end > sel_start {
+                let sx = (text_x + super::full_text_width(&filter[..sel_start], 13.0, 0.0))
+                    .clamp(text_x, max_text_x);
+                let ex = (text_x + super::full_text_width(&filter[..sel_end], 13.0, 0.0))
+                    .clamp(text_x, max_text_x);
+                if ex - sx > 0.5 {
+                    scene.round_rect(
+                        sx,
+                        panel.search.cy() - 9.0,
+                        ex - sx,
+                        18.0,
+                        4.0,
+                        with_alpha(palette.primary, 0.35),
+                    );
+                }
+            }
+            let shown = capped_text(filter, (panel.search.w - 40.0).max(40.0), 13.0);
+            scene.text_anchored(
+                panel.search.x + 14.0,
+                text_vcenter(panel.search.cy(), 13.0),
+                &shown,
+                13.0,
+                420,
+                palette.on_surface,
+                FontFamily::Sans,
+                TextAnchor::Start,
+            );
+            glint::widgets::text_caret(
+                scene,
+                (text_x
+                    + super::full_text_width(&filter[..clamp_idx(dropdown.filter_cursor)], 13.0, 0.0)
+                    + 1.0)
+                    .clamp(text_x, max_text_x),
+                panel.search.cy(),
+                16.0,
+                1.5,
+                palette.primary,
+                model.caret_visible,
+            );
         }
-        let shown = capped_text(filter, (panel.search.w - 40.0).max(40.0), 13.0);
-        scene.text_anchored(
-            panel.search.x + 14.0,
-            text_vcenter(panel.search.cy(), 13.0),
-            &shown,
-            13.0,
-            420,
-            palette.on_surface,
-            FontFamily::Sans,
-            TextAnchor::Start,
-        );
-        glint::widgets::text_caret(
+        paint_hit_ripple(
             scene,
-            (text_x
-                + super::full_text_width(&filter[..clamp_idx(dropdown.filter_cursor)], 13.0, 0.0)
-                + 1.0)
-                .clamp(text_x, max_text_x),
-            panel.search.cy(),
-            16.0,
-            1.5,
-            palette.primary,
-            model.caret_visible,
+            anim,
+            palette,
+            &SettingsHit::PrefFontSearch(dropdown.key),
+            RippleSurface::Content,
+            panel.search,
+            [panel.search.h * 0.5; 4],
         );
     }
-    paint_hit_ripple(
-        scene,
-        anim,
-        palette,
-        &SettingsHit::PrefFontSearch(dropdown.key),
-        RippleSurface::Content,
-        panel.search,
-        [panel.search.h * 0.5; 4],
-    );
     if panel.total == 0 {
         let message = if dropdown.families.is_empty() {
             "Nothing installed to choose from".to_owned()
