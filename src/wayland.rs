@@ -298,10 +298,6 @@ fn spawn_bwliss_file_portal_activation() {
     });
 }
 
-pub fn run() -> Result<(), Box<dyn Error>> {
-    run_with_onboarding(false)
-}
-
 pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>> {
     let conn =
         Connection::connect_to_env().map_err(|err| format!("cannot connect to Wayland: {err}"))?;
@@ -380,7 +376,7 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     }
     let mut look = LookConfig::load_with_extra(&prefs.extra);
     if !prefs_load_failed {
-        if env_fonts::is_adopted(&prefs.extra) {
+        if std::env::var_os("BWLISS_PACKAGED_SESSION").is_some() || env_fonts::is_adopted(&prefs.extra) {
 
             spawn_env_font_apply(&look, &prefs.extra);
         } else if env_fonts::adopt_fonts_in_prefs(&mut prefs, &look.font_family) {

@@ -25,7 +25,14 @@ jobs:
           ORG_TOKEN: ${{ secrets.ORG_READ_TOKEN || secrets.RELEASE_TOKEN || github.token }}
         run: |
           cp .umbrella/Cargo.toml .umbrella/Cargo.lock .
+          if [[ -d .umbrella/packaging/installer ]]; then
+            mkdir -p packaging
+            cp -a .umbrella/packaging/installer packaging/
+          fi
           mkdir -p packaging/scripts
+          if [[ -d .umbrella/packaging/share/bwliss ]]; then
+            cp -a .umbrella/packaging/share packaging/
+          fi
           cp .umbrella/packaging/scripts/checkout-workspace.sh packaging/scripts/
           for entry in \
             "libatomical:libatomical:main" \

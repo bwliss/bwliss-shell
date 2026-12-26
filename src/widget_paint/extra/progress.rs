@@ -70,7 +70,7 @@ fn paint_progress_ring(
 
 fn paint_progress_bars(
     canvas: &mut Canvas,
-    inst: &WidgetInstance,
+    _inst: &WidgetInstance,
     style: &Style,
     ctx: &PaintContext<'_>,
 ) {
