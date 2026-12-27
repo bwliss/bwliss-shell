@@ -623,6 +623,20 @@ impl App {
                 }
                 let idx = list.iter().position(|item| item == &current).unwrap_or(0);
                 (std::sync::Arc::new(list), idx)
+            } else if key == "inputKbLayoutAdd" {
+                let list = bwliss_shell::prefs_schema::xkb_layouts();
+                (std::sync::Arc::new(list), 0)
+            } else if key == "inputKbLayouts" {
+                let active = bwliss_shell::prefs_schema::normalize_xkb_layouts(&current);
+                let list: Vec<String> = if active.len() > 1 {
+                    active
+                        .into_iter()
+                        .map(|code| format!("Remove {code}"))
+                        .collect()
+                } else {
+                    active
+                };
+                (std::sync::Arc::new(list), 0)
             } else {
 
                 let families = std::sync::Arc::new(bwliss_shell::prefs_schema::font_families_for(
@@ -1163,6 +1177,51 @@ impl App {
 
     pub(super) fn choose_font_family(&mut self, key: &'static str, family: String) {
         self.close_font_dropdown(true);
+        if key == "inputKbLayoutAdd" {
+            let code = bwliss_shell::prefs_schema::parse_xkb_layout_code(&family);
+            if code.is_empty() {
+                return;
+            }
+            let existing = bwliss_shell::prefs_schema::current_choice_with(
+                &self.look,
+                &self.prefs.extra,
+                "inputKbLayouts",
+            )
+            .unwrap_or_else(|| "us".to_owned());
+            let mut list = bwliss_shell::prefs_schema::normalize_xkb_layouts(&existing);
+            if !list.iter().any(|item| item == &code) {
+                list.push(code);
+                self.save_look_preference(
+                    "inputKbLayouts",
+                    serde_json::Value::String(list.join(",")),
+                );
+            }
+            return;
+        }
+        if key == "inputKbLayouts" {
+            let Some(raw_code) = family.strip_prefix("Remove ") else {
+                return;
+            };
+            let code = bwliss_shell::prefs_schema::parse_xkb_layout_code(raw_code);
+            let existing = bwliss_shell::prefs_schema::current_choice_with(
+                &self.look,
+                &self.prefs.extra,
+                "inputKbLayouts",
+            )
+            .unwrap_or_else(|| "us".to_owned());
+            let mut list = bwliss_shell::prefs_schema::normalize_xkb_layouts(&existing);
+            if list.len() > 1 {
+                list.retain(|item| item != &code);
+                if list.is_empty() {
+                    list.push("us".to_owned());
+                }
+                self.save_look_preference(
+                    "inputKbLayouts",
+                    serde_json::Value::String(list.join(",")),
+                );
+            }
+            return;
+        }
         let value =
             if let Some(opts) = bwliss_shell::prefs_schema::pref_dropdown_options_for_key(key) {
                 opts.iter()

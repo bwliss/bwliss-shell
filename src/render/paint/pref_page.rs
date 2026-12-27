@@ -1597,11 +1597,16 @@ fn paint_row(
                 outline_variant: to_rgb(palette.outline_variant),
                 ..Default::default()
             };
+            let placeholder = if key == "inputKbLayoutAdd" {
+                "Add layout"
+            } else {
+                "Not set"
+            };
             glint::dropdown::paint_select_field(
                 scene,
                 rect,
                 if unset { "" } else { &current },
-                "Not set",
+                placeholder,
                 &theme,
                 rect.h * 0.5,
                 14.0,
