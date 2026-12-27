@@ -239,8 +239,6 @@ impl App {
             self.widgets = None;
             self.widget_surface = None;
             self.widget_sheets_surface = None;
-            self.widget_popup_surface = None;
-            self.widget_selection_surface = None;
             self.dirty_widgets = false;
         }
     }
@@ -307,17 +305,9 @@ impl App {
     }
 
     pub(super) fn create_widget_surface(&mut self) -> Result<(), String> {
-
         let widgets = self.make_widget_surface(WIDGET_LAYER_NAMESPACE, Layer::Bottom)?;
         self.widget_surface = Some(widgets);
-        let sheets = self.make_widget_surface(WIDGET_SHEETS_LAYER_NAMESPACE, Layer::Overlay)?;
-        self.widget_sheets_surface = Some(sheets);
-        let popups = self.make_widget_surface(WIDGET_POPUP_LAYER_NAMESPACE, Layer::Overlay)?;
-        self.widget_popup_surface = Some(popups);
-
-        let selection =
-            self.make_widget_surface(WIDGET_SELECTION_LAYER_NAMESPACE, Layer::Overlay)?;
-        self.widget_selection_surface = Some(selection);
+        self.widget_sheets_surface = None;
         self.dirty_widgets = true;
         Ok(())
     }
@@ -2549,6 +2539,66 @@ impl App {
             }
         }
 
+        let overlay_needed = self.widgets.as_ref().is_some_and(|widgets| {
+            let is_nonempty = |s: &Scene| {
+                !s.rects.is_empty()
+                    || !s.shapes.is_empty()
+                    || !s.images.is_empty()
+                    || !s.texts.is_empty()
+            };
+            is_nonempty(&widgets.overlay_scene)
+                || is_nonempty(&widgets.panel_pages_scene)
+                || is_nonempty(&widgets.surface_sheet_chrome)
+                || is_nonempty(&widgets.surface_sheet_body)
+                || is_nonempty(&widgets.panel_top_scene)
+                || is_nonempty(&widgets.toolbar_scene)
+                || is_nonempty(&widgets.popup_scene)
+                || is_nonempty(&widgets.surface_sheet_popup)
+                || is_nonempty(&widgets.selection_scene)
+        });
+        // allocate the single widget overlay swapchain only while a sheet, popup, or selection is visible
+        if overlay_needed && self.widget_sheets_surface.is_none() {
+            match self.make_widget_surface(WIDGET_SHEETS_LAYER_NAMESPACE, Layer::Overlay) {
+                Ok(mut sheets) => {
+                    let scale = self
+                        .widget_surface
+                        .as_ref()
+                        .map_or(1.0, |surface| surface.scale);
+                    sheets.scale = scale;
+                    let input_rects = self
+                        .widgets
+                        .as_ref()
+                        .map(|widgets| {
+                            let mut r = widgets.adapter.sheet_regions();
+                            r.extend(self.surface_sheet_region());
+                            r
+                        })
+                        .unwrap_or_default();
+                    if !input_rects.is_empty() {
+                        if let Ok(region) = Region::new(&self.compositor_state) {
+                            for &[x, y, w, h] in &input_rects {
+                                region.add(x, y, w, h);
+                            }
+                            sheets
+                                .layer
+                                .wl_surface()
+                                .set_input_region(Some(region.wl_region()));
+                        }
+                        sheets.input_rects = input_rects;
+                    }
+                    self.widget_sheets_surface = Some(sheets);
+                }
+                Err(err) => {
+                    atomical::log_error!("Bwliss: could not create widget overlay surface: {err}");
+                }
+            }
+        } else if !overlay_needed {
+            if let Some(mut sheets) = self.widget_sheets_surface.take() {
+                drop(sheets.target.take());
+                drop(sheets.layer);
+            }
+        }
+
         let outcome = {
             let Some(widgets) = self.widgets.as_ref() else {
                 self.dirty_widgets = false;
@@ -2566,106 +2616,63 @@ impl App {
             let widgets_outcome = surface
                 .target
                 .as_mut()
-                .map(|target| self.renderer.render(target, scene));
+                .map(|target| {
+                    let out = self.renderer.render(target, scene);
+                    if fs_hidden {
+                        target.release_transient_buffers();
+                    }
+                    out
+                });
             let is_nonempty = |s: &Scene| {
                 !s.rects.is_empty()
                     || !s.shapes.is_empty()
                     || !s.images.is_empty()
                     || !s.texts.is_empty()
             };
-            let sheets_outcome = if self
-                .widget_sheets_surface
-                .as_ref()
-                .is_some_and(|sheets| sheets.configured)
-            {
-
-                let mut layers: Vec<&Scene> = Vec::new();
-                for layer in [
-                    overlay,
-                    pages,
-                    &widgets.surface_sheet_chrome,
-                    &widgets.surface_sheet_body,
-                    foot,
-                    toolbar,
-                ] {
-                    if is_nonempty(layer) {
-                        layers.push(layer);
-                    }
-                }
-                let sheets = self.widget_sheets_surface.as_mut().unwrap();
-                sheets.target.as_mut().map(|target| {
-                    if layers.len() > 1 {
-                        self.renderer.render_layers(target, &layers)
-                    } else if layers.len() == 1 {
-                        self.renderer.render(target, layers[0])
+            let sheets_outcome = if overlay_needed {
+                if let Some(sheets) = self.widget_sheets_surface.as_mut() {
+                    if sheets.configured {
+                        let mut layers: Vec<&Scene> = Vec::with_capacity(9);
+                        for layer in [
+                            overlay,
+                            pages,
+                            &widgets.surface_sheet_chrome,
+                            &widgets.surface_sheet_body,
+                            foot,
+                            toolbar,
+                            &widgets.popup_scene,
+                            &widgets.surface_sheet_popup,
+                            &widgets.selection_scene,
+                        ] {
+                            if is_nonempty(layer) {
+                                layers.push(layer);
+                            }
+                        }
+                        sheets.target.as_mut().map(|target| {
+                            if layers.len() > 1 {
+                                self.renderer.render_layers(target, &layers)
+                            } else if layers.len() == 1 {
+                                self.renderer.render(target, layers[0])
+                            } else {
+                                self.renderer.render(target, &Scene::new([0.0; 4]))
+                            }
+                        })
                     } else {
-                        self.renderer.render(target, &Scene::new([0.0; 4]))
+                        Some(Ok(RenderOutcome::Deferred))
                     }
-                })
+                } else {
+                    None
+                }
             } else {
                 None
             };
-            let popups_outcome = if self
-                .widget_popup_surface
-                .as_ref()
-                .is_some_and(|popups| popups.configured)
-            {
-                let mut layers: Vec<&Scene> = Vec::new();
-                for layer in [&widgets.popup_scene, &widgets.surface_sheet_popup] {
-                    if is_nonempty(layer) {
-                        layers.push(layer);
-                    }
-                }
-                let popups = self.widget_popup_surface.as_mut().unwrap();
-                popups.target.as_mut().map(|target| {
-                    if layers.len() > 1 {
-                        self.renderer.render_layers(target, &layers)
-                    } else if layers.len() == 1 {
-                        self.renderer.render(target, layers[0])
-                    } else {
-                        self.renderer.render(target, &Scene::new([0.0; 4]))
-                    }
-                })
-            } else {
-                None
-            };
-
-            let selection_outcome = if self
-                .widget_selection_surface
-                .as_ref()
-                .is_some_and(|selection| selection.configured)
-            {
-                let selection = self.widget_selection_surface.as_mut().unwrap();
-                selection
-                    .target
-                    .as_mut()
-                    .map(|target| self.renderer.render(target, &widgets.selection_scene))
-            } else {
-                None
-            };
-            match (
-                widgets_outcome,
-                sheets_outcome,
-                popups_outcome,
-                selection_outcome,
-            ) {
-                (Some(Err(err)), _, _, _)
-                | (_, Some(Err(err)), _, _)
-                | (_, _, Some(Err(err)), _)
-                | (_, _, _, Some(Err(err))) => Some(Err(err)),
-                (Some(Ok(RenderOutcome::Presented)), _, _, _)
-                | (_, Some(Ok(RenderOutcome::Presented)), _, _)
-                | (_, _, Some(Ok(RenderOutcome::Presented)), _)
-                | (_, _, _, Some(Ok(RenderOutcome::Presented))) => {
-                    Some(Ok(RenderOutcome::Presented))
-                }
-                (Some(Ok(RenderOutcome::Deferred)), _, _, _)
-                | (_, Some(Ok(RenderOutcome::Deferred)), _, _)
-                | (_, _, Some(Ok(RenderOutcome::Deferred)), _)
-                | (_, _, _, Some(Ok(RenderOutcome::Deferred))) => {
-                    Some(Ok(RenderOutcome::Deferred))
-                }
-                (None, None, None, None) => None,
+            match (widgets_outcome, sheets_outcome) {
+                (Some(Err(err)), _) | (_, Some(Err(err))) => Some(Err(err)),
+                (Some(Ok(RenderOutcome::Presented)), _)
+                | (_, Some(Ok(RenderOutcome::Presented))) => Some(Ok(RenderOutcome::Presented)),
+                (Some(Ok(RenderOutcome::Deferred)), _)
+                | (_, Some(Ok(RenderOutcome::Deferred))) => Some(Ok(RenderOutcome::Deferred)),
+                (None, None) => None,
             }
         };
         match outcome {
@@ -2694,8 +2701,6 @@ impl App {
         for surface in [
             self.widget_surface.as_mut(),
             self.widget_sheets_surface.as_mut(),
-            self.widget_popup_surface.as_mut(),
-            self.widget_selection_surface.as_mut(),
         ]
         .into_iter()
         .flatten()

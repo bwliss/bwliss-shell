@@ -305,6 +305,9 @@ impl App {
         self.osd_error = None;
         if let Some(next) = self.osd_queue.pop_front() {
             self.show_osd(next);
+        } else if let Some(mut surface) = self.osd.take() {
+            drop(surface.target.take());
+            drop(surface.layer);
         }
     }
 

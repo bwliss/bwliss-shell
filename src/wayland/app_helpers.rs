@@ -920,18 +920,6 @@ pub fn surface_kind(app: &App, surface: &wl_surface::WlSurface) -> SurfaceKind {
     {
         SurfaceKind::Pins
     } else if app
-        .widget_popup_surface
-        .as_ref()
-        .is_some_and(|popups| surface == popups.layer.wl_surface())
-    {
-        SurfaceKind::WidgetsSheets
-    } else if app
-        .widget_selection_surface
-        .as_ref()
-        .is_some_and(|selection| surface == selection.layer.wl_surface())
-    {
-        SurfaceKind::WidgetsSheets
-    } else if app
         .widget_sheets_surface
         .as_ref()
         .is_some_and(|sheets| surface == sheets.layer.wl_surface())
