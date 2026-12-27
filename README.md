@@ -10,10 +10,7 @@
     </picture>
   </a>
   <a href="https://github.com/bwliss/bwliss-shell/actions/workflows/ci.yml">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/CI-GitHub%20Actions.svg?variant=secondary&size=sm&mode=dark&logo=githubactions">
-      <img alt="CI" src="https://shieldcn.dev/badge/CI-GitHub%20Actions.svg?variant=secondary&size=sm&mode=light&logo=githubactions">
-    </picture>
+    <img alt="GitHub Actions CI" src="https://github.com/bwliss/bwliss-shell/actions/workflows/ci.yml/badge.svg?branch=main">
   </a>
   <a href="LICENSE">
     <picture>
@@ -28,7 +25,3 @@ Install the desktop from [Bwliss](https://github.com/bwliss/bwliss). On first lo
 The shell runs the launcher, notifications, Control Centre, desktop widgets, and lock screen. Use `bwlissctl settings open`, `bwlissctl launcher toggle`, or `bwlissctl screenshot` from a terminal in the session. Preferences live in `${XDG_CONFIG_HOME:-$HOME/.config}/bwliss/preferences.json`.
 
 Build from the umbrella checkout with `make build-shell`. The renderer needs hardware Vulkan and the installed `libglint.so`.
-
-for inquiries, contact hello@buwryy.net
-
-<p align="center">made with ♡ by <a href="https://github.com/buwryme">buwryme</a></p>
