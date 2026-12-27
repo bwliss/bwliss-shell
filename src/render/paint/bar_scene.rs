@@ -2056,7 +2056,7 @@ pub fn paint_full_bar(
                 },
                 title_alpha,
             );
-            let measured = full_text_width(display_title, text_size, 0.2);
+            let measured = full_text_width(display_title, text_size, 0.0);
             if !empty && measured > text_w + 1.0 && anim.window_marquee_segment > 0.0 {
 
                 let loop_text = format!("{display_title}     \u{2022}     ");

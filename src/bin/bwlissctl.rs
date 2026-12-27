@@ -221,16 +221,20 @@ where
         _ => {}
     }
 
-    if args.len() < 2 || args[0].to_str() != Some("settings") {
+    if args.is_empty() || args[0].to_str() != Some("settings") {
         return Err(
             "expected `settings <action>`, `files <action>`, `launcher <action>`, `wallpaper <action>` or `screenshot`"
                 .to_owned(),
         );
     }
 
-    let action = args[1]
-        .to_str()
-        .ok_or_else(|| "action must be valid UTF-8".to_owned())?;
+    let action = if args.len() == 1 {
+        "open"
+    } else {
+        args[1]
+            .to_str()
+            .ok_or_else(|| "action must be valid UTF-8".to_owned())?
+    };
     let command = match action {
         "toggle" => {
             if args.len() != 2 {
@@ -239,7 +243,7 @@ where
             Command::SettingsToggle
         }
         "open" => {
-            if args.len() != 2 {
+            if args.len() > 2 {
                 return Err("`settings open` takes no arguments".to_owned());
             }
             Command::SettingsOpen

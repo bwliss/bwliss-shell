@@ -1174,7 +1174,7 @@ impl BarMotion {
         }
         let text_size = look.bar_fs(12.0);
         let max_title_w = look.bar_dp(look.bar.window_title_width.clamp(80.0, 360.0));
-        let measured = full_text_width(title, text_size, 0.2);
+        let measured = full_text_width(title, text_size, 0.0);
         let overflowing = !title.is_empty() && measured > max_title_w + 1.0;
         self.window_marquee_active = overflowing;
         if overflowing {

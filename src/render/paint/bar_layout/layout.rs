@@ -663,7 +663,7 @@ pub fn full_bar_layout_with_growth(
         let title_w = if look.bar.window_fixed_width {
             max_title_w
         } else {
-            full_text_width(window_text, look.bar_fs(12.0), 0.2).min(max_title_w)
+            full_text_width(window_text, look.bar_fs(12.0), 0.0).min(max_title_w)
         };
         (pad * 2.0 + look.bar_dp(16.0) + icon_gap + title_w).max(look.bar_dp(76.0))
     } else {
