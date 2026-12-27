@@ -566,6 +566,8 @@ pub fn run_with_shared_vulkan(
             ),
         },
         settings: None,
+        settings_renderer: None,
+        uses_shared_vk: shared_vk.is_some(),
         settings_popup: None,
         activation,
         page: SettingsPage::General,
@@ -1046,6 +1048,8 @@ pub struct App {
     xdg_shell: XdgShell,
     qh: QueueHandle<App>,
     renderer: Renderer,
+    settings_renderer: Option<Renderer>,
+    uses_shared_vk: bool,
     prefs: Preferences,
     look: LookConfig,
 

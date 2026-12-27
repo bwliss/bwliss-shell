@@ -298,27 +298,61 @@ impl App {
         window.commit();
 
         let (display_handle, window_handle) = raw_handles(&self.conn, window.wl_surface());
-        let wgpu_surface = self
-            .renderer
-            .create_surface(display_handle, window_handle)
-            .map_err(|err| err.to_string())?;
-        let switched = self
-            .renderer
-            .ensure_adapter_for_surface(&wgpu_surface)
-            .map_err(|err| err.to_string())?;
-        if switched {
-            self.rebind_bar_device();
+        if self.uses_shared_vk && self.settings_renderer.is_none() {
+            // Isolate Configure System on its own VkDevice when running on the
+            // compositor's shared VkDevice so swapchain resize cannot race with
+            // kitwm's submits on NVIDIA's proprietary driver. Dropped on close.
+            let mut standalone = Renderer::new().map_err(|err| err.to_string())?;
+            standalone.set_font_family(&self.look.font_family);
+            standalone.set_mono_family(&self.look.mono_font);
+            standalone.set_type_scale(self.look.type_scale);
+            standalone.set_image_supersample(
+                self.prefs
+                    .extra
+                    .get("dockIconSupersample")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(true),
+            );
+            atomical::log_prod!("Bwliss: Configure System using isolated VkDevice");
+            self.settings_renderer = Some(standalone);
         }
-        let target = self
-            .renderer
-            .create_target(
+        let target = if let Some(sr) = self.settings_renderer.as_mut() {
+            let wgpu_surface = sr
+                .create_surface(display_handle, window_handle)
+                .map_err(|err| err.to_string())?;
+            let _ = sr
+                .ensure_adapter_for_surface(&wgpu_surface)
+                .map_err(|err| err.to_string())?;
+            sr.create_target(
                 wgpu_surface,
                 true,
                 SETTINGS_DEFAULT_W,
                 SETTINGS_DEFAULT_H,
                 1.0,
             )
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| err.to_string())?
+        } else {
+            let wgpu_surface = self
+                .renderer
+                .create_surface(display_handle, window_handle)
+                .map_err(|err| err.to_string())?;
+            let switched = self
+                .renderer
+                .ensure_adapter_for_surface(&wgpu_surface)
+                .map_err(|err| err.to_string())?;
+            if switched {
+                self.rebind_bar_device();
+            }
+            self.renderer
+                .create_target(
+                    wgpu_surface,
+                    true,
+                    SETTINGS_DEFAULT_W,
+                    SETTINGS_DEFAULT_H,
+                    1.0,
+                )
+                .map_err(|err| err.to_string())?
+        };
 
         self.settings = Some(SettingsState {
             window,
@@ -427,9 +461,11 @@ impl App {
                 self.dirty_widgets = true;
             }
         }
-        if let Some(settings) = self.settings.as_mut() {
-            if let Some(target) = settings.target.as_mut() {
-                target.reapply(device);
+        if self.settings_renderer.is_none() {
+            if let Some(settings) = self.settings.as_mut() {
+                if let Some(target) = settings.target.as_mut() {
+                    target.reapply(device);
+                }
             }
         }
         if let Some(dialog) = self.media_dialog.as_mut() {
@@ -3165,13 +3201,14 @@ impl App {
             settings_scene_layers(&model, self.motion.theme(), &anim, &self.look, true, scroll);
         let colour = self.settings_colour_scene(model.width, model.height);
         let (reset_modal, tz_modal) = self.settings_modal_scenes(model.width, model.height);
+        let active_renderer = self.settings_renderer.as_mut().unwrap_or(&mut self.renderer);
         let outcome = self.settings.as_mut().and_then(|settings| {
             settings.content_height = content_height;
             settings.scroll_limit = scroll_limit;
             settings.scroll = scroll.min(scroll_limit);
             settings.scroll_target = settings.scroll_target.clamp(0.0, scroll_limit);
             settings.target.as_mut().map(|target| {
-                self.renderer.render_layers(
+                active_renderer.render_layers(
                     target,
                     &[&base, &content, &chrome, &colour, &reset_modal, &tz_modal],
                 )
@@ -3209,7 +3246,7 @@ impl App {
             }
             settings.scale = scale;
             apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, settings.window.wl_surface(), w, h, scale);
-            let device = self.renderer.device();
+            let device = self.settings_renderer.as_ref().unwrap_or(&self.renderer).device();
             if let Some(target) = settings.target.as_mut() {
                 target.resize(device, w, h, scale);
             }

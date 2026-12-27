@@ -1501,7 +1501,7 @@ impl WindowHandler for App {
         settings.configured = true;
         let scale = settings.scale;
         let wl = settings.window.wl_surface().clone();
-        let device = self.renderer.device();
+        let device = self.settings_renderer.as_ref().unwrap_or(&self.renderer).device();
         if let Some(target) = settings.target.as_mut() {
             target.resize(device, width, height, scale);
         }
