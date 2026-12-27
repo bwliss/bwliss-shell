@@ -2309,6 +2309,14 @@ impl App {
                     });
                 }
             }
+            "dockIconSupersample" => {
+                let enabled = value.as_bool().unwrap_or(true);
+                self.renderer.set_image_supersample(enabled);
+                self.dirty_dock = true;
+                self.dirty_bar = true;
+                self.dirty_launcher = true;
+                self.dirty_widgets = true;
+            }
             "envCursorTheme" | "cursorSize" => {
                 let theme = self
                     .prefs
@@ -2693,6 +2701,13 @@ impl App {
         self.renderer.set_font_family(&next_look.font_family);
         self.renderer.set_mono_family(&next_look.mono_font);
         self.renderer.set_type_scale(next_look.type_scale);
+        self.renderer.set_image_supersample(
+            self.prefs
+                .extra
+                .get("dockIconSupersample")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
+        );
 
         let animated_corner = self.look.corner_scale;
         self.look = next_look;

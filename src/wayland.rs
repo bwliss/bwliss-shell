@@ -447,6 +447,13 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     renderer.set_font_family(&look.font_family);
     renderer.set_mono_family(&look.mono_font);
     renderer.set_type_scale(look.type_scale);
+    renderer.set_image_supersample(
+        prefs
+            .extra
+            .get("dockIconSupersample")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
+    );
     let (display_handle, window_handle) = raw_handles(&conn, layer.wl_surface());
     let bar_surface = renderer
         .create_surface(display_handle, window_handle)
