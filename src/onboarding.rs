@@ -2399,10 +2399,24 @@ impl OnboardingState {
             }
         }
 
+        let screen_clip = BlurClip {
+            rect: [sx, sy, sw, sh],
+            radius: sr,
+            feather: 0.0,
+        };
+        let wp_opt = self
+            .wallpapers
+            .get(self.wallpaper_idx)
+            .and_then(|w| w.asset.clone());
+        let mut under_wins = Scene::new([0.0; 4]);
+        if let Some(wp_asset) = wp_opt.clone() {
+            under_wins.image_rounded(sx, sy, sw, sh, sr, wp_asset, 1.0);
+            under_wins.cover_crop_last_image();
+        }
         let mut screen_fg = Scene::new([0.0; 4]);
-        let scene_ref = &mut screen_fg;
-        for (idx, wr) in wins.into_iter().enumerate() {
-            scene_ref.outlined_round_rect(
+        for (idx, wr) in wins.iter().copied().enumerate() {
+            let mut win_scene = Scene::new([0.0; 4]);
+            win_scene.outlined_round_rect(
                 wr.x,
                 wr.y,
                 wr.w,
@@ -2412,13 +2426,30 @@ impl OnboardingState {
                 if idx == 0 { glass_hi } else { glass_bg },
                 with_alpha(if idx == 0 { ctx.primary } else { ctx.ink }, if idx == 0 { 0.45 } else { 0.12 }),
             );
-
             if wr.h > 26.0 && wr.w > 48.0 {
                 for (di, c) in [ctx.error, ctx.tertiary, ctx.secondary].into_iter().enumerate() {
-                    scene_ref.round_rect(wr.x + 8.0 + di as f32 * 8.0, wr.y + 6.5, 4.5, 4.5, 2.25, with_alpha(c, 0.85));
+                    win_scene.round_rect(wr.x + 8.0 + di as f32 * 8.0, wr.y + 6.5, 4.5, 4.5, 2.25, with_alpha(c, 0.85));
                 }
             }
+            let overlaps_prev = wins[..idx]
+                .iter()
+                .any(|p| p.x < wr.right() && p.right() > wr.x && p.y < wr.bottom() && p.bottom() > wr.y);
+            if overlaps_prev {
+                preview_fg_layers.push(under_wins.clone().blurred_clipped(
+                    16.0,
+                    BlurClip {
+                        rect: [wr.x, wr.y, wr.w, wr.h],
+                        radius: win_r,
+                        feather: 0.0,
+                    },
+                ));
+            }
+            preview_fg_layers.push(win_scene.clone().clipped_rounded(0.0, screen_clip));
+            under_wins.append_transformed(&win_scene, (0.0, 0.0), 1.0);
+            screen_fg.append_transformed(&win_scene, (0.0, 0.0), 1.0);
         }
+        let mut chrome_fg = Scene::new([0.0; 4]);
+        let scene_ref = &mut chrome_fg;
 
         scene_ref.round_rect_radii(bar_x, bar_y, bar_w, bar_h, bar_radii, glass_hi);
 
@@ -2493,6 +2524,7 @@ impl OnboardingState {
         osd_scene.round_rect(ox + 17.0, oy + 7.0, osd_w - 25.0, 4.0, 2.0, with_alpha(ctx.ink, 0.22));
         osd_scene.round_rect(ox + 17.0, oy + 7.0, (osd_w - 25.0) * 0.65, 4.0, 2.0, ctx.primary);
 
+        screen_fg.append_transformed(&chrome_fg, (0.0, 0.0), 1.0);
         let osd_blur_rad = osd_radii.iter().copied().fold(0.0f32, f32::max);
         let osd_blur_clip = BlurClip {
             rect: [ox, oy, osd_w, osd_h],
@@ -2501,33 +2533,15 @@ impl OnboardingState {
         };
         let osd_bar_blur = screen_fg.clone().blurred_clipped(16.0, osd_blur_clip);
 
-        preview_fg_layers.push(screen_fg.clipped_rounded(
-            0.0,
-            BlurClip {
-                rect: [sx, sy, sw, sh],
-                radius: sr,
-                feather: 0.0,
-            },
-        ));
-        if let Some(wp_asset) = self
-            .wallpapers
-            .get(self.wallpaper_idx)
-            .and_then(|w| w.asset.clone())
-        {
+        preview_fg_layers.push(chrome_fg.clipped_rounded(0.0, screen_clip));
+        if let Some(wp_asset) = wp_opt {
             let mut osd_blur = Scene::new([0.0; 4]);
             osd_blur.image_rounded(sx, sy, sw, sh, sr, wp_asset, 1.0);
             osd_blur.cover_crop_last_image();
             preview_fg_layers.push(osd_blur.blurred_clipped(16.0, osd_blur_clip));
         }
         preview_fg_layers.push(osd_bar_blur);
-        preview_fg_layers.push(osd_scene.clipped_rounded(
-            0.0,
-            BlurClip {
-                rect: [sx, sy, sw, sh],
-                radius: sr,
-                feather: 0.0,
-            },
-        ));
+        preview_fg_layers.push(osd_scene.clipped_rounded(0.0, screen_clip));
         preview_fg_layers.push(bezel);
     }
 
