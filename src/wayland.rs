@@ -298,7 +298,21 @@ fn spawn_bwliss_file_portal_activation() {
     });
 }
 
+static EMBEDDED_EXIT: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn request_exit() {
+    EMBEDDED_EXIT.store(true, Ordering::Release);
+}
+
 pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>> {
+    run_with_shared_vulkan(force_onboarding, None)
+}
+
+pub fn run_with_shared_vulkan(
+    force_onboarding: bool,
+    shared_vk: Option<&glint::shared_vk::SharedVulkanDesc>,
+) -> Result<(), Box<dyn Error>> {
+    EMBEDDED_EXIT.store(false, Ordering::Release);
     let conn =
         Connection::connect_to_env().map_err(|err| format!("cannot connect to Wayland: {err}"))?;
     let (globals, mut event_queue) = registry_queue_init(&conn)?;
@@ -443,7 +457,19 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
     layer.commit();
 
-    let mut renderer = Renderer::new().map_err(|err| err.to_string())?;
+    let mut renderer = if let Some(desc) = shared_vk {
+        match Renderer::new_with_shared_vulkan(desc) {
+            Ok(renderer) => renderer,
+            Err(err) => {
+                atomical::log_warn_ii!(
+                    "bwliss: shared Vulkan init failed ({err}); falling back to standalone context"
+                );
+                Renderer::new().map_err(|err| err.to_string())?
+            }
+        }
+    } else {
+        Renderer::new().map_err(|err| err.to_string())?
+    };
     renderer.set_font_family(&look.font_family);
     renderer.set_mono_family(&look.mono_font);
     renderer.set_type_scale(look.type_scale);
@@ -916,7 +942,7 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     let handle = event_loop.handle();
     WaylandSource::new(conn, event_queue).insert(handle)?;
 
-    while app.running {
+    while app.running && !EMBEDDED_EXIT.load(Ordering::Acquire) {
         let timeout = tick_delay(
             app.motion.is_animating()
                 || !app.bar.enabled_spring.is_settled()

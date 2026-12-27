@@ -7,6 +7,10 @@ description = "Bwliss — a native Wayland shell for KitWM"
 license = "MPL-2.0"
 authors = ["buwryy <hello@buwryy.net>"]
 
+[lib]
+name = "bwliss_shell"
+crate-type = ["rlib", "cdylib"]
+
 [[bin]]
 name = "bwliss-shell"
 path = "src/main.rs"
