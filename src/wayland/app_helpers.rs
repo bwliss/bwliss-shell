@@ -902,6 +902,12 @@ pub fn surface_kind(app: &App, surface: &wl_surface::WlSurface) -> SurfaceKind {
     {
         SurfaceKind::Polkit
     } else if app
+        .anr_surface
+        .as_ref()
+        .is_some_and(|anr| surface == anr.layer.wl_surface())
+    {
+        SurfaceKind::Anr
+    } else if app
         .screenshot
         .as_ref()
         .is_some_and(|shot| surface == shot.layer.wl_surface())

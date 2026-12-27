@@ -979,6 +979,12 @@ impl App {
             self.atomical_last_osd_seq = snap.osd_event_seq;
             self.apply_atomical_osd_events(&events);
         }
+
+        if snap.anr.seq != self.anr_last_seq || (snap.anr.active != 0 && self.anr_state.open) {
+            self.anr_last_seq = snap.anr.seq;
+            let ev = snap.anr;
+            self.handle_atomical_anr(&ev);
+        }
         if snap.activity_ns > self.atomical_last_activity_ns {
             self.atomical_last_activity_ns = snap.activity_ns;
             let (undim, wake) = self.idle_epoch.merge_external_activity(snap.activity_ns);

@@ -27,7 +27,7 @@ const VIDEO_EXTENSIONS: &[&str] = &["mp4", "webm", "mkv", "mov", "m4v"];
 pub const WALLPAPER_THUMB_W: u32 = 640;
 pub const WALLPAPER_THUMB_H: u32 = 360;
 
-const MAX_INPROCESS_THUMB_BYTES: u64 = 24 * 1024 * 1024;
+const MAX_INPROCESS_THUMB_BYTES: u64 = 8 * 1024 * 1024;
 const THUMB_CACHE_MAX_AGE_SECS: u64 = 120 * 24 * 60 * 60;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bwliss shell: native Wayland bar and Configure System window.
 
+mod anr_ui;
 mod clock_dialog;
 #[allow(dead_code)]
 mod control_centre;

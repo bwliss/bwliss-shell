@@ -53,6 +53,7 @@ fn launcher_osd_restack(active: Option<bool>) -> LauncherOsdRestack {
 }
 
 impl App {
+    #[allow(dead_code)]
     pub(super) fn precreate_osd_surface(&mut self) -> Result<(), String> {
         if self.osd.is_some() {
             return Ok(());
@@ -296,6 +297,7 @@ impl App {
                 surface.cleared_idle = true;
                 if let Some(target) = surface.target.as_mut() {
                     let _ = self.renderer.render(target, &Scene::new([0.0; 4]));
+                    target.release_transient_buffers();
                 }
             }
         }

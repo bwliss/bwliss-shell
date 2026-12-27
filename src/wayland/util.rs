@@ -9,7 +9,7 @@ pub const BTN_MIDDLE: u32 = 0x112;
 
 pub const ANIM_TICK: Duration = Duration::from_micros(8_333);
 
-pub const IDLE_TICK: Duration = Duration::from_millis(33);
+pub const IDLE_TICK: Duration = Duration::from_millis(100);
 pub const CLOCK_INTERVAL: Duration = Duration::from_secs(1);
 pub const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 pub const WEATHER_INTERVAL: Duration = Duration::from_secs(30);

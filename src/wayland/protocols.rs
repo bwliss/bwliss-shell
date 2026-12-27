@@ -83,6 +83,19 @@ impl App {
             }
             SurfaceKind::Osd => self.set_osd_scale(scale),
             SurfaceKind::Polkit => self.set_polkit_scale(scale),
+            SurfaceKind::Anr => {
+                if let Some(anr) = self.anr_surface.as_mut() {
+                    let (w, h) = (anr.logical_w, anr.logical_h);
+                    if (anr.scale - scale).abs() >= f64::EPSILON {
+                        anr.scale = scale;
+                        apply_buffer_scale_maps(&self.surface_viewports, &mut self.viewport_applied, anr.layer.wl_surface(), w, h, scale);
+                        if let Some(target) = anr.target.as_mut() {
+                            target.resize(self.renderer.device(), w, h, scale);
+                        }
+                        self.dirty_anr = true;
+                    }
+                }
+            }
             SurfaceKind::ShotCard => {
                 if let Some(card) = self.shot_card.as_mut() {
                     let (w, h) = (card.logical_w, card.logical_h);
@@ -513,6 +526,15 @@ impl LayerShellHandler for App {
             return;
         }
         if self
+            .anr_surface
+            .as_ref()
+            .is_some_and(|anr| anr.layer.wl_surface() == layer.wl_surface())
+        {
+            self.destroy_anr_surface();
+            atomical::log_prod!("Bwliss: ANR prompt surface closed by compositor");
+            return;
+        }
+        if self
             .pin_surface
             .as_ref()
             .is_some_and(|pins| pins.layer.wl_surface() == layer.wl_surface())
@@ -732,6 +754,27 @@ impl LayerShellHandler for App {
                 apply_viewport_dest_maps(&self.surface_viewports, &mut self.viewport_applied, &wl, w, h);
             }
             self.dirty_lockscreen = true;
+            return;
+        }
+        if self
+            .anr_surface
+            .as_ref()
+            .is_some_and(|anr| anr.layer.wl_surface() == layer.wl_surface())
+        {
+            let (new_w, new_h) = configure.new_size;
+            let device = self.renderer.device();
+            if let Some(anr) = self.anr_surface.as_mut() {
+                let logical_w = if new_w > 0 { new_w } else { anr.logical_w.max(1) };
+                let logical_h = if new_h > 0 { new_h } else { anr.logical_h.max(1) };
+                anr.logical_w = logical_w;
+                anr.logical_h = logical_h;
+                anr.configured = true;
+                let scale = anr.scale;
+                if let Some(target) = anr.target.as_mut() {
+                    target.resize(device, logical_w, logical_h, scale);
+                }
+            }
+            self.dirty_anr = true;
             return;
         }
         if self
@@ -1813,6 +1856,10 @@ impl KeyboardHandler for App {
             self.switcher_key(&event);
             return;
         }
+        if self.anr_state.open {
+            self.anr_key(&event);
+            return;
+        }
         if self.polkit_snapshot.open && !self.polkit_snapshot.granted {
             self.polkit_key(&event);
             return;
@@ -2117,6 +2164,7 @@ impl PointerHandler for App {
                 SurfaceKind::Lockscreen => self.lockscreen_pointer(&event.kind, event.position),
                 SurfaceKind::Osd => self.osd_pointer(&event.kind, event.position),
                 SurfaceKind::Polkit => self.polkit_pointer(&event.kind, event.position),
+                SurfaceKind::Anr => self.anr_pointer(&event.kind, event.position),
                 SurfaceKind::Screenshot => self.screenshot_pointer(&event.kind, event.position),
                 SurfaceKind::ShotCard => self.shot_card_pointer(&event.kind, event.position),
                 SurfaceKind::Pins => self.pin_pointer(&event.kind, event.position),
@@ -2335,6 +2383,18 @@ impl App {
             SurfaceKind::Launcher => {
                 if self.launcher.as_ref().is_some_and(|l| l.hover.is_some()) {
                     Shape::Pointer
+                } else {
+                    Shape::Default
+                }
+            }
+            SurfaceKind::Anr => {
+                if let Some((px, py)) = self.last_pointer {
+                    match self.anr_state.hit_test(px as f32, py as f32) {
+                        crate::anr_ui::AnrHit::Wait | crate::anr_ui::AnrHit::ForceQuit => {
+                            Shape::Pointer
+                        }
+                        _ => Shape::Default,
+                    }
                 } else {
                     Shape::Default
                 }

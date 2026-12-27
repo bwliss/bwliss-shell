@@ -1441,6 +1441,9 @@ impl App {
         if let Some(surface) = self.polkit_surface.as_mut() {
             surface.target = None;
         }
+        if let Some(surface) = self.anr_surface.as_mut() {
+            surface.target = None;
+        }
         if let Some(surface) = self.session_menu.as_mut() {
             surface.surface.target = None;
         }

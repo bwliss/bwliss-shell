@@ -176,6 +176,7 @@ use crate::widget_layer::{
     WIDGET_SELECTION_LAYER_NAMESPACE, WIDGET_SHEETS_LAYER_NAMESPACE,
 };
 
+mod anr;
 mod app_helpers;
 mod dock_preview;
 mod export_protocol;
@@ -691,6 +692,10 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
         polkit_surface: None,
         dirty_polkit: false,
         polkit_error: None,
+        anr_surface: None,
+        anr_state: crate::anr_ui::AnrState::default(),
+        anr_last_seq: 0,
+        dirty_anr: false,
         space_pressed: false,
         window_events: if atomical_shm_live {
             None
@@ -843,7 +848,6 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
                 .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
             surface.layer.wl_surface().set_input_region(None);
             surface.layer.commit();
-            app.preload_files();
             app.loading = Some(LoadingOverlay {
                 surface,
                 state: crate::loading::LoadingState::new(unix_millis_now()),
@@ -877,9 +881,6 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
             atomical::log_error!("Bwliss: could not create dock surface: {err}");
         }
     }
-    if let Err(err) = app.precreate_osd_surface() {
-        atomical::log_error!("Bwliss: could not pre-create OSD surface: {err}");
-    }
     app.init_widgets();
 
     app.sync_dock_visualiser();
@@ -887,7 +888,6 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
     app.apply_kit_preferences(false);
 
     app.spawn_app_discovery();
-    app.spawn_wallpaper_thumb_worker();
 
     app.spawn_launcher_clipboard();
     app.spawn_launcher_wallpapers();
@@ -968,6 +968,8 @@ pub fn run_with_onboarding(force_onboarding: bool) -> Result<(), Box<dyn Error>>
                     .as_ref()
                     .is_some_and(|surface| surface.state.countdown_remaining.is_some())
                 || app.dirty_polkit
+                || app.dirty_anr
+                || app.anr_state.animating()
                 || app.screenshot_freeze.is_some(),
         );
         if let Err(err) = event_loop.dispatch(Some(timeout), &mut app) {
@@ -1178,6 +1180,10 @@ pub struct App {
     polkit_surface: Option<PolkitSurface>,
     dirty_polkit: bool,
     polkit_error: Option<String>,
+    anr_surface: Option<FullOverlaySurface>,
+    anr_state: crate::anr_ui::AnrState,
+    anr_last_seq: u64,
+    dirty_anr: bool,
     space_pressed: bool,
     window_events: Option<Receiver<Vec<bwliss_shell::kit::KitClient>>>,
     kit_windows: Vec<bwliss_shell::kit::KitClient>,
@@ -1343,6 +1349,7 @@ pub enum SurfaceKind {
     Lockscreen,
     Osd,
     Polkit,
+    Anr,
     Screenshot,
     ShotCard,
     Pins,

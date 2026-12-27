@@ -26,6 +26,7 @@ pub(super) fn add_launcher_entry(index: &mut AppIndex) {
 }
 
 impl App {
+    #[allow(dead_code)]
     pub(super) fn preload_files(&mut self) {
         let sibling = std::env::current_exe()
             .ok()

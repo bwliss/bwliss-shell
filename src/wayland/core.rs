@@ -23,6 +23,12 @@ impl App {
         self.poll_notifications();
         self.poll_ocr_result(dt);
         self.poll_polkit();
+        if self.anr_state.is_visible() {
+            self.anr_state.step(dt);
+            if self.anr_state.animating() {
+                self.dirty_anr = true;
+            }
+        }
         self.poll_windows();
         self.poll_workspaces();
         self.poll_dock();
@@ -963,6 +969,9 @@ impl App {
         }
         if self.dirty_polkit {
             self.render_polkit();
+        }
+        if self.dirty_anr {
+            self.render_anr();
         }
     }
 

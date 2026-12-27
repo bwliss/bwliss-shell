@@ -180,7 +180,8 @@ impl App {
             }
         }
 
-        if self.loading.is_none()
+        if self.overview_overlay.is_some()
+            && self.loading.is_none()
             && self.lockscreen.is_none()
             && self.dock_preview.protocol.has_kit_export()
             && self.dock_preview.protocol.reveal_captures_available()
@@ -329,6 +330,15 @@ impl App {
         if let Some(overlay) = self.overview_overlay.take() {
             Self::destroy_full_overlay(overlay.surface);
         }
+        self.overview_window_captures.clear();
+        self.overview_window_captures.shrink_to_fit();
+        self.overview_window_assets.clear();
+        self.overview_window_assets.shrink_to_fit();
+        self.overview_ws_composites.clear();
+        self.overview_ws_composites.shrink_to_fit();
+        self.overview_prefetch_inflight.clear();
+        self.overview_ws_dirty.clear();
+        self.overview_last_prefetch_at = None;
         self.dirty_overview = false;
         self.overview_error = None;
     }
