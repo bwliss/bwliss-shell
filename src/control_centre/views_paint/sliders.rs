@@ -97,7 +97,7 @@ pub fn paint_vertical_slider(
         } else {
             rgba(theme.on_primary, 1.0)
         },
-        glyph_idle_ink: rgba(theme.on_secondary_container, 1.0),
+        glyph_idle_ink: rgba(theme.on_surface_variant, 1.0),
         bubble,
         outer_radius: look.dp(12.0).max(4.0),
         inner_radius: look.dp(2.0).max(1.0),
