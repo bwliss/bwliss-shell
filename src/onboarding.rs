@@ -171,7 +171,12 @@ impl OnboardingDraft {
         };
         let default_icon = bwliss_shell::prefs_schema::icon_themes()
             .into_iter()
-            .find(|n| n == "MacTahoe-dark" || n == "WhiteSur-dark" || n == "Adwaita")
+            .find(|n| {
+                n == "Bwliss-MacTahoe-dark"
+                    || n == "MacTahoe-dark"
+                    || n == "WhiteSur-dark"
+                    || n == "Adwaita"
+            })
             .unwrap_or_default();
         let default_cursor = bwliss_shell::prefs_schema::cursor_themes()
             .into_iter()

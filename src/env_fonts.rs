@@ -884,8 +884,8 @@ pub fn preferred_icon_themes(extra: &Map<String, Value>) -> Vec<String> {
     if let Some(theme) = chosen {
         list.push(theme.to_owned());
     } else {
-        list.push("MacTahoe-dark".to_owned());
-        list.push("MacTahoe".to_owned());
+        list.push("Bwliss-MacTahoe-dark".to_owned());
+        list.push("Bwliss-MacTahoe".to_owned());
     }
     for fallback in ["hicolor", "Adwaita"] {
         if !list.iter().any(|existing| existing == fallback) {

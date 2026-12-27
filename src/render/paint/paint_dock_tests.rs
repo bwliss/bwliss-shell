@@ -1123,7 +1123,6 @@ fn write_dock_light_tint_proof_when_requested() {
 
 #[test]
 fn dock_icon_tint_stays_legible_not_black_in_light_mode() {
-
     let theme = ThemePalette::default().overlay(&serde_json::json!({
         "surface_container": "#efe9e2",
         "primary": "#7a4fd0",
@@ -1135,11 +1134,27 @@ fn dock_icon_tint_stays_legible_not_black_in_light_mode() {
     let luma = 0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2];
 
     assert!(
-        (0.47..=0.63).contains(&luma),
-        "light-mode tint luma {luma} outside mid-tone band: {tint:?}"
+        (0.18..=0.36).contains(&luma),
+        "light-mode tint luma {luma} outside high-contrast band: {tint:?}"
     );
-
     assert!(tint[2] > tint[0] && tint[2] > tint[1], "tint lost its hue: {tint:?}");
+
+    let pastel = ThemePalette::default().overlay(&serde_json::json!({
+        "surface_container": "#f5f1ec",
+        "primary": "#d0bcff",
+        "on_surface": "#1c1b1f"
+    }));
+    let pastel_palette = Palette::from_theme_with_glass(&pastel, look.glass_alpha);
+    let pastel_tint = dock_icon_tint_color(&pastel_palette, 1.0);
+    let pastel_luma = 0.2126 * pastel_tint[0] + 0.7152 * pastel_tint[1] + 0.0722 * pastel_tint[2];
+    assert!(
+        pastel_luma <= 0.34,
+        "pastel light-mode tint stayed washed out ({pastel_luma}): {pastel_tint:?}"
+    );
+    assert!(
+        pastel_tint[2] > pastel_tint[0] && pastel_tint[2] > pastel_tint[1],
+        "pastel tint lost its hue: {pastel_tint:?}"
+    );
 
     let dark = ThemePalette::default().overlay(&serde_json::json!({
         "surface_container": "#141218",

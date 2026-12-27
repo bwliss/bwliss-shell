@@ -2599,8 +2599,8 @@ fn preview_dock_icon(names: &[&str]) -> Option<std::sync::Arc<crate::icons::Icon
         let mut guard = cell.borrow_mut();
         let cache = guard.get_or_insert_with(|| {
             crate::icons::IconCache::new(vec![
-                "MacTahoe-dark".to_owned(),
-                "MacTahoe".to_owned(),
+                "Bwliss-MacTahoe-dark".to_owned(),
+                "Bwliss-MacTahoe".to_owned(),
                 "hicolor".to_owned(),
                 "Adwaita".to_owned(),
             ])
