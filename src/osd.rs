@@ -1195,7 +1195,7 @@ fn paint_level_face(
     } else if inactive_w >= icon_size + look.dp(14.0) {
         (
             inactive_left + look.dp(8.0) + icon_size * 0.5,
-            rgba(theme.on_secondary_container, 1.0),
+            rgba(theme.on_surface_variant, 1.0),
         )
     } else {
         (
