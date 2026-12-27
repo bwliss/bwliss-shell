@@ -1186,34 +1186,8 @@ pub fn dock_icon_tint_color_for_theme(theme: &ThemePalette, look: &LookConfig) -
     dock_icon_tint_color(&palette, look.dock.icon_tint_amount)
 }
 
-pub fn dock_icon_tint_color(palette: &Palette, amount: f32) -> Rgba {
-    let luma = |c: &[f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    let bg_luma = luma(&palette.container);
-    if bg_luma <= 0.55 {
-        return palette.primary;
-    }
-    let intensity = amount.clamp(0.0, 1.0);
-    let max_luma = (0.42 - 0.10 * intensity).clamp(0.26, 0.42);
-    let min_luma = 0.18;
-    let primary_luma = luma(&palette.primary);
-    let mut tint = palette.primary;
-    if primary_luma > max_luma {
-        let chroma_boost = 1.0 + 0.45 * ((primary_luma - max_luma) / 0.55).clamp(0.0, 1.0);
-        for channel in tint.iter_mut().take(3) {
-            *channel = (primary_luma + (*channel - primary_luma) * chroma_boost).clamp(0.0, 1.0);
-        }
-        let boosted_luma = luma(&tint).max(1e-4);
-        let scale = max_luma / boosted_luma;
-        for channel in tint.iter_mut().take(3) {
-            *channel = (*channel * scale).clamp(0.0, 1.0);
-        }
-    } else if primary_luma < min_luma {
-        let f = ((min_luma - primary_luma) / (1.0 - primary_luma).max(1e-4)).clamp(0.0, 1.0);
-        for channel in tint.iter_mut().take(3) {
-            *channel += (1.0 - *channel) * f;
-        }
-    }
-    tint
+pub fn dock_icon_tint_color(palette: &Palette, _amount: f32) -> Rgba {
+    palette.primary
 }
 
 pub fn resolve_palette_color(
