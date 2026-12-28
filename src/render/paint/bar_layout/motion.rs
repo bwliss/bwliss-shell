@@ -169,7 +169,7 @@ pub(crate) fn hovered_module(hit: Option<BarHit>) -> Option<FullModuleKey> {
         BarHit::Notifications => FullModuleKey::Notifications,
         BarHit::System | BarHit::KeyboardLayout => FullModuleKey::System,
         BarHit::Window => FullModuleKey::Window,
-        BarHit::Apps => FullModuleKey::Apps,
+        BarHit::Apps | BarHit::App(_) => FullModuleKey::Apps,
         BarHit::Privacy => FullModuleKey::Privacy,
         BarHit::Power => FullModuleKey::Power,
     })

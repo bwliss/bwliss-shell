@@ -19,6 +19,7 @@ pub enum BarHit {
     Tray(usize),
     Window,
     Apps,
+    App(usize),
     Privacy,
     Power,
 }
@@ -112,6 +113,21 @@ impl PartialEq for BarTrayItem {
 }
 
 #[derive(Clone, Debug)]
+pub struct BarApp {
+    pub name: String,
+    pub icon: Option<Arc<IconAsset>>,
+    pub running: bool,
+    pub focused: bool,
+}
+
+/// The app being dragged: the slot it would land in, and the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarAppDrag {
+    pub index: usize,
+    pub x: f32,
+}
+
+#[derive(Clone, Debug)]
 pub struct BarModel {
 
     pub width: f32,
@@ -149,6 +165,14 @@ pub struct BarModel {
 
     pub privacy_active: bool,
 
+    /// Apps shown in the bar; empty draws the module as a launcher button.
+    pub apps: Vec<BarApp>,
+
+    pub app_drag: Option<BarAppDrag>,
+
+    /// Module corner radius before UI and corner scaling.
+    pub corner_radius: f32,
+
     pub tip: Option<BarTip>,
 }
 
@@ -157,6 +181,7 @@ pub struct BarTip {
     pub title: String,
     pub detail: Option<String>,
     pub slot: Option<usize>,
+    pub app: Option<usize>,
     pub alpha: f32,
     pub scale: f32,
     pub y_offset: f32,
@@ -189,6 +214,9 @@ impl BarModel {
             active_window: None,
             active_window_icon: None,
             privacy_active: false,
+            apps: Vec::new(),
+            app_drag: None,
+            corner_radius: bwliss_shell::shell_prefs::BAR_RADIUS_DEFAULT,
             tip: None,
         }
     }
@@ -232,6 +260,13 @@ pub fn bar_surface_metrics(look: &LookConfig) -> BarSurfaceMetrics {
             exclusive_zone,
         }
     }
+}
+
+/// Scaled module radius, limited to a full pill.
+pub fn bar_corner_radius_px(look: &LookConfig, radius: f32) -> f32 {
+    look.rad(radius)
+        .min(js_round(look.pill(look.full_strip_height())))
+        .max(0.0)
 }
 
 pub fn full_text_width(text: &str, size: f32, tracking: f32) -> f32 {
@@ -408,6 +443,7 @@ pub struct FullBarLayout {
     pub system: Option<Rect>,
     pub window: Option<Rect>,
     pub apps: Option<Rect>,
+    pub apps_slots: Vec<Rect>,
     pub privacy: Option<Rect>,
     pub power: Option<Rect>,
     pub metrics: FullWorkspaceMetrics,

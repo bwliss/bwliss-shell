@@ -5,6 +5,7 @@ use super::*;
 mod palette;
 use crate::widget_layer::desktop::Reveal;
 use bwliss_shell::prefs_schema::{self as prefs, PrefControl, PrefPage, PrefRow};
+use bwliss_shell::shell_prefs;
 use glint::context_menu::{
     paint_rotating_chevron, ContextMenuEntry, ContextMenuKey, ContextMenuKeyOutcome,
     ContextMenuMetrics,
@@ -16,26 +17,27 @@ use glint::render::{icon_vcenter, text_vcenter, FontFamily, Rgba, TextAnchor};
 use glint::SlideView;
 use palette::{hex, parse_hex, rgb_to_hsl, ColorEditor, Format};
 
+/// Module, name, icon and the title of its page in `BAR_MODULE_PAGES`.
 const MODULES: &[(FullModuleKey, &str, &str, &str)] = &[
     (FullModuleKey::Start, "Launcher", "apps", ""),
     (
         FullModuleKey::Workspaces,
         "Workspaces",
         "space_dashboard",
-        "WORKSPACES",
+        "Workspaces",
     ),
-    (FullModuleKey::Window, "Window title", "web_asset", ""),
+    (FullModuleKey::Window, "Window title", "web_asset", "Active window"),
     (FullModuleKey::Apps, "Open apps", "stacks", ""),
-    (FullModuleKey::Media, "Media", "music_note", "MEDIA"),
-    (FullModuleKey::Tray, "System tray", "expand_more", "SYSTEM"),
-    (FullModuleKey::Clock, "Clock", "schedule", "CLOCK"),
+    (FullModuleKey::Media, "Media", "music_note", "Media"),
+    (FullModuleKey::Tray, "System tray", "expand_more", "System tray"),
+    (FullModuleKey::Clock, "Clock", "schedule", "Clock"),
     (
         FullModuleKey::Notifications,
         "Notifications",
         "notifications",
-        "NOTIFICATIONS",
+        "Notifications",
     ),
-    (FullModuleKey::System, "System", "tune", "SYSTEM"),
+    (FullModuleKey::System, "System", "tune", "System controls"),
     (FullModuleKey::Privacy, "Privacy", "privacy_tip", ""),
     (FullModuleKey::Power, "Power", "power_settings_new", ""),
 ];
@@ -45,6 +47,105 @@ fn module_info(key: FullModuleKey) -> (&'static str, &'static str, &'static str)
         .iter()
         .find_map(|&(id, name, icon, section)| (key == id).then_some((name, icon, section)))
         .unwrap_or((key.id(), "toolbar", ""))
+}
+
+/// Settings shown under one heading in the edit panel.
+type Group = (&'static str, &'static [&'static str]);
+
+const BAR_STYLE_GROUPS: &[Group] = &[
+    ("Style", &["barStyle", "barPosition"]),
+    (
+        "Size and spacing",
+        &[
+            "barHeight",
+            "barContentScale",
+            "barTopMargin",
+            "barSideMargin",
+            "barSpacing",
+            "barZoneGap",
+        ],
+    ),
+    (
+        "Shape",
+        &[
+            shell_prefs::BAR_RADIUS_KEY,
+            "barFullCorner",
+            "barNotchFlare",
+            "barNotchEdge",
+            "barJoinDividers",
+        ],
+    ),
+];
+
+const BAR_BEHAVIOR_GROUPS: &[Group] = &[
+    ("Opening", &["barAutoHide", "barPanelPlacement", "barPopupGap"]),
+    ("Motion", &["barHoverGrow", "barMotionScale"]),
+];
+
+const DOCK_STYLE_GROUPS: &[Group] = &[
+    ("Style", &["dockStyle", "dockNotchFlare", "dockSplitGap"]),
+    (
+        "Size and spacing",
+        &[
+            "dockIconSize",
+            "dockIconPadding",
+            "dockSpacing",
+            "dockRadius",
+            "dockBottomMargin",
+        ],
+    ),
+    ("Indicators", &["dockShowIndicators", "dockIndicatorMode"]),
+];
+
+const DOCK_BEHAVIOR_GROUPS: &[Group] = &[
+    (
+        "Opening",
+        &[
+            "dockHideMode",
+            "dockShowRunning",
+            "dockMultiClick",
+            "dockHideLauncher",
+        ],
+    ),
+    (
+        "Hover",
+        &[
+            "dockShowTooltips",
+            "dockHoverEffect",
+            "dockMagnify",
+            "dockMagnifyScale",
+            "dockMagnifyWidth",
+        ],
+    ),
+];
+
+fn group_rows(page: Page, keys: &[&str]) -> Vec<PrefRow> {
+    keys.iter()
+        .filter_map(|key| {
+            page.schema()
+                .sections
+                .iter()
+                .flat_map(|section| section.rows)
+                .find(|row| row.control.key() == *key)
+                .copied()
+        })
+        .collect()
+}
+
+/// Everything on a module's own page except its show/hide switch.
+fn module_rows(key: FullModuleKey) -> Vec<PrefRow> {
+    if key == FullModuleKey::Apps {
+        return shell_prefs::BAR_APPS_ROWS.to_vec();
+    }
+    let page = module_info(key).2;
+    prefs::BAR_MODULE_PAGES
+        .iter()
+        .filter(|entry| entry.title == page)
+        .flat_map(|entry| entry.sections)
+        .filter(|section| section.title != "Visibility")
+        .flat_map(|section| section.rows)
+        .copied()
+        .collect()
 }
 
 fn module_for_id(id: &str) -> Option<FullModuleKey> {
@@ -70,10 +171,10 @@ enum Page {
 }
 
 impl Page {
-    fn schema(self) -> PrefPage {
+    fn schema(self) -> &'static PrefPage {
         match self {
-            Self::Bar => prefs::BAR_PAGE,
-            Self::Dock => prefs::DOCK_PAGE,
+            Self::Bar => &shell_prefs::BAR_PAGE,
+            Self::Dock => &shell_prefs::DOCK_PAGE,
         }
     }
 }
@@ -1409,12 +1510,18 @@ impl App {
                     .iter()
                     .flat_map(|s| s.rows)
                     .chain(OUTLINE_ROWS)
+                    .chain(
+                        prefs::BAR_MODULE_PAGES
+                            .iter()
+                            .flat_map(|page| page.sections)
+                            .flat_map(|section| section.rows),
+                    )
                     .find(|r| r.control.key() == key)
                 {
                     let PrefControl::Choice { options, .. } = row.control else {
                         return;
                     };
-                    let current = prefs::current_choice_with(&self.look, &self.prefs.extra, key)
+                    let current = shell_prefs::current_choice_with(&self.look, &self.prefs.extra, key)
                         .unwrap_or_default();
                     let entries: Vec<ContextMenuEntry> = options
                         .iter()
@@ -1466,7 +1573,7 @@ impl App {
             }
             Action::SetChoice(key, value) => {
                 sheet.back();
-                self.save_look_preference(key, value.into());
+                self.activate_settings_hit(SettingsHit::PrefChoice(key, value));
             }
             Action::ResetBar => {
                 let mut prefs = self.prefs.clone();
@@ -1659,7 +1766,7 @@ impl App {
                     sheet.focus
                 {
                     let value =
-                        prefs::current_number_with(&self.look, &self.prefs.extra, control.key())
+                        shell_prefs::current_number_with(&self.look, &self.prefs.extra, control.key())
                             .unwrap_or(min);
                     let delta = if key == Left { -step } else { step };
                     self.save_look_preference(
@@ -2254,7 +2361,7 @@ impl Form<'_> {
             .filter(|(c, _)| *c == control)
             .map(|(_, v)| v)
             .unwrap_or_else(|| {
-                prefs::current_number_with(self.look, self.prefs, control.key()).unwrap_or(min)
+                shell_prefs::current_number_with(self.look, self.prefs, control.key()).unwrap_or(min)
             });
         self.card_with_radii(r, radii, Some(&action));
         let inset = self.dp(16.0);
@@ -2317,6 +2424,12 @@ impl Form<'_> {
                 prefs::gate_open_with(self.look, self.prefs, row.gate)
                     && !key.starts_with("barOutline")
                     && !matches!(key, "barEnabled" | "dockEnabled")
+                    && matches!(
+                        row.control,
+                        PrefControl::Toggle { .. }
+                            | PrefControl::Choice { .. }
+                            | PrefControl::Number { .. }
+                    )
             })
             .collect();
         self.begin_group(visible.len());
@@ -2328,7 +2441,7 @@ impl Form<'_> {
                 }
                 PrefControl::Choice { options, .. } => {
                     let value =
-                        prefs::current_choice_with(self.look, self.prefs, key).unwrap_or_default();
+                        shell_prefs::current_choice_with(self.look, self.prefs, key).unwrap_or_default();
                     let end = options
                         .iter()
                         .find(|opt| opt.value == value)
@@ -2490,47 +2603,39 @@ impl Form<'_> {
                     Action::Launcher,
                     "",
                 );
-                self.sections(page, &["STYLE", "SIZE & PLACEMENT"]);
+                self.groups(page, &DOCK_STYLE_GROUPS[..2]);
             }
             (Page::Bar, Tab::Style) => {
                 self.outline();
-                self.sections(page, &["STYLE", "LAYOUT", "GROUPS"]);
+                self.groups(page, BAR_STYLE_GROUPS);
             }
             (Page::Dock, Tab::Style) => {
                 self.outline();
-                self.sections(
-                    page,
-                    &["STYLE", "SIZE & PLACEMENT", "ICON TINT", "INDICATORS"],
-                );
+                self.groups(page, DOCK_STYLE_GROUPS);
             }
-            (Page::Bar, Tab::Behavior) => self.sections(page, &["OPENING BEHAVIOUR"]),
-            (Page::Dock, Tab::Behavior) => self.sections(page, &["BEHAVIOUR"]),
+            (Page::Bar, Tab::Behavior) => self.groups(page, BAR_BEHAVIOR_GROUPS),
+            (Page::Dock, Tab::Behavior) => self.groups(page, DOCK_BEHAVIOR_GROUPS),
         }
     }
 
-    fn sections(&mut self, page: Page, sections: &[&str]) {
-        for section in page
-            .schema()
-            .sections
+    fn groups(&mut self, page: Page, groups: &[Group]) {
+        for (title, keys) in groups {
+            self.titled_settings(title, &group_rows(page, keys));
+        }
+    }
+
+    fn titled_settings(&mut self, title: &str, rows: &[PrefRow]) {
+        let any_open = rows
             .iter()
-            .filter(|s| sections.contains(&s.title))
-        {
-            let title = match section.title {
-                "STYLE" => "Style",
-                "LAYOUT" => "Spacing and placement",
-                "GROUPS" => "Joined modules",
-                "ICON TINT" => "Icon tint",
-                "INDICATORS" => "Indicators",
-                "SIZE & PLACEMENT" => "Size and placement",
-                _ => "Opening behaviour",
-            };
+            .any(|row| prefs::gate_open_with(self.look, self.prefs, row.gate));
+        if any_open {
             self.heading(title);
-            self.settings(section.rows);
+            self.settings(rows);
         }
     }
 
     fn module(&mut self, key: FullModuleKey) {
-        let (name, icon, section) = module_info(key);
+        let (name, icon, _) = module_info(key);
         let Some(pref) = module_visibility_key(key) else {
             return;
         };
@@ -2631,17 +2736,14 @@ impl Form<'_> {
                 }
             }
         }
-        if let Some(section) = prefs::BAR_PAGE.sections.iter().find(|s| s.title == section) {
-            self.heading("Options");
-            self.settings(section.rows);
-        }
+        self.titled_settings("Options", &module_rows(key));
     }
 
     fn choices(&mut self, row: PrefRow) {
         let PrefControl::Choice { key, options } = row.control else {
             return;
         };
-        let current = prefs::current_choice_with(self.look, self.prefs, key).unwrap_or_default();
+        let current = shell_prefs::current_choice_with(self.look, self.prefs, key).unwrap_or_default();
         for option in options {
             let r = self.take(56.0, 6.0);
             if !self.visible(r) {
@@ -3107,5 +3209,37 @@ impl App {
         }
         self.dirty_settings = true;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_edit_panel_setting_exists_in_the_schema() {
+        for (page, groups) in [
+            (Page::Bar, BAR_STYLE_GROUPS),
+            (Page::Bar, BAR_BEHAVIOR_GROUPS),
+            (Page::Dock, DOCK_STYLE_GROUPS),
+            (Page::Dock, DOCK_BEHAVIOR_GROUPS),
+        ] {
+            for (title, keys) in groups {
+                let found: Vec<_> = group_rows(page, keys)
+                    .iter()
+                    .map(|row| row.control.key())
+                    .collect();
+                assert_eq!(found, *keys, "{title}");
+            }
+        }
+    }
+
+    #[test]
+    fn modules_with_a_settings_page_offer_options() {
+        for (key, name, _, page) in MODULES {
+            if !page.is_empty() || *key == FullModuleKey::Apps {
+                assert!(!module_rows(*key).is_empty(), "{name}");
+            }
+        }
     }
 }

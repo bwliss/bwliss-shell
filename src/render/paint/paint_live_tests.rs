@@ -2294,6 +2294,7 @@ fn tray_icons_mode_highlights_menu_open_and_anchors_two_line_tooltip() {
         title: "Alpha".to_owned(),
         detail: Some("Syncing".to_owned()),
         slot: Some(0),
+        app: None,
         alpha: 1.0,
         scale: 1.0,
         y_offset: 0.0,
@@ -2493,4 +2494,72 @@ fn title_only_rows_and_search_results_use_compact_heights() {
         .expect("dock style search hit");
     assert_eq!(row.description, "");
     assert_eq!(row.rect.h, 52.0);
+}
+
+#[test]
+fn bar_apps_get_one_target_each_and_leave_room_for_other_modules() {
+    let app = |running, focused| BarApp {
+        name: "App".to_owned(),
+        icon: None,
+        running,
+        focused,
+    };
+    for style in ["full", "island", "notch"] {
+        let json = format!("{{\"barStyle\":\"{style}\",\"showApps\":true}}");
+        let look = LookConfig::from_json(json.as_bytes(), None);
+        let mut model = live_full_model();
+
+        let button = full_bar_layout(&model, &look, 0.0, None);
+        assert!(button.apps.is_some() && button.apps_slots.is_empty());
+
+        model.apps = vec![app(true, true), app(true, false), app(false, false)];
+        let layout = full_bar_layout(&model, &look, 0.0, None);
+        let module = layout.apps.unwrap();
+        assert_eq!(layout.apps_slots.len(), 3, "{style}");
+        for (index, slot) in layout.apps_slots.iter().enumerate() {
+            assert!(slot.x >= module.x && slot.right() <= module.right() + 0.01);
+            assert_eq!(
+                bar_hit_with_look(&model, slot.cx(), slot.cy(), &look),
+                Some(BarHit::App(index)),
+                "{style}"
+            );
+        }
+        assert_eq!(
+            bar_hit_with_look(&model, module.x + 1.0, module.cy(), &look),
+            Some(BarHit::App(0))
+        );
+        assert_eq!(
+            bar_hit_with_look(&model, module.right() - 1.0, module.cy(), &look),
+            Some(BarHit::App(2))
+        );
+
+        model.apps = vec![app(true, false); 200];
+        let crowded = full_bar_layout(&model, &look, 0.0, None);
+        assert!(crowded.apps.unwrap().w <= model.width * 0.4 + 0.01);
+        assert!(!crowded.apps_slots.is_empty());
+    }
+}
+
+#[test]
+fn bar_corner_radius_defaults_to_the_shared_look_and_caps_at_a_pill() {
+    let look = live_look_with_style("island");
+    let mut model = live_full_model();
+    let radius = |model: &BarModel| {
+        full_bar_layout(model, &look, 0.0, None).placements[0].radius
+    };
+    assert_eq!(radius(&model), look.bar_pill_radius());
+    model.corner_radius = 0.0;
+    assert_eq!(radius(&model), 0.0);
+    model.corner_radius = 1000.0;
+    assert!(radius(&model) <= look.full_strip_height() * 0.5 + 0.5);
+}
+
+#[test]
+fn dragged_bar_apps_snap_to_the_nearest_slot() {
+    let slot = |index: usize| Rect::new(100.0 + index as f32 * 30.0, 0.0, 30.0, 35.0);
+    let slots = [slot(0), slot(1), slot(2)];
+    assert_eq!(nearest_app_slot(&slots, -500.0), Some(0));
+    assert_eq!(nearest_app_slot(&slots, 145.0), Some(1));
+    assert_eq!(nearest_app_slot(&slots, 5000.0), Some(2));
+    assert_eq!(nearest_app_slot(&[], 100.0), None);
 }

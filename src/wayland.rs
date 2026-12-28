@@ -153,7 +153,7 @@ use crate::render::paint::{
     BarClock, BarHit, BarMedia, BarModel, BarMotion, BarStatus, BarTip, BarTrayItem, DockAnim,
     DockEntry, DockHit, DockLayout, DockModel, DockMotion, DockTip, LauncherHit, LauncherModel,
     LauncherMotion, LauncherRow, Rect, SettingsHit, SettingsModel, SettingsMotion, SettingsPage,
-    DOCK_EXCLUSIVE_ZONE, DOCK_SURFACE_HEIGHT, SETTINGS_DEFAULT_H, SETTINGS_DEFAULT_W,
+    dock_exclusive_zone, DOCK_SURFACE_HEIGHT, SETTINGS_DEFAULT_H, SETTINGS_DEFAULT_W,
     SETTINGS_MIN_H, SETTINGS_MIN_W,
 };
 use crate::render::{text_vcenter, FontFamily, RenderOutcome, Renderer, Scene, SurfaceTarget};
@@ -541,6 +541,8 @@ pub fn run_with_shared_vulkan(
             pressed: None,
             tooltip: glint::widgets::TooltipTracker::new(),
             tip_motion: None,
+            tip_app: None,
+            drag_app: None,
             media_play_hover: false,
             media_play_pressed: false,
             media_prev_hover: false,
@@ -689,6 +691,7 @@ pub fn run_with_shared_vulkan(
         dirty_dock_visualiser: false,
         dock_error_log: None,
         dock_snapshot_log: None,
+        dock_running_order: Vec::new(),
         dock_legacy_logged: false,
         dock_render_error: None,
         dock_menu: None,
@@ -1172,6 +1175,8 @@ pub struct App {
     dirty_dock_visualiser: bool,
     dock_error_log: Option<String>,
     dock_snapshot_log: Option<String>,
+    /// Dragged order of apps that are running but not pinned.
+    dock_running_order: Vec<String>,
     dock_legacy_logged: bool,
     dock_render_error: Option<String>,
     dock_menu: Option<DockMenuSurface>,

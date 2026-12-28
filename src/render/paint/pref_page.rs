@@ -2,8 +2,9 @@
 //! Generic Configure System page renderer for declarative.
 
 use crate::render::icon_vcenter;
+use bwliss_shell::shell_prefs::{current_value, gate_reason_with};
 use bwliss_shell::prefs_schema::{
-    gate_open_with, gate_reason_with, glass, CurrentValue, EasingValue, PrefChoice, PrefControl,
+    gate_open_with, glass, CurrentValue, EasingValue, PrefChoice, PrefControl,
     PrefPage, PrefRow, PrefSection, PrefSectionLayout,
 };
 
@@ -296,7 +297,7 @@ fn easing_value_of(model: &SettingsModel, control: PrefControl) -> EasingValue {
     else {
         return EasingValue::Curve([0.0, 0.0, 1.0, 1.0]);
     };
-    match control.current_with(&model.pref_look, &model.pref_extra) {
+    match current_value(control, &model.pref_look, &model.pref_extra) {
         CurrentValue::Choice(text) => EasingValue::parse(&text).unwrap_or_else(|| {
             if text.starts_with("spring") {
                 EasingValue::Spring {
@@ -1157,9 +1158,7 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
                 key: "glassAmount", ..
             } => row_layout.glass_hit(x, y),
             PrefControl::Number { key, min, .. } if row_layout.control.prefers_stepper() => {
-                let current = row_layout
-                    .control
-                    .current_with(&model.pref_look, &model.pref_extra)
+                let current = current_value(row_layout.control, &model.pref_look, &model.pref_extra)
                     .as_number()
                     .unwrap_or(min);
                 let _ = key;
@@ -1198,7 +1197,7 @@ fn control_value(model: &SettingsModel, key: &'static str, control: PrefControl)
         {
             CurrentValue::Number(*value)
         }
-        _ => control.current_with(&model.pref_look, &model.pref_extra),
+        _ => current_value(control, &model.pref_look, &model.pref_extra),
     }
 }
 
@@ -2254,9 +2253,7 @@ pub fn paint_font_dropdown(
     let Some(panel) = &row.font_panel else {
         return;
     };
-    let current_raw = row
-        .control
-        .current_with(&model.pref_look, &model.pref_extra)
+    let current_raw = current_value(row.control, &model.pref_look, &model.pref_extra)
         .as_choice();
     let current = bwliss_shell::prefs_schema::pref_dropdown_options_for_key(dropdown.key)
         .and_then(|opts| opts.iter().find(|opt| opt.value == current_raw))

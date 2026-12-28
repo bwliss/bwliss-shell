@@ -13,6 +13,7 @@ pub use bwliss_core::ipc;
 pub use bwliss_core::kit;
 pub use glint::icons;
 pub mod launcher;
+pub mod shell_prefs;
 pub use configure_system::defaults;
 pub use configure_system::health;
 pub use configure_system::keybinds;

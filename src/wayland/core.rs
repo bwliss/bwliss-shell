@@ -301,7 +301,7 @@ impl App {
                                 }
                             }
                             bwliss_shell::prefs_schema::PrefControl::Choice { key, options } => {
-                                let cur = bwliss_shell::prefs_schema::current_choice_with(
+                                let cur = bwliss_shell::shell_prefs::current_choice_with(
                                     &self.look,
                                     &self.prefs.extra,
                                     key,

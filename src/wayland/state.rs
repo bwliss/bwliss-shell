@@ -15,6 +15,8 @@ pub struct BarState {
 
     pub tooltip: glint::widgets::TooltipTracker,
     pub tip_motion: Option<glint::widgets::TooltipMotion>,
+    pub tip_app: Option<usize>,
+    pub drag_app: Option<AppDrag>,
     pub media_play_hover: bool,
     pub media_play_pressed: bool,
     pub media_prev_hover: bool,
@@ -299,11 +301,31 @@ pub fn apply_dock_pointer(
 }
 
 #[derive(Clone, Debug)]
-pub struct DockPinDrag {
+/// An app being dragged in the dock or the bar.
+pub struct AppDrag {
     pub key: String,
     pub start_x: f32,
     pub current_x: f32,
     pub active: bool,
+}
+
+impl AppDrag {
+    /// How far the pointer travels before a press becomes a drag.
+    const THRESHOLD: f32 = 8.0;
+
+    pub fn new(key: String, x: f32) -> Self {
+        Self {
+            key,
+            start_x: x,
+            current_x: x,
+            active: false,
+        }
+    }
+
+    pub fn follow(&mut self, x: f32) {
+        self.current_x = x;
+        self.active |= (x - self.start_x).abs() > Self::THRESHOLD;
+    }
 }
 
 pub struct DockMenuSurface {
@@ -395,7 +417,7 @@ pub struct DockSurface {
     pub dynamic_wanted_at: Option<Instant>,
     pub dynamic_hidden: bool,
     pub leave_at: Option<Instant>,
-    pub drag_pin: Option<DockPinDrag>,
+    pub drag_app: Option<AppDrag>,
 }
 
 pub struct WidgetRuntime {

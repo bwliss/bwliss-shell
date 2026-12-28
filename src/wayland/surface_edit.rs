@@ -894,11 +894,11 @@ pub(super) fn paint_marks(scene: &mut Scene, marks: &Marks, theme: &ThemePalette
 }
 
 fn is_surface_preference(key: &str) -> bool {
-    use bwliss_shell::prefs_schema::{BAR_PAGE, DOCK_PAGE};
+    use bwliss_shell::shell_prefs::{BAR_PAGE, DOCK_PAGE};
     key.starts_with("bar")
         || key.starts_with("dock")
         || key.starts_with("show")
-        || [BAR_PAGE, DOCK_PAGE]
+        || [&BAR_PAGE, &DOCK_PAGE]
             .iter()
             .flat_map(|page| page.sections)
             .flat_map(|section| section.rows)

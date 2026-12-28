@@ -2058,7 +2058,7 @@ impl App {
         let dock_dragging = self
             .dock_surface
             .as_ref()
-            .and_then(|dock| dock.drag_pin.as_ref())
+            .and_then(|dock| dock.drag_app.as_ref())
             .is_some_and(|drag| drag.active);
         let menu_open = self.dock_menu.as_ref().is_some_and(|menu| !menu.closing);
         if self

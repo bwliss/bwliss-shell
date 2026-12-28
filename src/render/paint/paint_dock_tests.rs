@@ -10,7 +10,7 @@ fn dock_layout_fits_many_items_at_supported_output_widths() {
     let look = LookConfig::default();
     assert_eq!(entries.len(), 15);
     assert_eq!(DOCK_SURFACE_HEIGHT, 112.0);
-    assert!((75.0..=84.0).contains(&DOCK_EXCLUSIVE_ZONE));
+    assert!((75.0..=84.0).contains(&dock_exclusive_zone(&look)));
     for width in [720.0_f32, 960.0, 1280.0, 1920.0] {
         let layout = dock_layout_look(width, DOCK_SURFACE_HEIGHT, &entries, &look);
         assert_eq!(layout.item_count, 15, "width {width}");
@@ -1137,4 +1137,20 @@ fn dock_icon_tint_matches_primary_in_light_and_dark_mode() {
         let palette = Palette::from_theme_with_glass(&theme, look.glass_alpha);
         assert_eq!(dock_icon_tint_color(&palette, 1.0), palette.primary);
     }
+}
+
+#[test]
+fn dock_reserved_space_follows_its_size_and_margin() {
+    let mut look = LookConfig::default();
+    look.dock.auto_hide = false;
+    let base = dock_exclusive_zone(&look);
+    look.dock.bottom_margin += 20.0;
+    assert_eq!(dock_exclusive_zone(&look), base + 20.0);
+    look.dock.icon_size += 10.0;
+    assert_eq!(dock_exclusive_zone(&look), base + 30.0);
+    look.dock.auto_hide = true;
+    assert_eq!(dock_exclusive_zone(&look), 0.0);
+    look.dock.auto_hide = false;
+    look.dock.enabled = false;
+    assert_eq!(dock_exclusive_zone(&look), 0.0);
 }
