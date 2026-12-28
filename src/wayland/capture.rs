@@ -1785,6 +1785,12 @@ impl App {
             Ok(path) => {
                 self.screenshot_error = None;
                 atomical::log_prod!("Bwliss: screenshot saved: {}", path.display());
+                if self.screenshot_settings.shot_auto_copy {
+                    let runner = screenshot::SystemCommandRunner;
+                    if let Err(err) = screenshot::CommandRunner::copy_png(&runner, &path) {
+                        self.log_screenshot_error(format!("clipboard copy failed: {err}"));
+                    }
+                }
                 let entry = screenshot::FrozenImage::load_png(&path).ok().map(|image| {
                     screenshot::ShotCardEntry {
                         path: path.clone(),
@@ -1999,6 +2005,7 @@ impl App {
                 } else {
                     let mut close_colour_overlay = false;
                     let mut picked_colour: Option<[u8; 3]> = None;
+                    let mut chosen = None;
                     let colour_or_text = {
                         let Some(surface) = self.screenshot.as_mut() else {
                             return;
@@ -2015,7 +2022,7 @@ impl App {
                                 surface.state.notify_error("No colour under the pointer");
                             }
                         } else {
-                            surface.state.pointer_up_with_modifiers(x, y, mods);
+                            chosen = surface.state.stage_release_with_modifiers(x, y, mods);
                         }
                         surface.state.mode == screenshot::OverlayMode::Text
                             && surface.state.has_selection()
@@ -2029,6 +2036,9 @@ impl App {
                     if close_colour_overlay {
                         self.destroy_screenshot_surface();
                         return;
+                    }
+                    if let Some(action) = chosen {
+                        self.activate_screenshot_action(action);
                     }
                     if colour_or_text {
                         self.ocr_screenshot();
