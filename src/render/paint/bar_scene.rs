@@ -683,6 +683,10 @@ fn paint_media_play(
 }
 
 pub fn module_hovered(key: FullModuleKey, model: &BarModel) -> bool {
+    // Single apps draw their own highlight.
+    if matches!(model.hover, Some(BarHit::App(_))) {
+        return false;
+    }
     super::bar_layout::hovered_module(model.hover) == Some(key)
 }
 
@@ -728,7 +732,7 @@ pub fn module_wash_alpha(key: FullModuleKey, model: &BarModel, anim: &BarAnim) -
 }
 
 pub fn module_radii(placement: &ModulePlacement, look: &LookConfig) -> [f32; 4] {
-    let base = look.bar_pill_radius().max(0.0);
+    let base = placement.radius;
     let notch = look.bar.style == "notch";
     [
         if notch || placement.join_left {
@@ -924,6 +928,105 @@ pub fn paint_pill_backdrops(
                 h,
                 w * 0.5,
                 with_alpha(palette.on_surface, 0.14),
+            );
+        }
+    }
+}
+
+fn paint_bar_apps(
+    scene: &mut Scene,
+    palette: &Palette,
+    model: &BarModel,
+    look: &LookConfig,
+    layout: &FullBarLayout,
+) {
+    let metrics = full_apps_metrics(look, layout.width, model.apps.len());
+    let drag = model.app_drag;
+    let is_dragged = |index: usize| drag.is_some_and(|drag| drag.index == index);
+    let mut order: Vec<usize> = (0..layout.apps_slots.len().min(model.apps.len())).collect();
+    // The dragged app is painted last, above its neighbours.
+    order.sort_by_key(|index| is_dragged(*index));
+    for index in order {
+        let app = &model.apps[index];
+        let mut slot = layout.apps_slots[index];
+        let dragged = is_dragged(index);
+        if let (true, Some(drag), Some(module)) = (dragged, drag, layout.apps) {
+            let limit = (module.right() - slot.w).max(module.x);
+            slot.x = (drag.x - slot.w * 0.5).clamp(module.x, limit);
+        }
+        let hit = Some(BarHit::App(index));
+        let pressed = model.pressed == hit && !dragged;
+        let highlight =
+            glint::widgets::slot_state_layer_opacity(model.hover == hit, pressed, false);
+        if highlight > 0.0 {
+            let w = (slot.w - look.dp(2.0)).max(1.0);
+            let h = (slot.h - look.dp(6.0)).max(1.0);
+            glint::widgets::state_layer(
+                scene,
+                Rect::new(slot.cx() - w * 0.5, slot.cy() - h * 0.5, w, h),
+                [look.rad(10.0).min(h * 0.5); 4],
+                palette.on_surface,
+                highlight,
+            );
+        }
+
+        let icon = metrics.icon
+            * if dragged {
+                1.08
+            } else if pressed {
+                0.9
+            } else {
+                1.0
+            };
+        let (x, y) = (slot.cx() - icon * 0.5, slot.cy() - icon * 0.5);
+        if let Some(asset) = &app.icon {
+            scene.image(x, y, icon, icon, Arc::clone(asset), 1.0);
+            if look.dock.icon_tint_master && look.dock.bar_icon_tint {
+                scene.tint_last_image(
+                    super::dock_icon_tint_color(palette, look.dock.icon_tint_amount),
+                    look.dock.icon_tint_amount,
+                    look.dock.icon_tint_mono,
+                );
+            }
+        } else {
+            scene.round_rect(
+                x,
+                y,
+                icon,
+                icon,
+                look.rad(8.0).min(icon * 0.5),
+                palette.container_highest,
+            );
+            let size = icon * 0.5;
+            scene.text_anchored(
+                slot.cx(),
+                text_vcenter(slot.cy(), size),
+                super::dock_monogram(&app.name),
+                size,
+                600,
+                palette.primary,
+                FontFamily::Sans,
+                TextAnchor::Center,
+            );
+        }
+
+        if app.running && look.dock.show_indicators {
+            let h = look.dp(3.0).max(1.0);
+            let w = if app.focused { look.dp(12.0) } else { h };
+            let inset = look.dp(1.0);
+            // A bottom bar is mirrored after painting, so start from its other edge.
+            let y = if look.bar.position == "bottom" {
+                slot.y + inset
+            } else {
+                slot.bottom() - inset - h
+            };
+            scene.round_rect(
+                slot.cx() - w * 0.5,
+                y,
+                w,
+                h,
+                h * 0.5,
+                super::dock_indicator_color(palette, look),
             );
         }
     }
@@ -1954,7 +2057,9 @@ pub fn paint_full_bar(
             0.0
         }
     };
-    if let Some(rect) = layout.apps {
+    if !layout.apps_slots.is_empty() {
+        paint_bar_apps(scene, palette, model, look, &layout);
+    } else if let Some(rect) = layout.apps {
         let alpha = module_hover(BarHit::Apps);
         if full && alpha > 0.0 {
             scene.round_rect(
@@ -2173,8 +2278,10 @@ pub fn paint_full_bar(
         if let Some(tip) = &model.tip {
             if !tip.title.trim().is_empty() {
                 let anchor_cx = tip
-                    .slot
-                    .and_then(|slot| layout.tray_slots.get(slot).map(|rect| rect.cx()))
+                    .app
+                    .and_then(|app| layout.apps_slots.get(app))
+                    .or_else(|| tip.slot.and_then(|slot| layout.tray_slots.get(slot)))
+                    .map(|rect| rect.cx())
                     .or_else(|| layout.tray.map(|rect| rect.cx()));
                 if let Some(center_x) = anchor_cx {
                     let mut tip_style =

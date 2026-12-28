@@ -306,6 +306,7 @@ fn write_settings_overhaul_proofs_when_requested() {
         ("appearance", SettingsPage::Appearance, 0.0f32),
         ("bar", SettingsPage::Bar, 0.0),
         ("bar-scrolled", SettingsPage::Bar, 520.0),
+        ("bar-shape", SettingsPage::Bar, 2200.0),
         ("windows", SettingsPage::Windows, 0.0),
         ("power", SettingsPage::Power, 0.0),
     ] {
@@ -330,5 +331,67 @@ fn write_settings_overhaul_proofs_when_requested() {
             .render_to_image(&composed, 1180, 800)
             .expect("settings overhaul offscreen render");
         let _ = image.save_png(dir.join(format!("settings-{slug}.png")));
+    }
+}
+
+#[test]
+fn write_bar_customization_proofs_when_requested() {
+    let Some(dir) = std::env::var_os("BWLISS_PROOF_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let mut renderer = match Renderer::new_embedded() {
+        Ok(renderer) => renderer,
+        Err(err) => {
+            eprintln!("skip bar proof capture: renderer unavailable: {err}");
+            return;
+        }
+    };
+    renderer.set_font_family("Allo Variable");
+    for (name, style, position, radius) in [
+        ("full-bottom", "full", "bottom", 18.0),
+        ("island-square", "island", "top", 4.0),
+        ("island-default", "island", "top", 18.0),
+        ("notch-top", "notch", "top", 10.0),
+        ("island-drag", "island", "top", 18.0),
+    ] {
+        let json = format!(
+            "{{\"barStyle\":\"{style}\",\"barPosition\":\"{position}\",\"showApps\":true,\"showStart\":true,\"showPower\":true}}"
+        );
+        let look = LookConfig::from_json(json.as_bytes(), None);
+        let mut model = live_full_model();
+        model.corner_radius = radius;
+        model.apps = ["Files", "Web", "Terminal", "Music", "Settings"]
+            .iter()
+            .enumerate()
+            .map(|(index, app)| BarApp {
+                name: (*app).to_owned(),
+                icon: None,
+                running: index < 3,
+                focused: index == 1,
+            })
+            .collect();
+        model.hover = Some(BarHit::App(2));
+        if name == "island-drag" {
+            let slots = full_bar_layout(&model, &look, 0.0, None).apps_slots;
+            model.app_drag = Some(BarAppDrag {
+                index: 2,
+                x: slots[2].cx() + 11.0,
+            });
+        }
+        let bar = bar_scene_animated_with_look(
+            &model,
+            &ThemePalette::default(),
+            &BarAnim::snap_with_look(&model, &look),
+            &look,
+        );
+        let mut scene = Scene::new([0.35, 0.4, 0.45, 1.0]);
+        scene.append_transformed(&bar, (0.0, 0.0), 1.0);
+        let height = bar_surface_metrics(&look).layer_height.ceil() as u32;
+        let image = renderer
+            .render_to_image(&scene, model.width as u32, height)
+            .expect("bar customization offscreen render");
+        let _ = image.save_png(dir.join(format!("bar-{name}.png")));
     }
 }

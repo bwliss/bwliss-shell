@@ -63,6 +63,66 @@ pub struct DockItem {
     pub windows: Vec<KitClient>,
 }
 
+/// Where a dragged app lands among the visible apps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DockMove {
+    pub to: usize,
+    /// The app was only running and was dropped among the pinned ones.
+    pub pin: bool,
+}
+
+/// Plans moving the app at `from` onto slot `to`. `pinned` lists the visible
+/// apps, pinned ones first. Pinned apps stay in the pinned group.
+pub fn plan_dock_move(pinned: &[bool], from: usize, to: usize) -> Option<DockMove> {
+    let from_pinned = *pinned.get(from)?;
+    let pinned_count = pinned.iter().filter(|pinned| **pinned).count();
+    let last = if from_pinned {
+        pinned_count - 1
+    } else {
+        pinned.len() - 1
+    };
+    let to = to.min(last);
+    (to != from).then_some(DockMove {
+        to,
+        pin: !from_pinned && to < pinned_count,
+    })
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+
+    const APPS: [bool; 5] = [true, true, true, false, false];
+
+    #[test]
+    fn pinned_apps_move_within_the_pinned_group() {
+        let at = |to| Some(DockMove { to, pin: false });
+        assert_eq!(plan_dock_move(&APPS, 2, 0), at(0));
+        assert_eq!(plan_dock_move(&APPS, 0, 1), at(1));
+        assert_eq!(plan_dock_move(&APPS, 0, 4), at(2));
+        assert_eq!(plan_dock_move(&APPS, 2, 4), None);
+    }
+
+    #[test]
+    fn running_apps_reorder_or_get_pinned() {
+        assert_eq!(
+            plan_dock_move(&APPS, 3, 4),
+            Some(DockMove { to: 4, pin: false })
+        );
+        assert_eq!(
+            plan_dock_move(&APPS, 4, 1),
+            Some(DockMove { to: 1, pin: true })
+        );
+    }
+
+    #[test]
+    fn staying_put_or_unknown_apps_do_nothing() {
+        assert_eq!(plan_dock_move(&APPS, 1, 1), None);
+        assert_eq!(plan_dock_move(&APPS, 9, 0), None);
+        assert_eq!(plan_dock_move(&[], 0, 0), None);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DockAction {
 

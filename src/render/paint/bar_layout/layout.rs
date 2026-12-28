@@ -341,6 +341,7 @@ pub struct ModulePlacement {
     pub join_right: bool,
     pub meet_left: bool,
     pub meet_right: bool,
+    pub radius: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -428,6 +429,36 @@ pub fn full_tray_metrics(look: &LookConfig, count: usize) -> FullTrayMetrics {
         more_w,
         horizontal_padding,
         module_w,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FullAppsMetrics {
+    pub icon: f32,
+    pub slot: f32,
+    pub padding: f32,
+    pub shown: usize,
+    pub module_w: f32,
+}
+
+/// Sizes the app row, dropping trailing apps before it crowds out other modules.
+pub fn full_apps_metrics(look: &LookConfig, bar_width: f32, count: usize) -> FullAppsMetrics {
+    const MAX_BAR_SHARE: f32 = 0.4;
+    let height = look.full_strip_height();
+    let icon = look
+        .bar_dp(22.0)
+        .min(height - look.dp(12.0))
+        .max(look.dp(12.0));
+    let slot = icon + look.bar_dp(8.0);
+    let padding = look.bar_dp(6.0);
+    let room = (bar_width * MAX_BAR_SHARE - padding * 2.0).max(slot);
+    let shown = count.min((room / slot).floor() as usize);
+    FullAppsMetrics {
+        icon,
+        slot,
+        padding,
+        shown,
+        module_w: padding * 2.0 + shown as f32 * slot,
     }
 }
 
@@ -669,10 +700,13 @@ pub fn full_bar_layout_with_growth(
     } else {
         0.0
     };
-    let apps_w = if look.bar.show_apps {
-        height.max(look.bar_dp(28.0))
-    } else {
-        0.0
+    let pill_radius = bar_corner_radius_px(look, model.corner_radius);
+    let apps_metrics = (look.bar.show_apps && !model.apps.is_empty())
+        .then(|| full_apps_metrics(look, width, model.apps.len()));
+    let apps_w = match apps_metrics {
+        Some(metrics) => metrics.module_w,
+        None if look.bar.show_apps => height.max(look.bar_dp(28.0)),
+        None => 0.0,
     };
     let privacy_w = if look.bar.show_privacy && model.privacy_active {
         height.max(look.bar_dp(28.0))
@@ -752,6 +786,7 @@ pub fn full_bar_layout_with_growth(
                 join_right: joined_after(look, list, widths, index),
                 meet_left: false,
                 meet_right: false,
+                radius: pill_radius,
             });
         }
     };
@@ -875,7 +910,6 @@ pub fn full_bar_layout_with_growth(
                 if reach <= 0.0 {
                     continue;
                 }
-                let pill_radius = look.bar_pill_radius();
                 let far = if left {
                     if placement.join_left || placement.meet_left {
                         0.0
@@ -1008,6 +1042,18 @@ pub fn full_bar_layout_with_growth(
         Vec::new()
     };
 
+    let apps_slots = match (apps, apps_metrics) {
+        (Some(rect), Some(metrics)) => (0..metrics.shown)
+            .map(|index| Rect {
+                x: rect.x + metrics.padding + index as f32 * metrics.slot,
+                y: rect.y,
+                w: metrics.slot,
+                h: rect.h,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+
     let system_parts = if let Some(sys_rect) = system {
         let content_x = sys_rect.x + look.bar_dp(16.0);
         let cy = sys_rect.y + sys_rect.h * 0.5;
@@ -1046,6 +1092,7 @@ pub fn full_bar_layout_with_growth(
         system,
         window,
         apps,
+        apps_slots,
         privacy,
         power,
         metrics,
@@ -1097,6 +1144,13 @@ pub fn placement_hit_rect(placement: &ModulePlacement, look: &LookConfig) -> Rec
     }
 }
 
+/// The app slot under `x`; positions past either end give the end slot.
+pub fn nearest_app_slot(slots: &[Rect], x: f32) -> Option<usize> {
+    let first = slots.first()?;
+    let index = ((x - first.x) / first.w.max(1.0)).floor().max(0.0) as usize;
+    Some(index.min(slots.len() - 1))
+}
+
 pub fn bar_hit_with_look(model: &BarModel, x: f32, y: f32, look: &LookConfig) -> Option<BarHit> {
     if !look.bar.enabled {
         return None;
@@ -1137,7 +1191,10 @@ pub fn bar_hit_with_look(model: &BarModel, x: f32, y: f32, look: &LookConfig) ->
                 })
                 .map_or(BarHit::System, |_| BarHit::KeyboardLayout),
             FullModuleKey::Window => BarHit::Window,
-            FullModuleKey::Apps => BarHit::Apps,
+            FullModuleKey::Apps if layout.apps_slots.is_empty() => BarHit::Apps,
+            FullModuleKey::Apps => {
+                nearest_app_slot(&layout.apps_slots, x).map_or(BarHit::Apps, BarHit::App)
+            }
             FullModuleKey::Privacy => BarHit::Privacy,
             FullModuleKey::Power => BarHit::Power,
         });

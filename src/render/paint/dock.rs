@@ -31,7 +31,16 @@ pub const DOCK_SEPARATOR_WIDTH: f32 = 3.0;
 #[allow(dead_code)]
 pub const DOCK_ICON_RASTER: u32 = 96;
 
-pub const DOCK_EXCLUSIVE_ZONE: f32 = 80.0;
+/// Space between the dock and the windows above it.
+const DOCK_WINDOW_GAP: f32 = 6.0;
+
+/// Screen space the dock reserves, following its size and distance from the edge.
+pub fn dock_exclusive_zone(look: &LookConfig) -> f32 {
+    if !look.dock.enabled || look.dock.auto_hide {
+        return 0.0;
+    }
+    look.dock_bottom_margin_px() + look.dock_shell_height() + look.dp(DOCK_WINDOW_GAP)
+}
 
 pub const DOCK_MAGNIFY_ENERGY_SECS: f32 = 0.240;
 

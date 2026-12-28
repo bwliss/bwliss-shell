@@ -2,6 +2,7 @@
 //! Dock surface, pin preferences, icon cache, menu and pointer.
 
 use super::*;
+use bwliss_shell::dock::{plan_dock_move, DockMove};
 
 pub(super) fn dock_visualiser_should_show(enabled: bool, has_desktop_widget: bool) -> bool {
     enabled && !has_desktop_widget
@@ -133,11 +134,7 @@ impl App {
         layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
         layer.set_size(0, surface_h);
         layer.set_margin(0, 0, 0, 0);
-        layer.set_exclusive_zone(if self.look.dock.auto_hide {
-            0
-        } else {
-            DOCK_EXCLUSIVE_ZONE as i32
-        });
+        layer.set_exclusive_zone(dock_exclusive_zone(&self.look) as i32);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.commit();
 
@@ -199,7 +196,7 @@ impl App {
             dynamic_wanted_at: None,
             dynamic_hidden: false,
             leave_at: None,
-            drag_pin: None,
+            drag_app: None,
         });
         self.dirty_dock = false;
         Ok(())
@@ -955,71 +952,87 @@ impl App {
                         .unwrap_or(order.len() + *index),
                 )
             } else {
-                (1usize, *index)
+                (
+                    1usize,
+                    self.dock_running_order
+                        .iter()
+                        .position(|key| key == &item.key)
+                        .unwrap_or(self.dock_running_order.len() + *index),
+                )
             }
         });
         indexed.into_iter().map(|(_, item)| item).collect()
     }
 
-    pub(super) fn dock_reorder_pinned(&mut self, dragged_key: &str, target_key: Option<&str>) {
-        let mut pinned_keys: Vec<String> = self
-            .dock_items
-            .iter()
-            .filter(|item| item.pinned)
+    /// Where dropping the app `key` on visible slot `to` would move it.
+    pub(super) fn plan_app_move(&self, key: &str, to: usize) -> Option<(usize, DockMove)> {
+        let from = self.visible_dock_items().position(|item| item.key == key)?;
+        let pinned: Vec<bool> = self.visible_dock_items().map(|item| item.pinned).collect();
+        Some((from, plan_dock_move(&pinned, from, to)?))
+    }
+
+    /// Moves an app in the order shared by the dock and the bar.
+    pub(super) fn move_dock_app(&mut self, key: &str, to: usize) {
+        let Some((from, plan)) = self.plan_app_move(key, to) else {
+            return;
+        };
+        let mut keys: Vec<String> = self
+            .visible_dock_items()
             .map(|item| item.key.clone())
             .collect();
-        let Some(from) = pinned_keys.iter().position(|key| key == dragged_key) else {
-            return;
-        };
-        let to = target_key
-            .and_then(|key| pinned_keys.iter().position(|candidate| candidate == key))
-            .unwrap_or_else(|| pinned_keys.len().saturating_sub(1));
-        if from == to {
-            return;
+        if plan.pin {
+            let index = self.dock_items.iter().position(|item| item.key == key);
+            if let Some(index) = index {
+                self.dock_pin_item(index);
+            }
+            // Apps without a launch command cannot be pinned.
+            if !self
+                .dock_items
+                .iter()
+                .any(|item| item.key == key && item.pinned)
+            {
+                return;
+            }
         }
-        let key = pinned_keys.remove(from);
-        let insert = if from < to {
-            to.min(pinned_keys.len())
-        } else {
-            to.min(pinned_keys.len())
-        };
-        pinned_keys.insert(insert, key);
-        self.save_look_preference(
-            "dockPinnedOrder",
-            serde_json::Value::Array(
-                pinned_keys
-                    .iter()
-                    .cloned()
-                    .map(serde_json::Value::String)
-                    .collect(),
-            ),
-        );
+        let moved = keys.remove(from);
+        keys.insert(plan.to, moved);
+        self.dock_items.sort_by_key(|item| {
+            let position = keys.iter().position(|key| *key == item.key);
+            (!item.pinned, position.unwrap_or(usize::MAX))
+        });
 
-        let mut pinned_items: Vec<DockItem> = Vec::new();
-        let mut rest: Vec<DockItem> = Vec::new();
-        for item in self.dock_items.drain(..) {
-            if item.pinned {
-                pinned_items.push(item);
-            } else {
-                rest.push(item);
-            }
+        let (pinned, running): (Vec<&DockItem>, Vec<&DockItem>) =
+            self.dock_items.iter().partition(|item| item.pinned);
+        let pinned: Vec<String> = pinned.iter().map(|item| item.key.clone()).collect();
+        let running = running.iter().map(|item| item.key.clone()).collect();
+        self.dock_running_order = running;
+        if pinned != self.dock_pinned_order_pref() {
+            self.save_look_preference("dockPinnedOrder", pinned.into());
         }
-        let mut ordered = Vec::with_capacity(pinned_items.len());
-        for key in &pinned_keys {
-            if let Some(pos) = pinned_items.iter().position(|item| &item.key == key) {
-                ordered.push(pinned_items.remove(pos));
-            }
-        }
-        ordered.extend(pinned_items);
-        ordered.extend(rest);
-        self.dock_items = ordered;
-        self.motion.dock.pulse(dragged_key);
+
+        self.motion.dock.pulse(key);
         if let Some(dock) = self.dock_surface.as_mut() {
             dock.pointer.hover = None;
             dock.pointer.pressed = None;
-            dock.drag_pin = None;
+            dock.drag_app = None;
         }
         self.dirty_dock = true;
+        self.dirty_bar = true;
+    }
+
+    /// The visible app nearest to `x` in the dock, not counting the launcher.
+    fn dock_app_slot_at(&self, layout: &DockLayout, x: f32) -> Option<usize> {
+        let launcher = usize::from(!self.look.dock.hide_launcher);
+        layout
+            .slots
+            .iter()
+            .filter(|slot| slot.index >= launcher)
+            .min_by(|a, b| {
+                (a.icon.cx() - x)
+                    .abs()
+                    .total_cmp(&(b.icon.cx() - x).abs())
+            })
+            .map(|slot| slot.index - launcher)
     }
 
     pub(super) fn dock_unpin_key(&mut self, key: &str) {
@@ -1067,6 +1080,7 @@ impl App {
             }
         }
         if changed {
+            self.dirty_bar = true;
             self.sync_dock_icons();
             if let Some(dock) = self.dock_surface.as_mut() {
                 dock.pointer.hover = None;
@@ -1099,6 +1113,7 @@ impl App {
             }
             self.sync_dock_icons();
             self.dirty_dock = true;
+            self.dirty_bar = true;
             return;
         }
         let app_id = Self::dock_item_app_id(&item);
@@ -1154,6 +1169,7 @@ impl App {
         }
         self.sync_dock_icons();
         self.dirty_dock = true;
+        self.dirty_bar = true;
     }
 
     pub(super) fn apply_dock_snapshot(&mut self, items: Vec<DockItem>) {
@@ -1186,6 +1202,7 @@ impl App {
         self.dock_error_log = None;
         if visual_changed {
             self.sync_dock_icons();
+            self.dirty_bar = true;
             if let Some(dock) = self.dock_surface.as_mut() {
                 if dock.pointer.hover.is_some_and(|index| index >= len) {
                     dock.pointer.hover = None;
@@ -1480,53 +1497,29 @@ impl App {
             let active_drag = self
                 .dock_surface
                 .as_ref()
-                .and_then(|d| d.drag_pin.as_ref())
+                .and_then(|d| d.drag_app.as_ref())
                 .filter(|d| d.active);
             let mut render_model = model.clone();
             let mut dragged_entry_idx: Option<usize> = None;
             let mut dragged_orig_y = layout.panel.y + self.look.dp(8.0);
             if let Some(drag) = active_drag {
-                if let Some(from_idx) = render_model
-                    .entries
-                    .iter()
-                    .position(|e| e.key == drag.key && e.pinned)
-                {
+                let launcher = usize::from(!self.look.dock.hide_launcher);
+                let from_idx = render_model.entries.iter().position(|e| e.key == drag.key);
+                if let Some(from_idx) = from_idx {
                     if let Some(orig) = layout.slots.iter().find(|s| s.index == from_idx) {
                         dragged_orig_y = orig.icon.y;
                     }
-                    let pinned_positions: Vec<usize> = render_model
-                        .entries
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, e)| e.pinned)
-                        .map(|(i, _)| i)
-                        .collect();
-                    let target_idx = layout
-                        .slots
-                        .iter()
-                        .filter(|s| {
-                            render_model
-                                .entries
-                                .get(s.index)
-                                .is_some_and(|e| e.pinned)
-                        })
-                        .min_by(|a, b| {
-                            (a.icon.cx() - drag.current_x)
-                                .abs()
-                                .partial_cmp(&(b.icon.cx() - drag.current_x).abs())
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                        .map(|s| s.index)
-                        .filter(|idx| pinned_positions.contains(idx))
-                        .unwrap_or(from_idx);
-                    if target_idx != from_idx {
-                        let entry = render_model.entries.remove(from_idx);
-                        let insert_at = target_idx.min(render_model.entries.len());
-                        render_model.entries.insert(insert_at, entry);
-                        dragged_entry_idx = Some(insert_at);
-                    } else {
-                        dragged_entry_idx = Some(from_idx);
+                    let plan = self
+                        .dock_app_slot_at(&layout, drag.current_x)
+                        .and_then(|to| self.plan_app_move(&drag.key, to));
+                    let mut index = from_idx;
+                    if let Some((_, plan)) = plan {
+                        let mut entry = render_model.entries.remove(from_idx);
+                        entry.pinned |= plan.pin;
+                        index = plan.to + launcher;
+                        render_model.entries.insert(index, entry);
                     }
+                    dragged_entry_idx = Some(index);
                 }
             }
 
@@ -1563,6 +1556,23 @@ impl App {
                             self.look.dock.icon_tint_mono,
                         );
                     }
+                } else if let Some(entry) =
+                    dragged_entry_idx.and_then(|idx| render_model.entries.get(idx))
+                {
+                    let theme = self.motion.theme();
+                    let fill = theme_rgba(theme.surface_container_highest, 1.0);
+                    base.round_rect(lifted_x, lifted_y, lifted_s, lifted_s, r, fill);
+                    let size = lifted_s * 0.42;
+                    base.text_anchored(
+                        drag.current_x,
+                        text_vcenter(lifted_y + lifted_s * 0.5, size),
+                        bwliss_shell::render::paint::dock_monogram(&entry.name),
+                        size,
+                        600,
+                        theme_rgba(theme.primary, 1.0),
+                        FontFamily::Sans,
+                        crate::render::TextAnchor::Center,
+                    );
                 }
             }
             let slide = hide_progress.max(enabled_slide);
@@ -1907,11 +1917,7 @@ impl App {
         } else {
             y
         };
-        let mut menu_title: Option<(String, String)> = None;
-        let menu_key;
         let options = if !self.look.dock.hide_launcher && display_index == 0 {
-            menu_key = DOCK_LAUNCHER_KEY.to_owned();
-
             let toggle = |label: &str,
                           key: &'static str,
                           on: bool,
@@ -1968,105 +1974,110 @@ impl App {
         } else {
             let item_index =
                 display_index.saturating_sub(usize::from(!self.look.dock.hide_launcher));
-            let Some(item) = self
-                .dock_items
-                .iter()
-                .filter(|item| item.pinned || self.look.dock.show_running)
-                .nth(item_index)
-                .cloned()
-            else {
-                return;
-            };
-            menu_key = item.key.clone();
+            self.open_dock_app_menu(item_index, x, anchor_y);
+            return;
+        };
+        self.present_dock_menu(options, None, DOCK_LAUNCHER_KEY.to_owned(), x, anchor_y);
+    }
 
-            let window_count = item.windows.len();
-            if let Some(subtitle) = dock_window_count_detail(window_count) {
-                menu_title = Some((item.name.clone(), subtitle));
-            }
-            let mut options = Vec::new();
-            if item.pinned {
-                options.push(DockMenuChoice {
-                    label: "Unpin from Dock".to_owned(),
-                    action: DockMenuAction::Unpin(item.key.clone()),
-                    danger: false,
-                    icon: "keep_off",
-                    divider_before: false,
-                });
-            } else {
-                options.push(DockMenuChoice {
-                    label: "Pin to Dock".to_owned(),
-                    action: DockMenuAction::Pin { item_index },
-                    danger: false,
-                    icon: "keep",
-                    divider_before: false,
-                });
-            }
+    /// Pinned and running apps in the order the dock and the bar show them.
+    pub(super) fn visible_dock_items(&self) -> impl Iterator<Item = &DockItem> {
+        self.dock_items
+            .iter()
+            .filter(|item| item.pinned || self.look.dock.show_running)
+    }
 
-            let command = self
-                .dock
-                .pinned()
-                .iter()
-                .find(|pin| pin.id == item.key && !pin.command.is_empty())
-                .map(|pin| pin.command.clone());
-            if let Some(command) = command {
-                options.push(DockMenuChoice {
-                    label: "New Window".to_owned(),
-                    action: DockMenuAction::NewWindow(command),
-                    danger: false,
-                    icon: "open_in_new",
-                    divider_before: false,
-                });
-            }
-            if let Some(window) = item
-                .windows
-                .iter()
-                .find(|window| window.focused)
-                .or_else(|| item.windows.first())
-            {
-                options.push(DockMenuChoice {
-                    label: "Close Window".to_owned(),
-                    action: DockMenuAction::CloseWindow(window.id),
-                    danger: true,
-                    icon: "close",
-                    divider_before: true,
-                });
-            }
-            if window_count > 1 {
-                options.push(DockMenuChoice {
-                    label: format!("Close All ({window_count})"),
-                    action: DockMenuAction::CloseAll(item.windows.iter().map(|w| w.id).collect()),
-                    danger: true,
-                    icon: "close",
-                    divider_before: false,
-                });
-            }
-
-            if self.look.launcher.app_actions {
-                for (action_index, action) in self.dock_desktop_actions(&item).iter().enumerate() {
-                    options.push(DockMenuChoice {
-                        label: action.name.clone(),
-                        action: DockMenuAction::DesktopAction {
-                            name: action.name.clone(),
-                            command: action.command.clone(),
-                            terminal: action.terminal,
-                        },
-                        danger: false,
-                        icon: dock_desktop_action_glyph(&action.name),
-
-                        divider_before: action_index == 0 && window_count == 0,
-                    });
-                }
-            }
+    pub(super) fn open_dock_app_menu(&mut self, item_index: usize, x: f32, anchor_y: f32) {
+        let Some(item) = self.visible_dock_items().nth(item_index).cloned() else {
+            return;
+        };
+        let mut menu_title: Option<(String, String)> = None;
+        let window_count = item.windows.len();
+        if let Some(subtitle) = dock_window_count_detail(window_count) {
+            menu_title = Some((item.name.clone(), subtitle));
+        }
+        let mut options = Vec::new();
+        if item.pinned {
             options.push(DockMenuChoice {
-                label: "Dock Settings".to_owned(),
-                action: DockMenuAction::OpenSettings,
+                label: "Unpin from Dock".to_owned(),
+                action: DockMenuAction::Unpin(item.key.clone()),
                 danger: false,
-                icon: "settings",
+                icon: "keep_off",
                 divider_before: false,
             });
-            options
-        };
-        self.present_dock_menu(options, menu_title, menu_key, x, anchor_y);
+        } else {
+            options.push(DockMenuChoice {
+                label: "Pin to Dock".to_owned(),
+                action: DockMenuAction::Pin { item_index },
+                danger: false,
+                icon: "keep",
+                divider_before: false,
+            });
+        }
+
+        let command = self
+            .dock
+            .pinned()
+            .iter()
+            .find(|pin| pin.id == item.key && !pin.command.is_empty())
+            .map(|pin| pin.command.clone());
+        if let Some(command) = command {
+            options.push(DockMenuChoice {
+                label: "New Window".to_owned(),
+                action: DockMenuAction::NewWindow(command),
+                danger: false,
+                icon: "open_in_new",
+                divider_before: false,
+            });
+        }
+        if let Some(window) = item
+            .windows
+            .iter()
+            .find(|window| window.focused)
+            .or_else(|| item.windows.first())
+        {
+            options.push(DockMenuChoice {
+                label: "Close Window".to_owned(),
+                action: DockMenuAction::CloseWindow(window.id),
+                danger: true,
+                icon: "close",
+                divider_before: true,
+            });
+        }
+        if window_count > 1 {
+            options.push(DockMenuChoice {
+                label: format!("Close All ({window_count})"),
+                action: DockMenuAction::CloseAll(item.windows.iter().map(|w| w.id).collect()),
+                danger: true,
+                icon: "close",
+                divider_before: false,
+            });
+        }
+
+        if self.look.launcher.app_actions {
+            for (action_index, action) in self.dock_desktop_actions(&item).iter().enumerate() {
+                options.push(DockMenuChoice {
+                    label: action.name.clone(),
+                    action: DockMenuAction::DesktopAction {
+                        name: action.name.clone(),
+                        command: action.command.clone(),
+                        terminal: action.terminal,
+                    },
+                    danger: false,
+                    icon: dock_desktop_action_glyph(&action.name),
+
+                    divider_before: action_index == 0 && window_count == 0,
+                });
+            }
+        }
+        options.push(DockMenuChoice {
+            label: "Dock Settings".to_owned(),
+            action: DockMenuAction::OpenSettings,
+            danger: false,
+            icon: "settings",
+            divider_before: false,
+        });
+        self.present_dock_menu(options, menu_title, item.key, x, anchor_y);
     }
 
     pub(super) fn present_dock_menu(
@@ -2491,33 +2502,20 @@ impl App {
             let launcher_offset = usize::from(!self.look.dock.hide_launcher);
             if let Some(display_index) = hit {
                 if display_index >= launcher_offset {
-                    if let Some(item) = self
-                        .dock_items
-                        .iter()
-                        .filter(|item| item.pinned || self.look.dock.show_running)
+                    let key = self
+                        .visible_dock_items()
                         .nth(display_index - launcher_offset)
-                    {
-                        if item.pinned {
-                            if let Some(dock) = self.dock_surface.as_mut() {
-                                dock.drag_pin = Some(DockPinDrag {
-                                    key: item.key.clone(),
-                                    start_x: x,
-                                    current_x: x,
-                                    active: false,
-                                });
-                            }
-                        }
+                        .map(|item| item.key.clone());
+                    if let Some(dock) = self.dock_surface.as_mut() {
+                        dock.drag_app = key.map(|key| AppDrag::new(key, x));
                     }
                 }
             }
         }
         if matches!(kind, PointerEventKind::Motion { .. }) {
             if let Some(dock) = self.dock_surface.as_mut() {
-                if let Some(drag) = dock.drag_pin.as_mut() {
-                    drag.current_x = x;
-                    if !drag.active && (x - drag.start_x).abs() > 8.0 {
-                        drag.active = true;
-                    }
+                if let Some(drag) = dock.drag_app.as_mut() {
+                    drag.follow(x);
                     if drag.active {
                         self.dirty_dock = true;
                     }
@@ -2537,17 +2535,17 @@ impl App {
             }
             _ => return,
         };
-        let mut drag_finish: Option<(String, Option<String>)> = None;
+        let mut drag_finish: Option<(String, Option<usize>)> = None;
         let dragged = if matches!(kind, PointerEventKind::Release { .. }) {
             self.dock_surface
                 .as_mut()
-                .and_then(|dock| dock.drag_pin.take())
+                .and_then(|dock| dock.drag_app.take())
         } else {
             None
         };
         if let Some(drag) = dragged {
             if drag.active {
-                let target_key = self.dock_model().and_then(|model| {
+                let target = self.dock_model().and_then(|model| {
                     let layout = dock_layout_animated_rows(
                         model.width,
                         model.height,
@@ -2556,18 +2554,9 @@ impl App {
                         Some(drag.current_x),
                         self.motion.dock_row_energies(),
                     );
-                    layout
-                        .slots
-                        .iter()
-                        .min_by(|a, b| {
-                            let da = (a.icon.cx() - drag.current_x).abs();
-                            let db = (b.icon.cx() - drag.current_x).abs();
-                            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                        .and_then(|slot| model.entries.get(slot.index))
-                        .map(|entry| entry.key.clone())
+                    self.dock_app_slot_at(&layout, drag.current_x)
                 });
-                drag_finish = Some((drag.key.clone(), target_key));
+                drag_finish = Some((drag.key, target));
             }
         }
         let previous_x = self.dock_surface.as_ref().and_then(|dock| dock.pointer_x);
@@ -2584,7 +2573,7 @@ impl App {
             } else {
                 dock.revealed = false;
                 dock.leave_at = Some(Instant::now());
-                dock.drag_pin = None;
+                dock.drag_app = None;
             }
             let outcome = apply_dock_pointer(&mut dock.pointer, event);
             if outcome.changed || moved {
@@ -2595,7 +2584,10 @@ impl App {
             }
         }
         if let Some((key, target)) = drag_finish {
-            self.dock_reorder_pinned(&key, target.as_deref());
+            if let Some(target) = target {
+                self.move_dock_app(&key, target);
+            }
+            self.dirty_dock = true;
         } else if let Some(index) = activation {
             self.activate_dock_item(index);
         }
@@ -2611,15 +2603,15 @@ impl App {
             return;
         }
         let item_index = index.saturating_sub(usize::from(!self.look.dock.hide_launcher));
-        let Some(item) = self
-            .dock_items
-            .iter()
-            .filter(|item| item.pinned || self.look.dock.show_running)
-            .nth(item_index)
-            .cloned()
-        else {
-            return;
-        };
+        let item = self.visible_dock_items().nth(item_index).cloned();
+        if let Some(item) = item {
+            self.activate_dock_app(item, Some(index));
+        }
+    }
+
+    /// Launches or focuses an app. `preview_slot` is its dock slot, if it was
+    /// clicked there; without one, several windows are cycled instead.
+    pub(super) fn activate_dock_app(&mut self, item: DockItem, preview_slot: Option<usize>) {
         if item.windows.is_empty() && item.pinned {
             if let Some(pin) = self
                 .dock_extra_pins_pref()
@@ -2655,7 +2647,10 @@ impl App {
                 .get("dockMultiClick")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("previews");
-            if mode == "cycle" {
+            let preview_slot = preview_slot.filter(|_| mode != "cycle");
+            if let Some(slot) = preview_slot {
+                self.open_dock_preview(slot, item.key.clone());
+            } else {
                 let next_idx = item
                     .windows
                     .iter()
@@ -2668,8 +2663,6 @@ impl App {
                 } else {
                     self.dispatch_kit_focus_window(target.id);
                 }
-            } else {
-                self.open_dock_preview(index, item.key.clone());
             }
             return;
         }
@@ -2770,11 +2763,8 @@ impl App {
                     }
                     self.dirty_dock = true;
                 }
-                dock.layer.set_exclusive_zone(if self.look.dock.auto_hide {
-                    0
-                } else {
-                    DOCK_EXCLUSIVE_ZONE as i32
-                });
+                dock.layer
+                    .set_exclusive_zone(dock_exclusive_zone(&self.look) as i32);
                 dock.layer.commit();
                 self.dirty_dock = true;
             }

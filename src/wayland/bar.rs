@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bar surface geometry, auto-hide, model, spotlight input region.
 
+use super::dock::dock_window_count_detail;
 use super::*;
+use crate::render::paint::{nearest_app_slot, BarApp, BarAppDrag};
+use bwliss_shell::shell_prefs;
 
 impl App {
     pub(super) fn refresh_clock(&mut self) {
@@ -127,6 +130,8 @@ impl App {
                 .is_none_or(|d| d.controls.can_go_next_now());
         }
         model.tray = self.tray_items.clone();
+        model.corner_radius = shell_prefs::bar_radius(&self.prefs.extra);
+        model.apps = self.bar_apps();
         model.notif_unread = self.notify_snapshot.unread_count;
         model.notif_critical = self.has_critical_unread_notification();
         model.notif_dnd = self.notify_snapshot.dnd;
@@ -197,10 +202,127 @@ impl App {
         model
     }
 
+    fn bar_apps(&self) -> Vec<BarApp> {
+        if !self.look.bar.show_apps
+            || shell_prefs::bar_apps_style(&self.prefs.extra) != shell_prefs::BAR_APPS_ICONS
+        {
+            return Vec::new();
+        }
+        self.visible_dock_items()
+            .map(|item| BarApp {
+                name: item.name.clone(),
+                icon: self
+                    .dock_icons
+                    .get(&item.key)
+                    .and_then(|cached| cached.asset.clone()),
+                running: item.running,
+                focused: item.focused,
+            })
+            .collect()
+    }
+
+    fn bar_app_slot_at(&self, model: &BarModel, x: f32) -> Option<usize> {
+        nearest_app_slot(&full_bar_layout(model, &self.look, 0.0, None).apps_slots, x)
+    }
+
+    /// Shows the dragged app in the slot it would land in.
+    fn apply_bar_app_drag(&self, model: &mut BarModel) {
+        let Some(drag) = self.bar.drag_app.as_ref().filter(|drag| drag.active) else {
+            return;
+        };
+        let Some(from) = self
+            .visible_dock_items()
+            .position(|item| item.key == drag.key)
+            .filter(|from| *from < model.apps.len())
+        else {
+            return;
+        };
+        let index = self
+            .bar_app_slot_at(model, drag.current_x)
+            .and_then(|to| self.plan_app_move(&drag.key, to))
+            .map_or(from, |(_, plan)| plan.to);
+        let app = model.apps.remove(from);
+        model.apps.insert(index, app);
+        model.app_drag = Some(BarAppDrag {
+            index,
+            x: drag.current_x,
+        });
+        model.hover = Some(BarHit::App(index));
+        model.pressed = model.hover;
+    }
+
+    /// Tracks a press on an app until it is released. Returns whether the
+    /// event belonged to a drag and needs no further handling.
+    fn bar_app_drag_event(&mut self, kind: &PointerEventKind, x: f32, y: f32) -> bool {
+        match kind {
+            PointerEventKind::Press { button, .. } => {
+                self.bar.drag_app = None;
+                if *button == BTN_LEFT {
+                    let hit = bar_hit_with_look(&self.bar_hover_model(), x, y, &self.look);
+                    if let Some(BarHit::App(index)) = hit {
+                        let key = self
+                            .visible_dock_items()
+                            .nth(index)
+                            .map(|item| item.key.clone());
+                        self.bar.drag_app = key.map(|key| AppDrag::new(key, x));
+                    }
+                }
+                false
+            }
+            PointerEventKind::Motion { .. } => {
+                let Some(drag) = self.bar.drag_app.as_mut() else {
+                    return false;
+                };
+                drag.follow(x);
+                self.dirty_bar |= drag.active;
+                drag.active
+            }
+            PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                let Some(drag) = self.bar.drag_app.take().filter(|drag| drag.active) else {
+                    return false;
+                };
+                let model = self.bar_hover_model();
+                if let Some(to) = self.bar_app_slot_at(&model, x) {
+                    self.move_dock_app(&drag.key, to);
+                }
+                self.bar.pressed = None;
+                self.bar.hover = bar_hit_with_look(&self.bar_hover_model(), x, y, &self.look);
+                self.dirty_bar = true;
+                true
+            }
+            PointerEventKind::Leave { .. } => {
+                self.bar.drag_app = None;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn activate_bar_app(&mut self, index: usize) {
+        let item = self.visible_dock_items().nth(index).cloned();
+        if let Some(item) = item {
+            self.activate_dock_app(item, None);
+        }
+    }
+
+    fn open_bar_app_menu(&mut self, index: usize, x: f32) {
+        let anchor_y = self.bar_menu_anchor_y();
+        self.open_dock_app_menu(index, x, anchor_y);
+    }
+
+    fn bar_menu_anchor_y(&self) -> f32 {
+        if self.look.bar.position == "bottom" {
+            self.screen_logical_size().map_or(0.0, |(_, h)| h as f32) - self.look.dp(8.0)
+        } else {
+            self.tray_bar_offset()
+        }
+    }
+
     pub(super) fn bar_model(&self) -> BarModel {
         let mut model = self.bar_hover_model();
         model.hover = self.bar.hover;
         model.pressed = self.bar.pressed;
+        self.apply_bar_app_drag(&mut model);
         model.time = self.clock.time.clone();
         model.date = self.clock.date.clone();
         model.mark_tint = self.motion.theme().logo_tint(self.prefs.logo_color);
@@ -221,6 +343,7 @@ impl App {
                     Some(BarHit::Tray(index)) if index != usize::MAX => Some(index),
                     _ => None,
                 },
+                app: self.bar.tip_app,
                 alpha: motion.alpha,
                 scale: motion.scale,
                 y_offset: motion.y_offset,
@@ -250,11 +373,24 @@ impl App {
                             (item.title.clone(), detail)
                         })
                 }
+                Some(BarHit::App(index))
+                    if self.look.dock.show_tooltips
+                        && !self.bar.drag_app.as_ref().is_some_and(|drag| drag.active) => self
+                    .visible_dock_items()
+                    .nth(index)
+                    .map(|item| (item.name.clone(), dock_window_count_detail(item.windows.len()))),
                 _ => None,
             }
         } else {
             None
         };
+        // Keep the last anchor while the tooltip fades out.
+        if tip_info.is_some() {
+            self.bar.tip_app = match self.bar.hover {
+                Some(BarHit::App(index)) => Some(index),
+                _ => None,
+            };
+        }
         let (enter_ms, exit_ms) = tooltip_timing(&self.look);
         let shift = self.look.bar_dp(8.0);
         self.bar.tip_motion = self.bar.tooltip.update(
@@ -554,11 +690,7 @@ impl App {
                 divider_before: true,
             },
         ];
-        let anchor_y = if self.look.bar.position == "bottom" {
-            self.screen_logical_size().map_or(0.0, |(_, h)| h as f32) - self.look.dp(8.0)
-        } else {
-            self.tray_bar_offset()
-        };
+        let anchor_y = self.bar_menu_anchor_y();
         self.present_dock_menu(options, None, "bar".to_owned(), x, anchor_y);
     }
 
@@ -569,6 +701,9 @@ impl App {
         } else {
             raw_y
         };
+        if self.bar_app_drag_event(kind, x, y) {
+            return;
+        }
         match kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 if self.look.bar.auto_hide {
@@ -692,6 +827,8 @@ impl App {
                             } else {
                                 self.tray_bar_secondary(index, x, y);
                             }
+                        } else if let (BTN_RIGHT, BarHit::App(index)) = (*button, hit) {
+                            self.open_bar_app_menu(index, x);
                         } else if *button == BTN_RIGHT && hit == BarHit::Notifications {
                             let desired = !self.notify_snapshot.dnd;
                             self.save_notification_setting(

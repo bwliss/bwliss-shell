@@ -552,7 +552,7 @@ fn search_settings_results(query: &str, limit: usize) -> Vec<LauncherResult> {
         order += 1;
     }
 
-    for hit in prefs_schema::search_settings(query) {
+    for hit in crate::shell_prefs::search_settings(query) {
         if hit.key.is_empty() {
             continue;
         }

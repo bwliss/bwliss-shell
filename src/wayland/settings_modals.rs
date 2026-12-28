@@ -341,7 +341,7 @@ impl App {
         if page == SettingsPage::Appearance {
             self.close_font_dropdown(false);
             let mut prefs = self.prefs.clone();
-            if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, "appearance") {
+            if bwliss_shell::shell_prefs::reset_page_preferences(&mut prefs, "appearance") {
                 self.save_preferences_direct(prefs);
             }
             self.spawn_palette_regeneration("themeId");
@@ -350,7 +350,7 @@ impl App {
         } else {
             self.close_font_dropdown(false);
             let mut prefs = self.prefs.clone();
-            if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, page.slug()) {
+            if bwliss_shell::shell_prefs::reset_page_preferences(&mut prefs, page.slug()) {
                 let palette_page =
                     matches!(page.slug(), "theme" | "colours" | "palettes" | "appearance");
                 self.save_preferences_direct(prefs);

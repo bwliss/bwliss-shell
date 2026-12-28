@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::render::icon_vcenter;
+use bwliss_shell::shell_prefs::{bar_apps_style, bar_radius, BAR_APPS_ICONS, BAR_RADIUS_KEY};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsAnim {
@@ -2850,6 +2851,25 @@ fn paint_bar_preview(scene: &mut Scene, palette: &Palette, model: &SettingsModel
     };
 
     let mut bar_model = preview_bar_model(&look, model.mark_tint);
+    bar_model.corner_radius = match (&model.pressed, &model.hover) {
+        (
+            Some(SettingsHit::PrefValue(BAR_RADIUS_KEY, _)),
+            Some(SettingsHit::PrefValue(BAR_RADIUS_KEY, dragged)),
+        ) => *dragged,
+        _ => bar_radius(&model.pref_extra),
+    };
+    if look.bar.show_apps && bar_apps_style(&model.pref_extra) == BAR_APPS_ICONS {
+        bar_model.apps = preview_dock_entries(&look)
+            .into_iter()
+            .filter(|entry| entry.key != "launcher")
+            .map(|entry| BarApp {
+                name: entry.name,
+                icon: entry.icon,
+                running: entry.running,
+                focused: entry.focused,
+            })
+            .collect();
+    }
     bar_model.width = logical_w;
     let anim = BarAnim::snap_with_look(&bar_model, &look);
     let mut bar_scene = Scene::new([0.0; 4]);

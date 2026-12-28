@@ -2176,7 +2176,9 @@ impl App {
         use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
         match surface_kind {
             SurfaceKind::Bar => {
-                if self.bar.hover.is_some_and(|hit| hit != BarHit::Window) {
+                if self.bar.drag_app.as_ref().is_some_and(|drag| drag.active) {
+                    Shape::Grabbing
+                } else if self.bar.hover.is_some_and(|hit| hit != BarHit::Window) {
                     Shape::Pointer
                 } else {
                     Shape::Default
@@ -2184,7 +2186,7 @@ impl App {
             }
             SurfaceKind::Dock => {
                 if let Some(dock) = self.dock_surface.as_ref() {
-                    if dock.drag_pin.as_ref().is_some_and(|d| d.active) {
+                    if dock.drag_app.as_ref().is_some_and(|d| d.active) {
                         Shape::Grabbing
                     } else if dock.pointer.hover.is_some() {
                         Shape::Pointer

@@ -1630,10 +1630,10 @@ pub fn pref_page_for(page: SettingsPage) -> Option<&'static bwliss_shell::prefs_
         return None;
     }
     if page == SettingsPage::Bar {
-        return Some(&bwliss_shell::prefs_schema::BAR_PAGE);
+        return Some(&bwliss_shell::shell_prefs::BAR_PAGE);
     }
     if page == SettingsPage::Dock {
-        return Some(&bwliss_shell::prefs_schema::DOCK_PAGE);
+        return Some(&bwliss_shell::shell_prefs::DOCK_PAGE);
     }
     let slug = page.slug();
     bwliss_shell::prefs_schema::PAGES
@@ -1862,7 +1862,7 @@ pub fn search_result_layouts(
     if query.is_empty() {
         return Vec::new();
     }
-    let hits = bwliss_shell::prefs_schema::search_settings(query);
+    let hits = bwliss_shell::shell_prefs::search_settings(query);
     let mut out = Vec::new();
     let mut y = layout.pane.y + 108.0 + 76.0;
     for hit in hits.into_iter().take(40) {

@@ -57,6 +57,9 @@ pub(super) fn sample_bar(width: f32, _compact: bool) -> BarModel {
         active_window: None,
         active_window_icon: None,
         privacy_active: false,
+        apps: Vec::new(),
+        app_drag: None,
+        corner_radius: bwliss_shell::shell_prefs::BAR_RADIUS_DEFAULT,
         tip: None,
     }
 }

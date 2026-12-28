@@ -638,7 +638,7 @@ impl App {
             return;
         }
         let current =
-            bwliss_shell::prefs_schema::current_choice_with(&self.look, &self.prefs.extra, key)
+            bwliss_shell::shell_prefs::current_choice_with(&self.look, &self.prefs.extra, key)
                 .unwrap_or_default();
         let (families, highlighted) =
             if let Some(opts) = bwliss_shell::prefs_schema::pref_dropdown_options_for_key(key) {
@@ -1159,7 +1159,7 @@ impl App {
             let current = self
                 .font_dropdown_open_key()
                 .and_then(|key| {
-                    bwliss_shell::prefs_schema::current_choice_with(
+                    bwliss_shell::shell_prefs::current_choice_with(
                         &self.look,
                         &self.prefs.extra,
                         key,
@@ -1218,7 +1218,7 @@ impl App {
             if code.is_empty() {
                 return;
             }
-            let existing = bwliss_shell::prefs_schema::current_choice_with(
+            let existing = bwliss_shell::shell_prefs::current_choice_with(
                 &self.look,
                 &self.prefs.extra,
                 "inputKbLayouts",
@@ -1239,7 +1239,7 @@ impl App {
                 return;
             };
             let code = bwliss_shell::prefs_schema::parse_xkb_layout_code(raw_code);
-            let existing = bwliss_shell::prefs_schema::current_choice_with(
+            let existing = bwliss_shell::shell_prefs::current_choice_with(
                 &self.look,
                 &self.prefs.extra,
                 "inputKbLayouts",
@@ -1267,7 +1267,7 @@ impl App {
                 family
             };
         let current =
-            bwliss_shell::prefs_schema::current_choice_with(&self.look, &self.prefs.extra, key);
+            bwliss_shell::shell_prefs::current_choice_with(&self.look, &self.prefs.extra, key);
         if current.as_deref() != Some(value.as_str()) {
             self.save_look_preference(key, serde_json::Value::String(value));
         }
@@ -1352,7 +1352,7 @@ impl App {
                     );
                     let changed = self.finish_field_edit(field, &mut edit, &outcome, Some(64));
                     if changed {
-                        let current = bwliss_shell::prefs_schema::current_choice_with(
+                        let current = bwliss_shell::shell_prefs::current_choice_with(
                             &self.look,
                             &self.prefs.extra,
                             key,
@@ -1470,17 +1470,12 @@ impl App {
                 _ => return false,
             };
             let Some(bwliss_shell::prefs_schema::PrefControl::Number { min, max, step, .. }) =
-                bwliss_shell::prefs_schema::PAGES
-                    .iter()
-                    .flat_map(|page| page.sections.iter())
-                    .flat_map(|section| section.rows.iter())
-                    .map(|row| row.control)
-                    .find(|control| control.key() == key)
+                bwliss_shell::shell_prefs::control_for_key(key)
             else {
                 return false;
             };
             let current =
-                bwliss_shell::prefs_schema::current_number_with(&self.look, &self.prefs.extra, key)
+                bwliss_shell::shell_prefs::current_number_with(&self.look, &self.prefs.extra, key)
                     .unwrap_or(min);
             self.activate_settings_hit(SettingsHit::PrefValue(
                 key,
@@ -1598,6 +1593,7 @@ impl App {
             BarHit::Tray(index) => self.tray_bar_left_click(index, x, y),
             BarHit::Window => {}
             BarHit::Apps => self.open_launcher(),
+            BarHit::App(index) => self.activate_bar_app(index),
             BarHit::Privacy => self.open_control_centre(),
             BarHit::Power => self.open_control_centre(),
             BarHit::KeyboardLayout => {
@@ -1693,7 +1689,7 @@ impl App {
                 }
             }
             SettingsHit::PrefValue(key, value) => {
-                let current = bwliss_shell::prefs_schema::current_number_with(
+                let current = bwliss_shell::shell_prefs::current_number_with(
                     &self.look,
                     &self.prefs.extra,
                     key,
@@ -1710,7 +1706,7 @@ impl App {
             }
             SettingsHit::PrefEasing(key, value) => {
                 let encoded = value.encode();
-                let current = bwliss_shell::prefs_schema::current_choice_with(
+                let current = bwliss_shell::shell_prefs::current_choice_with(
                     &self.look,
                     &self.prefs.extra,
                     key,
@@ -1768,7 +1764,7 @@ impl App {
                     self.dirty_settings = true;
                     return;
                 }
-                let current = bwliss_shell::prefs_schema::current_choice_with(
+                let current = bwliss_shell::shell_prefs::current_choice_with(
                     &self.look,
                     &self.prefs.extra,
                     key,
@@ -2727,6 +2723,8 @@ impl App {
         if !look_changed {
             self.launcher_state
                 .apply_preferences(&self.look, &self.prefs);
+            // Shell-only keys (see `shell_prefs`) are not part of the look.
+            self.dirty_bar = true;
             return;
         }
         let old_metrics = bar_surface_metrics(&self.look);
@@ -2781,13 +2779,8 @@ impl App {
         if self.dock_surface.is_some() {
             self.sync_dock_icons();
             if let Some(dock) = self.dock_surface.as_ref() {
-                dock.layer.set_exclusive_zone(
-                    if self.look.dock.auto_hide || !self.look.dock.enabled {
-                        0
-                    } else {
-                        DOCK_EXCLUSIVE_ZONE as i32
-                    },
-                );
+                dock.layer
+                    .set_exclusive_zone(dock_exclusive_zone(&self.look) as i32);
                 dock.layer.commit();
                 self.dirty_dock = true;
             }
