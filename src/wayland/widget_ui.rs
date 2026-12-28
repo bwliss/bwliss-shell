@@ -115,6 +115,7 @@ impl App {
             .any(|instance| instance.kind == WidgetKind::Clock && instance.opts.seconds);
         let (screen_w, screen_h) = self.screen_logical_size().unwrap_or((1920, 1080));
         let screen_name = self.primary_screen_name();
+        let night_light = self.night_light_on();
         let mut adapter = WidgetAdapter::new();
         let mut animator = MediaAnimator::new();
         animator.advance(
@@ -166,7 +167,7 @@ impl App {
                 self.notify_snapshot.dnd,
                 self.idle.config.keep_awake,
                 dark_mode,
-                false,
+                night_light,
                 wifi_hide_name,
             );
         }
@@ -542,23 +543,7 @@ impl App {
                 );
             }
             "nightlight" => {
-                let (active, temperature) = self
-                    .control_centre
-                    .as_ref()
-                    .map(|surface| {
-                        (
-                            surface.state.night_light_active,
-                            surface.state.night_light_temperature,
-                        )
-                    })
-                    .unwrap_or((false, 4000));
-                let ok = spawn_control_centre_command(&ControlCentreCommand::SetNightLight {
-                    active: !active,
-                    temperature_k: temperature,
-                });
-                if !ok {
-                    atomical::log_error!("Bwliss: night light toggle failed to start");
-                }
+                self.set_night_light(!self.night_light_on(), self.night_light_temperature());
             }
             "sound" => {
                 let on = self.widget_toggle_on(key).unwrap_or(false);
@@ -2233,7 +2218,7 @@ impl App {
             self.notify_snapshot.dnd,
             self.idle.config.keep_awake,
             dark_mode,
-            false,
+            self.night_light_on(),
             wifi_hide_name,
         );
 

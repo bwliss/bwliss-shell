@@ -2,9 +2,9 @@
 //! Generic Configure System page renderer for declarative.
 
 use crate::render::icon_vcenter;
-use bwliss_shell::shell_prefs::{current_value, gate_reason_with};
+use bwliss_shell::shell_prefs::{current_value, gate_open_with, gate_reason_with};
 use bwliss_shell::prefs_schema::{
-    gate_open_with, glass, CurrentValue, EasingValue, PrefChoice, PrefControl,
+    glass, CurrentValue, EasingValue, PrefChoice, PrefControl,
     PrefPage, PrefRow, PrefSection, PrefSectionLayout,
 };
 

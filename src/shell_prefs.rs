@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Bar and dock preferences the shell adds on top of the shared schema.
+//! Preferences and pages the shell adds on top of the shared schema.
 //!
-//! `configure-system` owns the common pages. The rows here extend its bar page,
+//! `configure-system` owns the common pages. The rows here extend some of them,
 //! and the helpers wrap its lookups so callers see one combined schema.
 
 use serde_json::{Map, Value};
 
-use crate::look::LookConfig;
+use crate::display;
+use crate::look::{BarZones, LookConfig};
 use crate::preferences::Preferences;
 use crate::prefs_schema::{
-    self as schema, CurrentValue, PrefChoice, PrefControl, PrefGate, PrefPage, PrefRow,
+    self as schema, extra_pages, CurrentValue, PrefChoice, PrefControl, PrefGate, PrefPage, PrefRow,
     PrefSearchHit, PrefSection,
 };
 
@@ -43,13 +44,74 @@ pub const BAR_APPS_ROWS: &[PrefRow] = &[PrefRow {
     gate: Some(PrefGate::On { key: "showApps" }),
 }];
 
-const BAR_EXTRA_MODULE_ROWS: &[PrefRow] = &[
+/// Whether the bar shows the dock's apps, and where. Stands for `showApps` and
+/// the app module's place in `barLayout`.
+pub const BAR_APPS_POSITION_KEY: &str = "barAppsPosition";
+/// Opens on-screen edit mode, where modules are dragged.
+pub const BAR_ARRANGE_KEY: &str = "barArrange";
+const SHOW_APPS_KEY: &str = "showApps";
+const BAR_LAYOUT_KEY: &str = "barLayout";
+
+const BAR_APPS_POSITIONS: &[PrefChoice] = &[
+    PrefChoice { value: "off", label: "Off" },
+    PrefChoice { value: "left", label: "Left" },
+    PrefChoice { value: "before-clock", label: "Before clock" },
+    PrefChoice { value: "after-clock", label: "After clock" },
+    PrefChoice { value: "right", label: "Right" },
+];
+
+const BAR_SIDES: &[PrefChoice] = &[
+    PrefChoice { value: "left", label: "Left" },
+    PrefChoice { value: "center", label: "Centre" },
+    PrefChoice { value: "right", label: "Right" },
+];
+
+const fn side_row(title: &'static str, key: &'static str) -> PrefRow {
     PrefRow {
-        title: "Apps",
-        description: "The dock's apps, inside the bar.",
-        control: PrefControl::Toggle { key: "showApps" },
+        title,
+        description: "",
+        control: PrefControl::Choice { key, options: BAR_SIDES },
+        gate: None,
+    }
+}
+
+const SIDE_PREFIX: &str = "barSide:";
+
+const BAR_LAYOUT_ROWS: &[PrefRow] = &[
+    PrefRow {
+        title: "Apps in the bar",
+        description: "Your pinned and running apps, for example next to the clock.",
+        control: PrefControl::Choice {
+            key: BAR_APPS_POSITION_KEY,
+            options: BAR_APPS_POSITIONS,
+        },
         gate: None,
     },
+    PrefRow {
+        title: "Arrange on screen",
+        description: "Drag modules on the bar itself to move, reorder or remove them.",
+        control: PrefControl::Action {
+            key: BAR_ARRANGE_KEY,
+            label: "Edit layout",
+        },
+        gate: None,
+    },
+];
+
+const BAR_SIDE_ROWS: &[PrefRow] = &[
+    side_row("Launcher", "barSide:start"),
+    side_row("Workspaces", "barSide:workspaces"),
+    side_row("Active window", "barSide:window"),
+    side_row("Media", "barSide:media"),
+    side_row("System tray", "barSide:tray"),
+    side_row("Clock", "barSide:clock"),
+    side_row("Notifications", "barSide:notifications"),
+    side_row("System controls", "barSide:system"),
+    side_row("Privacy indicator", "barSide:privacy"),
+    side_row("Power button", "barSide:power"),
+];
+
+const BAR_EXTRA_MODULE_ROWS: &[PrefRow] = &[
     BAR_APPS_ROWS[0],
     PrefRow {
         title: "Power button",
@@ -106,7 +168,9 @@ const BAR_SHAPE_ROWS: &[PrefRow] = &[
     },
 ];
 
-const EXTRA_BAR_SECTIONS: [PrefSection; 2] = [
+const EXTRA_BAR_SECTIONS: [PrefSection; 4] = [
+    PrefSection::list("Layout", BAR_LAYOUT_ROWS),
+    PrefSection::collapsible("Module positions", BAR_SIDE_ROWS),
     PrefSection::list("Extra modules", BAR_EXTRA_MODULE_ROWS),
     PrefSection::list("Shape", BAR_SHAPE_ROWS),
 ];
@@ -114,16 +178,20 @@ const EXTRA_BAR_SECTIONS: [PrefSection; 2] = [
 const BASE_BAR_SECTIONS: &[PrefSection] = schema::BAR_PAGE.sections;
 const BAR_SECTION_COUNT: usize = BASE_BAR_SECTIONS.len() + EXTRA_BAR_SECTIONS.len();
 
-/// The shared sections with ours placed before the last one (Outline).
+/// Ours that lead the page; the rest go before the last shared one (Outline).
+const LEADING: usize = 2;
+
 static BAR_SECTIONS: [PrefSection; BAR_SECTION_COUNT] = {
     let mut out = [EXTRA_BAR_SECTIONS[0]; BAR_SECTION_COUNT];
-    let split = BASE_BAR_SECTIONS.len() - 1;
+    let split = LEADING + BASE_BAR_SECTIONS.len() - 1;
     let mut i = 0;
     while i < BAR_SECTION_COUNT {
-        out[i] = if i < split {
-            BASE_BAR_SECTIONS[i]
-        } else if i < split + EXTRA_BAR_SECTIONS.len() {
-            EXTRA_BAR_SECTIONS[i - split]
+        out[i] = if i < LEADING {
+            EXTRA_BAR_SECTIONS[i]
+        } else if i < split {
+            BASE_BAR_SECTIONS[i - LEADING]
+        } else if i < BAR_SECTION_COUNT - 1 {
+            EXTRA_BAR_SECTIONS[i - split + LEADING]
         } else {
             BASE_BAR_SECTIONS[i - EXTRA_BAR_SECTIONS.len()]
         };
@@ -143,8 +211,299 @@ pub static BAR_PAGE: PrefPage = PrefPage {
 
 pub static DOCK_PAGE: PrefPage = schema::DOCK_PAGE;
 
-fn extra_rows() -> impl Iterator<Item = &'static PrefRow> {
-    EXTRA_BAR_SECTIONS.iter().flat_map(|section| section.rows)
+/// Set on the monitor itself, so never stored with the preferences.
+pub const MONITOR_BRIGHTNESS_KEY: &str = "monitorBrightness";
+pub const MONITOR_CONTRAST_KEY: &str = "monitorContrast";
+/// Present in the values shown by Settings when the monitor allows the control.
+pub const HAS_BRIGHTNESS_KEY: &str = "monitorHasBrightness";
+pub const HAS_CONTRAST_KEY: &str = "monitorHasContrast";
+/// Present while the monitor is still being asked.
+pub const MONITOR_BUSY_KEY: &str = "monitorBusy";
+
+const fn number(
+    key: &'static str,
+    min: f32,
+    max: f32,
+    step: f32,
+    suffix: &'static str,
+) -> PrefControl {
+    PrefControl::Number { key, min, max, step, suffix, decimals: 0 }
+}
+
+const NIGHT_ON: Option<PrefGate> = Some(PrefGate::On {
+    key: display::NIGHT_LIGHT_KEY,
+});
+
+const MONITOR_ROWS: &[PrefRow] = &[
+    PrefRow {
+        title: "Brightness",
+        description: "Set on the monitor itself.",
+        control: number(MONITOR_BRIGHTNESS_KEY, 0.0, 100.0, 1.0, "%"),
+        gate: Some(PrefGate::On { key: HAS_BRIGHTNESS_KEY }),
+    },
+    PrefRow {
+        title: "Contrast",
+        description: "Set on the monitor itself.",
+        control: number(MONITOR_CONTRAST_KEY, 0.0, 100.0, 1.0, "%"),
+        gate: Some(PrefGate::On { key: HAS_CONTRAST_KEY }),
+    },
+    extra_pages::MONITORS_PAGE.sections[0].rows[0],
+];
+
+const NIGHT_ROWS: &[PrefRow] = &[
+    PrefRow {
+        title: "Night light",
+        description: "Warmer colours that are easier on the eyes in the dark.",
+        control: PrefControl::Toggle { key: display::NIGHT_LIGHT_KEY },
+        gate: None,
+    },
+    PrefRow {
+        title: "Colour temperature",
+        description: "Lower is warmer.",
+        control: number(
+            display::NIGHT_TEMPERATURE_KEY,
+            display::NIGHT_TEMPERATURE_MIN,
+            display::NIGHT_TEMPERATURE_MAX,
+            100.0,
+            " K",
+        ),
+        gate: NIGHT_ON,
+    },
+    PrefRow {
+        title: "When it is on",
+        description: "",
+        control: PrefControl::Choice {
+            key: display::NIGHT_SCHEDULE_KEY,
+            options: &[
+                PrefChoice { value: "always", label: "Always" },
+                PrefChoice { value: "sun", label: "After sunset" },
+                PrefChoice { value: "hours", label: "Set hours" },
+            ],
+        },
+        gate: NIGHT_ON,
+    },
+    PrefRow {
+        title: "Starts at",
+        description: "",
+        control: number(display::NIGHT_FROM_KEY, 0.0, 23.0, 1.0, ":00"),
+        gate: Some(PrefGate::Is {
+            key: display::NIGHT_SCHEDULE_KEY,
+            value: "hours",
+        }),
+    },
+    PrefRow {
+        title: "Ends at",
+        description: "",
+        control: number(display::NIGHT_TO_KEY, 0.0, 23.0, 1.0, ":00"),
+        gate: Some(PrefGate::Is {
+            key: display::NIGHT_SCHEDULE_KEY,
+            value: "hours",
+        }),
+    },
+];
+
+const COMFORT_ROWS: &[PrefRow] = &[
+    PrefRow {
+        title: "Calm mode",
+        description: "Softer contrast, slightly warmer and dimmer.",
+        control: PrefControl::Toggle { key: display::CALM_MODE_KEY },
+        gate: None,
+    },
+    PrefRow {
+        title: "Extra dimming",
+        description: "Darkens the picture beyond the monitor's own brightness.",
+        control: number(display::SCREEN_DIM_KEY, 0.0, display::SCREEN_DIM_MAX, 5.0, "%"),
+        gate: None,
+    },
+];
+
+pub static DISPLAYS_PAGE: PrefPage = PrefPage {
+    slug: "displays",
+    title: "Displays",
+    blurb: "Brightness, contrast, night light and scaling.",
+    group: "DEVICES",
+    icon: "desktop_windows",
+    sections: &[
+        PrefSection::list("Monitor", MONITOR_ROWS),
+        PrefSection::list("Night light", NIGHT_ROWS),
+        PrefSection::list("Comfort", COMFORT_ROWS),
+    ],
+};
+
+/// The shortcut list below the heading is drawn separately.
+pub static KEYBINDS_PAGE: PrefPage = PrefPage {
+    slug: "keybinds",
+    title: "Keybinds",
+    blurb: "Every shortcut: change one, switch it off or add your own.",
+    group: "DESKTOP",
+    icon: "keyboard",
+    sections: &[],
+};
+
+const SUPER_LAUNCHER_KEY: &str = "keybindsSuperLauncher";
+
+/// The shared input page without its shortcut switch, now on the Keybinds page.
+static INPUT_PAGE: std::sync::LazyLock<PrefPage> = std::sync::LazyLock::new(|| {
+    let page = &extra_pages::INPUT_PAGE;
+    let first = page
+        .sections
+        .iter()
+        .position(|section| {
+            section
+                .rows
+                .iter()
+                .all(|row| row.control.key() != SUPER_LAUNCHER_KEY)
+        })
+        .unwrap_or(0);
+    PrefPage {
+        slug: page.slug,
+        title: page.title,
+        blurb: "Keyboard repeat, mouse and touchpad.",
+        group: page.group,
+        icon: page.icon,
+        sections: &page.sections[first..],
+    }
+});
+
+/// The page to show for a slug, preferring ours over the shared one.
+pub fn page_for_slug(slug: &str) -> Option<&'static PrefPage> {
+    match slug {
+        "bar" | "bar-layout" => Some(&BAR_PAGE),
+        "dock" => Some(&DOCK_PAGE),
+        "displays" => Some(&DISPLAYS_PAGE),
+        "keybinds" => Some(&KEYBINDS_PAGE),
+        "input" => Some(&INPUT_PAGE),
+        _ => schema::PAGES.iter().copied().find(|page| page.slug == slug),
+    }
+}
+
+/// Rows the shared schema does not know, with the page they are on.
+fn extra_rows() -> impl Iterator<Item = (&'static PrefPage, &'static PrefRow)> {
+    let bar = EXTRA_BAR_SECTIONS.iter().map(|section| (&BAR_PAGE, section));
+    let displays = DISPLAYS_PAGE
+        .sections
+        .iter()
+        .map(|section| (&DISPLAYS_PAGE, section));
+    bar.chain(displays)
+        .flat_map(|(page, section)| section.rows.iter().map(move |row| (page, row)))
+        .filter(|(_, row)| row.control.key() != "displayScale")
+}
+
+/// Moves a module to `side`, next to `neighbour` if given and present there.
+pub fn place_module(
+    zones: &mut BarZones,
+    id: &str,
+    side: &str,
+    neighbour: Option<(&str, bool)>,
+) {
+    for zone in [&mut zones.left, &mut zones.center, &mut zones.right] {
+        zone.retain(|other| other != id);
+    }
+    let zone = match side {
+        "left" => &mut zones.left,
+        "center" => &mut zones.center,
+        _ => &mut zones.right,
+    };
+    let index = neighbour
+        .and_then(|(other, after)| {
+            let at = zone.iter().position(|id| id == other)?;
+            Some(at + usize::from(after))
+        })
+        .unwrap_or(zone.len());
+    zone.insert(index, id.to_owned());
+}
+
+fn module_place(zones: &BarZones, id: &str) -> Option<(&'static str, usize)> {
+    [
+        ("left", &zones.left),
+        ("center", &zones.center),
+        ("right", &zones.right),
+    ]
+    .into_iter()
+    .find_map(|(side, zone)| Some((side, zone.iter().position(|other| other == id)?)))
+}
+
+/// `barLayout` as it is stored.
+pub fn layout_value(zones: &BarZones) -> Value {
+    serde_json::json!({ "left": zones.left, "center": zones.center, "right": zones.right })
+        .to_string()
+        .into()
+}
+
+fn apps_position(look: &LookConfig) -> &'static str {
+    let zones = &look.bar.layout;
+    if !look.bar.show_apps {
+        return "off";
+    }
+    match (module_place(zones, "apps"), module_place(zones, "clock")) {
+        (Some((side, at)), Some((clock_side, clock))) if side == clock_side && look.bar.show_clock => {
+            if at < clock {
+                "before-clock"
+            } else {
+                "after-clock"
+            }
+        }
+        (Some((side, _)), _) => side,
+        _ => "off",
+    }
+}
+
+/// Values worked out from other settings or from outside the preferences.
+fn derived_choice(look: &LookConfig, extra: &Map<String, Value>, key: &str) -> Option<String> {
+    Some(match key {
+        BAR_APPS_STYLE_KEY => bar_apps_style(extra).to_owned(),
+        BAR_APPS_POSITION_KEY => apps_position(look).to_owned(),
+        display::NIGHT_SCHEDULE_KEY => display::NightSchedule::from_prefs(extra).key().to_owned(),
+        _ => module_place(&look.bar.layout, key.strip_prefix(SIDE_PREFIX)?)?.0.to_owned(),
+    })
+}
+
+fn derived_number(extra: &Map<String, Value>, key: &str) -> Option<f32> {
+    match key {
+        BAR_RADIUS_KEY => Some(bar_radius(extra)),
+        MONITOR_BRIGHTNESS_KEY | MONITOR_CONTRAST_KEY => {
+            Some(extra.get(key).and_then(Value::as_f64).unwrap_or(0.0) as f32)
+        }
+        _ => display::number_pref(extra, key),
+    }
+}
+
+/// Stores a choice that stands for other settings. Returns `false` when `key`
+/// is an ordinary preference and nothing was done.
+pub fn apply_derived_choice(
+    look: &LookConfig,
+    prefs: &mut Preferences,
+    key: &str,
+    choice: &str,
+) -> bool {
+    let mut zones = look.bar.layout.clone();
+    if key == BAR_APPS_POSITION_KEY {
+        prefs
+            .extra
+            .insert(SHOW_APPS_KEY.to_owned(), (choice != "off").into());
+        match choice {
+            "off" => return true,
+            "before-clock" | "after-clock" => {
+                // "By the clock" only means something if the clock is there.
+                prefs.extra.insert("showClock".to_owned(), true.into());
+                let side = module_place(&zones, "clock").map_or("center", |(side, _)| side);
+                let after = choice == "after-clock";
+                place_module(&mut zones, "apps", side, Some(("clock", after)));
+            }
+            side => place_module(&mut zones, "apps", side, None),
+        }
+    } else if let Some(id) = key.strip_prefix(SIDE_PREFIX) {
+        if module_place(&zones, id).is_some_and(|(side, _)| side == choice) {
+            return true;
+        }
+        place_module(&mut zones, id, choice, None);
+    } else {
+        return false;
+    }
+    prefs
+        .extra
+        .insert(BAR_LAYOUT_KEY.to_owned(), layout_value(&zones));
+    true
 }
 
 /// Finds a control on any shared page, or among the rows added here.
@@ -153,7 +512,7 @@ pub fn control_for_key(key: &str) -> Option<PrefControl> {
         .iter()
         .flat_map(|page| page.sections)
         .flat_map(|section| section.rows)
-        .chain(extra_rows())
+        .chain(extra_rows().map(|(_, row)| row))
         .map(|row| row.control)
         .find(|control| control.key() == key)
 }
@@ -163,10 +522,7 @@ pub fn current_number_with(
     extra: &Map<String, Value>,
     key: &str,
 ) -> Option<f32> {
-    if key == BAR_RADIUS_KEY {
-        return Some(bar_radius(extra));
-    }
-    schema::current_number_with(look, extra, key)
+    derived_number(extra, key).or_else(|| schema::current_number_with(look, extra, key))
 }
 
 pub fn current_choice_with(
@@ -174,10 +530,7 @@ pub fn current_choice_with(
     extra: &Map<String, Value>,
     key: &str,
 ) -> Option<String> {
-    if key == BAR_APPS_STYLE_KEY {
-        return Some(bar_apps_style(extra).to_owned());
-    }
-    schema::current_choice_with(look, extra, key)
+    derived_choice(look, extra, key).or_else(|| schema::current_choice_with(look, extra, key))
 }
 
 pub fn current_value(
@@ -185,10 +538,13 @@ pub fn current_value(
     look: &LookConfig,
     extra: &Map<String, Value>,
 ) -> CurrentValue {
-    match control.key() {
-        BAR_RADIUS_KEY => CurrentValue::Number(bar_radius(extra)),
-        BAR_APPS_STYLE_KEY => CurrentValue::Choice(bar_apps_style(extra).to_owned()),
-        _ => control.current_with(look, extra),
+    let key = control.key();
+    if let Some(number) = derived_number(extra, key) {
+        CurrentValue::Number(number)
+    } else if let Some(choice) = derived_choice(look, extra, key) {
+        CurrentValue::Choice(choice)
+    } else {
+        control.current_with(look, extra)
     }
 }
 
@@ -210,41 +566,84 @@ pub fn bar_apps_style(extra: &Map<String, Value>) -> &'static str {
     }
 }
 
+/// Whether a row can be used, for gates on our own settings as well.
+pub fn gate_open_with(
+    look: &LookConfig,
+    extra: &Map<String, Value>,
+    gate: Option<PrefGate>,
+) -> bool {
+    match gate {
+        Some(PrefGate::Is { key: display::NIGHT_SCHEDULE_KEY, value }) => {
+            schema::gate_open_with(look, extra, NIGHT_ON)
+                && display::NightSchedule::from_prefs(extra).key() == value
+        }
+        _ => schema::gate_open_with(look, extra, gate),
+    }
+}
+
 /// Why a gated row is disabled, naming our own switches by title.
 pub fn gate_reason_with(
     look: &LookConfig,
     extra: &Map<String, Value>,
     gate: Option<PrefGate>,
 ) -> Option<String> {
-    let reason = schema::gate_reason_with(look, extra, gate)?;
-    let Some(PrefGate::On { key }) = gate else {
-        return Some(reason);
+    if gate_open_with(look, extra, gate) {
+        return None;
+    }
+    let (Some(PrefGate::On { key }) | Some(PrefGate::Is { key, .. })) = gate else {
+        return schema::gate_reason_with(look, extra, gate);
     };
-    let title = extra_rows()
-        .find(|row| row.control.key() == key)
-        .map_or(key, |row| row.title);
+    if matches!(key, HAS_BRIGHTNESS_KEY | HAS_CONTRAST_KEY) {
+        return Some(if extra.contains_key(MONITOR_BUSY_KEY) {
+            "Asking your monitor…".to_owned()
+        } else {
+            "Your monitor doesn't offer this over its cable (DDC/CI).".to_owned()
+        });
+    }
+    if key == display::NIGHT_SCHEDULE_KEY {
+        return Some("Choose Set hours first.".to_owned());
+    }
+    let reason = schema::gate_reason_with(look, extra, gate)?;
+    let title = if key == SHOW_APPS_KEY {
+        "Apps in the bar"
+    } else {
+        extra_rows()
+            .find(|(_, row)| row.control.key() == key)
+            .map_or(key, |(_, row)| row.title)
+    };
     Some(reason.replace(key, title))
 }
 
 pub fn reset_page_preferences(prefs: &mut Preferences, slug: &str) -> bool {
     let mut changed = schema::reset_page_preferences(prefs, slug);
-    if matches!(slug, "bar" | "bar-layout") {
-        let keys: Vec<&str> = extra_rows().map(|row| row.control.key()).collect();
+    if let Some(page) = page_for_slug(slug) {
+        let keys: Vec<&str> = extra_rows()
+            .filter(|(owner, _)| owner.slug == page.slug)
+            .map(|(_, row)| row.control.key())
+            .collect();
         changed |= prefs.clear_extra_keys(&keys);
+        if page.slug == BAR_PAGE.slug {
+            changed |= prefs.clear_extra_keys(&[SHOW_APPS_KEY, BAR_LAYOUT_KEY]);
+        }
     }
     changed
 }
 
 pub fn search_settings(query: &str) -> Vec<PrefSearchHit> {
     let mut hits = schema::search_settings(query);
+    for hit in &mut hits {
+        if hit.key == SUPER_LAUNCHER_KEY {
+            hit.page_slug = KEYBINDS_PAGE.slug;
+        }
+    }
     let query = schema::normalize_search(query);
     let words: Vec<&str> = query.split_whitespace().collect();
     if words.is_empty() {
         return hits;
     }
-    for row in extra_rows() {
+    for (page, row) in extra_rows() {
         let title = schema::normalize_search(row.title);
-        let context = schema::normalize_search(&format!("{} {}", BAR_PAGE.title, row.description));
+        let context = schema::normalize_search(&format!("{} {}", page.title, row.description));
         let score = words.iter().try_fold(0, |total, word| {
             if title.contains(word) {
                 Some(total + 100)
@@ -256,7 +655,7 @@ pub fn search_settings(query: &str) -> Vec<PrefSearchHit> {
         });
         if let Some(score) = score {
             hits.push(PrefSearchHit {
-                page_slug: BAR_PAGE.slug,
+                page_slug: page.slug,
                 key: row.control.key(),
                 title: row.title.to_owned(),
                 description: row.description.to_owned(),
@@ -325,6 +724,64 @@ mod tests {
     }
 
     #[test]
+    fn apps_can_sit_beside_the_clock() {
+        let mut prefs = Preferences::default();
+        let look = |prefs: &Preferences| LookConfig::load_with_extra(&prefs.extra);
+        for position in ["after-clock", "before-clock", "left", "right", "before-clock", "off"] {
+            let current = look(&prefs);
+            assert!(apply_derived_choice(&current, &mut prefs, BAR_APPS_POSITION_KEY, position));
+            assert_eq!(apps_position(&look(&prefs)), position);
+        }
+        apply_derived_choice(&look(&prefs), &mut prefs, BAR_APPS_POSITION_KEY, "after-clock");
+        let center = look(&prefs).bar.layout.center;
+        let clock = center.iter().position(|id| id == "clock").unwrap();
+        assert_eq!(center[clock + 1], "apps");
+    }
+
+    #[test]
+    fn every_module_can_be_moved_from_settings() {
+        for row in BAR_SIDE_ROWS {
+            let key = row.control.key();
+            let mut prefs = Preferences::default();
+            for side in ["left", "center", "right"] {
+                let look = LookConfig::load_with_extra(&prefs.extra);
+                assert!(apply_derived_choice(&look, &mut prefs, key, side));
+                let look = LookConfig::load_with_extra(&prefs.extra);
+                assert_eq!(
+                    current_choice_with(&look, &prefs.extra, key).as_deref(),
+                    Some(side),
+                    "{key}"
+                );
+            }
+        }
+        assert!(!apply_derived_choice(
+            &LookConfig::default(),
+            &mut Preferences::default(),
+            "barStyle",
+            "full"
+        ));
+    }
+
+    #[test]
+    fn night_light_hours_wait_for_their_schedule() {
+        let look = LookConfig::default();
+        let gate = NIGHT_ROWS.last().unwrap().gate;
+        let mut extra = extra(display::NIGHT_LIGHT_KEY, json!(true));
+        assert!(!gate_open_with(&look, &extra, gate));
+        let reason = gate_reason_with(&look, &extra, gate).unwrap();
+        assert!(!reason.contains(display::NIGHT_SCHEDULE_KEY), "{reason}");
+        extra.insert(display::NIGHT_SCHEDULE_KEY.into(), json!("hours"));
+        assert!(gate_open_with(&look, &extra, gate));
+    }
+
+    #[test]
+    fn the_input_page_only_loses_its_shortcut_switch() {
+        assert_eq!(INPUT_PAGE.sections.len() + 1, extra_pages::INPUT_PAGE.sections.len());
+        let hits = search_settings("super key opens launcher");
+        assert!(hits.iter().any(|hit| hit.page_slug == "keybinds"));
+    }
+
+    #[test]
     fn resetting_the_bar_page_clears_our_keys_only_there() {
         let mut prefs = Preferences::default();
         prefs.extra.insert(BAR_RADIUS_KEY.into(), json!(3));
@@ -338,6 +795,8 @@ mod tests {
     fn added_rows_are_searchable_and_resolvable() {
         let hits = search_settings("bar corner radius");
         assert!(hits.iter().any(|hit| hit.key == BAR_RADIUS_KEY));
+        let hits = search_settings("night light");
+        assert!(hits.iter().any(|hit| hit.page_slug == "displays"));
         assert!(control_for_key(BAR_RADIUS_KEY).is_some());
         assert!(control_for_key("dockRadius").is_some());
     }

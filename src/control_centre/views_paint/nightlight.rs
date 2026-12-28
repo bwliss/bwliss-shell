@@ -14,7 +14,7 @@ pub fn paint_night_light(
     let sub = &layout.subview;
     let status_size = look.fs(11.0).max(9.0);
     let status = if !model.night_light_available {
-        "hyprsunset is not installed, so the screen can't be warmed."
+        "This compositor can't tint the screen."
     } else if model.night_light_active {
         "On"
     } else {

@@ -319,6 +319,9 @@ impl SessionLockHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, layer: &LayerSurface) {
+        if self.screen_tint_closed(layer) {
+            return;
+        }
         self.untrack_fractional_surface(layer.wl_surface());
         if self
             .dock_menu
@@ -597,6 +600,9 @@ impl LayerShellHandler for App {
         configure: LayerSurfaceConfigure,
         _serial: u32,
     ) {
+        if self.screen_tint_configured(layer, configure.new_size) {
+            return;
+        }
         if self
             .dock_menu
             .as_ref()
@@ -1947,6 +1953,7 @@ impl KeyboardHandler for App {
         if event.keysym == Keysym::space {
             self.space_pressed = false;
         }
+        self.settings_keybinds_release(&event);
     }
 
     fn update_modifiers(
@@ -2559,6 +2566,8 @@ wayland_client::delegate_noop!(
 );
 wayland_client::delegate_noop!(App: ignore wp_viewporter::WpViewporter);
 wayland_client::delegate_noop!(App: ignore wp_viewport::WpViewport);
+wayland_client::delegate_noop!(App: ignore ZwpKeyboardShortcutsInhibitManagerV1);
+wayland_client::delegate_noop!(App: ignore ZwpKeyboardShortcutsInhibitorV1);
 wayland_client::delegate_noop!(App: ignore ExtIdleNotifierV1);
 
 impl wayland_client::Dispatch<ExtIdleNotificationV1, ()> for App {

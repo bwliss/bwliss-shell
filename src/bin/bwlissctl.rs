@@ -147,11 +147,11 @@ where
         }
         Some("screenshot") => {
             return match (args.len(), args.get(1).and_then(|s| s.to_str())) {
-                (1, None) => Ok(Action::Send(Command::Screenshot)),
+                (1, None) | (2, Some("region")) => Ok(Action::Send(Command::Screenshot)),
                 (2, Some("text")) => Ok(Action::Send(Command::ScreenshotText)),
                 (2, Some("color") | Some("colour")) => Ok(Action::Send(Command::ScreenshotColor)),
                 (2, Some("record") | Some("video")) => Ok(Action::Send(Command::ScreenshotRecord)),
-                _ => Err("`screenshot` takes no arguments, or one of: text, color, record".to_owned()),
+                _ => Err("`screenshot` takes no arguments, or one of: region, text, color, record".to_owned()),
             };
         }
         Some("overview") => {

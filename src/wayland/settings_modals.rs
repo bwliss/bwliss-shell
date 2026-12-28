@@ -249,6 +249,10 @@ fn apply_system_timezone(zone: &str) -> Result<(), String> {
 
 impl App {
     pub(super) fn open_reset_modal(&mut self, page: SettingsPage) {
+        if page == SettingsPage::Keybinds {
+            self.open_reset_keybinds_modal();
+            return;
+        }
         if let Some(settings) = self.settings.as_mut() {
             settings.armed_reset = None;
             settings.reset_modal = Some(ResetModalState::open(page));
@@ -288,8 +292,9 @@ impl App {
         match kind {
             ConfirmModalKind::ResetPage(page) => self.execute_reset_page(page),
             ConfirmModalKind::ResetKeybinds => {
+                let defaults = bwliss_shell::keybind_store::defaults(self.super_launcher_pref());
                 if let Some(s) = self.settings.as_mut() {
-                    s.keybinds.binds = bwliss_shell::keybinds::seed_from_lucid_binds().binds;
+                    s.keybinds.binds = defaults;
                     if let Some(d) = s.keybinds.draft.take() {
                         s.keybinds.closing_draft = Some(d);
                     }

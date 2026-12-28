@@ -311,16 +311,6 @@ pub fn pin_image_dir() -> Option<PathBuf> {
     cache_base_dir().map(|base| base.join("bwliss/pins"))
 }
 
-pub fn executable_in_path(name: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&paths).any(|dir| {
-        let candidate = dir.join(name);
-        candidate.is_file()
-    })
-}
-
 pub fn read_network_counters() -> Option<(String, u64, u64)> {
     let entries = fs::read_dir("/sys/class/net").ok()?;
     let mut best: Option<(String, u64, u64, bool)> = None;

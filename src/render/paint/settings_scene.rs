@@ -1047,7 +1047,7 @@ pub fn settings_scene_layers(
             } else {
                 pref_page::paint(&mut content, &palette, model, layout, anim);
             }
-            if model.page == SettingsPage::Input {
+            if model.page == SettingsPage::Keybinds {
                 keybinds_ui::paint(&mut content, &palette, model, layout, anim);
             }
         }

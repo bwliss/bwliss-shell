@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Event handlers, spring animations, and live `libatomical`.
 
-use bwliss_shell::keybinds::{
-    canonical_mods, find_conflict, load_user_keybinds, presets_for, save_user_keybinds,
-    KeybindCategory, UserKeybind, UserKeybindsFile,
-};
+use bwliss_shell::keybind_store::{self, presets_for};
+use bwliss_shell::keybinds::{canonical_mods, find_conflict, KeybindCategory, UserKeybind};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
 use super::*;
@@ -36,16 +34,8 @@ impl App {
         let Some(binds) = self.settings.as_ref().map(|s| s.keybinds.binds.clone()) else {
             return;
         };
-        let file = UserKeybindsFile { version: 1, binds };
-        match save_user_keybinds(&file) {
-            Ok(_) => {
-                if self.atomical_ctl.is_none() {
-                    self.atomical_ctl = super::lockscreen::open_atomical_ctl();
-                }
-                if let Some(ctl) = self.atomical_ctl.as_ref() {
-                    ctl.bump_keybinds();
-                }
-            }
+        match keybind_store::save(&binds, self.super_launcher_pref()) {
+            Ok(()) => self.announce_keybinds(),
             Err(err) => {
                 atomical::log_error!("Bwliss: failed to save keybinds: {err}");
                 if let Some(s) = self.settings.as_mut() {
@@ -55,10 +45,132 @@ impl App {
         }
     }
 
+    /// Tells KitWM to read the shortcuts again.
+    fn announce_keybinds(&mut self) {
+        if self.atomical_ctl.is_none() {
+            self.atomical_ctl = super::lockscreen::open_atomical_ctl();
+        }
+        if let Some(ctl) = self.atomical_ctl.as_ref() {
+            ctl.bump_keybinds();
+        }
+    }
+
+    pub(super) fn super_launcher_pref(&self) -> Option<bool> {
+        self.prefs
+            .extra
+            .get("keybindsSuperLauncher")
+            .and_then(serde_json::Value::as_bool)
+    }
+
+    /// Makes shortcuts that call a script nobody installs work again.
+    pub(super) fn repair_keybinds(&mut self) {
+        match keybind_store::repair(self.super_launcher_pref()) {
+            Ok(true) => {
+                atomical::log_prod!("Bwliss: repaired shortcuts that ran a missing script");
+                self.announce_keybinds();
+            }
+            Ok(false) => {}
+            Err(err) => atomical::log_error!("Bwliss: could not repair shortcuts: {err}"),
+        }
+    }
+
+    /// Keeps KitWM from acting on shortcuts while one is being recorded.
+    pub(super) fn sync_shortcut_inhibitor(&mut self) {
+        let recording = self
+            .settings
+            .as_ref()
+            .filter(|settings| settings.visible && settings.keybinds.capturing.is_some());
+        match (recording, self.shortcuts_inhibitor.is_some()) {
+            (Some(settings), false) => {
+                if let (Some(manager), Some(seat)) =
+                    (&self.shortcuts_inhibit_manager, self.seat_state.seats().next())
+                {
+                    self.shortcuts_inhibitor = Some(manager.inhibit_shortcuts(
+                        settings.window.wl_surface(),
+                        &seat,
+                        &self.qh,
+                        (),
+                    ));
+                }
+            }
+            (None, true) => {
+                if let Some(inhibitor) = self.shortcuts_inhibitor.take() {
+                    inhibitor.destroy();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Records the Super key on its own, which counts when it is let go.
+    pub(super) fn settings_keybinds_release(&mut self, event: &KeyEvent) {
+        if self.page != SettingsPage::Keybinds
+            || !matches!(event.keysym, Keysym::Super_L | Keysym::Super_R)
+        {
+            return;
+        }
+        let Some(settings) = self.settings.as_mut() else {
+            return;
+        };
+        let alone = settings.keybinds.held_mods == ["SUPER"];
+        settings.keybinds.held_mods.clear();
+        if let (true, Some(target)) = (alone, settings.keybinds.capturing.clone()) {
+            let key = if event.keysym == Keysym::Super_R {
+                "Super_R"
+            } else {
+                "Super_L"
+            };
+            self.record_chord(target, vec!["SUPER".to_owned()], key.to_owned(), true);
+        }
+    }
+
+    fn record_chord(
+        &mut self,
+        target: KeybindCaptureTarget,
+        mods: Vec<String>,
+        key: String,
+        release: bool,
+    ) {
+        let mut persist = false;
+        if let Some(s) = self.settings.as_mut() {
+            match target {
+                KeybindCaptureTarget::Draft => {
+                    if let Some(draft) = s.keybinds.draft.as_mut() {
+                        draft.mods = mods;
+                        draft.key = key;
+                        draft.release = release;
+                    }
+                }
+                KeybindCaptureTarget::Row(id) => {
+                    let conflict = find_conflict(&s.keybinds.binds, Some(&id), &mods, &key, release)
+                        .map(|bind| bind.id.clone());
+                    for bind in &mut s.keybinds.binds {
+                        if Some(&bind.id) == conflict.as_ref() {
+                            bind.enabled = false;
+                        } else if bind.id == id {
+                            bind.mods = mods.clone();
+                            bind.key = key.clone();
+                            bind.release = release;
+                            bind.enabled = true;
+                            persist = true;
+                        }
+                    }
+                }
+            }
+            s.keybinds.capturing = None;
+            s.keybinds.held_mods.clear();
+        }
+        if persist {
+            self.persist_keybinds();
+        }
+        self.dirty_settings = true;
+    }
+
     pub(super) fn ensure_keybinds_loaded(&mut self) {
+        let super_launcher = self.super_launcher_pref();
         if let Some(s) = self.settings.as_mut() {
             if s.keybinds.binds.is_empty() {
-                s.keybinds.binds = load_user_keybinds().binds;
+                s.keybinds.binds = keybind_store::load(super_launcher);
             }
         }
     }
@@ -508,7 +620,7 @@ impl App {
     }
 
     pub(super) fn settings_keybinds_key(&mut self, event: &KeyEvent) -> bool {
-        if self.page != SettingsPage::Input {
+        if self.page != SettingsPage::Keybinds {
             return false;
         }
         let capturing = self
@@ -563,42 +675,7 @@ impl App {
             if key_name.is_empty() {
                 return true;
             }
-            let mods = canonical_mods(&mods);
-            let mut persist = false;
-            if let Some(s) = self.settings.as_mut() {
-                match target {
-                    KeybindCaptureTarget::Draft => {
-                        if let Some(draft) = s.keybinds.draft.as_mut() {
-                            draft.mods = mods;
-                            draft.key = key_name;
-                        }
-                    }
-                    KeybindCaptureTarget::Row(id) => {
-                        if let Some(conflict_id) =
-                            find_conflict(&s.keybinds.binds, Some(&id), &mods, &key_name, false)
-                                .map(|b| b.id.clone())
-                        {
-                            if let Some(c) =
-                                s.keybinds.binds.iter_mut().find(|b| b.id == conflict_id)
-                            {
-                                c.enabled = false;
-                            }
-                        }
-                        if let Some(bind) = s.keybinds.binds.iter_mut().find(|b| b.id == id) {
-                            bind.mods = mods;
-                            bind.key = key_name;
-                            bind.enabled = true;
-                            persist = true;
-                        }
-                    }
-                }
-                s.keybinds.capturing = None;
-                s.keybinds.held_mods.clear();
-            }
-            if persist {
-                self.persist_keybinds();
-            }
-            self.dirty_settings = true;
+            self.record_chord(target, canonical_mods(&mods), key_name, false);
             return true;
         }
 

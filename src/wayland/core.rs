@@ -60,6 +60,8 @@ impl App {
         }
         self.tick_bar_auto_hide(now, dt);
         self.poll_keyboard_layout();
+        self.poll_display();
+        self.sync_shortcut_inhibitor();
         self.tick_desktop_dnd();
         self.poll_widgets(dt);
         self.poll_dock_visualiser(dt);
@@ -990,6 +992,14 @@ impl App {
             });
         self.page = next;
         self.motion.change_settings_page(previous, next);
+        if next == SettingsPage::Monitors {
+            self.refresh_monitors();
+        }
+        let status_cards = if crate::render::paint::page_shows_status_strip(next) {
+            self.settings_status_cards(next)
+        } else {
+            Vec::new()
+        };
         if let Some(settings) = self.settings.as_mut() {
             settings.hover = None;
             settings.pressed = None;
@@ -1009,14 +1019,10 @@ impl App {
             settings.font_focus_key = None;
             settings.focused_control = None;
             settings.armed_action = None;
-            if crate::render::paint::page_shows_status_strip(next) {
-                settings.status_cards =
-                    bwliss_shell::prefs_schema::system::info_cards(next.slug());
-                settings.status_cards_page = Some(next);
-            } else {
-                settings.status_cards.clear();
-                settings.status_cards_page = Some(next);
-            }
+            settings.status_cards = status_cards;
+            settings.status_cards_page = Some(next);
+            settings.keybinds.capturing = None;
+            settings.keybinds.held_mods.clear();
             if !visible_in_rail {
                 settings.rail_scroll = None;
             }

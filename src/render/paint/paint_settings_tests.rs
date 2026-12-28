@@ -36,7 +36,7 @@ fn page_slugs_round_trip_and_fold_to_hosts() {
         SettingsPage::from_slug("contextmenus"),
         SettingsPage::Titlebar
     );
-    assert_eq!(SettingsPage::from_slug("keybinds"), SettingsPage::Input);
+    assert_eq!(SettingsPage::from_slug("keybinds"), SettingsPage::Keybinds);
     assert_eq!(SettingsPage::from_slug("idle"), SettingsPage::Power);
     assert_eq!(
         SettingsPage::from_slug("notifications"),

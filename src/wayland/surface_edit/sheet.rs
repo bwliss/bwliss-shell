@@ -460,6 +460,12 @@ fn char_dir(from: f32, to: f32) -> f32 {
     }
 }
 
+impl SurfaceSheet {
+    pub(super) fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
 impl App {
     pub(in crate::wayland) fn open_surface_edit_options(&mut self, kind: &str) {
         let page = if kind == "dock" {

@@ -149,6 +149,28 @@ impl App {
         self.sync_surface_edit_history();
     }
 
+    /// Leaves Settings and turns on the edit mode where bar parts are dragged.
+    pub(super) fn arrange_bar_on_screen(&mut self) {
+        self.close_settings();
+        if !self.surface_edit_active() {
+            let (Some(widgets), Some(surface)) =
+                (self.widgets.as_mut(), self.widget_surface.as_ref())
+            else {
+                return;
+            };
+            widgets.adapter.enable_edit_mode(
+                &widgets.board,
+                surface.logical_w as f32,
+                surface.logical_h as f32,
+            );
+            self.sync_widget_surface_mode();
+        }
+        if !self.surface_edit.sheet.is_open() {
+            self.open_surface_edit_options("bar");
+        }
+        self.mark_widgets_dirty();
+    }
+
     pub(super) fn surface_edit_active(&self) -> bool {
         self.widgets
             .as_ref()
@@ -631,8 +653,8 @@ impl App {
                             {
                                 let mut zones = self.look.bar.layout.clone();
                                 move_module(&mut zones, key.id(), zone, &neighbor, after);
-                                let value = serde_json::json!({"left":zones.left,"center":zones.center,"right":zones.right}).to_string();
-                                self.save_look_preference("barLayout", value.into());
+                                let value = bwliss_shell::shell_prefs::layout_value(&zones);
+                                self.save_look_preference("barLayout", value);
                             }
                         } else {
                             let local_y = if self.look.bar.position == "bottom" {
@@ -737,19 +759,12 @@ fn move_module(
     neighbor: &str,
     after: bool,
 ) {
-    for zone in [&mut zones.left, &mut zones.center, &mut zones.right] {
-        zone.retain(|id| id != key);
-    }
-    let zone = match target {
-        BarZone::Left => &mut zones.left,
-        BarZone::Center => &mut zones.center,
-        BarZone::Right => &mut zones.right,
+    let side = match target {
+        BarZone::Left => "left",
+        BarZone::Center => "center",
+        BarZone::Right => "right",
     };
-    let index = zone
-        .iter()
-        .position(|id| id == neighbor)
-        .map_or(zone.len(), |i| i + usize::from(after));
-    zone.insert(index, key.to_owned());
+    bwliss_shell::shell_prefs::place_module(zones, key, side, Some((neighbor, after)));
 }
 
 pub(super) fn paint_marks(scene: &mut Scene, marks: &Marks, theme: &ThemePalette) {

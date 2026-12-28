@@ -213,6 +213,9 @@ impl App {
             }
         }
 
+        if self.page == SettingsPage::Monitors {
+            self.refresh_monitors();
+        }
         let mut start_enter = false;
         if let Some(settings) = self.settings.as_mut() {
             if !settings.visible {
@@ -404,7 +407,7 @@ impl App {
             reset_modal: None,
             tz_picker: None,
             status_cards: if crate::render::paint::page_shows_status_strip(self.page) {
-                bwliss_shell::prefs_schema::system::info_cards(self.page.slug())
+                self.settings_status_cards(self.page)
             } else {
                 Vec::new()
             },
@@ -419,7 +422,9 @@ impl App {
             wallpaper_drag: None,
             wallpaper_sb_drag: None,
             keybinds: crate::render::paint::KeybindsUiModel {
-                binds: bwliss_shell::keybinds::load_user_keybinds().binds,
+                binds: bwliss_shell::keybind_store::load(self.super_launcher_pref()),
+                open: true,
+                fold_t: 1.0,
                 ..Default::default()
             },
             health_checks: Vec::new(),
@@ -549,7 +554,7 @@ impl App {
             workspaces_shown: full_workspace_slot_count(&self.workspace_bar, &self.look),
             notification_settings: self.notification_prefs.clone(),
             pref_look: self.look.clone(),
-            pref_extra: self.prefs.extra.clone(),
+            pref_extra: self.settings_values(),
             search_query: settings.search_query.clone(),
             search_cursor: settings.search_cursor,
             search_anchor: settings.search_anchor,
@@ -1475,7 +1480,7 @@ impl App {
                 return false;
             };
             let current =
-                bwliss_shell::shell_prefs::current_number_with(&self.look, &self.prefs.extra, key)
+                bwliss_shell::shell_prefs::current_number_with(&self.look, &self.settings_values(), key)
                     .unwrap_or(min);
             self.activate_settings_hit(SettingsHit::PrefValue(
                 key,
@@ -1689,6 +1694,9 @@ impl App {
                 }
             }
             SettingsHit::PrefValue(key, value) => {
+                if self.set_monitor_level(key, value) {
+                    return;
+                }
                 let current = bwliss_shell::shell_prefs::current_number_with(
                     &self.look,
                     &self.prefs.extra,
@@ -1738,6 +1746,13 @@ impl App {
                 self.save_preferences_direct(prefs);
             }
             SettingsHit::PrefChoice(key, choice) => {
+                let mut prefs = self.prefs.clone();
+                if bwliss_shell::shell_prefs::apply_derived_choice(
+                    &self.look, &mut prefs, key, choice,
+                ) {
+                    self.save_preferences_direct(prefs);
+                    return;
+                }
                 if key == "dockHideMode" {
                     let (auto_hide, dynamic_hide) = match choice {
                         "always" => (true, false),
@@ -1804,6 +1819,9 @@ impl App {
             SettingsHit::PrefFontScrollbar(_) => {}
             SettingsHit::PrefFontChoice(key, family) => {
                 self.choose_font_family(key, family);
+            }
+            SettingsHit::PrefAction(bwliss_shell::shell_prefs::BAR_ARRANGE_KEY) => {
+                self.arrange_bar_on_screen();
             }
             SettingsHit::PrefAction("chooseOutlineColor") => self.open_settings_colour(true),
             SettingsHit::PrefAction("chooseIndicatorColor") => {
@@ -2699,6 +2717,8 @@ impl App {
         self.prefs_stamp = preferences_file_stamp();
         self.apply_notification_preferences();
         self.idle.config = IdleConfig::load(&self.prefs.extra);
+        self.sync_screen_tint();
+        self.sync_control_centre_night_light();
 
         self.screenshot_settings = screenshot::CaptureSettings::from_prefs_json(
             &serde_json::to_vec(&serde_json::Value::Object(self.prefs.extra.clone()))

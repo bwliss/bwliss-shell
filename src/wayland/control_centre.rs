@@ -240,7 +240,6 @@ impl App {
             } else {
                 None
             };
-            s.night_light_available = executable_in_path("hyprsunset");
         }
 
         if let Some(over) = surface.volume_override {
@@ -411,7 +410,6 @@ impl App {
             .map_err(|err| err.to_string())?;
         let now = Instant::now();
         let mut state = ControlCentreModel::new(logical_w as f32, logical_h as f32);
-        state.night_light_available = executable_in_path("hyprsunset");
         state.reload_panel_config();
         restore_cc_query_state(&mut state);
         self.control_centre = Some(ControlCentreSurface {
@@ -563,7 +561,6 @@ impl App {
             surface.state.audio_loading = false;
             surface.state.power_loading = false;
             surface.state.reload_panel_config();
-            surface.state.night_light_available = executable_in_path("hyprsunset");
             surface.drag_slider = None;
             surface.drag_sent_value = None;
             surface.volume_override = None;
@@ -1411,7 +1408,9 @@ impl App {
         let mut refresh_status = false;
         let is_model_only = matches!(
             command,
-            ControlCentreCommand::SetNightLightSchedule(_) | ControlCentreCommand::SetAirplane(_)
+            ControlCentreCommand::SetNightLight { .. }
+                | ControlCentreCommand::SetNightLightSchedule(_)
+                | ControlCentreCommand::SetAirplane(_)
         );
         if let Some(surface) = self.control_centre.as_mut() {
             match &command {
@@ -1555,6 +1554,16 @@ impl App {
                 }
                 ControlCentreCommand::RunCustomTile { .. } => {}
             }
+        }
+        match &command {
+            ControlCentreCommand::SetNightLight {
+                active,
+                temperature_k,
+            } => self.set_night_light(*active, *temperature_k),
+            ControlCentreCommand::SetNightLightSchedule(schedule) => {
+                self.set_night_light_schedule(*schedule);
+            }
+            _ => {}
         }
         if let ControlCentreCommand::SetBrightness(percent) = &command {
             self.osd_tracker.suppress_brightness(*percent);

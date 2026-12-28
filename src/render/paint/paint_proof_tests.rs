@@ -309,6 +309,9 @@ fn write_settings_overhaul_proofs_when_requested() {
         ("bar-shape", SettingsPage::Bar, 2200.0),
         ("windows", SettingsPage::Windows, 0.0),
         ("power", SettingsPage::Power, 0.0),
+        ("displays", SettingsPage::Monitors, 0.0),
+        ("displays-scrolled", SettingsPage::Monitors, 620.0),
+        ("keybinds", SettingsPage::Keybinds, 0.0),
     ] {
         let mut model = SettingsModel::new("adapter".to_owned());
         model.page = page;
@@ -319,6 +322,16 @@ fn write_settings_overhaul_proofs_when_requested() {
         model.user_initials = "M".to_owned();
         if page_shows_status_strip(page) {
             model.status_cards = bwliss_shell::prefs_schema::system::info_cards(page.slug());
+        }
+        if page == SettingsPage::Keybinds {
+            let mut keybinds = KeybindsUiModel {
+                binds: bwliss_shell::keybind_store::load(None),
+                open: true,
+                fold_t: 1.0,
+                ..Default::default()
+            };
+            keybinds.animated_body_h = keybinds_ui::compute_natural_body_h(&keybinds, 832.0);
+            model.keybinds = Some(keybinds);
         }
         let anim = SettingsAnim::snap(&model);
         let (base, content, chrome, _, _) =

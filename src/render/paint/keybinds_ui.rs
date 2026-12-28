@@ -7,7 +7,8 @@ use super::{
     capped_text, overlay_for, paint_switch, text_vcenter, with_alpha, FontFamily, Palette, Rect,
     Scene, SettingsAnim, SettingsHit, SettingsLayout, SettingsModel, TextAnchor,
 };
-use bwliss_shell::keybinds::{find_conflict, presets_for, KeybindCategory, UserKeybind};
+use bwliss_shell::keybind_store::{presets_for, summary};
+use bwliss_shell::keybinds::{find_conflict, KeybindCategory, UserKeybind};
 use glint::controls::lerp_rgba;
 use glint::field::advance_width;
 use glint::render::icon_vcenter;
@@ -192,7 +193,7 @@ fn filtered_binds(kb: &KeybindsUiModel) -> Vec<&UserKeybind> {
                 return true;
             }
             b.label.to_ascii_lowercase().contains(&q)
-                || b.summary().to_ascii_lowercase().contains(&q)
+                || summary(b).to_ascii_lowercase().contains(&q)
                 || b.key.to_ascii_lowercase().contains(&q)
                 || b.mods.iter().any(|m| m.to_ascii_lowercase().contains(&q))
                 || b.args.iter().any(|a| a.to_ascii_lowercase().contains(&q))
@@ -498,7 +499,7 @@ pub fn hit_key(hit: &SettingsHit) -> Option<String> {
 }
 
 pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Option<SettingsHit> {
-    if model.page != super::SettingsPage::Input {
+    if model.page != super::SettingsPage::Keybinds {
         return None;
     }
     let kb = model.keybinds.as_ref()?;
@@ -523,7 +524,7 @@ mod tests {
     #[test]
     fn keybinds_composer_tabs_never_return_text_input_hit() {
         let mut model = SettingsModel::new("Test".into());
-        model.page = super::super::SettingsPage::Input;
+        model.page = super::super::SettingsPage::Keybinds;
         let mut kb = KeybindsUiModel::default();
         kb.open = true;
         kb.fold_t = 1.0;
@@ -567,7 +568,7 @@ mod tests {
     #[test]
     fn scrolled_above_keybinds_filter_is_not_hit_behind_sticky_header() {
         let mut model = SettingsModel::new("Test".into());
-        model.page = super::super::SettingsPage::Input;
+        model.page = super::super::SettingsPage::Keybinds;
         let mut kb = KeybindsUiModel::default();
         kb.open = true;
         kb.fold_t = 1.0;
@@ -652,7 +653,7 @@ pub fn paint(
     layout: &SettingsLayout,
     anim: &SettingsAnim,
 ) -> f32 {
-    if model.page != super::SettingsPage::Input {
+    if model.page != super::SettingsPage::Keybinds {
         return layout.pane.y;
     }
     let Some(kb) = model.keybinds.as_ref() else {
@@ -1474,9 +1475,9 @@ pub fn paint(
                     FontFamily::Sans,
                 );
                 let detail = if bind.release {
-                    format!("On release · {}", bind.summary())
+                    format!("On release · {}", summary(bind))
                 } else {
-                    bind.summary()
+                    summary(bind)
                 };
                 rs.text(
                     row.x + ROW_PAD,

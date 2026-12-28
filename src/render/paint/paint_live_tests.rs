@@ -1773,7 +1773,7 @@ fn every_settings_page_has_slug_title_blurb_and_renderable_scene() {
         model.page = page;
         let layout = settings_layout_for(&model, 1250.0, page);
         let declared = pref_page_for(page);
-        if declared.is_some() {
+        if declared.is_some_and(|declared| !declared.sections.is_empty()) {
             let laid = with_pref_layout(layout.clone(), &model);
             assert!(!laid.pref_rows.is_empty(), "{page:?} has no pref rows");
         }
@@ -1790,7 +1790,6 @@ fn every_settings_page_has_slug_title_blurb_and_renderable_scene() {
         (SettingsPage::ContextMenus, SettingsPage::Titlebar),
         (SettingsPage::Genie, SettingsPage::Titlebar),
         (SettingsPage::Workspaces, SettingsPage::Windows),
-        (SettingsPage::Keybinds, SettingsPage::Input),
         (SettingsPage::Bluetooth, SettingsPage::Network),
         (SettingsPage::KdeConnect, SettingsPage::Network),
         (SettingsPage::Idle, SettingsPage::Power),

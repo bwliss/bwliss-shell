@@ -147,7 +147,8 @@ impl SettingsPage {
             "titlebar" | "titlebars" | "contextmenus" | "contextmenu" | "context-menu"
             | "context-menus" | "genie" => Self::Titlebar,
             "capture" | "screenshots" | "screenshot" => Self::Capture,
-            "keybinds" | "keybinds-page" | "shortcuts" | "input" => Self::Input,
+            "keybinds" | "keybinds-page" | "shortcuts" => Self::Keybinds,
+            "input" => Self::Input,
             "displays" | "monitors" | "monitor" | "display" => Self::Monitors,
             "users" | "accounts" | "account" => Self::Users,
             "sound" | "audio" => Self::Audio,
@@ -235,7 +236,7 @@ impl SettingsPage {
             Self::Capture => "What a capture leaves behind, where it goes, and how the screen recorder works.",
             Self::Keybinds => "Every shortcut: change one, switch it off or add your own.",
             Self::Input => "Keyboard layouts and key repeat, the mouse, the touchpad and its gestures.",
-            Self::Monitors => "Every screen this machine has: resolution, scale, arrangement and refresh rate.",
+            Self::Monitors => "Brightness, contrast, night light, calm mode and scaling.",
             Self::Users => "Who may sign in to this machine, what they are called and what they are allowed to do.",
             Self::Audio => "Which speakers play and which microphone listens, what each application uses, and how loud.",
             Self::Network => "Wi-Fi, wired, Bluetooth, your phone and how this machine gets its address.",
@@ -296,7 +297,7 @@ pub const PAGES: [(SettingsPage, &str, &str); 38] = [
     (SettingsPage::Search, "", "search"),
 ];
 
-pub const NAV_PAGES: [(SettingsPage, &str, &str); 23] = [
+pub const NAV_PAGES: [(SettingsPage, &str, &str); 24] = [
     (SettingsPage::Appearance, "Appearance", "palette"),
     (SettingsPage::General, "Appearance", "wallpaper"),
     (SettingsPage::Matugen, "Appearance", "auto_awesome"),
@@ -310,6 +311,7 @@ pub const NAV_PAGES: [(SettingsPage, &str, &str); 23] = [
     (SettingsPage::Capture, "Shell", "screenshot_region"),
     (SettingsPage::Windows, "Windows", "select_window"),
     (SettingsPage::Titlebar, "Windows", "top_panel_open"),
+    (SettingsPage::Keybinds, "Windows", "keyboard"),
     (SettingsPage::Monitors, "Devices", "desktop_windows"),
     (SettingsPage::Input, "Devices", "mouse"),
     (SettingsPage::Audio, "Devices", "volume_up"),
@@ -1629,17 +1631,7 @@ pub fn pref_page_for(page: SettingsPage) -> Option<&'static bwliss_shell::prefs_
     ) {
         return None;
     }
-    if page == SettingsPage::Bar {
-        return Some(&bwliss_shell::shell_prefs::BAR_PAGE);
-    }
-    if page == SettingsPage::Dock {
-        return Some(&bwliss_shell::shell_prefs::DOCK_PAGE);
-    }
-    let slug = page.slug();
-    bwliss_shell::prefs_schema::PAGES
-        .iter()
-        .copied()
-        .find(|pref| pref.slug == slug)
+    bwliss_shell::shell_prefs::page_for_slug(page.slug())
 }
 
 pub fn with_pref_layout(mut layout: SettingsLayout, model: &SettingsModel) -> SettingsLayout {
@@ -2259,7 +2251,7 @@ pub fn settings_hit_scrolled(
         }
     }
 
-    if model.page == SettingsPage::Input {
+    if model.page == SettingsPage::Keybinds {
         if let Some(kb_hit) = super::keybinds_ui::hit(model, &layout, x, y) {
             return Some(kb_hit);
         }

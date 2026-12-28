@@ -39,25 +39,6 @@ fn command_timeout(command: &ControlCentreCommand) -> Duration {
     }
 }
 
-const NIGHTLIGHT_SCRIPT: &str = r#"M="${XDG_RUNTIME_DIR:-/tmp}/bwliss-nightlight"
-if [ "$1" = identity ]; then
-  [ -f "$M" ] || exit 0
-  pkill -x hyprsunset 2>/dev/null
-  rm -f "$M"
-  exit 0
-fi
-command -v hyprsunset >/dev/null 2>&1 || exit 127
-if pgrep -x hyprsunset >/dev/null; then
-  pkill -x hyprsunset
-  sleep 0.2
-fi
-setsid -f hyprsunset "$@" >/dev/null 2>&1
-for i in 1 2 3 4 5 6 7 8 9 10; do
-  sleep 0.2
-  pgrep -x hyprsunset >/dev/null && { touch "$M"; exit 0; }
-done
-exit 1"#;
-
 impl ControlCentreCommand {
 
     pub fn argv(&self) -> Option<Vec<String>> {
@@ -171,25 +152,8 @@ impl ControlCentreCommand {
                 argv.push(format!("{}%", (*percent).min(100)));
                 argv
             }
-            Self::SetNightLight {
-                active,
-                temperature_k,
-            } => {
-                let mut argv = vec![
-                    "sh".to_owned(),
-                    "-c".to_owned(),
-                    NIGHTLIGHT_SCRIPT.to_owned(),
-                    "sh".to_owned(),
-                ];
-                if *active {
-                    let kelvin = (*temperature_k).clamp(1000, 6500);
-                    argv.push("temperature".to_owned());
-                    argv.push(kelvin.to_string());
-                } else {
-                    argv.push("identity".to_owned());
-                }
-                argv
-            }
+            // The shell applies this one itself.
+            Self::SetNightLight { .. } => return None,
             Self::SetNightLightSchedule(_schedule) => return None,
             Self::SetAirplane(_) => return None,
             Self::RunCustomTile { command } => {
@@ -689,11 +653,8 @@ mod tests {
         let night = ControlCentreCommand::SetNightLight {
             active: true,
             temperature_k: 4000,
-        }
-        .argv()
-        .unwrap();
-        assert_eq!(night[0], "sh");
-        assert!(night.contains(&"4000".to_owned()));
+        };
+        assert!(night.argv().is_none());
     }
 
     #[test]

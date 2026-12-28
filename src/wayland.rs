@@ -97,6 +97,10 @@ use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notifier_v1::ExtIdleNotifierV1,
 };
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
+    zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+    zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
+};
 use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_manager_v1;
 
@@ -108,7 +112,7 @@ use crate::control_centre::{
     ripple_rect_candidates, spawn_control_centre_command, AudioSink, AudioStream,
     AudioVolumeTarget, BluetoothDevice, ControlCentreAnim, ControlCentreCommand, ControlCentreHit,
     ControlCentreKey, ControlCentreLayout, ControlCentreModel, ControlCentreQuery,
-    ControlCentreSlider, ControlCentreTarget, ControlCentreView, ControlTile, NetworkStats,
+    NightLightSchedule, ControlCentreSlider, ControlCentreTarget, ControlCentreView, ControlTile, NetworkStats,
     PowerProfile, QuickAction, WeatherDay, WeatherHour, WeatherReport, WifiNetwork,
 };
 use crate::idle::{IdleAction, IdleCapabilities, IdleConfig, IdleState};
@@ -188,6 +192,7 @@ mod capture;
 mod clock_dialog;
 mod control_centre;
 mod core;
+mod display;
 mod dnd;
 mod dock;
 mod emoji;
@@ -347,6 +352,8 @@ pub fn run_with_shared_vulkan(
         globals.bind(&qh, 1..=1, ()).ok();
     let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
     let idle_notifier: Option<ExtIdleNotifierV1> = globals.bind(&qh, 1..=1, ()).ok();
+    let shortcuts_inhibit_manager: Option<ZwpKeyboardShortcutsInhibitManagerV1> =
+        globals.bind(&qh, 1..=1, ()).ok();
     let cursor_shape_manager: Option<
         wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     > = globals.bind(&qh, 1..=2, ()).ok();
@@ -692,6 +699,9 @@ pub fn run_with_shared_vulkan(
         dock_error_log: None,
         dock_snapshot_log: None,
         dock_running_order: Vec::new(),
+        display: display::DisplayRuntime::default(),
+        shortcuts_inhibit_manager,
+        shortcuts_inhibitor: None,
         dock_legacy_logged: false,
         dock_render_error: None,
         dock_menu: None,
@@ -876,6 +886,7 @@ pub fn run_with_shared_vulkan(
         app.poll_atomical_activity();
     }
 
+    app.repair_keybinds();
     match app.create_full_overlay_surface("bwliss-loading") {
         Ok(surface) => {
             surface
@@ -1177,6 +1188,10 @@ pub struct App {
     dock_snapshot_log: Option<String>,
     /// Dragged order of apps that are running but not pinned.
     dock_running_order: Vec<String>,
+    display: display::DisplayRuntime,
+    shortcuts_inhibit_manager: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
+    /// Held while Settings waits for a new shortcut.
+    shortcuts_inhibitor: Option<ZwpKeyboardShortcutsInhibitorV1>,
     dock_legacy_logged: bool,
     dock_render_error: Option<String>,
     dock_menu: Option<DockMenuSurface>,
