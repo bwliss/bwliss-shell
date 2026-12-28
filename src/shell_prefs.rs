@@ -5,6 +5,7 @@
 //! and the helpers wrap its lookups so callers see one combined schema.
 
 use serde_json::{Map, Value};
+use std::sync::{PoisonError, RwLock};
 
 use crate::display;
 use crate::look::{BarZones, LookConfig};
@@ -320,7 +321,7 @@ const COMFORT_ROWS: &[PrefRow] = &[
 pub static DISPLAYS_PAGE: PrefPage = PrefPage {
     slug: "displays",
     title: "Displays",
-    blurb: "Brightness, contrast, night light and scaling.",
+    blurb: "Refresh rate, brightness, contrast, night light and scaling.",
     group: "DEVICES",
     icon: "desktop_windows",
     sections: &[
@@ -329,6 +330,109 @@ pub static DISPLAYS_PAGE: PrefPage = PrefPage {
         PrefSection::list("Comfort", COMFORT_ROWS),
     ],
 };
+
+/// Starts the key of a screen's refresh rate row, before the output's name.
+pub const REFRESH_PREFIX: &str = "refreshRate:";
+const CAN_SET_REFRESH_KEY: &str = "canSetRefreshRate";
+
+/// The refresh rates of one screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefreshRow {
+    output: String,
+    rates: Vec<(i32, String)>,
+    /// Whether the compositor can switch.
+    adjustable: bool,
+}
+
+impl RefreshRow {
+    pub fn new(
+        output: &str,
+        current: display::ScreenMode,
+        modes: &[display::ScreenMode],
+        adjustable: bool,
+    ) -> Self {
+        Self {
+            output: output.to_owned(),
+            rates: display::refresh_rates(current, modes),
+            adjustable,
+        }
+    }
+}
+
+type PublishedDisplays = (Vec<RefreshRow>, &'static PrefPage);
+
+/// Displays pages built so far, the one in use last. Pages must be `'static`,
+/// so each distinct set of screens is built once and kept.
+static PUBLISHED_DISPLAYS: RwLock<Vec<PublishedDisplays>> = RwLock::new(Vec::new());
+
+fn displays_page() -> &'static PrefPage {
+    PUBLISHED_DISPLAYS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .last()
+        .map_or(&DISPLAYS_PAGE, |(_, page)| *page)
+}
+
+/// Shows these screens' refresh rates on the Displays page. Returns whether
+/// the page changed.
+pub fn set_refresh_rows(rows: Vec<RefreshRow>) -> bool {
+    let mut published = PUBLISHED_DISPLAYS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if published.last().is_some_and(|(shown, _)| *shown == rows) {
+        return false;
+    }
+    let entry = match published.iter().position(|(known, _)| *known == rows) {
+        Some(index) => published.remove(index),
+        None => {
+            let page = displays_page_with(&rows);
+            (rows, page)
+        }
+    };
+    published.push(entry);
+    true
+}
+
+fn displays_page_with(rows: &[RefreshRow]) -> &'static PrefPage {
+    let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
+    let mut monitor: Vec<PrefRow> = rows
+        .iter()
+        .map(|row| {
+            let options: Vec<PrefChoice> = row
+                .rates
+                .iter()
+                .map(|(rate, label)| PrefChoice {
+                    value: leak(rate.to_string()),
+                    label: leak(label.clone()),
+                })
+                .collect();
+            PrefRow {
+                title: if rows.len() > 1 {
+                    leak(format!("Refresh rate on {}", row.output))
+                } else {
+                    "Refresh rate"
+                },
+                description: if row.rates.len() > 1 {
+                    "You'll be asked to keep a new rate, or the old one comes back."
+                } else {
+                    "The only rate this screen offers at its current size."
+                },
+                control: PrefControl::Choice {
+                    key: leak(format!("{REFRESH_PREFIX}{}", row.output)),
+                    options: Box::leak(options.into_boxed_slice()),
+                },
+                gate: (!row.adjustable).then_some(PrefGate::On { key: CAN_SET_REFRESH_KEY }),
+            }
+        })
+        .collect();
+    monitor.extend_from_slice(MONITOR_ROWS);
+    let mut sections = DISPLAYS_PAGE.sections.to_vec();
+    sections[0] = PrefSection::list("Monitor", Box::leak(monitor.into_boxed_slice()));
+    Box::leak(Box::new(PrefPage {
+        sections: Box::leak(sections.into_boxed_slice()),
+        ..DISPLAYS_PAGE
+    }))
+}
 
 /// The shortcut list below the heading is drawn separately.
 pub static KEYBINDS_PAGE: PrefPage = PrefPage {
@@ -370,7 +474,7 @@ pub fn page_for_slug(slug: &str) -> Option<&'static PrefPage> {
     match slug {
         "bar" | "bar-layout" => Some(&BAR_PAGE),
         "dock" => Some(&DOCK_PAGE),
-        "displays" => Some(&DISPLAYS_PAGE),
+        "displays" => Some(displays_page()),
         "keybinds" => Some(&KEYBINDS_PAGE),
         "input" => Some(&INPUT_PAGE),
         _ => schema::PAGES.iter().copied().find(|page| page.slug == slug),
@@ -380,10 +484,8 @@ pub fn page_for_slug(slug: &str) -> Option<&'static PrefPage> {
 /// Rows the shared schema does not know, with the page they are on.
 fn extra_rows() -> impl Iterator<Item = (&'static PrefPage, &'static PrefRow)> {
     let bar = EXTRA_BAR_SECTIONS.iter().map(|section| (&BAR_PAGE, section));
-    let displays = DISPLAYS_PAGE
-        .sections
-        .iter()
-        .map(|section| (&DISPLAYS_PAGE, section));
+    let page = displays_page();
+    let displays = page.sections.iter().map(move |section| (page, section));
     bar.chain(displays)
         .flat_map(|(page, section)| section.rows.iter().map(move |row| (page, row)))
         .filter(|(_, row)| row.control.key() != "displayScale")
@@ -454,6 +556,7 @@ fn derived_choice(look: &LookConfig, extra: &Map<String, Value>, key: &str) -> O
         BAR_APPS_STYLE_KEY => bar_apps_style(extra).to_owned(),
         BAR_APPS_POSITION_KEY => apps_position(look).to_owned(),
         display::NIGHT_SCHEDULE_KEY => display::NightSchedule::from_prefs(extra).key().to_owned(),
+        _ if key.starts_with(REFRESH_PREFIX) => extra.get(key)?.as_str()?.to_owned(),
         _ => module_place(&look.bar.layout, key.strip_prefix(SIDE_PREFIX)?)?.0.to_owned(),
     })
 }
@@ -600,6 +703,9 @@ pub fn gate_reason_with(
             "Your monitor doesn't offer this over its cable (DDC/CI).".to_owned()
         });
     }
+    if key == CAN_SET_REFRESH_KEY {
+        return Some("Your version of KitWM can't switch this yet.".to_owned());
+    }
     if key == display::NIGHT_SCHEDULE_KEY {
         return Some("Choose Set hours first.".to_owned());
     }
@@ -721,6 +827,30 @@ mod tests {
         let look = LookConfig::default();
         let reason = gate_reason_with(&look, &Map::new(), BAR_APPS_ROWS[0].gate).unwrap();
         assert!(reason.contains("Apps") && !reason.contains("showApps"), "{reason}");
+    }
+
+    #[test]
+    fn refresh_rates_join_the_displays_page() {
+        let mode = |refresh| display::ScreenMode { width: 2560, height: 1440, refresh };
+        let modes = [mode(59_951), mode(143_856)];
+        let one = displays_page_with(&[RefreshRow::new("DP-3", modes[0], &modes, true)]);
+        assert_eq!(one.sections.len(), DISPLAYS_PAGE.sections.len());
+        let row = one.sections[0].rows[0];
+        assert_eq!((row.title, row.control.key()), ("Refresh rate", "refreshRate:DP-3"));
+        assert!(row.gate.is_none());
+        let PrefControl::Choice { options, .. } = row.control else { panic!() };
+        assert_eq!(options.iter().map(|o| o.value).collect::<Vec<_>>(), ["143856", "59951"]);
+
+        let old = displays_page_with(&[RefreshRow::new("DP-3", modes[0], &[], false)]);
+        let look = LookConfig::default();
+        let reason = gate_reason_with(&look, &Map::new(), old.sections[0].rows[0].gate).unwrap();
+        assert!(reason.contains("KitWM"), "{reason}");
+
+        let key = "refreshRate:DP-3";
+        assert_eq!(
+            current_choice_with(&look, &extra(key, json!("143856")), key).as_deref(),
+            Some("143856")
+        );
     }
 
     #[test]

@@ -61,6 +61,7 @@ impl App {
         self.tick_bar_auto_hide(now, dt);
         self.poll_keyboard_layout();
         self.poll_display();
+        self.poll_outputs();
         self.sync_shortcut_inhibitor();
         self.tick_desktop_dnd();
         self.poll_widgets(dt);
@@ -280,6 +281,7 @@ impl App {
                     .settings
                     .as_ref()
                     .is_some_and(|s| s.logical_h < 680);
+                let values = self.settings_values();
                 for (section_index, section) in pref_page.sections.iter().enumerate() {
                     let open = if fold_sections {
                         open_section == Some(section_index)
@@ -305,7 +307,7 @@ impl App {
                             bwliss_shell::prefs_schema::PrefControl::Choice { key, options } => {
                                 let cur = bwliss_shell::shell_prefs::current_choice_with(
                                     &self.look,
-                                    &self.prefs.extra,
+                                    &values,
                                     key,
                                 );
                                 for choice in options {
@@ -994,6 +996,7 @@ impl App {
         self.motion.change_settings_page(previous, next);
         if next == SettingsPage::Monitors {
             self.refresh_monitors();
+            self.publish_refresh_rates();
         }
         let status_cards = if crate::render::paint::page_shows_status_strip(next) {
             self.settings_status_cards(next)

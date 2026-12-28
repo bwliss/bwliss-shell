@@ -26,6 +26,8 @@ pub enum ConfirmModalKind {
         label: String,
         chord: String,
     },
+    /// Asks whether a new refresh rate works, while it is being tried.
+    KeepRefreshRate { rate: String },
 }
 
 pub struct ResetModalState {
@@ -288,8 +290,29 @@ impl App {
         self.dirty_settings = true;
     }
 
+    pub(super) fn open_keep_refresh_modal(&mut self, rate: String) {
+        if let Some(settings) = self.settings.as_mut() {
+            settings.reset_modal =
+                Some(ResetModalState::open_kind(ConfirmModalKind::KeepRefreshRate { rate }));
+            settings.hover = None;
+            settings.pressed = None;
+        }
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn close_keep_refresh_modal(&mut self) {
+        let modal = self.settings.as_mut().and_then(|s| s.reset_modal.as_mut());
+        if let Some(modal) = modal {
+            if matches!(modal.kind, ConfirmModalKind::KeepRefreshRate { .. }) {
+                modal.closing = true;
+                self.dirty_settings = true;
+            }
+        }
+    }
+
     fn execute_confirm_modal(&mut self, kind: ConfirmModalKind) {
         match kind {
+            ConfirmModalKind::KeepRefreshRate { .. } => self.keep_refresh_rate(),
             ConfirmModalKind::ResetPage(page) => self.execute_reset_page(page),
             ConfirmModalKind::ResetKeybinds => {
                 let defaults = bwliss_shell::keybind_store::defaults(self.super_launcher_pref());
@@ -379,6 +402,7 @@ impl App {
         let motion_scale = self.look.motion_scale;
         let reduced = self.motion.reduced;
         let caret_visible = self.caret_blink.visible();
+        let trial_seconds = self.refresh_trial_seconds();
         let mut keep_animating = false;
 
         let mut drop_reset = false;
@@ -429,10 +453,17 @@ impl App {
                             },
                             "Delete",
                         ),
+                        ConfirmModalKind::KeepRefreshRate { rate } => (
+                            "desktop_windows",
+                            format!("Keep {rate}?"),
+                            format!("The old rate comes back in {trial_seconds} s."),
+                            "Keep",
+                        ),
                     };
+                let trying = matches!(modal.kind, ConfirmModalKind::KeepRefreshRate { .. });
                 let style = glint::modal::ConfirmDialogStyle {
                     icon: Some(icon),
-                    destructive: true,
+                    destructive: !trying,
                     ..Default::default()
                 };
                 let viewport = Rect::new(0.0, 0.0, width, height);
@@ -448,7 +479,7 @@ impl App {
                     viewport,
                     &title,
                     &body_text,
-                    "Cancel",
+                    if trying { "Go back" } else { "Cancel" },
                     confirm_label,
                     &modal.state,
                     &style,
@@ -835,6 +866,7 @@ impl App {
                     {
                         modal.closing = true;
                     }
+                    self.undo_refresh_rate();
                 }
                 ResetAction::Confirm(kind) => {
                     if let Some(modal) = self
@@ -995,8 +1027,9 @@ impl App {
                 Keysym::Escape => {
                     modal.closing = true;
                     self.dirty_settings = true;
+                    self.undo_refresh_rate();
                 }
-                Keysym::Return | Keysym::KP_Enter => {
+                Keysym::Return | Keysym::KP_Enter if !modal.closing => {
                     let kind = modal.kind.clone();
                     modal.closing = true;
                     self.execute_confirm_modal(kind);

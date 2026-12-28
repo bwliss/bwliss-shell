@@ -274,6 +274,9 @@ impl App {
                 values.insert(has.to_owned(), true.into());
             }
         }
+        for (key, rate) in self.refresh_values() {
+            values.insert(key, rate.into());
+        }
         if self.display.detecting {
             values.insert(MONITOR_BUSY_KEY.to_owned(), true.into());
         }
@@ -299,10 +302,9 @@ impl App {
                 ))
             })
             .collect();
-        cards.push((
-            "Refresh rate".to_owned(),
-            "Chosen by KitWM, which can't switch it yet".to_owned(),
-        ));
+        if let Some(error) = self.outputs.error() {
+            cards.push(("Refresh rate".to_owned(), error.to_owned()));
+        }
         cards
     }
 

@@ -215,6 +215,7 @@ impl App {
 
         if self.page == SettingsPage::Monitors {
             self.refresh_monitors();
+            self.publish_refresh_rates();
         }
         let mut start_enter = false;
         if let Some(settings) = self.settings.as_mut() {
@@ -1746,6 +1747,9 @@ impl App {
                 self.save_preferences_direct(prefs);
             }
             SettingsHit::PrefChoice(key, choice) => {
+                if self.choose_refresh_rate(key, choice) {
+                    return;
+                }
                 let mut prefs = self.prefs.clone();
                 if bwliss_shell::shell_prefs::apply_derived_choice(
                     &self.look, &mut prefs, key, choice,

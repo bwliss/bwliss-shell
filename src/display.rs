@@ -179,6 +179,70 @@ pub fn screen_tint(extra: &Map<String, Value>, night: bool) -> [u8; 4] {
     ]
 }
 
+/// Chosen screen modes by output name, such as `{"DP-3": "2560x1440@143856"}`.
+pub const SCREEN_MODES_KEY: &str = "screenModes";
+
+/// A size in pixels and a refresh rate in thousandths of a hertz.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScreenMode {
+    pub width: i32,
+    pub height: i32,
+    pub refresh: i32,
+}
+
+impl ScreenMode {
+    pub fn rate_label(self) -> String {
+        rate_label(self.refresh, 0)
+    }
+}
+
+impl std::fmt::Display for ScreenMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}x{}@{}", self.width, self.height, self.refresh)
+    }
+}
+
+impl std::str::FromStr for ScreenMode {
+    type Err = ();
+
+    fn from_str(text: &str) -> Result<Self, ()> {
+        let (size, refresh) = text.split_once('@').ok_or(())?;
+        let (width, height) = size.split_once('x').ok_or(())?;
+        let number = |text: &str| text.parse::<i32>().ok().filter(|n| *n > 0).ok_or(());
+        Ok(Self {
+            width: number(width)?,
+            height: number(height)?,
+            refresh: number(refresh)?,
+        })
+    }
+}
+
+fn rate_label(refresh: i32, decimals: usize) -> String {
+    format!("{:.decimals$} Hz", f64::from(refresh) / 1000.0)
+}
+
+/// The rates `modes` offer at the size of `current`, fastest first, as
+/// thousandths of a hertz with a label. Decimals appear only to tell two apart.
+pub fn refresh_rates(current: ScreenMode, modes: &[ScreenMode]) -> Vec<(i32, String)> {
+    let mut rates: Vec<i32> = modes
+        .iter()
+        .filter(|mode| (mode.width, mode.height) == (current.width, current.height))
+        .map(|mode| mode.refresh)
+        .chain([current.refresh])
+        .filter(|rate| *rate > 0)
+        .collect();
+    rates.sort_unstable_by(|a, b| b.cmp(a));
+    rates.dedup();
+    let whole = |rate: i32| (rate + 500) / 1000;
+    rates
+        .iter()
+        .map(|rate| {
+            let alike = rates.iter().filter(|other| whole(**other) == whole(*rate)).count();
+            (*rate, rate_label(*rate, if alike > 1 { 2 } else { 0 }))
+        })
+        .collect()
+}
+
 /// A monitor control, by its DDC/CI feature code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MonitorControl {
@@ -450,6 +514,34 @@ mod tests {
                 );
                 assert!(tint[..3].iter().all(|channel| *channel <= tint[3]), "{tint:?}");
             }
+        }
+    }
+
+    #[test]
+    fn refresh_rates_are_for_the_current_size_and_tell_lookalikes_apart() {
+        let mode = |width, refresh| ScreenMode { width, height: 1440, refresh };
+        let rates = refresh_rates(
+            mode(2560, 59_951),
+            &[
+                mode(2560, 59_951),
+                mode(2560, 143_856),
+                mode(2560, 119_880),
+                mode(2560, 120_000),
+                mode(2560, 120_000),
+                mode(1920, 239_760),
+            ],
+        );
+        let labels: Vec<&str> = rates.iter().map(|(_, label)| label.as_str()).collect();
+        assert_eq!(labels, ["144 Hz", "120.00 Hz", "119.88 Hz", "60 Hz"]);
+        assert_eq!(rates[0].0, 143_856);
+    }
+
+    #[test]
+    fn screen_modes_survive_being_saved() {
+        let mode = ScreenMode { width: 2560, height: 1440, refresh: 143_856 };
+        assert_eq!(mode.to_string().parse(), Ok(mode));
+        for bad in ["", "2560x1440", "2560@60000", "0x1440@60000", "axb@c"] {
+            assert!(bad.parse::<ScreenMode>().is_err(), "{bad}");
         }
     }
 

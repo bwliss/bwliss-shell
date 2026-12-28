@@ -236,7 +236,7 @@ impl SettingsPage {
             Self::Capture => "What a capture leaves behind, where it goes, and how the screen recorder works.",
             Self::Keybinds => "Every shortcut: change one, switch it off or add your own.",
             Self::Input => "Keyboard layouts and key repeat, the mouse, the touchpad and its gestures.",
-            Self::Monitors => "Brightness, contrast, night light, calm mode and scaling.",
+            Self::Monitors => "Refresh rate, brightness, contrast, night light, calm mode and scaling.",
             Self::Users => "Who may sign in to this machine, what they are called and what they are allowed to do.",
             Self::Audio => "Which speakers play and which microphone listens, what each application uses, and how loud.",
             Self::Network => "Wi-Fi, wired, Bluetooth, your phone and how this machine gets its address.",

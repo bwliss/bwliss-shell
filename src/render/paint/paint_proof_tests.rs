@@ -323,6 +323,14 @@ fn write_settings_overhaul_proofs_when_requested() {
         if page_shows_status_strip(page) {
             model.status_cards = bwliss_shell::prefs_schema::system::info_cards(page.slug());
         }
+        if page == SettingsPage::Monitors {
+            use bwliss_shell::display::ScreenMode;
+            use bwliss_shell::shell_prefs::{set_refresh_rows, RefreshRow};
+            let mode = |refresh| ScreenMode { width: 2560, height: 1440, refresh };
+            let modes = [59_951, 99_946, 119_998, 143_856, 164_954, 210_000, 239_970, 269_902].map(mode);
+            set_refresh_rows(vec![RefreshRow::new("DP-3", modes[3], &modes, true)]);
+            model.pref_extra.insert("refreshRate:DP-3".to_owned(), "143856".into());
+        }
         if page == SettingsPage::Keybinds {
             let mut keybinds = KeybindsUiModel {
                 binds: bwliss_shell::keybind_store::load(None),

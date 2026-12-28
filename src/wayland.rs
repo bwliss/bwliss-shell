@@ -193,6 +193,7 @@ mod clock_dialog;
 mod control_centre;
 mod core;
 mod display;
+mod outputs;
 mod dnd;
 mod dock;
 mod emoji;
@@ -352,6 +353,7 @@ pub fn run_with_shared_vulkan(
         globals.bind(&qh, 1..=1, ()).ok();
     let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
     let idle_notifier: Option<ExtIdleNotifierV1> = globals.bind(&qh, 1..=1, ()).ok();
+    let outputs = outputs::OutputControl::bind(&globals, &qh);
     let shortcuts_inhibit_manager: Option<ZwpKeyboardShortcutsInhibitManagerV1> =
         globals.bind(&qh, 1..=1, ()).ok();
     let cursor_shape_manager: Option<
@@ -700,6 +702,7 @@ pub fn run_with_shared_vulkan(
         dock_snapshot_log: None,
         dock_running_order: Vec::new(),
         display: display::DisplayRuntime::default(),
+        outputs,
         shortcuts_inhibit_manager,
         shortcuts_inhibitor: None,
         dock_legacy_logged: false,
@@ -1189,6 +1192,7 @@ pub struct App {
     /// Dragged order of apps that are running but not pinned.
     dock_running_order: Vec<String>,
     display: display::DisplayRuntime,
+    outputs: outputs::OutputControl,
     shortcuts_inhibit_manager: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     /// Held while Settings waits for a new shortcut.
     shortcuts_inhibitor: Option<ZwpKeyboardShortcutsInhibitorV1>,
