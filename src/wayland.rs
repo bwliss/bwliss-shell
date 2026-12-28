@@ -950,7 +950,8 @@ pub fn run_with_shared_vulkan(
         "Bwliss: status polling started ({}s cadence; unknown until first snapshot)",
         status::DEFAULT_POLL_INTERVAL.as_secs()
     );
-    if app.wallpaper_snapshot.current.is_some() {
+    if let Some(current) = app.wallpaper_snapshot.current.clone() {
+        wallpaper::spawn_wallpaper_restore(current);
         atomical::log_prod!(
             "Bwliss: wallpaper from Lucid cache: {}",
             wallpaper_label(&app.wallpaper_snapshot)

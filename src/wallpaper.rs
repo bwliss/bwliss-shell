@@ -8,6 +8,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 const MAX_CACHE_BYTES: u64 = 64 * 1024;
 const MAX_SCAN_ENTRIES: usize = 10_000;
@@ -202,6 +203,112 @@ impl WallpaperService {
         validate_script(&self.script)?;
         self.runner.run(&self.script, image, mode.as_str())
     }
+}
+
+/// `awww` first, then its older name, as in `set-wallpaper.sh`.
+const WALLPAPER_DAEMONS: &[(&str, &str)] = &[("awww", "awww-daemon"), ("swww", "swww-daemon")];
+const DAEMON_READY_TRIES: u32 = 25;
+const DAEMON_READY_DELAY: Duration = Duration::from_millis(200);
+
+/// Puts the saved wallpaper back at login. The shell does not paint it, the
+/// awww daemon does, and outside Hyprland's autostart nothing else starts that
+/// daemon. One that is already running is left alone.
+pub fn spawn_wallpaper_restore(image: PathBuf) {
+    std::thread::spawn(move || {
+        match restore_wallpaper_with(WALLPAPER_DAEMONS, &image, DAEMON_READY_TRIES) {
+            Ok(None) => {}
+            Ok(Some(mut daemon)) => {
+                atomical::log_prod!("Bwliss: wallpaper daemon started (pid {})", daemon.id());
+                match daemon.wait() {
+                    Ok(status) => {
+                        atomical::log_error!("Bwliss: wallpaper daemon exited with {status}")
+                    }
+                    Err(err) => {
+                        atomical::log_error!("Bwliss: could not wait for wallpaper daemon: {err}")
+                    }
+                }
+            }
+            Err(err) => atomical::log_error!("Bwliss: could not restore wallpaper: {err}"),
+        }
+    });
+}
+
+/// Returns the daemon when this call had to start it.
+fn restore_wallpaper_with(
+    daemons: &[(&str, &str)],
+    image: &Path,
+    tries: u32,
+) -> io::Result<Option<Child>> {
+    for (client, daemon) in daemons {
+        match query_wallpaper_daemon(client) {
+            Ok(Some(_)) => return Ok(None),
+            Ok(None) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        }
+        let mut command = Command::new(daemon);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let mut child = command.spawn()?;
+        for _ in 0..tries {
+            if let Some(status) = child.try_wait()? {
+                // Another one may have won the race for the socket.
+                if query_wallpaper_daemon(client)?.is_some() {
+                    return Ok(None);
+                }
+                return Err(io::Error::other(format!("{daemon} exited with {status}")));
+            }
+            if let Some(shown) = query_wallpaper_daemon(client)? {
+                // The daemon restores each output from its own cache. Only an
+                // output it has no picture for needs the saved one.
+                if !shown.contains("image:") && image.is_file() {
+                    let status = Command::new(client)
+                        .arg("img")
+                        .arg(image)
+                        .args(["--transition-type", "none"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()?;
+                    if !status.success() {
+                        atomical::log_error!("Bwliss: {client} img failed: {status}");
+                    }
+                }
+                return Ok(Some(child));
+            }
+            std::thread::sleep(DAEMON_READY_DELAY);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("{daemon} did not answer"),
+        ));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "neither awww nor swww is installed",
+    ))
+}
+
+/// What the daemon shows on each output, or `None` when it is not running.
+fn query_wallpaper_daemon(client: &str) -> io::Result<Option<String>> {
+    let output = Command::new(client)
+        .arg("query")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    Ok(output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
 fn cache_dir() -> PathBuf {
@@ -1461,5 +1568,66 @@ mod tests {
             let marker = fs::read_to_string(marker_path).unwrap();
             assert_eq!(marker, format!("{}\ndark\n", image.display()));
         }
+    }
+
+    /// Fake client and daemon: the client answers once the daemon has run.
+    fn fake_daemon(dir: &Path, shown: &str) -> (String, String) {
+        let write = |name: &str, body: String| {
+            let path = dir.join(name);
+            fs::write(&path, body).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_str().unwrap().to_owned()
+        };
+        let d = dir.display();
+        let client = write(
+            "client",
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = query ]; then [ -e '{d}/up' ] || exit 1; echo '{shown}'; else echo \"$*\" >>'{d}/calls'; fi\n"
+            ),
+        );
+        let daemon = write(
+            "daemon",
+            format!("#!/bin/sh\ntouch '{d}/up' '{d}/started'\nexec sleep 30\n"),
+        );
+        (client, daemon)
+    }
+
+    #[test]
+    fn restore_starts_a_missing_daemon_and_fills_an_empty_output() {
+        for (shown, sets_image) in [("DP-1: image: /a.png", false), ("DP-1: color: 000000", true)] {
+            let dir = TempDir::new();
+            let image = dir.path.join("a.png");
+            fs::write(&image, b"x").unwrap();
+            let (client, daemon) = fake_daemon(&dir.path, shown);
+            let mut child = restore_wallpaper_with(&[(&client, &daemon)], &image, 25)
+                .unwrap()
+                .expect("daemon was started");
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert_eq!(dir.path.join("calls").exists(), sets_image, "{shown}");
+        }
+    }
+
+    #[test]
+    fn restore_leaves_a_running_daemon_alone() {
+        let dir = TempDir::new();
+        let (client, daemon) = fake_daemon(&dir.path, "DP-1: color: 000000");
+        fs::write(dir.path.join("up"), b"").unwrap();
+        let started =
+            restore_wallpaper_with(&[(&client, &daemon)], Path::new("/a.png"), 25).unwrap();
+        assert!(started.is_none());
+        assert!(!dir.path.join("started").exists());
+        assert!(!dir.path.join("calls").exists());
+    }
+
+    #[test]
+    fn restore_reports_a_missing_client() {
+        let err = restore_wallpaper_with(
+            &[("/nonexistent/awww", "/nonexistent/awww-daemon")],
+            Path::new("/a.png"),
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 }
