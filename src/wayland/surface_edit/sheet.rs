@@ -622,8 +622,9 @@ impl App {
             || !sheet.content.settled()
             || previous != (sheet.reveal.value, sheet.content.value)
             || (sheet.scroll - sheet.scroll_target).abs() > 0.1;
-        let enter = [0.05, 0.7, 0.1, 1.0];
-        let exit = [0.3, 0.0, 0.8, 0.15];
+        let style = glint::motion::active_style();
+        let enter = style.enter_control_points();
+        let exit = style.exit_control_points();
         sheet.reveal.step(dt, enter, exit);
         sheet.content.step(dt, enter, exit);
         if self.motion.reduced {
@@ -1176,7 +1177,7 @@ impl App {
             let prect = rect(px, py, pw, ph);
             color_popup.rect = prect;
             let reveal = color_popup.reveal.value.clamp(0.0, 1.0);
-            let eased = glint::motion::cubic_bezier_ease(reveal, 0.05, 0.7, 0.1, 1.0);
+            let eased = glint::motion::active_style().emphasized_decel_curve(reveal);
             glint::widgets::shadow(
                 &mut popup,
                 prect,

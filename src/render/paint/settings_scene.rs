@@ -4441,6 +4441,7 @@ pub fn paint_about_page(
             ("bwliss-shell", "Bar, dock, launcher, control centre, notifications & OSD", "MPL-2.0"),
             ("bwliss-files", "Standalone Vulkan file manager client", "MPL-2.0"),
             ("bwliss-greeter", "Animated greetd login screen for Bwliss and KitWM", "MPL-2.0"),
+            ("bwliss-wallpaper", "Wayland wallpaper daemon with transitions for Bwliss", "MIT"),
             ("configure-system", "Preferences schema, live theme & KitWM integration", "MPL-2.0"),
             ("bwliss-screenshot", "Interactive capture overlay & annotation engine", "BSD-3-Clause"),
             ("libglint", "Vulkan 2D/3D scene renderer, shaders & widget library", "Apache-2.0"),

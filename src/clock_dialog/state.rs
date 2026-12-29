@@ -184,9 +184,12 @@ impl SecondHandAnim {
             self.last_total_sec = total;
             changed = true;
         }
-        if self.delta_deg != 0.0 && self.elapsed_s < Self::DURATION_S {
+        let dur = glint::motion::active_style()
+            .scaled_secs(Self::DURATION_S)
+            .max(0.01);
+        if self.delta_deg != 0.0 && self.elapsed_s < dur {
             self.elapsed_s += dt.max(0.0);
-            let t = (self.elapsed_s / Self::DURATION_S).clamp(0.0, 1.0);
+            let t = (self.elapsed_s / dur).clamp(0.0, 1.0);
             self.angle_deg =
                 self.from_deg + self.delta_deg * bwliss_shell::widgets::ease_out_back(t);
             if t >= 1.0 {
@@ -811,7 +814,7 @@ impl ClockDialogState {
             } else {
                 self.tab_indicator_elapsed += dt;
                 let raw = (self.tab_indicator_elapsed / tab_dur).clamp(0.0, 1.0);
-                let spatial = cubic_bezier_ease(raw, 0.42, 1.67, 0.21, 0.9);
+                let spatial = glint::motion::active_style().fast_spatial_curve(raw);
                 self.tab_indicator_pos =
                     self.tab_indicator_from + (target_idx - self.tab_indicator_from) * spatial;
                 if raw >= 1.0 {
@@ -834,7 +837,7 @@ impl ClockDialogState {
             } else {
                 self.month_slide_elapsed += dt;
                 let raw = (self.month_slide_elapsed / dur).clamp(0.0, 1.0);
-                let eased = cubic_bezier_ease(raw, 0.38, 1.21, 0.22, 1.0);
+                let eased = glint::motion::active_style().spatial_curve(raw);
                 self.month_slide_x = self.month_slide_dir * 42.0 * (1.0 - eased);
                 if raw >= 1.0 {
                     self.month_slide_x = 0.0;

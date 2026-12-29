@@ -9,7 +9,7 @@ use std::time::Instant;
 use bwliss_shell::health::{self, HealthCheck, HealthFix, HealthStatus};
 use bwliss_shell::icons::IconAsset;
 use bwliss_shell::matugen::MATUGEN_SCHEMES;
-use bwliss_shell::motion::{MotionRole, MotionScheme, Spring};
+use bwliss_shell::motion::{MotionRole, Spring};
 use bwliss_shell::shapes::MaterialShape;
 use bwliss_shell::theme::ThemePalette;
 use glint::desktop_widgets::text_width;
@@ -463,11 +463,9 @@ impl OnboardingState {
         {
             cursor_themes.insert(0, draft.cursor_theme.clone());
         }
-        let mut dot_widths = std::array::from_fn(|_| {
-            Spring::spatial(10.0, MotionScheme::Expressive, MotionRole::FastSpatial)
-        });
-        dot_widths[0] = Spring::spatial(34.0, MotionScheme::Expressive, MotionRole::FastSpatial);
-        let mut step_anim = Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::SlowSpatial);
+        let mut dot_widths = std::array::from_fn(|_| Spring::styled(10.0, MotionRole::FastSpatial));
+        dot_widths[0] = Spring::styled(34.0, MotionRole::FastSpatial);
+        let mut step_anim = Spring::styled(0.0, MotionRole::SlowSpatial);
         step_anim.retarget(1.0);
         Self {
             step: 0,
@@ -479,8 +477,8 @@ impl OnboardingState {
             last_tick: now,
             time_secs: 0.0,
             pointer: (640.0, 400.0),
-            pointer_norm_x: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::DefaultSpatial),
-            pointer_norm_y: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::DefaultSpatial),
+            pointer_norm_x: Spring::styled(0.0, MotionRole::DefaultSpatial),
+            pointer_norm_y: Spring::styled(0.0, MotionRole::DefaultSpatial),
             hover: None,
             pressed: None,
             active_slider: None,
@@ -494,34 +492,27 @@ impl OnboardingState {
             dropdown_scrollbar_drag: false,
             icon_themes,
             cursor_themes,
-            cta_hover: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::FastSpatial),
-            cta_press: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::FastSpatial),
-            cta_mag_x: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::FastSpatial),
-            cta_mag_y: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::FastSpatial),
+            cta_hover: Spring::styled(0.0, MotionRole::FastSpatial),
+            cta_press: Spring::styled(0.0, MotionRole::FastSpatial),
+            cta_mag_x: Spring::styled(0.0, MotionRole::FastSpatial),
+            cta_mag_y: Spring::styled(0.0, MotionRole::FastSpatial),
             cta_center: (640.0, 520.0),
-            dock_hide_spring: Spring::spatial(
+            dock_hide_spring: Spring::styled(
                 if draft.dock_auto_hide { 1.0 } else { 0.0 },
-                MotionScheme::Expressive,
                 MotionRole::FastSpatial,
             ),
-            clock24_spring: Spring::spatial(
+            clock24_spring: Spring::styled(
                 if draft.clock_24h { 1.0 } else { 0.0 },
-                MotionScheme::Expressive,
                 MotionRole::FastSpatial,
             ),
-            dont_show_spring: Spring::spatial(
+            dont_show_spring: Spring::styled(
                 if draft.dont_show_again { 1.0 } else { 0.0 },
-                MotionScheme::Expressive,
                 MotionRole::FastSpatial,
             ),
-            skip_x_spring: Spring::spatial(
-                0.0,
-                MotionScheme::Expressive,
-                MotionRole::DefaultSpatial,
-            ),
+            skip_x_spring: Spring::styled(0.0, MotionRole::DefaultSpatial),
             skip_x_init: false,
-            bg_blur: Spring::effects(8.0, MotionScheme::Expressive, MotionRole::SlowEffects),
-            exit_fade: Spring::effects(0.0, MotionScheme::Expressive, MotionRole::SlowEffects),
+            bg_blur: Spring::styled(8.0, MotionRole::SlowEffects),
+            exit_fade: Spring::styled(0.0, MotionRole::SlowEffects),
             exiting: false,
             exit_complete_action: None,
             ripples: Vec::new(),
@@ -532,15 +523,11 @@ impl OnboardingState {
             fixing: None,
             wallpapers: wp_items,
             wallpaper_idx: 0,
-            carousel_pos: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::DefaultSpatial),
+            carousel_pos: Spring::styled(0.0, MotionRole::DefaultSpatial),
             draft,
             status_toast: None,
             dot_widths,
-            bg_light_mix: Spring::effects(
-                if is_light { 1.0 } else { 0.0 },
-                MotionScheme::Expressive,
-                MotionRole::SlowEffects,
-            ),
+            bg_light_mix: Spring::styled(if is_light { 1.0 } else { 0.0 }, MotionRole::SlowEffects),
             palette_cur: pal_f,
             palette_tgt: pal_f,
             matugen_ready,
@@ -563,7 +550,7 @@ impl OnboardingState {
         self.step_dir = if target > self.step { 1.0 } else { -1.0 };
         self.step = target;
         self.step_started = Instant::now();
-        self.step_anim = Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::DefaultSpatial);
+        self.step_anim = Spring::styled(0.0, MotionRole::DefaultSpatial);
         self.step_anim.retarget(1.0);
         for (i, dot) in self.dot_widths.iter_mut().enumerate() {
             dot.retarget(if i == target { 34.0 } else { 10.0 });
@@ -3117,52 +3104,43 @@ impl OnboardingState {
         let th = 30.0;
         let hov = self.hover_t(&hit);
         let prs = self.press_t(&hit);
-        let tr_pad = prs * 1.5;
-        let tr = Rect::new(x + w - tw + tr_pad, cy - th * 0.5 + tr_pad, tw - tr_pad * 2.0, th - tr_pad * 2.0);
-        let t = anim_t.clamp(0.0, 1.0);
-        let track_col = if on { ctx.primary } else { ctx.surface_chip };
-        scene.outlined_round_rect(
-            tr.x,
-            tr.y,
-            tr.w,
-            tr.h,
+        let tr = Rect::new(x + w - tw, cy - th * 0.5, tw, th);
+        let to_rgb = |c: Rgba| -> [u8; 3] {
+            [
+                (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            ]
+        };
+        let sw_theme = ThemePalette {
+            primary: to_rgb(ctx.primary),
+            on_primary: to_rgb(ctx.on_primary),
+            surface_container_highest: to_rgb(ctx.surface_chip),
+            outline: to_rgb(ctx.border_subtle),
+            on_surface: to_rgb(ctx.ink),
+            ..Default::default()
+        };
+        glint::widgets::switch_styled(
+            scene,
+            tr,
+            on,
+            anim_t.clamp(0.0, 1.0),
+            &sw_theme,
+            glint::widgets::ControlState {
+                hovered: hov > 0.05,
+                pressed: prs > 0.05,
+                focused: false,
+                disabled: false,
+            },
+            &glint::widgets::SwitchStyle::default(),
+        );
+        self.paint_widget_ripple(
+            scene,
+            tr,
             tr.h * 0.5,
-            1.5,
-            track_col,
-            if on { [0.0; 4] } else { ctx.border_subtle },
+            &hit,
+            if on { ctx.on_primary } else { ctx.primary },
         );
-        if hov > 0.01 {
-            scene.round_rect(
-                tr.x,
-                tr.y,
-                tr.w,
-                tr.h,
-                tr.h * 0.5,
-                with_alpha(if on { ctx.on_primary } else { ctx.ink }, 0.08 * hov),
-            );
-        }
-        self.paint_widget_ripple(scene, tr, tr.h * 0.5, &hit, if on { ctx.on_primary } else { ctx.primary });
-        let thumb_sz = (18.0 + 6.0 * t + hov * 1.5 + prs * 2.0).min(tr.h - 4.0);
-        let thumb_x = tr.x + 6.0 + t * (tr.w - 12.0 - thumb_sz);
-        let thumb_y = tr.cy() - thumb_sz * 0.5;
-        scene.round_rect(
-            thumb_x,
-            thumb_y,
-            thumb_sz,
-            thumb_sz,
-            thumb_sz * 0.5,
-            if on { ctx.on_primary } else { ctx.dim },
-        );
-        if t > 0.6 {
-            scene.check_mark(
-                thumb_x + 5.0,
-                thumb_y + 5.0,
-                thumb_sz - 10.0,
-                2.0,
-                ((t - 0.6) / 0.4).clamp(0.0, 1.0),
-                ctx.primary,
-            );
-        }
         self.regions.push((tr, hit));
     }
 

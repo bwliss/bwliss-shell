@@ -1538,12 +1538,11 @@ fn cubic_bezier_ease(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
 }
 
 fn curve_standard(x: f32) -> f32 {
-    cubic_bezier_ease(x, 0.2, 0.0, 0.0, 1.0)
+    glint::motion::active_style().standard_curve(x)
 }
 
 fn out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    glint::motion::active_style().decel_curve(t)
 }
 
 fn spatial_duration_secs(look: &LookConfig, base_ms: f32, reduced: bool) -> f32 {

@@ -3,9 +3,8 @@
 
 use bwliss_shell::look::LookConfig;
 use bwliss_shell::theme::ThemePalette;
-use glint::motion::{self, MotionRole, MotionScheme, SpringSpec};
+use glint::motion::{self, MotionRole, SpringSpec};
 
-use crate::render::paint::cubic_bezier_ease;
 use crate::render::{with_alpha, Rgba, Scene};
 
 pub const LOADING_ENTER_MS: f32 = 450.0;
@@ -24,13 +23,19 @@ const REVEAL_SPRING_SOFTNESS: f32 = 0.05;
 pub const REVEAL_FOCAL_DP: f32 = 1400.0;
 
 fn expressive_spatial(mix_fast: f32, pace: f32) -> SpringSpec {
-    let slow = motion::spec(MotionScheme::Expressive, MotionRole::SlowSpatial);
-    let fast = motion::spec(MotionScheme::Expressive, MotionRole::FastSpatial);
+    let style = motion::active_style();
+    let slow = style.spatial_spec(MotionRole::SlowSpatial);
+    let fast = style.spatial_spec(MotionRole::FastSpatial);
     let t = clamp01(mix_fast);
     let base_k = slow.stiffness + (fast.stiffness - slow.stiffness) * t;
+    let damping = if style.has_overshoot() {
+        (slow.damping + (fast.damping - slow.damping) * t - REVEAL_SPRING_SOFTNESS)
+            .max(fast.damping - 2.0 * REVEAL_SPRING_SOFTNESS)
+    } else {
+        slow.damping + (fast.damping - slow.damping) * t
+    };
     SpringSpec {
-        damping: (slow.damping + (fast.damping - slow.damping) * t - REVEAL_SPRING_SOFTNESS)
-            .max(fast.damping - 2.0 * REVEAL_SPRING_SOFTNESS),
+        damping,
         stiffness: base_k * pace * pace,
     }
 }
@@ -72,10 +77,7 @@ fn smootherstep(t: f32) -> f32 {
 }
 
 fn back_out(t: f32) -> f32 {
-    let c1 = 1.70158f32;
-    let c3 = c1 + 1.0;
-    let u = clamp01(t) - 1.0;
-    1.0 + c3 * u * u * u + c1 * u * u
+    motion::active_style().back_out_curve(t, 1.70158)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,7 +166,8 @@ impl LoadingState {
         });
         let bake_done = self.bake_started_ms.is_some() && bake_t >= 1.0;
 
-        let dim_in = cubic_bezier_ease(enter_t, 0.05, 0.7, 0.1, 1.0);
+        let style = motion::active_style();
+        let dim_in = style.emphasized_decel_curve(enter_t);
         let dim = dim_in * (1.0 - smoothstep(exit_t));
 
         let mut words = [LoadingWordFrame {
@@ -183,7 +186,7 @@ impl LoadingState {
                 now_ms.saturating_sub(exit_start + exit_delay as u64) as f32
             });
             let exit_u = clamp01(exit_elapsed / look.ms(300.0).max(1.0));
-            let exit_ease = cubic_bezier_ease(exit_u, 0.3, 0.0, 0.8, 0.15);
+            let exit_ease = style.emphasized_accel_curve(exit_u);
             *word = LoadingWordFrame {
                 u_raw,
                 opacity: smoothstep(u_raw) * (1.0 - exit_ease),
@@ -288,7 +291,7 @@ fn reveal_layer(
     blur_dp: f32,
     sheen_peak: f32,
 ) -> RevealMotionLayer {
-    let effects = motion::spec(MotionScheme::Expressive, MotionRole::SlowEffects);
+    let effects = motion::active_style_spec(MotionRole::SlowEffects);
     let disp_z = spring_disp(z_spec, bake_t, delay_secs);
     let disp_tilt = spring_disp(tilt_spec, bake_t, delay_secs);
     let alpha = clamp01(effect_progress(effects, bake_t, delay_secs, 0.25));
@@ -326,7 +329,7 @@ pub fn reveal_window_motion(
         bake_t, delay, z_spec, z_start, tilt_spec, rot_x, cam_pitch, cam_yaw, 12.0, 8.0, 0.12,
     );
 
-    let effects = motion::spec(MotionScheme::Expressive, MotionRole::SlowEffects);
+    let effects = motion::active_style_spec(MotionRole::SlowEffects);
     let lift = (1.0 - clamp01(effect_progress(effects, bake_t, delay, 0.28))).clamp(0.0, 1.0);
     RevealWindowMotion {
         layer,

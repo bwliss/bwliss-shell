@@ -451,13 +451,12 @@ pub enum EaseCurve {
 impl EaseCurve {
     pub fn ease(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
+        let style = glint::motion::active_style();
         match self {
             Self::OutCubic => lucid_out_cubic(t),
-
-            Self::Standard => cubic_bezier_ease(t, 0.2, 0.0, 0.0, 1.0),
+            Self::Standard => style.standard_curve(t),
             Self::DefaultSpatial => lucid_default_spatial_curve(t),
-
-            Self::EmphasizedDecel => cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0),
+            Self::EmphasizedDecel => style.emphasized_decel_curve(t),
         }
     }
 }

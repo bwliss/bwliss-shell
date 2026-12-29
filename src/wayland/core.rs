@@ -530,7 +530,8 @@ impl App {
                 dock.hide_to = target;
                 dock.hide_elapsed = 0.0;
 
-                dock.hide_duration = if want_hidden { 0.24 } else { 0.19 };
+                let style = glint::motion::active_style();
+                dock.hide_duration = style.scaled_secs(if want_hidden { 0.24 } else { 0.19 });
             }
             if (dock.hide_progress - dock.hide_to).abs() > 0.001 {
                 if self.motion.reduced || dock.hide_duration <= 0.0 {
@@ -539,10 +540,11 @@ impl App {
                 } else {
                     dock.hide_elapsed = (dock.hide_elapsed + dt.max(0.0)).min(dock.hide_duration);
                     let t = (dock.hide_elapsed / dock.hide_duration).clamp(0.0, 1.0);
+                    let style = glint::motion::active_style();
                     let eased = if dock.hide_to > dock.hide_from {
-                        crate::render::paint::cubic_bezier_ease(t, 0.3, 0.0, 0.8, 0.15)
+                        style.emphasized_accel_curve(t)
                     } else {
-                        crate::render::paint::cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0)
+                        style.emphasized_decel_curve(t)
                     };
                     dock.hide_progress = dock.hide_from + (dock.hide_to - dock.hide_from) * eased;
                     if t >= 1.0 {

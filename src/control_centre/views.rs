@@ -3103,6 +3103,7 @@ pub fn control_centre_morph(
         }
     };
     let linear = (elapsed / duration).clamp(0.0, 1.0);
+    let style = glint::motion::active_style();
 
     let p = if reduced {
         if closing {
@@ -3111,9 +3112,9 @@ pub fn control_centre_morph(
             1.0
         }
     } else if closing {
-        (1.0 - crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15)).clamp(0.0, 1.0)
+        (1.0 - style.emphasized_accel_curve(linear)).clamp(0.0, 1.0)
     } else {
-        crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.12).max(0.0)
+        style.popup_enter_curve(linear, true).max(0.0)
     };
     let start = model.anchor.unwrap_or(Rect {
         x: panel.cx() - panel.w * 0.5,
@@ -3143,7 +3144,7 @@ pub fn control_centre_morph(
         let delay_ms = look.bar_ms(70.0);
         let fade_ms = look.bar_ms(180.0);
         let t = frac(elapsed * 1000.0 - delay_ms, fade_ms);
-        1.0 - (1.0 - t).powi(3)
+        style.effects_curve(t)
     };
     let blur = if reduced {
         0.0

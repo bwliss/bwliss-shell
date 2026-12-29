@@ -431,7 +431,7 @@ impl App {
                 self.tray_menu_slide_elapsed += dt.max(0.0);
                 let raw = (self.tray_menu_slide_elapsed / slide_dur).clamp(0.0, 1.0);
                 self.tray_ui_state.menu_slide =
-                    crate::render::paint::cubic_bezier_ease(raw, 0.05, 0.7, 0.1, 1.0);
+                    glint::motion::active_style().emphasized_decel_curve(raw);
                 if raw >= 1.0 {
                     self.tray_ui_state.menu_slide = 1.0;
                     self.tray_ui_state.prev_menu_path = None;

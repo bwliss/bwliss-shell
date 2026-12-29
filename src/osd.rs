@@ -10,7 +10,6 @@ use bwliss_shell::shapes::MaterialShape;
 use bwliss_shell::status::{AudioStatus, BluetoothStatus, NetworkKind, NetworkStatus};
 use bwliss_shell::theme::ThemePalette;
 
-use crate::render::paint::cubic_bezier_ease;
 use crate::render::{icon_vcenter, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 
 pub const OSD_HOLD_SECS: f32 = 1.6;
@@ -330,7 +329,8 @@ impl OsdFrame {
             } else {
                 1.0
             };
-            let eased = cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0);
+            let style = glint::motion::active_style();
+            let eased = style.emphasized_decel_curve(t);
             let scale = if notch {
                 1.0
             } else {
@@ -355,7 +355,7 @@ impl OsdFrame {
         } else {
             1.0
         };
-        let eased = cubic_bezier_ease(t, 0.3, 0.0, 0.8, 0.15);
+        let eased = glint::motion::active_style().emphasized_accel_curve(t);
         Some(Self {
             opacity: (1.0 - eased).clamp(0.0, 1.0),
             scale: if notch { 1.0 } else { 1.0 - 0.1 * eased },
@@ -384,15 +384,7 @@ impl Default for OsdVisualState {
 }
 
 fn back_out(t: f32, overshoot: f32) -> f32 {
-    let style = glint::motion::active_style();
-    if style.has_overshoot() {
-        let c1 = overshoot;
-        let c3 = c1 + 1.0;
-        let u = t.clamp(0.0, 1.0) - 1.0;
-        1.0 + c3 * u * u * u + c1 * u * u
-    } else {
-        style.spatial_curve(t.clamp(0.0, 1.0))
-    }
+    glint::motion::active_style().back_out_curve(t, overshoot)
 }
 
 fn toggle_card_width(kind: OsdKind, look: &LookConfig) -> f32 {

@@ -77,7 +77,11 @@ pub const EASE_EMPHASIZED_ACCEL: [f32; 4] = [0.3, 0.0, 0.8, 0.15];
 impl LockFrame {
     pub fn reveal(&self, delay: f32) -> f32 {
         let d = delay.clamp(0.0, 0.95);
-        ease_out_quint((self.enter_t - d) / (1.0 - d))
+        let t = clamp01((self.enter_t - d) / (1.0 - d));
+        match glint::motion::active_style() {
+            glint::motion::AnimationStyle::Dynamic => ease_out_quint(t),
+            style => style.decel_curve(t),
+        }
     }
 
     pub fn dismiss(&self, delay: f32, span: f32) -> f32 {
@@ -86,7 +90,7 @@ impl LockFrame {
         }
         let d = delay.clamp(0.0, 0.95);
         let s = span.max(0.05);
-        bezier(EASE_EMPHASIZED_ACCEL, clamp01((self.exit_u - d) / s))
+        glint::motion::active_style().emphasized_accel_curve(clamp01((self.exit_u - d) / s))
     }
 }
 
@@ -119,21 +123,22 @@ impl LockscreenState {
         } else {
             0.0
         };
-        let enter = ease_out_quint(enter_t);
-        let exit_eased = bezier(EASE_EMPHASIZED_DECEL, exit_u);
+        let style = glint::motion::active_style();
+        let enter = match style {
+            glint::motion::AnimationStyle::Dynamic => ease_out_quint(enter_t),
+            s => s.decel_curve(enter_t),
+        };
+        let exit_eased = style.emphasized_decel_curve(exit_u);
         let out = 1.0 - exit_eased;
 
         let focus_dur = look.ms(520.0).max(1.0);
         let focus_k = if self.focused {
-            bezier(
-                EASE_EMPHASIZED_DECEL,
-                clamp01(now_ms.saturating_sub(self.last_engage_ms) as f32 / focus_dur),
-            )
+            style.emphasized_decel_curve(clamp01(
+                now_ms.saturating_sub(self.last_engage_ms) as f32 / focus_dur,
+            ))
         } else if let Some(since) = self.last_disengage_ms {
-            1.0 - bezier(
-                EASE_EMPHASIZED_DECEL,
-                clamp01(now_ms.saturating_sub(since) as f32 / focus_dur),
-            )
+            1.0 - style
+                .emphasized_decel_curve(clamp01(now_ms.saturating_sub(since) as f32 / focus_dur))
         } else {
             0.0
         };

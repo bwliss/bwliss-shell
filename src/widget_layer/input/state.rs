@@ -147,16 +147,17 @@ impl WidgetInput {
                 }
             };
             let blend = |a, b, t| if t == 1.0 { b } else { a + (b - a) * t };
+            let style = glint::motion::active_style();
             value.scale_delta = blend(
                 anim.start.scale_delta,
                 end.scale_delta,
-                cubic_bezier_ease(phase(350.0), 0.42, 1.67, 0.21, 0.9),
+                style.fast_spatial_curve(phase(350.0)),
             );
             value.morph = blend(anim.start.morph, end.morph, curve_standard(phase(500.0)));
             value.rotation = blend(
                 anim.start.rotation,
                 end.rotation,
-                cubic_bezier_ease(phase(650.0), 0.39, 1.29, 0.35, 0.98),
+                style.spatial_curve(phase(650.0)),
             );
             changed = true;
         }
@@ -212,7 +213,9 @@ impl WidgetInput {
                 DUR_MENU_EXIT,
                 secs_per_ms,
             );
-            menu.reveal.step(dt, CURVE_DEFAULT_SPATIAL, CURVE_IN_CUBIC);
+            let style = glint::motion::active_style();
+            menu.reveal
+                .step(dt, style.spatial_control_points(), style.exit_control_points());
         }
         if self
             .menu
@@ -237,9 +240,10 @@ impl WidgetInput {
             self.panel
                 .reveal
                 .retarget(target, DUR_PANEL_ENTER, DUR_PANEL_EXIT, secs_per_ms);
+            let style = glint::motion::active_style();
             self.panel
                 .reveal
-                .step(dt, CURVE_EMPHASIZED_DECEL, CURVE_EMPHASIZED_ACCEL);
+                .step(dt, style.enter_control_points(), style.exit_control_points());
             if !self.panel.open && self.panel.reveal.value <= 0.01 {
                 self.panel.reset_transient();
             }
@@ -286,9 +290,10 @@ impl WidgetInput {
             DUR_DESKTOP_EXIT,
             secs_per_ms,
         );
+        let style = glint::motion::active_style();
         self.desktop_menu
             .reveal
-            .step(dt, CURVE_EMPHASIZED_DECEL, CURVE_OUT_CUBIC);
+            .step(dt, style.enter_control_points(), style.exit_control_points());
         if !self.desktop_menu.open && self.desktop_menu.reveal.value <= 0.01 {
             self.desktop_menu.rows.clear();
             self.desktop_menu.lit = None;

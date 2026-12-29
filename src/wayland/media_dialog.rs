@@ -2640,11 +2640,11 @@ impl App {
                 &model, eff_theme, &self.look, &extras, true,
             );
             let eq_opening = self.media_dialog.as_ref().is_some_and(|d| d.eq_sheet_open);
+            let style = glint::motion::active_style();
             let eased_t = if eq_opening {
-                1.0 - (1.0 - eq_sheet_t).powi(3)
+                style.decel_curve(eq_sheet_t)
             } else {
-
-                eq_sheet_t * eq_sheet_t * (3.0 - 2.0 * eq_sheet_t)
+                style.effects_curve(eq_sheet_t)
             };
             let y_off = (1.0 - eased_t) * (panel_face.h + self.look.dp(8.0));
             sheet_overlay.append_transformed(&eq_scene, (0.0, y_off), 1.0);

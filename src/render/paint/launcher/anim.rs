@@ -251,15 +251,11 @@ impl Default for LauncherMotion {
 
 impl LauncherMotion {
     pub fn new() -> Self {
-        let style = glint::motion::active_style();
-        let fast_spatial = style.spatial_spec(MotionRole::FastSpatial);
-        let default_spatial = style.spatial_spec(MotionRole::DefaultSpatial);
-        let fast_effects = style.spatial_spec(MotionRole::FastEffects);
         Self {
-            open: Spring::new(0.0, fast_spatial),
-            content: Spring::new(0.0, fast_effects),
-            selection_y: Spring::new(0.0, fast_spatial),
-            selection_alpha: Spring::new(0.0, fast_effects),
+            open: Spring::styled(0.0, MotionRole::FastSpatial),
+            content: Spring::styled(0.0, MotionRole::FastEffects),
+            selection_y: Spring::styled(0.0, MotionRole::FastSpatial),
+            selection_alpha: Spring::styled(0.0, MotionRole::FastEffects),
             layers: Vec::new(),
             selection_initialized: false,
             morph_elapsed: 0.0,
@@ -273,8 +269,8 @@ impl LauncherMotion {
             tab_alpha: Vec::new(),
             tab_initialized: false,
             tab_mode: None,
-            mode_slide: Spring::new(0.0, default_spatial),
-            mode_fade: Spring::new(1.0, fast_effects),
+            mode_slide: Spring::styled(0.0, MotionRole::DefaultSpatial),
+            mode_fade: Spring::styled(1.0, MotionRole::FastEffects),
             tab_ripple: None,
             motion_scale: 1.0,
             entrance_pending: false,
@@ -282,8 +278,8 @@ impl LauncherMotion {
             entrance_tabs: Vec::new(),
             last_model: None,
             outgoing_model: None,
-            out_slide: Spring::new(0.0, default_spatial),
-            out_fade: Spring::new(1.0, fast_effects),
+            out_slide: Spring::styled(0.0, MotionRole::DefaultSpatial),
+            out_fade: Spring::styled(1.0, MotionRole::FastEffects),
             picker_from: Vec::new(),
             picker_elapsed: 0.0,
             picker_duration: 0.3,
@@ -291,13 +287,13 @@ impl LauncherMotion {
             picker_style: String::new(),
             picker_count: 0,
             picker_scroll_to: 0.0,
-            panel_w: Spring::new(0.0, default_spatial),
-            panel_h: Spring::new(0.0, default_spatial),
+            panel_w: Spring::styled(0.0, MotionRole::DefaultSpatial),
+            panel_h: Spring::styled(0.0, MotionRole::DefaultSpatial),
             panel_initialized: false,
             picker_sb: glint::widgets::ScrollbarMotion::new(),
             picker_sb_hovered: false,
             picker_sb_pressed: false,
-            picker_sb_pos: Spring::new(0.0, fast_spatial),
+            picker_sb_pos: Spring::styled(0.0, MotionRole::FastSpatial),
             picker_sb_pos_initialized: false,
             picker_sb_drag_frac: None,
             clip_enter: Vec::new(),
@@ -464,7 +460,11 @@ impl LauncherMotion {
         }
         let style = glint::motion::active_style();
         let t = (self.morph_elapsed / self.morph_duration).clamp(0.0, 1.0);
-        style.spatial_curve(t)
+        if self.closing {
+            (1.0 - style.emphasized_accel_curve(1.0 - t)).clamp(0.0, 1.0)
+        } else {
+            style.spatial_curve(t)
+        }
     }
 
     pub fn content_progress(&self) -> f32 {
@@ -729,7 +729,7 @@ impl LauncherMotion {
             return 1.0;
         }
         let p = (self.picker_elapsed / self.picker_duration).clamp(0.0, 1.0);
-        cubic_bezier_ease(p, 0.05, 0.7, 0.1, 1.0)
+        glint::motion::active_style().emphasized_decel_curve(p)
     }
 
     fn sync_tabs(&mut self, model: &LauncherModel, look: &LookConfig, travel: f32) {
@@ -740,13 +740,7 @@ impl LauncherMotion {
             for mode in LauncherMode::TABS {
                 let on = mode == model.mode;
                 let width = if on { PROGRESS_SPRING_SCALE } else { 0.0 };
-                let mut width_spring = Spring::new(
-                    width,
-                    bwliss_shell::motion::SpringSpec {
-                        damping: 0.63,
-                        stiffness: 800.0,
-                    },
-                );
+                let mut width_spring = Spring::styled(width, MotionRole::FastSpatial);
                 width_spring.retarget(width);
                 self.tab_width.push((mode, width_spring));
                 let alpha = if on { 1.0 } else { 0.0 };
@@ -982,7 +976,7 @@ impl LauncherMotion {
                 let p = ((self.entrance_elapsed - *delay) / duration.max(0.001)).clamp(0.0, 1.0);
                 (
                     *mode,
-                    cubic_bezier_ease(p, 0.38, 1.19, 0.22, 1.0),
+                    glint::motion::active_style().spatial_curve(p),
                     lucid_out_cubic(p),
                 )
             })

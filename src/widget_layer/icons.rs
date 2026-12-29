@@ -88,10 +88,7 @@ struct IconTileMotion {
 }
 
 fn ease_out_back(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let s = 1.8f32;
-    let u = t - 1.0;
-    1.0 + (s + 1.0) * u * u * u + s * u * u
+    glint::motion::active_style().back_out_curve(t, 1.8)
 }
 
 impl WidgetAdapter {

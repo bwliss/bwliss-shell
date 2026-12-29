@@ -434,7 +434,7 @@ pub fn build_shade(
                     let h_scale = if enter_t >= 1.0 {
                         1.0
                     } else {
-                        crate::render::paint::cubic_bezier_ease(enter_t, 0.05, 0.7, 0.1, 1.0)
+                        glint::motion::active_style().emphasized_decel_curve(enter_t)
                     };
                     paint.height * h_scale
                 } else {
@@ -640,13 +640,8 @@ pub fn build_shade(
     .max(40.0);
     if !quiet_now && dnd_t > 0.004 && dnd_t < 0.996 {
         let out_t = smooth01((dnd_t / 0.40).clamp(0.0, 1.0));
-        let in_t = crate::render::paint::cubic_bezier_ease(
-            ((dnd_t - 0.08) / 0.92).clamp(0.0, 1.0),
-            0.05,
-            0.7,
-            0.1,
-            1.0,
-        );
+        let in_t = glint::motion::active_style()
+            .emphasized_decel_curve(((dnd_t - 0.08) / 0.92).clamp(0.0, 1.0));
         let out_scale = 1.0 - 0.08 * out_t;
         if out_t < 0.99 {
             chrome.text(
@@ -793,7 +788,7 @@ pub fn build_shade(
             icons,
             now_ms,
         );
-        let eased = crate::render::paint::cubic_bezier_ease(progress, 0.3, 0.0, 0.8, 0.15);
+        let eased = glint::motion::active_style().emphasized_accel_curve(progress);
         let slide_x = if leaving.start_dx.abs() > 2.0 {
             leaving.start_dx + leaving.start_dx.signum() * eased * look.dp(140.0)
         } else {
@@ -1673,12 +1668,12 @@ pub fn build_shade(
                         let h_scale = if enter_t >= 1.0 {
                             1.0
                         } else {
-                            crate::render::paint::cubic_bezier_ease(enter_t, 0.05, 0.7, 0.1, 1.0)
+                            glint::motion::active_style().emphasized_decel_curve(enter_t)
                         };
                         let enter_eased = if enter_t >= 1.0 {
                             1.0
                         } else {
-                            crate::render::paint::cubic_bezier_ease(enter_t, 0.05, 0.7, 0.1, 1.08)
+                            glint::motion::active_style().popup_enter_curve(enter_t, true)
                         };
                         if painted_y < list_bottom && painted_y + paint.height > list_top {
                             let edge = shade_scroll_fade(

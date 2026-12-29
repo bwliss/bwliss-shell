@@ -2,7 +2,6 @@
 //! Control Centre animation state.
 
 use super::*;
-use crate::render::paint::cubic_bezier_ease;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CcCurve {
@@ -17,10 +16,11 @@ pub enum CcCurve {
 impl CcCurve {
     pub fn ease(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
+        let style = glint::motion::active_style();
         match self {
             Self::Linear => t,
-            Self::Standard => cubic_bezier_ease(t, 0.2, 0.0, 0.0, 1.0),
-            Self::FastSpatial => cubic_bezier_ease(t, 0.42, 1.67, 0.21, 0.9),
+            Self::Standard => style.standard_curve(t),
+            Self::FastSpatial => style.fast_spatial_curve(t),
         }
     }
 }
@@ -456,7 +456,7 @@ impl ControlCentreAnim {
     }
 
     pub fn view_eased(&self) -> f32 {
-        crate::render::paint::cubic_bezier_ease(self.view_progress, 0.05, 0.7, 0.1, 1.0)
+        glint::motion::active_style().emphasized_decel_curve(self.view_progress)
     }
 
     pub fn view_from(&self) -> ControlCentreView {
@@ -753,12 +753,20 @@ impl ControlCentreAnim {
             } else {
                 1.0
             };
+            let style = glint::motion::active_style();
+            let (k_scale, zeta_override) = match style {
+                glint::motion::AnimationStyle::Dynamic => (1.0, None),
+                glint::motion::AnimationStyle::Regular => (2.2, Some(1.0)),
+                glint::motion::AnimationStyle::Fluent => (1.05, Some(0.96)),
+            };
             let step_spring =
                 |val: &mut f32, vel: &mut f32, target: f32, k: f32, zeta: f32| -> bool {
                     let dt_s = dt.clamp(0.0, 0.05);
                     if dt_s <= 0.0 {
                         return false;
                     }
+                    let k = k * k_scale;
+                    let zeta = zeta_override.unwrap_or(zeta);
                     let disp = *val - target;
                     if disp.abs() < 0.001 && vel.abs() < 0.001 {
                         *val = target;

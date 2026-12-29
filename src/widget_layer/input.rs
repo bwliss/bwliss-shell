@@ -7,11 +7,11 @@ use super::desktop::{
     apply_layout, builtin_preset, desktop_layout, make_user_preset, menu_hit, menu_layout,
     panel_layout, preset_cards, snapshot_cards, toolbar_layout, DesktopMenuState, DesktopRow,
     Ghost, MarqueeState, MenuHit, MenuState, PanelHit, PanelState, PanelTab, Reveal, RouteResult,
-    ToolbarTool, UiAction, CURVE_DEFAULT_SPATIAL, CURVE_EMPHASIZED_ACCEL, CURVE_EMPHASIZED_DECEL,
-    CURVE_IN_CUBIC, CURVE_OUT_CUBIC, DUR_DESKTOP_ENTER, DUR_DESKTOP_EXIT, DUR_GHOST_LIFT,
-    DUR_GHOST_OUT, DUR_MENU_ENTER, DUR_MENU_EXIT, DUR_PANEL_ENTER, DUR_PANEL_EXIT, DUR_SHADE,
+    ToolbarTool, UiAction, CURVE_IN_CUBIC, CURVE_OUT_CUBIC, DUR_DESKTOP_ENTER, DUR_DESKTOP_EXIT,
+    DUR_GHOST_LIFT, DUR_GHOST_OUT, DUR_MENU_ENTER, DUR_MENU_EXIT, DUR_PANEL_ENTER, DUR_PANEL_EXIT,
+    DUR_SHADE,
 };
-use super::{cubic_bezier_ease, curve_standard, spatial_duration_secs, LookConfig, WidgetDrawList};
+use super::{curve_standard, spatial_duration_secs, LookConfig, WidgetDrawList};
 use crate::render::paint::Rect;
 use bwliss_shell::widget_paint::{
     ButtonMotion, MediaControl, MediaTarget, WidgetAction, WidgetTarget,

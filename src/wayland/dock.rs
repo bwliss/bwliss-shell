@@ -100,10 +100,11 @@ pub(super) fn dock_menu_segment_transform(
     t: f32,
 ) -> (f32, f32) {
     let t = t.clamp(0.0, 1.0);
+    let style = glint::motion::active_style();
     let eased = if opening {
-        crate::render::paint::cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0)
+        style.emphasized_decel_curve(t)
     } else {
-        crate::render::paint::cubic_bezier_ease(t, 0.3, 0.0, 0.8, 0.15)
+        style.emphasized_accel_curve(t)
     };
     let (target_alpha, target_scale) = if opening {
         (1.0, 1.0)
@@ -188,14 +189,8 @@ impl App {
                 } else {
                     1.0
                 };
-                glint::motion::Spring::new(
-                    start,
-                    glint::motion::SpringSpec {
-                        stiffness: 520.0,
-                        damping: 0.94,
-                    },
-                )
-                .with_target(1.0)
+                glint::motion::Spring::styled(start, glint::motion::MotionRole::DefaultSpatial)
+                    .with_target(1.0)
             },
             dynamic_wanted: false,
             dynamic_wanted_at: None,

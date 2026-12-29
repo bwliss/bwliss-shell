@@ -14,7 +14,7 @@ use bwliss_shell::theme::ThemePalette;
 use bwliss_shell::widgets::{days_in_month, local_utc_offset_minutes, DateTime, WeatherInfo};
 use serde::{Deserialize, Serialize};
 
-use crate::render::paint::{cubic_bezier_ease, paint_inline_text_edit, Rect};
+use crate::render::paint::{paint_inline_text_edit, Rect};
 use crate::render::{line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 
 mod calendar;
@@ -461,10 +461,11 @@ pub fn clock_entrance_frame(
         return (scene, false, false);
     }
     let linear = fraction(elapsed_ms, duration_ms);
+    let style = glint::motion::active_style();
     let p = if closing_at.is_some() {
-        (1.0 - cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15)).clamp(0.0, 1.0)
+        (1.0 - style.emphasized_accel_curve(linear)).clamp(0.0, 1.0)
     } else {
-        cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.12).max(0.0)
+        style.popup_enter_curve(linear, true).max(0.0)
     };
     let face_radius = face_rect_radius(&scene, face);
     let start = anchor.unwrap_or(Rect {
@@ -491,7 +492,7 @@ pub fn clock_entrance_frame(
         p.powf(1.4)
     } else {
         let t = fraction(elapsed_ms - look.bar_ms(70.0), look.bar_ms(180.0));
-        1.0 - (1.0 - t).powi(3)
+        style.effects_curve(t)
     };
     let blur = if closing_at.is_some() {
         look.dp(16.0) * (1.0 - p)

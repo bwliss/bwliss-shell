@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Interactive calendar month state, scroll paging and today-shape.
 
-use super::{cubic_bezier_ease, spatial_duration_secs, LookConfig, WidgetDrawList};
+use super::{spatial_duration_secs, LookConfig, WidgetDrawList};
 use bwliss_shell::widget_paint::{CalendarAction, CalendarTarget, CalendarView};
 
 #[derive(Clone, Copy, Debug)]
@@ -286,15 +286,15 @@ impl CalendarInput {
         let slide_dur = spatial_duration_secs(look, 500.0, reduced);
         let scale_dur = spatial_duration_secs(look, 350.0, reduced);
         let rot_dur = spatial_duration_secs(look, 500.0, reduced);
-        let c1 = self.slide.advance(dt, slide_dur, |t| {
-            cubic_bezier_ease(t, 0.38, 1.21, 0.22, 1.0)
-        });
+        let c1 = self
+            .slide
+            .advance(dt, slide_dur, |t| glint::motion::active_style().spatial_curve(t));
         let c2 = self.today_scale.advance(dt, scale_dur, |t| {
-            cubic_bezier_ease(t, 0.42, 1.67, 0.21, 0.9)
+            glint::motion::active_style().fast_spatial_curve(t)
         });
         let c3 = self
             .today_rotation
-            .advance(dt, rot_dur, |t| cubic_bezier_ease(t, 0.38, 1.21, 0.22, 1.0));
+            .advance(dt, rot_dur, |t| glint::motion::active_style().spatial_curve(t));
         c1 || c2 || c3
     }
 }

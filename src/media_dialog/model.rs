@@ -453,10 +453,7 @@ pub struct MediaDialogAnim {
 }
 
 fn lyrics_scroll_spring(target: f32) -> glint::motion::Spring {
-    glint::motion::Spring::new(
-        target,
-        glint::motion::active_style().spatial_spec(glint::motion::MotionRole::DefaultSpatial),
-    )
+    glint::motion::Spring::styled(target, glint::motion::MotionRole::DefaultEffects)
 }
 
 impl MediaDialogAnim {

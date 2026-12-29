@@ -569,12 +569,9 @@ pub fn run_with_shared_vulkan(
             hide_elapsed: 0.0,
             hide_duration: 0.19,
             leave_at: None,
-            enabled_spring: glint::motion::Spring::new(
+            enabled_spring: glint::motion::Spring::styled(
                 f32::from(initial_bar_enabled),
-                glint::motion::SpringSpec {
-                    stiffness: 520.0,
-                    damping: 0.94,
-                },
+                glint::motion::MotionRole::DefaultSpatial,
             ),
         },
         settings: None,

@@ -732,15 +732,11 @@ impl SessionState {
 }
 
 fn ease_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    glint::motion::active_style().decel_curve(t)
 }
 
 fn ease_out_back(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let c1 = 1.35;
-    let c3 = c1 + 1.0;
-    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+    glint::motion::active_style().back_out_curve(t, 1.35)
 }
 
 fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
