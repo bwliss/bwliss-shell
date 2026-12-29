@@ -3179,22 +3179,36 @@ pub fn apply_morph_scene(
         rgba(theme.surface_container, 1.0),
         super::glass_alpha(look) * morph.alpha,
     );
-    let border = color_alpha(rgba(theme.outline_variant, 1.0), 0.45 * morph.alpha);
+    let palette = crate::render::paint::Palette::from_theme(theme);
+    let outline_w = look.bar.outline_width.max(0.0);
+    let outline_color = crate::render::paint::dock_outline_color(&palette, look);
     let radii = look.bar_panel_radii(
         morph.radius,
         (morph.panel.x, morph.panel.right()),
         None,
     );
-    frame.outlined_round_rect_radii(
-        morph.panel.x,
-        morph.panel.y,
-        morph.panel.w,
-        morph.panel.h,
-        radii,
-        1.0,
-        fill,
-        border,
-    );
+    if outline_w > 0.0 && look.bar.outline_opacity > 0.0 {
+        let border = color_alpha(outline_color, outline_color[3] * morph.alpha);
+        frame.outlined_round_rect_radii(
+            morph.panel.x,
+            morph.panel.y,
+            morph.panel.w,
+            morph.panel.h,
+            radii,
+            outline_w,
+            fill,
+            border,
+        );
+    } else {
+        frame.round_rect_radii(
+            morph.panel.x,
+            morph.panel.y,
+            morph.panel.w,
+            morph.panel.h,
+            radii,
+            fill,
+        );
+    }
     if morph.content_alpha > 0.001 {
 
         let _ = layout;

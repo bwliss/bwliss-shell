@@ -551,6 +551,8 @@ impl App {
                         .current_audio(OsdKind::Volume)
                         .unwrap_or((50, false));
                     let next = (i32::from(cur) + i32::from(ev.delta)).clamp(0, 100) as u8;
+                    self.osd_tracker.note_volume_delta();
+                    self.osd_tracker.suppress_volume(next);
                     self.show_audio_osd(OsdKind::Volume, next, false);
                 }
                 k::VOLUME_MUTE_TOGGLE => {
@@ -558,6 +560,7 @@ impl App {
                         .osd_tracker
                         .current_audio(OsdKind::Volume)
                         .unwrap_or((50, false));
+                    self.osd_tracker.note_volume_delta();
                     self.show_audio_osd(OsdKind::Volume, cur, !muted);
                 }
                 k::MIC_MUTE_TOGGLE => {
@@ -606,11 +609,16 @@ impl App {
                     }
                 }
                 k::VOLUME_PERCENT => {
-                    if has_vol_delta {
+                    if has_vol_delta
+                        || self
+                            .osd_tracker
+                            .volume_delta_recent(Duration::from_millis(500))
+                    {
                         continue;
                     }
                     let pct = ev.value.min(100);
                     let muted = (ev.flags & 1) != 0;
+                    self.osd_tracker.suppress_volume(pct);
                     self.osd_tracker.record_audio(OsdKind::Volume, pct, muted);
                     if let Some(surface) = self.osd.as_mut() {
                         if surface.active && surface.model.kind == OsdKind::Volume && surface.drag.is_none() {
@@ -627,6 +635,7 @@ impl App {
                         .osd_tracker
                         .current_audio(OsdKind::Volume)
                         .unwrap_or((50, false));
+                    self.osd_tracker.note_volume_delta();
                     self.show_audio_osd(OsdKind::Volume, cur, muted);
                 }
                 k::MIC_SET_MUTE => {

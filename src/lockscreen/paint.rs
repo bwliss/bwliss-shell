@@ -355,6 +355,21 @@ pub fn draw_auth_card(
     now_ms: u64,
     shake_x: f32,
 ) -> (Scene, AuthCardLayout) {
+    draw_auth_card_with_avatar(state, theme, look, x, y, width, now_ms, shake_x, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_auth_card_with_avatar(
+    state: &LockscreenState,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    x: f32,
+    y: f32,
+    width: f32,
+    now_ms: u64,
+    shake_x: f32,
+    avatar_image: Option<&std::sync::Arc<glint::icons::IconAsset>>,
+) -> (Scene, AuthCardLayout) {
     let mut scene = Scene::new([0.0; 4]);
     let pad = look.dp(24.0);
     let avatar = look.dp(84.0);
@@ -391,7 +406,9 @@ pub fn draw_auth_card(
     let good = state.granted();
     let bad =
         state.locked_out(now_ms) || matches!(state.phase, LockPhase::Failed | LockPhase::Error);
-    let surface = rgba(theme.surface_container, 1.0);
+    let snapped_blur = configure_system::prefs_schema::glass::snap_blur(look.blur);
+    let glass_alpha = configure_system::look::glass_alpha_for_blur(snapped_blur).clamp(0.14, 0.96);
+    let surface = rgba(theme.surface_container, glass_alpha);
     let surface_highest = rgba(theme.surface_container_highest, 1.0);
     let text_color = rgba(theme.on_surface, 1.0);
     let subtext = rgba(theme.on_surface_variant, 1.0);
@@ -399,48 +416,49 @@ pub fn draw_auth_card(
     let error = rgba(theme.error, 1.0);
     let success = rgba(success_rgb(theme), 1.0);
     let card_radius = look.rad(28.0);
-    scene.round_rect(x, y, width, card_h, card_radius, surface);
+    scene.outlined_round_rect(
+        x,
+        y,
+        width,
+        card_h,
+        card_radius,
+        1.0,
+        surface,
+        rgba(theme.on_surface, 0.14),
+    );
 
     let ax = x + (width - avatar) * 0.5;
     let mut cy = y + pad;
-    let ring = avatar + look.dp(10.0);
-    if state.focused || good || bad {
-        let ring_color = if good {
-            success
-        } else if bad {
-            error
-        } else {
-            color_alpha(accent, 0.7)
-        };
-        scene.material_shape_rotated(
-            ax - look.dp(5.0),
-            cy - look.dp(5.0),
-            ring,
-            ring,
-            MaterialShape::Cookie12Sided,
-            0.0,
-            ring_color,
-        );
-    }
-    scene.material_shape_rotated(
-        ax,
-        cy,
-        avatar,
-        avatar,
-        MaterialShape::Cookie12Sided,
-        0.0,
-        rgba(theme.primary_container, 1.0),
-    );
+    let ring_color = if good {
+        success
+    } else if bad {
+        error
+    } else {
+        color_alpha(accent, 0.78)
+    };
+    let ring_alpha = if state.focused || good || bad {
+        0.92
+    } else {
+        0.55
+    };
     let initials_size = look.fs(28.0).max(18.0);
-    scene.text_anchored(
-        ax + avatar * 0.5,
-        text_vcenter(cy + avatar * 0.5, initials_size),
-        state.user.initials.clone(),
-        initials_size,
-        560,
-        rgba(theme.on_primary_container, 1.0),
-        FontFamily::Sans,
-        TextAnchor::Center,
+    glint::auth_widgets::draw_auth_avatar(
+        &mut scene,
+        &glint::auth_widgets::AuthAvatarSpec {
+            cx: (ax + avatar * 0.5).round(),
+            cy: (cy + avatar * 0.5).round(),
+            size: avatar,
+            initials: &state.user.initials,
+            image: avatar_image,
+            font_size: initials_size,
+            rotation_deg: 0.0,
+            ring_alpha,
+            ring_color,
+            fill_color: rgba(theme.primary_container, 1.0),
+            text_color: rgba(theme.on_primary_container, 1.0),
+            shape: MaterialShape::Cookie12Sided,
+            pulse: 0.0,
+        },
     );
     cy += avatar + spacing;
 
@@ -1419,6 +1437,25 @@ pub fn build_lockscreen_ui_with_tone(
     now: u64,
     wallpaper_tone: Option<glint::backdrop::ImageTone>,
 ) -> LockscreenUi {
+    build_lockscreen_ui_with_assets(state, theme, look, width, height, now, wallpaper_tone, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_lockscreen_ui_with_assets(
+    state: &LockscreenState,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    width: f32,
+    height: f32,
+    now: u64,
+    wallpaper_tone: Option<glint::backdrop::ImageTone>,
+    avatar_image: Option<&std::sync::Arc<glint::icons::IconAsset>>,
+) -> LockscreenUi {
+    let tuned_theme = theme
+        .clone()
+        .with_accent_punch(look.accent_punch)
+        .with_surface_tint_and_darkness(look.surface_tint, look.surface_darkness);
+    let theme = &tuned_theme;
     let width = if width.is_finite() && width > 0.0 {
         width
     } else {
@@ -1646,7 +1683,7 @@ pub fn build_lockscreen_ui_with_tone(
         let ex_auth = frame.dismiss(0.06, 0.52);
         let alpha_auth = stages * rv_auth.max(0.001) * (1.0 - ex_auth);
         let auth_top = col_y;
-        let (auth_scene, auth) = draw_auth_card(
+        let (auth_scene, auth) = draw_auth_card_with_avatar(
             state,
             theme,
             look,
@@ -1655,6 +1692,7 @@ pub fn build_lockscreen_ui_with_tone(
             right_width,
             now_ms,
             shake_x,
+            avatar_image,
         );
         let scale_auth = (0.96 + 0.04 * rv_auth) * (1.0 - 0.05 * ex_auth);
         let origin_auth = (col_x + right_width, auth_top + auth.card.h * 0.5);
@@ -1878,8 +1916,8 @@ pub fn build_lockscreen_ui_with_tone(
         let shake_x = state.shake_offset(now_ms, look);
         let rv_auth = frame.reveal(0.14);
         let alpha_auth = stages * rv_auth.max(0.001);
-        let (auth_scene, auth) = draw_auth_card(
-            state, theme, look, card_x, auth_top, card_w, now_ms, shake_x,
+        let (auth_scene, auth) = draw_auth_card_with_avatar(
+            state, theme, look, card_x, auth_top, card_w, now_ms, shake_x, avatar_image,
         );
         let scale_auth = 0.96 + 0.04 * rv_auth;
         let origin_auth = (card_x + card_w, auth_top + auth.card.h * 0.5);

@@ -319,6 +319,7 @@ impl App {
                                 }
                             }
                             bwliss_shell::prefs_schema::PrefControl::Dropdown { .. }
+                            | bwliss_shell::prefs_schema::PrefControl::MultiChoice { .. }
                             | bwliss_shell::prefs_schema::PrefControl::FontChoice { .. } => {}
                             bwliss_shell::prefs_schema::PrefControl::Number { .. } => {}
                             bwliss_shell::prefs_schema::PrefControl::Action { .. } => {}
@@ -905,7 +906,8 @@ impl App {
         if self.dirty_loading {
             self.render_loading();
         }
-        if self.dirty_bar {
+        let awaiting_loading = self.loading.is_some() && !self.loading_presented_once;
+        if self.dirty_bar && !awaiting_loading {
             self.render_bar();
         }
         if self.dirty_settings {
@@ -917,10 +919,10 @@ impl App {
         if self.dirty_emoji {
             self.render_emoji_picker();
         }
-        if self.dirty_dock {
+        if self.dirty_dock && !awaiting_loading {
             self.render_dock();
         }
-        if self.dirty_dock_visualiser {
+        if self.dirty_dock_visualiser && !awaiting_loading {
             self.render_dock_visualiser();
         }
         if self.dirty_dock_menu {
@@ -929,7 +931,7 @@ impl App {
         if self.dirty_dock_preview {
             self.render_dock_preview();
         }
-        if self.dirty_widgets {
+        if self.dirty_widgets && !awaiting_loading {
             self.render_widgets();
         }
         if self.dirty_notifications {

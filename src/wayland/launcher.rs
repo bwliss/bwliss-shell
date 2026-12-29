@@ -219,6 +219,7 @@ impl App {
             match rx.try_recv() {
                 Ok(list) => {
                     self.wallpaper_candidates = list.clone();
+                    self.spawn_wallpaper_thumb_worker();
                     self.launcher_state.set_wallpapers(list);
                     self.dirty_launcher = true;
                 }
@@ -875,27 +876,12 @@ impl App {
     }
 
     pub(super) fn launcher_apply_wallpaper(&mut self, path: PathBuf) {
-        if !self.wallpaper.script_is_available() {
-            let message = wallpaper_script_unavailable_message(self.wallpaper.script());
-            self.launcher_error(message);
-            return;
-        }
-        let mode = self.preferred_wallpaper_mode();
-        match self.wallpaper.set_wallpaper(&path, mode) {
-            Ok(job) => {
-                let pid = job.pid();
-                self.wallpaper_jobs.push(job);
-                self.wallpaper_error = None;
-                self.launcher_state.clear_error();
-                self.dirty_settings = true;
-                atomical::log_prod!(
-                    "Bwliss: wallpaper request started (pid {pid}): {}",
-                    path.display()
-                );
-                self.refresh_wallpaper_snapshot();
-                self.close_launcher();
-            }
-            Err(err) => self.launcher_error(format!("Could not set wallpaper: {err}")),
+        self.apply_wallpaper_path(&path);
+        if let Some(err) = self.wallpaper_error.clone() {
+            self.launcher_error(err);
+        } else {
+            self.launcher_state.clear_error();
+            self.close_launcher();
         }
     }
 

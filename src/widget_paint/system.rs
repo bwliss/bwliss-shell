@@ -298,63 +298,52 @@ pub fn paint_system(
         metric_target(canvas, metric.key, x, y, width, tile_h);
         canvas.rect(x, y, width, tile_h, radius, with_alpha(tint, 0.14));
         if metric.value > 0.0 {
-
+            use std::f32::consts::FRAC_PI_2;
             let fill_h = tile_h * metric.value.clamp(0.0, 1.0);
             let top = y + tile_h - fill_h;
-            let rt = radius.min(fill_h).min(width * 0.5);
             let rb = radius.min(width * 0.5).min(tile_h * 0.5);
-            let mut pts: Vec<(f32, f32)> = Vec::with_capacity(28);
-            let arc = |pts: &mut Vec<(f32, f32)>, cx: f32, cy: f32, r: f32, a0: f32, a1: f32| {
-                let steps = 6;
+            let arc = |pts: &mut Vec<(f32, f32)>, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, steps: usize| {
+                if r <= 0.01 {
+                    pts.push((cx, cy));
+                    return;
+                }
                 for i in 0..=steps {
                     let a = a0 + (a1 - a0) * i as f32 / steps as f32;
                     pts.push((cx + a.cos() * r, cy + a.sin() * r));
                 }
             };
-            use std::f32::consts::FRAC_PI_2;
-            pts.push((x + rt, top));
-            pts.push((x + width - rt, top));
-            arc(&mut pts, x + width - rt, top + rt, rt, -FRAC_PI_2, 0.0);
-            pts.push((x + width, y + tile_h - rb));
-            arc(
-                &mut pts,
-                x + width - rb,
-                y + tile_h - rb,
-                rb,
-                0.0,
-                FRAC_PI_2,
-            );
-            pts.push((x + rb, y + tile_h));
-            arc(
-                &mut pts,
-                x + rb,
-                y + tile_h - rb,
-                rb,
-                FRAC_PI_2,
-                std::f32::consts::PI,
-            );
-            pts.push((x, top + rt));
-            arc(
-                &mut pts,
-                x + rt,
-                top + rt,
-                rt,
-                std::f32::consts::PI,
-                3.0 * FRAC_PI_2,
-            );
-            canvas.polygon(
-                pts,
-                with_alpha(tint, 0.22),
-                Some(DrawItem::Rect {
-                    x,
-                    y: top,
-                    w: width,
-                    h: fill_h,
-                    radii: [rt, rt, rb, rb],
-                    fill: with_alpha(tint, 0.22),
-                    border: None,
-                }),
-            );
+            let (pts, safe_rt) = if fill_h >= rb + radius.min(width * 0.5) {
+                let rt = radius.min(width * 0.5);
+                let mut p: Vec<(f32, f32)> = Vec::with_capacity(32);
+                arc(&mut p, x + width - rt, top + rt, rt, -FRAC_PI_2, 0.0, 8);
+                arc(&mut p, x + width - rb, y + tile_h - rb, rb, 0.0, FRAC_PI_2, 8);
+                arc(&mut p, x + rb, y + tile_h - rb, rb, FRAC_PI_2, std::f32::consts::PI, 8);
+                arc(&mut p, x + rt, top + rt, rt, std::f32::consts::PI, 3.0 * FRAC_PI_2, 8);
+                (p, rt)
+            } else {
+                // Clip the tile outline at `top` so short fills never fold past the bottom corners.
+                let mut tile_pts: Vec<(f32, f32)> = Vec::with_capacity(44);
+                arc(&mut tile_pts, x + width - rb, y + rb, rb, -FRAC_PI_2, 0.0, 10);
+                arc(&mut tile_pts, x + width - rb, y + tile_h - rb, rb, 0.0, FRAC_PI_2, 10);
+                arc(&mut tile_pts, x + rb, y + tile_h - rb, rb, FRAC_PI_2, std::f32::consts::PI, 10);
+                arc(&mut tile_pts, x + rb, y + rb, rb, std::f32::consts::PI, 3.0 * FRAC_PI_2, 10);
+                (clip_polygon_y(&tile_pts, top, y + tile_h), 0.0)
+            };
+            if pts.len() >= 3 {
+                canvas.polygon(
+                    pts,
+                    with_alpha(tint, 0.22),
+                    Some(DrawItem::Rect {
+                        x,
+                        y: top,
+                        w: width,
+                        h: fill_h,
+                        radii: [safe_rt, safe_rt, rb, rb],
+                        fill: with_alpha(tint, 0.22),
+                        border: None,
+                    }),
+                );
+            }
         }
         canvas.icon(
             metric.icon,

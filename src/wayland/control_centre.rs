@@ -1517,15 +1517,7 @@ impl App {
                             at: now,
                         });
                         osd = Some((OsdKind::Volume, percent, *muted));
-                        let mute_arg = if *muted { "1" } else { "0" };
-                        atomical::io_pool().submit(move || {
-                            let _ = std::process::Command::new("pactl")
-                                .args(["set-sink-mute", "easyeffects_sink", mute_arg])
-                                .stdin(std::process::Stdio::null())
-                                .stdout(std::process::Stdio::null())
-                                .stderr(std::process::Stdio::null())
-                                .status();
-                        });
+                        crate::control_centre::enqueue_effects_mute(*muted);
                     }
                     AudioVolumeTarget::MasterSource => {
                         let percent = surface.state.mic_percent.min(100);
@@ -1565,8 +1557,28 @@ impl App {
             }
             _ => {}
         }
-        if let ControlCentreCommand::SetBrightness(percent) = &command {
-            self.osd_tracker.suppress_brightness(*percent);
+        match &command {
+            ControlCentreCommand::SetBrightness(percent) => {
+                self.osd_tracker.suppress_brightness(*percent);
+            }
+            ControlCentreCommand::VolumeSet {
+                target: AudioVolumeTarget::MasterSink,
+                percent,
+            } => {
+                self.osd_tracker.note_volume_delta();
+                self.osd_tracker.suppress_volume(*percent);
+            }
+            ControlCentreCommand::VolumeMute {
+                target: AudioVolumeTarget::MasterSink,
+                ..
+            } => {
+                self.osd_tracker.note_volume_delta();
+                if let Some(surface) = self.control_centre.as_ref() {
+                    self.osd_tracker
+                        .suppress_volume(surface.state.volume_percent);
+                }
+            }
+            _ => {}
         }
         if close_after {
             self.close_control_centre();

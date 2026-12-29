@@ -117,7 +117,7 @@ impl Default for Palette {
 }
 
 impl Palette {
-    fn from_theme(theme: &ThemePalette) -> Self {
+    pub(crate) fn from_theme(theme: &ThemePalette) -> Self {
         Self::from_theme_with_glass(theme, 1.0)
     }
 

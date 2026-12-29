@@ -2893,11 +2893,12 @@ impl App {
         let frame = glint::modal::ModalFrame::new(picker.progress);
         let theme = self.motion.theme();
         let mut look = self.look.clone();
-        let s = ((h - 24.0) / 520.0).clamp(0.6, 0.94);
+        let s = ((h - 24.0) / 546.0).clamp(0.6, 0.94);
         look.ui_scale = s;
         let dp = |value| look.dp(value);
-        let card_w = dp(388.0).min(w - 24.0);
-        let card_h = dp(500.0).min(h - 24.0);
+        let pad = dp(24.0);
+        let card_w = dp(404.0).min(w - 24.0);
+        let card_h = dp(526.0).min(h - 24.0);
         let card = Rect::new((w - card_w) * 0.5, (h - card_h) * 0.5, card_w, card_h);
         picker.card = card;
         picker.hits.clear();
@@ -2906,13 +2907,13 @@ impl App {
         chip(
             &mut card_scene,
             card,
-            dp(24.0),
+            dp(28.0),
             ink(theme.surface_container, frame.alpha),
         );
         label(
             &mut card_scene,
-            card.x + dp(16.0),
-            card.y + dp(24.0),
+            card.x + pad,
+            card.y + dp(32.0),
             if picker.editor.outline {
                 "Outline colour"
             } else if picker.editor.indicator {
@@ -2923,11 +2924,11 @@ impl App {
             dp(18.0),
             650,
             ink(theme.on_surface, frame.alpha),
-            card.w - dp(72.0),
+            card.w - pad * 2.0 - dp(40.0),
         );
         let close = Rect::new(
-            card.right() - dp(42.0),
-            card.y + dp(8.0),
+            card.right() - pad - dp(26.0),
+            card.y + dp(15.0),
             dp(34.0),
             dp(34.0),
         );
@@ -2947,16 +2948,16 @@ impl App {
             ink(theme.on_surface_variant, frame.alpha),
         );
         picker.hits.push((close, Action::Close));
-        let viewport = Rect::new(card.x, card.y + dp(44.0), card.w, card.h - dp(44.0));
+        let viewport = Rect::new(card.x, card.y + dp(56.0), card.w, card.h - dp(56.0) - dp(18.0));
         Form {
             scene: &mut card_scene,
             theme,
             look: &look,
             prefs: &self.prefs.extra,
             alpha: frame.alpha,
-            x: card.x + dp(16.0),
+            x: card.x + pad,
             y: viewport.y,
-            width: card.w - dp(32.0),
+            width: card.w - pad * 2.0,
             viewport,
             hit: &mut picker.hits,
             hover: picker.hover.as_ref(),

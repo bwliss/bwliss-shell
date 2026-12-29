@@ -595,6 +595,8 @@ struct BtDeviceSnap {
 pub struct OsdStatusTracker {
     audio_seen: bool,
     audio: Option<(u8, bool)>,
+    volume_suppress: Option<(u8, u8)>,
+    volume_delta_at: Option<std::time::Instant>,
     mic: Option<(u8, bool)>,
     brightness_seen: bool,
     brightness: Option<u8>,
@@ -621,6 +623,8 @@ impl Default for OsdStatusTracker {
         Self {
             audio_seen: false,
             audio: None,
+            volume_suppress: None,
+            volume_delta_at: None,
             mic: None,
             brightness_seen: false,
             brightness: None,
@@ -667,7 +671,21 @@ impl OsdStatusTracker {
             return None;
         }
         let mut trigger = None;
-        if audio != self.audio {
+        let skip_volume = self.volume_delta_recent(std::time::Duration::from_millis(500));
+        let mut accept_audio = !skip_volume;
+        if accept_audio {
+            if let Some((expected, polls_left)) = self.volume_suppress {
+                if audio.is_some_and(|(value, _)| value.min(100).abs_diff(expected) <= 1) {
+                    self.volume_suppress = None;
+                } else if polls_left <= 1 {
+                    self.volume_suppress = None;
+                } else {
+                    self.volume_suppress = Some((expected, polls_left - 1));
+                    accept_audio = false;
+                }
+            }
+        }
+        if accept_audio && audio != self.audio {
             if let Some((percent, muted)) = audio {
                 trigger = Some(OsdModel::new(OsdKind::Volume, f32::from(percent), muted));
             }
@@ -681,9 +699,23 @@ impl OsdStatusTracker {
                 ));
             }
         }
-        self.audio = audio;
+        if accept_audio {
+            self.audio = audio;
+        }
         self.mic = mic;
         trigger
+    }
+
+    pub fn suppress_volume(&mut self, percent: u8) {
+        self.volume_suppress = Some((percent.min(100), 8));
+    }
+
+    pub fn note_volume_delta(&mut self) {
+        self.volume_delta_at = Some(std::time::Instant::now());
+    }
+
+    pub fn volume_delta_recent(&self, window: std::time::Duration) -> bool {
+        self.volume_delta_at.is_some_and(|at| at.elapsed() < window)
     }
 
     pub fn suppress_brightness(&mut self, percent: u8) {

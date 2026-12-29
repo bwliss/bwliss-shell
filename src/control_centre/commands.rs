@@ -242,32 +242,114 @@ pub fn spawn_control_centre_command(command: &ControlCentreCommand) -> bool {
     let timeout = command_timeout(command);
     match command {
         ControlCentreCommand::VolumeSet { target, percent } => {
-            queue_slider_command(format!("volume:{}", target.node()), argv);
-            if *target == AudioVolumeTarget::MasterSink {
-                queue_slider_command(
-                    "effects-volume".into(),
-                    vec![
-                        "pactl".into(),
-                        "set-sink-volume".into(),
-                        "easyeffects_sink".into(),
-                        format!("{}%", (*percent).min(100)),
-                    ],
-                );
-            }
+            let sync_effects = *target == AudioVolumeTarget::MasterSink;
+            let pct = (*percent).min(100);
+            enqueue_audio_slider_job(format!("volume:{}", target.node()), move || {
+                run_command(&argv, COMMAND_TIMEOUT);
+                if sync_effects {
+                    run_command(
+                        &[
+                            "pactl".into(),
+                            "set-sink-volume".into(),
+                            "easyeffects_sink".into(),
+                            format!("{pct}%"),
+                        ],
+                        COMMAND_TIMEOUT,
+                    );
+                }
+            });
         }
-        ControlCentreCommand::SetBrightness(_) => queue_slider_command("brightness".into(), argv),
+        ControlCentreCommand::SetBrightness(_) => {
+            enqueue_brightness_slider_job(move || run_command(&argv, COMMAND_TIMEOUT));
+        }
         _ => atomical::io_pool().submit(move || run_command(&argv, timeout)),
     }
     true
 }
 
-fn queue_slider_command(key: String, argv: Vec<String>) {
-    static WRITES: OnceLock<atomical::KeyedCoalescer<String, Vec<String>>> = OnceLock::new();
-    WRITES
-        .get_or_init(Default::default)
-        .push(atomical::io_pool(), key, argv, |_, args| {
-            run_command(&args, COMMAND_TIMEOUT);
-        });
+type AudioSliderFn = Box<dyn FnOnce() + Send>;
+
+struct SingleSlotWorker {
+    pending: Arc<Mutex<std::collections::HashMap<String, AudioSliderFn>>>,
+    wake: SyncSender<()>,
+}
+
+fn spawn_slot_worker(name: &'static str) -> Option<SingleSlotWorker> {
+    let (wake, wake_rx) = mpsc::sync_channel::<()>(1);
+    let pending: Arc<Mutex<std::collections::HashMap<String, AudioSliderFn>>> =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let thread_pending = Arc::clone(&pending);
+    atomical::spawn_named(name.to_owned(), move || {
+        while wake_rx.recv().is_ok() {
+            loop {
+                let batch: Vec<AudioSliderFn> = {
+                    let mut guard = thread_pending
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if guard.is_empty() {
+                        break;
+                    }
+                    guard.drain().map(|(_, job)| job).collect()
+                };
+                for job in batch {
+                    job();
+                }
+            }
+        }
+    })
+    .ok()?;
+    Some(SingleSlotWorker { pending, wake })
+}
+
+fn enqueue_audio_slider_job(key: String, job: impl FnOnce() + Send + 'static) {
+    static WORKER: OnceLock<Option<SingleSlotWorker>> = OnceLock::new();
+    let Some(worker) = WORKER
+        .get_or_init(|| spawn_slot_worker("bwliss-cc-audio"))
+        .as_ref()
+    else {
+        return;
+    };
+    {
+        let mut guard = worker
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.insert(key, Box::new(job));
+    }
+    let _ = worker.wake.try_send(());
+}
+
+fn enqueue_brightness_slider_job(job: impl FnOnce() + Send + 'static) {
+    static WORKER: OnceLock<Option<SingleSlotWorker>> = OnceLock::new();
+    let Some(worker) = WORKER
+        .get_or_init(|| spawn_slot_worker("bwliss-cc-brightness"))
+        .as_ref()
+    else {
+        return;
+    };
+    {
+        let mut guard = worker
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.insert("brightness".to_owned(), Box::new(job));
+    }
+    let _ = worker.wake.try_send(());
+}
+
+pub fn enqueue_effects_mute(muted: bool) {
+    let mute_arg = if muted { "1" } else { "0" };
+    enqueue_audio_slider_job("effects-mute".to_owned(), move || {
+        run_command(
+            &[
+                "pactl".into(),
+                "set-sink-mute".into(),
+                "easyeffects_sink".into(),
+                mute_arg.into(),
+            ],
+            COMMAND_TIMEOUT,
+        );
+    });
 }
 
 fn run_command(argv: &[String], timeout: Duration) {

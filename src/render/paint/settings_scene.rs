@@ -1353,7 +1353,7 @@ pub fn paint_text_menu(
         1.0,
         &metrics,
         theme,
-        palette.glass_alpha,
+        1.0,
     );
 }
 
@@ -1587,7 +1587,7 @@ pub fn settings_focus_order(model: &SettingsModel, layout: &SettingsLayout) -> V
         }
         match row.control {
             PrefControl::Toggle { key } => order.push(SettingsHit::PrefToggle(key)),
-            PrefControl::Choice { .. } => {
+            PrefControl::Choice { .. } | PrefControl::MultiChoice { .. } => {
                 for (choice, _) in &row.choices {
                     order.push(SettingsHit::PrefChoice(row.key, choice.value));
                 }
@@ -4437,6 +4437,7 @@ pub fn paint_about_page(
         &[
             ("bwliss-shell", "Bar, dock, launcher, control centre, notifications & OSD", "MPL-2.0"),
             ("bwliss-files", "Standalone Vulkan file manager client", "MPL-2.0"),
+            ("bwliss-greeter", "Animated greetd login screen for Bwliss and KitWM", "MPL-2.0"),
             ("configure-system", "Preferences schema, live theme & KitWM integration", "MPL-2.0"),
             ("bwliss-screenshot", "Interactive capture overlay & annotation engine", "BSD-3-Clause"),
             ("libglint", "Vulkan 2D/3D scene renderer, shaders & widget library", "Apache-2.0"),

@@ -80,11 +80,18 @@ pub(super) fn select_reveal_windows(
 }
 
 impl App {
+    pub(super) fn flush_pending_wallpaper_restore(&mut self) {
+        if let Some(current) = self.pending_wallpaper_restore.take() {
+            wallpaper::spawn_wallpaper_restore(current);
+        }
+    }
+
     pub(super) fn destroy_loading_surface(&mut self) {
         if let Some(overlay) = self.loading.take() {
             Self::destroy_full_overlay(overlay.surface);
         }
         self.dirty_loading = false;
+        self.flush_pending_wallpaper_restore();
     }
 
     pub(super) fn finish_reveal_window_capture(
@@ -501,6 +508,8 @@ impl App {
             };
             match outcome {
                 Ok(RenderOutcome::Presented) => {
+                    self.loading_presented_once = true;
+                    self.flush_pending_wallpaper_restore();
                     if let Some(overlay) = self.loading.as_mut() {
                         overlay.pending_lock_unlock = false;
                     }
@@ -755,11 +764,7 @@ impl App {
                             rot_x: pose.wall.rot_x,
                             rot_y: pose.wall.rot_y,
                             offset: [0.0, 0.0],
-                            alpha: if from_unlock_wall {
-                                1.0
-                            } else {
-                                pose.wall.alpha
-                            },
+                            alpha: 1.0,
                             focus_blur: (pose.wall.focus_blur_dp / 16.0).clamp(0.0, 1.0),
                             edge_blur_ramp_px: self.look.dp(pose.edge_blur_ramp_dp),
                             edge_dim: pose.edge_dim,
@@ -770,6 +775,7 @@ impl App {
                         bar: layer_frame(pose.bar, [width * 0.5, bar_anchor_y]),
                         dock: layer_frame(pose.dock, [width * 0.5, height]),
                         blur: overlay.reveal_blur,
+                        wall_transition_uniforms: None,
                     };
                     self.renderer
                         .render_desktop_reveal(target, reveal, &gpu_frame)
@@ -802,6 +808,8 @@ impl App {
         let finished = fade_done;
         match outcome {
             Ok(RenderOutcome::Presented) => {
+                self.loading_presented_once = true;
+                self.flush_pending_wallpaper_restore();
                 if presented_black_now {
                     if let Some(overlay) = self.loading.as_mut() {
                         overlay.black_presented = true;

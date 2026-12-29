@@ -1014,6 +1014,7 @@ pub struct LockscreenOverlay {
     pub wallpaper_art: Option<Arc<IconAsset>>,
     pub wallpaper_path: Option<String>,
     pub wallpaper_rx: Option<std::sync::mpsc::Receiver<Option<Arc<IconAsset>>>>,
+    pub avatar_art: Option<Arc<IconAsset>>,
 }
 
 #[derive(Clone, Copy)]

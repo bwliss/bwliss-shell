@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 atomical = { path = "../libatomical" }
 bwliss-core = { path = "../bwliss-core" }
+bwliss-wallpaper = { path = "../bwliss-wallpaper" }
 bitflags = "2.13.2"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 bwliss-screenshot = { path = "../bwliss-screenshot" }

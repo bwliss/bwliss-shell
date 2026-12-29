@@ -722,7 +722,6 @@ fn full_bar_scene_paints_strip_runs_shapes_media_clock_and_system() {
 
 #[test]
 fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
-
     let variants = [
         (0.5_f32, 0.15_f32, "custom", "#ffffff", 18.0_f32),
         (2.5, 0.6, "primary", "#ffffff", 24.0),
@@ -745,78 +744,38 @@ fn full_bar_outline_is_one_inset_perimeter_across_scales_and_colours() {
         let expected = bar_outline_color(&palette, &look);
         let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
 
-        let outlines: Vec<_> = scene.shapes.iter().filter(|s| s.border.is_some()).collect();
+        let outlines: Vec<_> = scene
+            .shapes
+            .iter()
+            .filter(|s| s.fill == expected && s.border.is_none() && s.w > 1000.0)
+            .collect();
         assert_eq!(
             outlines.len(),
             1,
-            "one outline shape (lw {lw}, mode {mode})"
+            "one exposed-edge outline ribbon (lw {lw}, mode {mode})"
         );
         let outline = outlines[0];
-        assert_eq!(outline.border, Some((lw, expected)));
         assert_eq!(
             (outline.x, outline.y, outline.w, outline.h),
             (0.0, 0.0, 1920.0, height + corner)
         );
-        assert_eq!(outline.fill, [0.0; 4]);
         assert!(
             !scene.rects.iter().any(|r| r.fill == expected),
-            "no flat outline rects duplicate the stroke (lw {lw})"
+            "no flat outline rects duplicate the ribbon (lw {lw})"
         );
 
         let glint::render::ShapeSource::Outline(geometry) = &outline.source else {
-            panic!("outline must be a custom perimeter, not a material shape");
+            panic!("outline must be a custom ribbon, not a material shape");
         };
-
-        assert_eq!(geometry.cubics.len(), 6);
+        assert_eq!(geometry.cubics.len(), 8);
         let scale = |p: [f32; 2]| [p[0] * 1920.0, p[1] * (height + corner)];
-        let anchors: Vec<[f32; 2]> = geometry.cubics.iter().map(|c| scale(c.anchor1())).collect();
-        let half = lw * 0.5;
-        let drop = (2.0 * corner * lw).sqrt();
-        let expected_anchors = [
-            [1920.0 - half, half],
-            [1920.0 - half, height + corner - drop],
-            [1920.0 - corner, height - half],
-            [corner, height - half],
-            [half, height + corner - drop],
-            [half, half],
-        ];
-        for (got, want) in anchors.iter().zip(expected_anchors) {
-            assert!(
-                (got[0] - want[0]).abs() < 0.01 && (got[1] - want[1]).abs() < 0.01,
-                "perimeter anchor {got:?} != {want:?} (lw {lw}, corner {corner})"
-            );
-        }
-
-        assert!(expected_anchors[1][1] > height && expected_anchors[4][1] > height);
-
-        for cubic in &geometry.cubics {
-            let a = scale(cubic.anchor0());
-            let b = scale(cubic.anchor1());
-            if (a[1] - b[1]).abs() < 1e-4 {
-                assert!(
-                    (a[1] - half).abs() < 0.01 || (a[1] - (height - half)).abs() < 0.01,
-                    "horizontal outline segment off the inset edges at y={}",
-                    a[1]
-                );
-            }
-            if (a[0] - b[0]).abs() < 1e-4 {
-                assert!(
-                    (a[0] - half).abs() < 0.01 || (a[0] - (1920.0 - half)).abs() < 0.01,
-                    "vertical outline segment off the screen edges at x={}",
-                    a[0]
-                );
-            }
-        }
-
         for p in geometry.flatten(0.01) {
             let [x, y] = scale(p);
+            assert!(x >= -0.01 && x <= 1920.0 + 0.01, "x {x} out of bounds");
+            // Never draw along the hidden top screen edge (y = 0).
             assert!(
-                x >= half - 0.01 && x <= 1920.0 - half + 0.01,
-                "x {x} outside inset"
-            );
-            assert!(
-                y >= half - 0.01 && y <= height + corner - drop + 0.01,
-                "y {y} outside inset"
+                y >= height - lw - 0.05 && y <= height + corner + 0.01,
+                "outline leaked above exposed edge: y={y} (height={height}, lw={lw})"
             );
         }
     }
@@ -833,10 +792,11 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
     let anim = BarAnim::snap_with_look(&model, &look);
     let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
     assert!(!scene.shapes.iter().any(|s| s.border.is_some()));
-    assert!(scene
-        .rects
-        .iter()
-        .any(|r| { r.border == Some((lw, [1.0, 1.0, 1.0, 0.15])) && (r.w - 1920.0).abs() < 1e-4 }));
+    assert!(scene.rects.iter().any(|r| {
+        r.fill == [1.0, 1.0, 1.0, 0.15]
+            && (r.w - 1920.0).abs() < 1e-4
+            && (r.h - lw).abs() < 1e-4
+    }));
 
     let mut look = live_full_look();
     look.bar.position = "bottom".to_owned();
@@ -844,7 +804,11 @@ fn full_bar_outline_fallbacks_and_other_styles_stay_single() {
     let height = bar_surface_metrics(&look).strip_height;
     let anim = BarAnim::snap_with_look(&model, &look);
     let scene = bar_scene_animated_with_look(&model, &theme, &anim, &look);
-    let outlines: Vec<_> = scene.shapes.iter().filter(|s| s.border.is_some()).collect();
+    let outlines: Vec<_> = scene
+        .shapes
+        .iter()
+        .filter(|s| s.fill == [1.0, 1.0, 1.0, 0.15] && s.border.is_none() && s.w > 1000.0)
+        .collect();
     assert_eq!(outlines.len(), 1);
     assert_eq!(
         (outlines[0].x, outlines[0].y, outlines[0].w, outlines[0].h),

@@ -1695,6 +1695,15 @@ impl App {
                 }
             }
             SettingsHit::PrefValue(key, value) => {
+                if matches!(key, "wallTransDuration" | "wallTransAngle") {
+                    let mut cfg = bwliss_wallpaper::load_config();
+                    if key == "wallTransDuration" {
+                        cfg.duration_secs = value.clamp(0.1, 10.0);
+                    } else {
+                        cfg.angle_deg = value.rem_euclid(360.0);
+                    }
+                    let _ = bwliss_wallpaper::save_config(&cfg);
+                }
                 if self.set_monitor_level(key, value) {
                     return;
                 }
@@ -1747,6 +1756,58 @@ impl App {
                 self.save_preferences_direct(prefs);
             }
             SettingsHit::PrefChoice(key, choice) => {
+                if matches!(
+                    bwliss_shell::shell_prefs::control_for_key(key),
+                    Some(bwliss_shell::prefs_schema::PrefControl::MultiChoice { .. })
+                ) {
+                    let mut list: Vec<String> = self
+                        .prefs
+                        .extra
+                        .get(key)
+                        .and_then(|v| {
+                            if let Some(arr) = v.as_array() {
+                                Some(
+                                    arr.iter()
+                                        .filter_map(serde_json::Value::as_str)
+                                        .map(str::to_owned)
+                                        .collect(),
+                                )
+                            } else {
+                                v.as_str().map(|s| {
+                                    s.split(',')
+                                        .map(str::trim)
+                                        .filter(|p| !p.is_empty())
+                                        .map(str::to_owned)
+                                        .collect()
+                                })
+                            }
+                        })
+                        .unwrap_or_else(|| {
+                            bwliss_shell::prefs_schema::extra_pages::default_choice(key)
+                                .map(|s| s.split(',').map(str::to_owned).collect())
+                                .unwrap_or_default()
+                        });
+                    if let Some(pos) = list.iter().position(|item| item == choice) {
+                        if list.len() > 1 {
+                            list.remove(pos);
+                        }
+                    } else {
+                        list.push(choice.to_owned());
+                    }
+                    let json_val = serde_json::Value::Array(
+                        list.into_iter().map(serde_json::Value::String).collect(),
+                    );
+                    self.save_look_preference(key, json_val);
+                    if key == "wallTransitions" {
+                        let mut cfg = bwliss_wallpaper::load_config();
+                        let sel = bwliss_wallpaper::resolve_prefs_transition_selection(
+                            &self.prefs.extra,
+                        );
+                        cfg.set_selection(&sel);
+                        let _ = bwliss_wallpaper::save_config(&cfg);
+                    }
+                    return;
+                }
                 if self.choose_refresh_rate(key, choice) {
                     return;
                 }
