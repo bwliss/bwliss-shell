@@ -161,7 +161,7 @@ impl EmojiMotion {
             tab_x: spatial(0.0, MotionRole::FastSpatial),
             tab_w: spatial(48.0, MotionRole::FastSpatial),
             cat_x: spatial(0.0, MotionRole::FastSpatial),
-            page_slide: spatial(0.0, MotionRole::DefaultSpatial),
+            page_slide: spatial(0.0, MotionRole::FastSpatial),
             page_fade: effects(1.0, MotionRole::FastEffects),
             gif_fav_t: std::collections::HashMap::new(),
             star_hover_t: std::collections::HashMap::new(),
@@ -209,10 +209,10 @@ impl EmojiMotion {
             };
             self.last_tab = tab;
             if reduced {
-                self.page_slide = spatial(0.0, MotionRole::DefaultSpatial);
+                self.page_slide = spatial(0.0, MotionRole::FastSpatial);
                 self.page_fade = effects(1.0, MotionRole::FastEffects);
             } else {
-                self.page_slide = spatial(dir * 28.0, MotionRole::DefaultSpatial);
+                self.page_slide = spatial(dir * 18.0, MotionRole::FastSpatial);
                 self.page_slide.retarget(0.0);
                 self.page_fade = effects(0.0, MotionRole::FastEffects);
                 self.page_fade.retarget(1.0);
@@ -229,12 +229,12 @@ impl EmojiMotion {
 
     pub fn trigger_lane_slide(&mut self, forward: bool, reduced: bool) {
         if reduced {
-            self.page_slide = spatial(0.0, MotionRole::DefaultSpatial);
+            self.page_slide = spatial(0.0, MotionRole::FastSpatial);
             self.page_fade = effects(1.0, MotionRole::FastEffects);
             return;
         }
         let dir = if forward { 1.0 } else { -1.0 };
-        self.page_slide = spatial(dir * 28.0, MotionRole::DefaultSpatial);
+        self.page_slide = spatial(dir * 18.0, MotionRole::FastSpatial);
         self.page_slide.retarget(0.0);
         self.page_fade = effects(0.0, MotionRole::FastEffects);
         self.page_fade.retarget(1.0);
@@ -1088,16 +1088,19 @@ pub fn emoji_picker_scene(
         palette.container[2],
         0.97,
     ];
-    s.outlined_round_rect(
-        panel.x,
-        panel.y,
-        panel.w,
-        panel.h,
-        radius,
-        1.0,
-        panel_fill,
-        with_alpha(palette.outline_variant, 0.5),
-    );
+    s.round_rect(panel.x, panel.y, panel.w, panel.h, radius, panel_fill);
+    if look.bar.outline_width > 0.0 && look.bar.outline_opacity > 0.0 {
+        s.outlined_round_rect(
+            panel.x,
+            panel.y,
+            panel.w,
+            panel.h,
+            radius,
+            look.bar.outline_width,
+            [0.0; 4],
+            crate::render::paint::dock::dock_outline_color(&palette, look),
+        );
+    }
 
     let track = layout.tab_track;
     s.round_rect(
@@ -1286,8 +1289,10 @@ pub fn emoji_picker_scene(
         w: panel.w - 4.0,
         h: body_bottom - (sb.bottom() + 2.0),
     };
-    let body = body.with_clip(body_clip);
-    s.append_transformed(&body, (slide_dx, 0.0), content_alpha);
+    let mut shifted_body = Scene::default();
+    shifted_body.append_transformed(&body, (slide_dx, 0.0), content_alpha);
+    let body = shifted_body.with_clip(body_clip);
+    s.append_transformed(&body, (0.0, 0.0), 1.0);
 
     if let Some(footer_rect) = layout.footer {
         s.round_rect(

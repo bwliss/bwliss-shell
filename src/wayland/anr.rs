@@ -1,39 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Layer-shell overlay and input handling for the unresponsive-window prompt.
+//! Layer-shell overlay and input handling for window-attached unresponsive prompts.
 
 use super::*;
 use crate::anr_ui::{build_anr_scene, AnrHit, AnrPromptData};
 
+pub(super) fn display_app_name(app_id: &str, title: &str) -> String {
+    if !app_id.trim().is_empty() {
+        app_id.trim().rsplit('.').next().unwrap_or(app_id).to_owned()
+    } else if !title.trim().is_empty() {
+        title.trim().to_owned()
+    } else {
+        "Application".to_owned()
+    }
+}
+
 impl App {
-    pub(super) fn handle_atomical_anr(&mut self, ev: &atomical::AnrEvent) {
-        if ev.active == 0 {
-            if self.anr_state.open {
-                self.anr_state.dismiss();
-                self.dirty_anr = true;
-            }
-            return;
-        }
-        let app_id = ev.app_id_str().to_owned();
-        let title = ev.title_str().to_owned();
-        let app_name = if !app_id.trim().is_empty() {
-            app_id.trim().rsplit('.').next().unwrap_or(&app_id).to_owned()
-        } else if !title.trim().is_empty() {
-            title.trim().to_owned()
-        } else {
-            "Application".to_owned()
-        };
-        let data = AnrPromptData {
-            client_id: ev.client_id,
-            pid: ev.pid,
-            elapsed_secs: ev.elapsed_secs,
-            title,
-            app_id,
-            app_name,
-        };
-        let changed = self.anr_state.data.as_ref() != Some(&data) || !self.anr_state.open;
+    pub(super) fn handle_atomical_anr_clients(&mut self, entries: Vec<AnrPromptData>) {
+        let changed = self.anr_state.sync(entries);
         if changed {
-            self.anr_state.show(data);
-            if self.anr_surface.is_none() {
+            if self.anr_state.has_open() && self.anr_surface.is_none() {
                 if let Err(err) = self.ensure_anr_surface() {
                     atomical::log_error!("Bwliss: could not create ANR prompt surface: {err}");
                     return;
@@ -50,7 +35,13 @@ impl App {
         let surface = self.create_full_overlay_surface("bwliss-anr")?;
         surface
             .layer
-            .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+            .set_keyboard_interactivity(KeyboardInteractivity::None);
+        if let Ok(region) = Region::new(&self.compositor_state) {
+            surface
+                .layer
+                .wl_surface()
+                .set_input_region(Some(region.wl_region()));
+        }
         surface.layer.commit();
         self.anr_surface = Some(surface);
         self.dirty_anr = true;
@@ -64,21 +55,32 @@ impl App {
         self.dirty_anr = false;
     }
 
-    pub(super) fn anr_trigger(&mut self, action: AnrHit) {
-        let Some(client_id) = self.anr_state.data.as_ref().map(|d| d.client_id) else {
-            self.anr_state.dismiss();
-            self.dirty_anr = true;
+    fn update_anr_input_region(&self) {
+        let Some(surface) = self.anr_surface.as_ref() else {
             return;
         };
+        if let Ok(region) = Region::new(&self.compositor_state) {
+            for (x, y, w, h) in self.anr_state.input_rects() {
+                region.add(x, y, w, h);
+            }
+            surface
+                .layer
+                .wl_surface()
+                .set_input_region(Some(region.wl_region()));
+            surface.layer.wl_surface().commit();
+        }
+    }
+
+    pub(super) fn anr_trigger(&mut self, client_id: u64, action: AnrHit) {
         match action {
-            AnrHit::Wait | AnrHit::Backdrop => {
+            AnrHit::Wait => {
                 let _ = self.send_shm_command(atomical::ShmCommand::anr_wait_client(client_id));
-                self.anr_state.dismiss();
+                self.anr_state.dismiss(client_id);
                 self.dirty_anr = true;
             }
             AnrHit::ForceQuit => {
                 let _ = self.send_shm_command(atomical::ShmCommand::kill_client(client_id));
-                self.anr_state.dismiss();
+                self.anr_state.dismiss(client_id);
                 self.dirty_anr = true;
             }
             AnrHit::Card => {}
@@ -86,18 +88,27 @@ impl App {
     }
 
     pub(super) fn anr_key(&mut self, event: &KeyEvent) {
-        if !self.anr_state.open {
+        let Some((px, py)) = self.last_pointer else {
             return;
-        }
+        };
+        let Some((client_id, _)) = self.anr_state.hit_test(px as f32, py as f32) else {
+            return;
+        };
         match event.keysym {
-            Keysym::Escape | Keysym::w | Keysym::W => self.anr_trigger(AnrHit::Wait),
-            Keysym::Return | Keysym::KP_Enter => self.anr_trigger(self.anr_state.focused),
+            Keysym::Escape | Keysym::w | Keysym::W => self.anr_trigger(client_id, AnrHit::Wait),
+            Keysym::Return | Keysym::KP_Enter => {
+                if let Some(focused) = self.anr_state.card_mut(client_id).map(|c| c.focused) {
+                    self.anr_trigger(client_id, focused);
+                }
+            }
             Keysym::Tab | Keysym::ISO_Left_Tab | Keysym::Left | Keysym::Right => {
-                self.anr_state.focused = match self.anr_state.focused {
-                    AnrHit::Wait => AnrHit::ForceQuit,
-                    _ => AnrHit::Wait,
-                };
-                self.dirty_anr = true;
+                if let Some(card) = self.anr_state.card_mut(client_id) {
+                    card.focused = match card.focused {
+                        AnrHit::Wait => AnrHit::ForceQuit,
+                        _ => AnrHit::Wait,
+                    };
+                    self.dirty_anr = true;
+                }
             }
             _ => {}
         }
@@ -108,38 +119,58 @@ impl App {
         let hit = self.anr_state.hit_test(px, py);
         match kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                let next = match hit {
-                    AnrHit::Wait | AnrHit::ForceQuit => Some(hit),
-                    _ => None,
-                };
-                if next != self.anr_state.hover {
-                    self.anr_state.hover = next;
-                    if let Some(h) = next {
-                        self.anr_state.focused = h;
+                let mut changed = false;
+                for card in &mut self.anr_state.cards {
+                    let next = match hit {
+                        Some((id, h)) if id == card.data.client_id && matches!(h, AnrHit::Wait | AnrHit::ForceQuit) => {
+                            Some(h)
+                        }
+                        _ => None,
+                    };
+                    if next != card.hover {
+                        card.hover = next;
+                        if let Some(h) = next {
+                            card.focused = h;
+                        }
+                        changed = true;
                     }
+                }
+                if changed {
                     self.dirty_anr = true;
                 }
             }
             PointerEventKind::Leave { .. } => {
-                if self.anr_state.hover.take().is_some() {
+                let mut changed = false;
+                for card in &mut self.anr_state.cards {
+                    if card.hover.take().is_some() {
+                        changed = true;
+                    }
+                }
+                if changed {
                     self.dirty_anr = true;
                 }
             }
             PointerEventKind::Press { button: BTN_LEFT, .. } => {
-                self.anr_state.pressed = Some(hit);
-                if hit == AnrHit::Wait {
-                    let r = self.anr_state.wait_rect;
-                    self.anr_state.push_ripple(r, (px, py), r.h * 0.5);
-                } else if hit == AnrHit::ForceQuit {
-                    let r = self.anr_state.quit_rect;
-                    self.anr_state.push_ripple(r, (px, py), r.h * 0.5);
+                self.anr_state.pressed = hit;
+                if let Some((client_id, action)) = hit {
+                    if let Some(card) = self.anr_state.card_mut(client_id) {
+                        if action == AnrHit::Wait {
+                            let r = card.wait_rect;
+                            card.push_ripple(r, (px, py), r.h * 0.5);
+                        } else if action == AnrHit::ForceQuit {
+                            let r = card.quit_rect;
+                            card.push_ripple(r, (px, py), r.h * 0.5);
+                        }
+                    }
                 }
                 self.dirty_anr = true;
             }
             PointerEventKind::Release { button: BTN_LEFT, .. } => {
                 let pressed = self.anr_state.pressed.take();
-                if pressed == Some(hit) && matches!(hit, AnrHit::Wait | AnrHit::ForceQuit | AnrHit::Backdrop) {
-                    self.anr_trigger(hit);
+                if let (Some((pid, phit)), Some((rid, rhit))) = (pressed, hit) {
+                    if pid == rid && phit == rhit && matches!(rhit, AnrHit::Wait | AnrHit::ForceQuit) {
+                        self.anr_trigger(rid, rhit);
+                    }
                 }
                 self.dirty_anr = true;
             }
@@ -162,20 +193,31 @@ impl App {
             self.destroy_anr_surface();
             return;
         }
-        let icon = self.anr_state.data.as_ref().and_then(|d| {
-            let key = d.app_id.to_ascii_lowercase();
-            self.dock_icons
-                .get(&key)
-                .or_else(|| {
-                    self.dock_icons
-                        .iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case(&d.app_id) || k.eq_ignore_ascii_case(&d.app_name))
-                        .map(|(_, v)| v)
-                })
-                .and_then(|cached| cached.asset.clone())
-        });
+        let dock_icons = &self.dock_icons;
         let palette = *self.motion.theme();
-        let scene = build_anr_scene(&mut self.anr_state, width, height, &palette, &self.look, icon.as_ref());
+        let scene = build_anr_scene(
+            &mut self.anr_state,
+            width,
+            height,
+            &palette,
+            &self.look,
+            |d| {
+                let key = d.app_id.to_ascii_lowercase();
+                dock_icons
+                    .get(&key)
+                    .or_else(|| {
+                        dock_icons
+                            .iter()
+                            .find(|(k, _)| {
+                                k.eq_ignore_ascii_case(&d.app_id)
+                                    || k.eq_ignore_ascii_case(&d.app_name)
+                            })
+                            .map(|(_, v)| v)
+                    })
+                    .and_then(|cached| cached.asset.clone())
+            },
+        );
+        self.update_anr_input_region();
         let Some(target) = self.anr_surface.as_mut().and_then(|s| s.target.as_mut()) else {
             return;
         };

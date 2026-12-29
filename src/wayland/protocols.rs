@@ -1754,7 +1754,12 @@ impl KeyboardHandler for App {
             self.switcher_key(&event);
             return;
         }
-        if self.anr_state.open {
+        if self.anr_state.has_open()
+            && self
+                .anr_surface
+                .as_ref()
+                .is_some_and(|_| self.last_pointer.is_some_and(|(px, py)| self.anr_state.hit_test(px as f32, py as f32).is_some()))
+        {
             self.anr_key(&event);
             return;
         }
@@ -2291,7 +2296,7 @@ impl App {
             SurfaceKind::Anr => {
                 if let Some((px, py)) = self.last_pointer {
                     match self.anr_state.hit_test(px as f32, py as f32) {
-                        crate::anr_ui::AnrHit::Wait | crate::anr_ui::AnrHit::ForceQuit => {
+                        Some((_, crate::anr_ui::AnrHit::Wait | crate::anr_ui::AnrHit::ForceQuit)) => {
                             Shape::Pointer
                         }
                         _ => Shape::Default,

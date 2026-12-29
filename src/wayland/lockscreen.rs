@@ -980,10 +980,64 @@ impl App {
             self.apply_atomical_osd_events(&events);
         }
 
-        if snap.anr.seq != self.anr_last_seq || (snap.anr.active != 0 && self.anr_state.open) {
+        let active_tags = snap.active_tags_mask;
+        let mut anr_clients: Vec<crate::anr_ui::AnrPromptData> = Vec::new();
+        for c in snap.clients_slice() {
+            if (c.flags & atomical::client_flags::UNRESPONSIVE) == 0 {
+                continue;
+            }
+            if (c.flags & atomical::client_flags::MINIMIZED) != 0 {
+                continue;
+            }
+            if c.tags_mask != 0 && (c.tags_mask & active_tags) == 0 {
+                continue;
+            }
+            let app_id = c.app_id_str().to_owned();
+            let title = c.title_str().to_owned();
+            let app_name = crate::wayland::anr::display_app_name(&app_id, &title);
+            let window_rect = (c.width > 0 && c.height > 0).then_some((
+                c.x as f32,
+                c.y as f32,
+                c.width as f32,
+                c.height as f32,
+            ));
+            let elapsed_secs = if snap.anr.active != 0 && snap.anr.client_id == c.id {
+                snap.anr.elapsed_secs
+            } else {
+                0
+            };
+            anr_clients.push(crate::anr_ui::AnrPromptData {
+                client_id: c.id,
+                pid: c.pid,
+                elapsed_secs,
+                title,
+                app_id,
+                app_name,
+                window_rect,
+            });
+        }
+        if anr_clients.is_empty() && snap.anr.active != 0 {
+            let app_id = snap.anr.app_id_str().to_owned();
+            let title = snap.anr.title_str().to_owned();
+            let app_name = crate::wayland::anr::display_app_name(&app_id, &title);
+            let window_rect = snap
+                .clients_slice()
+                .iter()
+                .find(|c| c.id == snap.anr.client_id && c.width > 0 && c.height > 0)
+                .map(|c| (c.x as f32, c.y as f32, c.width as f32, c.height as f32));
+            anr_clients.push(crate::anr_ui::AnrPromptData {
+                client_id: snap.anr.client_id,
+                pid: snap.anr.pid,
+                elapsed_secs: snap.anr.elapsed_secs,
+                title,
+                app_id,
+                app_name,
+                window_rect,
+            });
+        }
+        if !anr_clients.is_empty() || self.anr_state.has_open() || snap.anr.seq != self.anr_last_seq {
             self.anr_last_seq = snap.anr.seq;
-            let ev = snap.anr;
-            self.handle_atomical_anr(&ev);
+            self.handle_atomical_anr_clients(anr_clients);
         }
         if snap.activity_ns > self.atomical_last_activity_ns {
             self.atomical_last_activity_ns = snap.activity_ns;

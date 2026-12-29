@@ -179,22 +179,20 @@ const EXTRA_BAR_SECTIONS: [PrefSection; 4] = [
 const BASE_BAR_SECTIONS: &[PrefSection] = schema::BAR_PAGE.sections;
 const BAR_SECTION_COUNT: usize = BASE_BAR_SECTIONS.len() + EXTRA_BAR_SECTIONS.len();
 
-/// Ours that lead the page; the rest go before the last shared one (Outline).
+/// Ours that lead the page; the rest follow the shared sections.
 const LEADING: usize = 2;
 
 static BAR_SECTIONS: [PrefSection; BAR_SECTION_COUNT] = {
     let mut out = [EXTRA_BAR_SECTIONS[0]; BAR_SECTION_COUNT];
-    let split = LEADING + BASE_BAR_SECTIONS.len() - 1;
+    let split = LEADING + BASE_BAR_SECTIONS.len();
     let mut i = 0;
     while i < BAR_SECTION_COUNT {
         out[i] = if i < LEADING {
             EXTRA_BAR_SECTIONS[i]
         } else if i < split {
             BASE_BAR_SECTIONS[i - LEADING]
-        } else if i < BAR_SECTION_COUNT - 1 {
-            EXTRA_BAR_SECTIONS[i - split + LEADING]
         } else {
-            BASE_BAR_SECTIONS[i - EXTRA_BAR_SECTIONS.len()]
+            EXTRA_BAR_SECTIONS[i - split + LEADING]
         };
         i += 1;
     }
