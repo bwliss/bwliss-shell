@@ -253,28 +253,25 @@ fn draw_icon_button(
     icon: &str,
     icon_size: f32,
     theme: &ThemePalette,
-    look: &LookConfig,
+    _look: &LookConfig,
     hovered: bool,
     pressed: bool,
 ) {
-    let fill = state_fill(theme, hovered, pressed);
-    if fill[3] > 0.0 {
-        let r = if pressed {
-            look.rad(10.0).min(size * 0.5)
-        } else {
-            size * 0.5
-        };
-        scene.round_rect(x, y, size, size, r, fill);
-    }
-    scene.text_anchored(
-        x + size * 0.5,
-        icon_vcenter(y + size * 0.5, icon_size),
+    glint::widgets::icon_button_tinted(
+        scene,
+        glint::render::Rect {
+            x,
+            y,
+            w: size,
+            h: size,
+        },
         icon,
         icon_size,
-        400,
         text_secondary(theme),
-        FontFamily::Icons,
-        TextAnchor::Center,
+        text_primary(theme),
+        hovered,
+        pressed,
+        0.0,
     );
 }
 

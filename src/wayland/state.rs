@@ -125,6 +125,9 @@ pub struct SettingsState {
             Vec<bwliss_shell::health::HealthCheck>,
         )>,
     >,
+    pub users_snapshot: Option<configure_system::users::UsersSnapshot>,
+    pub users_selected_uid: Option<u32>,
+    pub users_status: Option<(String, bool)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1014,6 +1017,7 @@ pub struct LockscreenOverlay {
     pub wallpaper_art: Option<Arc<IconAsset>>,
     pub wallpaper_path: Option<String>,
     pub wallpaper_rx: Option<std::sync::mpsc::Receiver<Option<Arc<IconAsset>>>>,
+    pub avatar_art: Option<Arc<IconAsset>>,
 }
 
 #[derive(Clone, Copy)]

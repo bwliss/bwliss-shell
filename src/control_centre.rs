@@ -1864,10 +1864,12 @@ mod tests {
             false,
             false,
         );
+        let expected_fade = glint::motion::active_style().effects_curve(0.5);
         assert!(
-            (fade_mid.content_alpha - 0.875).abs() < 0.02,
-            "cubic-out fade midpoint: {}",
-            fade_mid.content_alpha
+            (fade_mid.content_alpha - expected_fade).abs() < 0.02,
+            "fade midpoint: {} (expected {})",
+            fade_mid.content_alpha,
+            expected_fade
         );
 
         let exit_mid = control_centre_morph(

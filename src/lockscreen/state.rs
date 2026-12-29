@@ -1074,7 +1074,7 @@ impl LockscreenState {
         }
         let u =
             clamp01(now_ms.saturating_sub(self.hover_since_ms) as f32 / look.ms(180.0).max(1.0));
-        bezier(EASE_EMPHASIZED_DECEL, u)
+        glint::motion::active_style().emphasized_decel_curve(u)
     }
 
     pub fn hover_animating(&self, now_ms: u64, look: &LookConfig) -> bool {

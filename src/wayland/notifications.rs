@@ -49,13 +49,7 @@ fn settle_entry_hover_hit(
 }
 
 fn shade_scroll_spring(target: f32) -> glint::motion::Spring {
-    glint::motion::Spring::new(
-        target,
-        glint::motion::SpringSpec {
-            damping: 1.0,
-            stiffness: 320.0,
-        },
-    )
+    glint::motion::Spring::styled(target, glint::motion::MotionRole::DefaultEffects)
 }
 
 fn place_reply_click(
@@ -645,8 +639,7 @@ impl App {
                         surface.group_anims.remove(&key);
                         surface.state.group_progress.remove(&key);
                     } else {
-                        let eased =
-                            crate::render::paint::cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0);
+                        let eased = glint::motion::active_style().emphasized_decel_curve(t);
                         let val = anim.from + (anim.to - anim.from) * eased;
                         surface.state.group_progress.insert(key, val.clamp(0.0, 1.0));
                     }

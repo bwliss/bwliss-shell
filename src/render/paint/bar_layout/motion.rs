@@ -90,16 +90,15 @@ pub fn cubic_bezier_ease(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
 }
 
 pub fn lucid_default_spatial_curve(x: f32) -> f32 {
-    cubic_bezier_ease(x, 0.38, 1.21, 0.22, 1.0)
+    glint::motion::active_style().spatial_curve(x.clamp(0.0, 1.0))
 }
 
 pub fn lucid_morph_curve(x: f32) -> f32 {
-    cubic_bezier_ease(x, 0.4, 0.0, 0.2, 1.0)
+    glint::motion::active_style().morph_curve(x.clamp(0.0, 1.0))
 }
 
 pub fn lucid_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    glint::motion::active_style().decel_curve(t.clamp(0.0, 1.0))
 }
 
 pub fn mix_radial(
@@ -452,13 +451,12 @@ pub enum EaseCurve {
 impl EaseCurve {
     pub fn ease(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
+        let style = glint::motion::active_style();
         match self {
             Self::OutCubic => lucid_out_cubic(t),
-
-            Self::Standard => cubic_bezier_ease(t, 0.2, 0.0, 0.0, 1.0),
+            Self::Standard => style.standard_curve(t),
             Self::DefaultSpatial => lucid_default_spatial_curve(t),
-
-            Self::EmphasizedDecel => cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0),
+            Self::EmphasizedDecel => style.emphasized_decel_curve(t),
         }
     }
 }

@@ -225,21 +225,20 @@ pub fn bar_module_notch_outline_geometry(
 
 pub fn full_bar_outline_geometry(width: f32, height: f32, corner: f32, lw: f32) -> ShapeGeometry {
     let total = height + corner;
-    let half = lw * 0.5;
-    let radius = corner + half;
-
-    let drop = (2.0 * corner * lw).sqrt();
+    let r_out = corner;
+    let r_in = corner + lw;
+    let drop = (2.0 * corner * lw + lw * lw).sqrt().min(total);
     let norm = |x: f32, y: f32| [x / width, y / total];
     let line = |a: [f32; 2], b: [f32; 2]| {
         Cubic::straight_line(a[0] / width, a[1] / total, b[0] / width, b[1] / total)
     };
-
-    let travel = |theta: f32| [theta.sin(), -theta.cos()];
-    let arc = |p0: [f32; 2], theta0: f32, p1: [f32; 2], theta1: f32| {
+    let travel = |theta: f32| [-theta.sin(), theta.cos()];
+    let arc = |centre: [f32; 2], r: f32, p0: [f32; 2], theta0: f32, p1: [f32; 2], theta1: f32, dir: f32| {
         let span = (theta0 - theta1).abs();
-        let k = 4.0 / 3.0 * (span * 0.25).tan() * radius;
+        let k = 4.0 / 3.0 * (span * 0.25).tan() * r * dir;
         let v0 = travel(theta0);
         let v1 = travel(theta1);
+        let _ = centre;
         Cubic::from_points(
             norm(p0[0], p0[1]),
             norm(p0[0] + v0[0] * k, p0[1] + v0[1] * k),
@@ -247,25 +246,34 @@ pub fn full_bar_outline_geometry(width: f32, height: f32, corner: f32, lw: f32) 
             norm(p1[0], p1[1]),
         )
     };
-    let top_left = [half, half];
-    let top_right = [width - half, half];
-    let right_meet = [width - half, total - drop];
-    let right_arc_top = [width - corner, height - half];
-    let left_arc_top = [corner, height - half];
-    let left_meet = [half, total - drop];
-    let right_centre = [width - corner, total];
     let left_centre = [corner, total];
-    let theta_right_meet = (right_meet[1] - right_centre[1]).atan2(right_meet[0] - right_centre[0]);
-    let theta_left_meet = (left_meet[1] - left_centre[1]).atan2(left_meet[0] - left_centre[0]);
+    let right_centre = [width - corner, total];
+    let left_out_bot = [0.0, total];
+    let left_out_top = [corner, height];
+    let right_out_top = [width - corner, height];
+    let right_out_bot = [width, total];
+    let right_in_meet = [width, total - drop];
+    let right_in_top = [width - corner, height - lw];
+    let left_in_top = [corner, height - lw];
+    let left_in_meet = [0.0, total - drop];
+
     let top = -core::f32::consts::FRAC_PI_2;
+    let left_0 = -core::f32::consts::PI;
+    let right_0 = 0.0;
+    let theta_right_in = (right_in_meet[1] - right_centre[1]).atan2(right_in_meet[0] - right_centre[0]);
+    let theta_left_in = (left_in_meet[1] - left_centre[1]).atan2(left_in_meet[0] - left_centre[0]);
+
+    // Filled ribbon strictly along the exposed inner edge (left flare, bottom edge, right flare).
     ShapeGeometry::new(
         vec![
-            line(top_left, top_right),
-            line(top_right, right_meet),
-            arc(right_meet, theta_right_meet, right_arc_top, top),
-            line(right_arc_top, left_arc_top),
-            arc(left_arc_top, top, left_meet, theta_left_meet),
-            line(left_meet, top_left),
+            arc(left_centre, r_out, left_out_bot, left_0, left_out_top, top, 1.0),
+            line(left_out_top, right_out_top),
+            arc(right_centre, r_out, right_out_top, top, right_out_bot, right_0, 1.0),
+            line(right_out_bot, right_in_meet),
+            arc(right_centre, r_in, right_in_meet, theta_right_in, right_in_top, top, -1.0),
+            line(right_in_top, left_in_top),
+            arc(left_centre, r_in, left_in_top, top, left_in_meet, theta_left_in, -1.0),
+            line(left_in_meet, left_out_bot),
         ],
         [0.5, 0.5],
     )
@@ -2317,18 +2325,9 @@ pub fn paint_full_bar(
         let corner = look.full_corner_px();
         if corner > 0.0 && height > corner && width > corner * 2.0 && lw < corner * 2.0 {
             let outline = full_bar_outline_geometry(width, height, corner, lw);
-            scene.shape_outline_bordered(
-                0.0,
-                0.0,
-                width,
-                height + corner,
-                Arc::new(outline),
-                [0.0; 4],
-                lw,
-                color,
-            );
+            scene.shape_outline(0.0, 0.0, width, height + corner, Arc::new(outline), color);
         } else {
-            scene.outlined_round_rect(0.0, 0.0, width, height, 0.0, lw, [0.0; 4], color);
+            scene.rect(0.0, (height - lw).max(0.0), width, lw.min(height), color);
         }
     }
 }

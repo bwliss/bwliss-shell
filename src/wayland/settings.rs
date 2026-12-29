@@ -433,6 +433,9 @@ impl App {
             health_fixing: None,
             health_loaded: false,
             health_rx: None,
+            users_snapshot: configure_system::users::snapshot().ok(),
+            users_selected_uid: None,
+            users_status: None,
         });
 
         let collapsed = self
@@ -615,6 +618,9 @@ impl App {
             health_checks: settings.health_checks.clone(),
             health_loading: settings.health_loading,
             health_fixing: settings.health_fixing,
+            users_snapshot: settings.users_snapshot.clone(),
+            users_selected_uid: settings.users_selected_uid,
+            users_status: settings.users_status.clone(),
         })
     }
 
@@ -1695,6 +1701,15 @@ impl App {
                 }
             }
             SettingsHit::PrefValue(key, value) => {
+                if matches!(key, "wallTransDuration" | "wallTransAngle") {
+                    let mut cfg = bwliss_wallpaper::load_config();
+                    if key == "wallTransDuration" {
+                        cfg.duration_secs = value.clamp(0.1, 10.0);
+                    } else {
+                        cfg.angle_deg = value.rem_euclid(360.0);
+                    }
+                    let _ = bwliss_wallpaper::save_config(&cfg);
+                }
                 if self.set_monitor_level(key, value) {
                     return;
                 }
@@ -1747,6 +1762,58 @@ impl App {
                 self.save_preferences_direct(prefs);
             }
             SettingsHit::PrefChoice(key, choice) => {
+                if matches!(
+                    bwliss_shell::shell_prefs::control_for_key(key),
+                    Some(bwliss_shell::prefs_schema::PrefControl::MultiChoice { .. })
+                ) {
+                    let mut list: Vec<String> = self
+                        .prefs
+                        .extra
+                        .get(key)
+                        .and_then(|v| {
+                            if let Some(arr) = v.as_array() {
+                                Some(
+                                    arr.iter()
+                                        .filter_map(serde_json::Value::as_str)
+                                        .map(str::to_owned)
+                                        .collect(),
+                                )
+                            } else {
+                                v.as_str().map(|s| {
+                                    s.split(',')
+                                        .map(str::trim)
+                                        .filter(|p| !p.is_empty())
+                                        .map(str::to_owned)
+                                        .collect()
+                                })
+                            }
+                        })
+                        .unwrap_or_else(|| {
+                            bwliss_shell::prefs_schema::extra_pages::default_choice(key)
+                                .map(|s| s.split(',').map(str::to_owned).collect())
+                                .unwrap_or_default()
+                        });
+                    if let Some(pos) = list.iter().position(|item| item == choice) {
+                        if list.len() > 1 {
+                            list.remove(pos);
+                        }
+                    } else {
+                        list.push(choice.to_owned());
+                    }
+                    let json_val = serde_json::Value::Array(
+                        list.into_iter().map(serde_json::Value::String).collect(),
+                    );
+                    self.save_look_preference(key, json_val);
+                    if key == "wallTransitions" {
+                        let mut cfg = bwliss_wallpaper::load_config();
+                        let sel = bwliss_wallpaper::resolve_prefs_transition_selection(
+                            &self.prefs.extra,
+                        );
+                        cfg.set_selection(&sel);
+                        let _ = bwliss_wallpaper::save_config(&cfg);
+                    }
+                    return;
+                }
                 if self.choose_refresh_rate(key, choice) {
                     return;
                 }
@@ -1859,6 +1926,165 @@ impl App {
                     Err(err) => atomical::log_error!("Bwliss: Matugen install failed: {err}"),
                 }
                 self.dirty_settings = true;
+            }
+            SettingsHit::UserSelect(uid) => {
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.users_selected_uid = Some(uid);
+                    settings.users_status = None;
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::UserChangePhoto => {
+                let picked = std::process::Command::new("zenity")
+                    .args([
+                        "--file-selection",
+                        "--title=Choose profile picture",
+                        "--file-filter=Images | *.png *.jpg *.jpeg *.webp",
+                    ])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                    .filter(|s| !s.is_empty());
+                if let Some(path) = picked {
+                    let uid_target = self.settings.as_ref().and_then(|s| {
+                        let snap = s.users_snapshot.as_ref()?;
+                        s.users_selected_uid
+                            .and_then(|uid| snap.users.iter().find(|u| u.uid == uid))
+                            .or_else(|| snap.users.iter().find(|u| u.is_me))
+                            .map(|u| (u.uid, u.is_me))
+                    });
+                    let result = match uid_target {
+                        Some((_, true)) | None => {
+                            configure_system::users::set_self_avatar(Path::new(&path))
+                                .map(|_| "Photo updated.".to_owned())
+                        }
+                        Some((uid, false)) => configure_system::users::apply_user_patch(
+                            uid,
+                            &configure_system::users::UserPatch {
+                                avatar: Some(path),
+                                ..Default::default()
+                            },
+                        )
+                        .map(|_| "Photo updated.".to_owned()),
+                    };
+                    if result.is_ok() {
+                        self.user_avatar = load_user_avatar();
+                        if let Some(screen) = self.lockscreen.as_mut() {
+                            screen.avatar_art = self.user_avatar.clone();
+                        }
+                    }
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.users_snapshot = configure_system::users::snapshot().ok();
+                        settings.users_status = Some(match result {
+                            Ok(msg) => (msg, false),
+                            Err(err) => (err, true),
+                        });
+                    }
+                    self.dirty_settings = true;
+                }
+            }
+            SettingsHit::UserRemovePhoto => {
+                let uid_target = self.settings.as_ref().and_then(|s| {
+                    let snap = s.users_snapshot.as_ref()?;
+                    s.users_selected_uid
+                        .and_then(|uid| snap.users.iter().find(|u| u.uid == uid))
+                        .or_else(|| snap.users.iter().find(|u| u.is_me))
+                        .map(|u| (u.uid, u.is_me))
+                });
+                let result = match uid_target {
+                    Some((_, true)) | None => configure_system::users::clear_self_avatar()
+                        .map(|_| "Photo removed.".to_owned()),
+                    Some((uid, false)) => configure_system::users::apply_user_patch(
+                        uid,
+                        &configure_system::users::UserPatch {
+                            avatar: Some(String::new()),
+                            ..Default::default()
+                        },
+                    )
+                    .map(|_| "Photo removed.".to_owned()),
+                };
+                if result.is_ok() {
+                    self.user_avatar = None;
+                    if let Some(screen) = self.lockscreen.as_mut() {
+                        screen.avatar_art = None;
+                    }
+                }
+                if let Some(settings) = self.settings.as_mut() {
+                    settings.users_snapshot = configure_system::users::snapshot().ok();
+                    settings.users_status = Some(match result {
+                        Ok(msg) => (msg, false),
+                        Err(err) => (err, true),
+                    });
+                }
+                self.dirty_settings = true;
+            }
+            SettingsHit::UserSetAdmin(make_admin) => {
+                let uid = self.settings.as_ref().and_then(|s| {
+                    let snap = s.users_snapshot.as_ref()?;
+                    s.users_selected_uid
+                        .and_then(|id| snap.users.iter().find(|u| u.uid == id))
+                        .or_else(|| snap.users.iter().find(|u| u.is_me))
+                        .map(|u| u.uid)
+                });
+                if let Some(uid) = uid {
+                    let kind = if make_admin {
+                        configure_system::users::AccountType::Admin
+                    } else {
+                        configure_system::users::AccountType::Standard
+                    };
+                    let res = configure_system::users::apply_user_patch(
+                        uid,
+                        &configure_system::users::UserPatch {
+                            account_type: Some(kind),
+                            ..Default::default()
+                        },
+                    );
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.users_snapshot = configure_system::users::snapshot().ok();
+                        settings.users_status = Some(match res {
+                            Ok(()) => (
+                                if make_admin {
+                                    "Account set to Administrator.".to_owned()
+                                } else {
+                                    "Account set to Standard.".to_owned()
+                                },
+                                false,
+                            ),
+                            Err(err) => (err, true),
+                        });
+                    }
+                    self.dirty_settings = true;
+                }
+            }
+            SettingsHit::UserSetShell(idx) => {
+                let target = self.settings.as_ref().and_then(|s| {
+                    let snap = s.users_snapshot.as_ref()?;
+                    let shell = snap.shells.get(idx)?.clone();
+                    let uid = s
+                        .users_selected_uid
+                        .and_then(|id| snap.users.iter().find(|u| u.uid == id))
+                        .or_else(|| snap.users.iter().find(|u| u.is_me))
+                        .map(|u| u.uid)?;
+                    Some((uid, shell))
+                });
+                if let Some((uid, shell)) = target {
+                    let res = configure_system::users::apply_user_patch(
+                        uid,
+                        &configure_system::users::UserPatch {
+                            shell: Some(shell.clone()),
+                            ..Default::default()
+                        },
+                    );
+                    if let Some(settings) = self.settings.as_mut() {
+                        settings.users_snapshot = configure_system::users::snapshot().ok();
+                        settings.users_status = Some(match res {
+                            Ok(()) => (format!("Login shell set to {shell}."), false),
+                            Err(err) => (err, true),
+                        });
+                    }
+                    self.dirty_settings = true;
+                }
             }
             SettingsHit::MatugenRegenerate => {
                 let extra = self.prefs.extra.clone();
@@ -2756,6 +2982,8 @@ impl App {
         let old_look_bar_style = self.look.bar.style.clone();
         let old_look_bar_enabled = self.look.bar.enabled;
         let old_look_bar_auto_hide = self.look.bar.auto_hide;
+        let old_look_same_row = self.look.bar_dock_same_row();
+        let old_anim_style = self.look.animation_style();
         self.renderer.set_font_family(&next_look.font_family);
         self.renderer.set_mono_family(&next_look.mono_font);
         self.renderer.set_type_scale(next_look.type_scale);
@@ -2770,6 +2998,11 @@ impl App {
         let animated_corner = self.look.corner_scale;
         self.look = next_look;
         self.look.corner_scale = animated_corner;
+        let new_anim_style = self.look.animation_style();
+        if new_anim_style != old_anim_style {
+            glint::motion::set_active_style(new_anim_style);
+            self.motion.launcher.apply_style(new_anim_style);
+        }
         let punched = self
             .theme
             .with_accent_punch(self.look.accent_punch)
@@ -2788,7 +3021,8 @@ impl App {
             || old_look_bar_position != self.look.bar.position
             || old_look_bar_style != self.look.bar.style
             || old_look_bar_enabled != self.look.bar.enabled
-            || old_look_bar_auto_hide != self.look.bar.auto_hide;
+            || old_look_bar_auto_hide != self.look.bar.auto_hide
+            || old_look_same_row != self.look.bar_dock_same_row();
         if bar_reanchored {
             self.apply_bar_look_state();
         }
@@ -2803,6 +3037,12 @@ impl App {
         if self.dock_surface.is_some() {
             self.sync_dock_icons();
             if let Some(dock) = self.dock_surface.as_ref() {
+                let dock_top = self.look.shared_row_dock_on_top();
+                dock.layer.set_anchor(if dock_top {
+                    Anchor::TOP | Anchor::LEFT | Anchor::RIGHT
+                } else {
+                    Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT
+                });
                 dock.layer
                     .set_exclusive_zone(dock_exclusive_zone(&self.look) as i32);
                 dock.layer.commit();
@@ -3705,6 +3945,11 @@ impl App {
                                 | SettingsHit::ResetPage(..)
                                 | SettingsHit::MatugenInstall
                                 | SettingsHit::MatugenRegenerate
+                                | SettingsHit::UserSelect(..)
+                                | SettingsHit::UserChangePhoto
+                                | SettingsHit::UserRemovePhoto
+                                | SettingsHit::UserSetAdmin(..)
+                                | SettingsHit::UserSetShell(..)
                                 | SettingsHit::HealthRerun
                                 | SettingsHit::HealthFix(..)
                                 | SettingsHit::ReopenOnboarding

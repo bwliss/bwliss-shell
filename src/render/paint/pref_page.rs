@@ -185,6 +185,12 @@ fn row_height(control: PrefControl, width: f32, has_description: bool) -> f32 {
                         .saturating_sub(1) as f32
             }
         }
+        PrefControl::MultiChoice { options, .. } => {
+            let cols = multi_choice_columns(width);
+            let rows = options.len().div_ceil(cols);
+            let header = if has_description { 84.0 } else { 64.0 };
+            header + rows as f32 * 40.0 + (rows.saturating_sub(1) as f32) * 6.0 + 18.0
+        }
         PrefControl::Dropdown { .. } | PrefControl::FontChoice { .. } => {
             if has_description {
                 104.0
@@ -449,7 +455,44 @@ fn easing_hit(
     None
 }
 
+fn multi_choice_columns(width: f32) -> usize {
+    let available = (width - ROW_PAD * 2.0).max(1.0);
+    if available >= 560.0 {
+        4
+    } else if available >= 380.0 {
+        3
+    } else {
+        2
+    }
+}
+
 fn choice_rects(control: PrefControl, row: Rect) -> (Vec<(PrefChoice, Rect)>, bool) {
+    if let PrefControl::MultiChoice { options, .. } = control {
+        let cols = multi_choice_columns(row.w);
+        let gap = 6.0;
+        let chip_h = 38.0;
+        let cell_w = ((row.w - ROW_PAD * 2.0 - gap * (cols.saturating_sub(1) as f32))
+            / cols as f32)
+            .max(1.0);
+        let rows = options.len().div_ceil(cols);
+        let total_h = rows as f32 * chip_h + (rows.saturating_sub(1) as f32) * gap;
+        let start_y = row.bottom() - 18.0 - total_h;
+        let mut rects = Vec::with_capacity(options.len());
+        for (idx, choice) in options.iter().enumerate() {
+            let r = idx / cols;
+            let c = idx % cols;
+            rects.push((
+                *choice,
+                Rect::new(
+                    row.x + ROW_PAD + c as f32 * (cell_w + gap),
+                    start_y + r as f32 * (chip_h + gap),
+                    cell_w,
+                    chip_h,
+                ),
+            ));
+        }
+        return (rects, false);
+    }
     let PrefControl::Choice { options, .. } = control else {
         return (Vec::new(), false);
     };
@@ -534,6 +577,7 @@ fn control_rect(control: PrefControl, row: Rect) -> Rect {
             }
         }
         PrefControl::Choice { .. }
+        | PrefControl::MultiChoice { .. }
         | PrefControl::Dropdown { .. }
         | PrefControl::FontChoice { .. } => Rect {
             x: row.x + ROW_PAD,
@@ -1146,7 +1190,9 @@ pub fn hit(model: &SettingsModel, layout: &SettingsLayout, x: f32, y: f32) -> Op
         }
         return match row_layout.control {
             PrefControl::Toggle { .. } => row_layout.toggle_hit(),
-            PrefControl::Choice { .. } => row_layout.choice_hit(x, y),
+            PrefControl::Choice { .. } | PrefControl::MultiChoice { .. } => {
+                row_layout.choice_hit(x, y)
+            }
             PrefControl::Dropdown { key, .. } | PrefControl::FontChoice { key } => {
                 if row_layout.control_rect.contains(x, y) {
                     Some(SettingsHit::PrefFontTrigger(key))
@@ -1245,6 +1291,7 @@ fn paint_row(
         }
         PrefControl::Choice { .. } if row.inline_choice => row.control_rect.w + 16.0,
         PrefControl::Choice { .. }
+        | PrefControl::MultiChoice { .. }
         | PrefControl::Dropdown { .. }
         | PrefControl::FontChoice { .. } => 0.0,
         PrefControl::Number { .. } if row.control.prefers_stepper() => STEPPER_W + 16.0,
@@ -1525,6 +1572,126 @@ fn paint_row(
                         &colors,
                     );
                 }
+            }
+        }
+        PrefControl::MultiChoice { key, options } => {
+            let raw = displayed_value(model, key, row.control).as_choice();
+            let selected_ids: Vec<&str> = raw
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            let mode_badge = if selected_ids.len() == 1 {
+                let name = options
+                    .iter()
+                    .find(|o| o.value == selected_ids[0])
+                    .map_or(selected_ids[0], |o| o.label);
+                format!("Forced: {name}")
+            } else {
+                format!("Random from {} selected", selected_ids.len())
+            };
+            let badge_y = row.rect.y + 32.0;
+            scene.text_anchored(
+                row.rect.right() - ROW_PAD,
+                badge_y,
+                &mode_badge,
+                palette.role_size(TypeRole::LabelMedium),
+                TypeRole::LabelMedium.weight(),
+                if selected_ids.len() == 1 {
+                    palette.primary
+                } else {
+                    palette.on_surface_variant
+                },
+                FontFamily::Sans,
+                TextAnchor::End,
+            );
+            for (choice, option) in row.choices.iter() {
+                let checked = selected_ids.contains(&choice.value);
+                let hit = SettingsHit::PrefChoice(row.key, choice.value);
+                let state_alpha = if row.enabled {
+                    overlay_for(model, anim, &hit, palette).map_or(0.0, |c| c[3])
+                } else {
+                    0.0
+                };
+                let bg = if checked {
+                    palette.secondary_container
+                } else {
+                    palette.container_highest
+                };
+                let border_c = if checked {
+                    with_alpha(palette.primary, 0.55)
+                } else {
+                    with_alpha(palette.outline_variant, 0.6)
+                };
+                let chip_r = 12.0;
+                scene.outlined_round_rect(
+                    option.x,
+                    option.y,
+                    option.w,
+                    option.h,
+                    chip_r,
+                    1.0,
+                    bg,
+                    border_c,
+                );
+                if state_alpha > 0.001 {
+                    scene.round_rect(
+                        option.x,
+                        option.y,
+                        option.w,
+                        option.h,
+                        chip_r,
+                        with_alpha(palette.on_surface, state_alpha),
+                    );
+                }
+                let box_sz = 18.0;
+                let bx = option.x + 10.0;
+                let by = option.cy() - box_sz * 0.5;
+                if checked {
+                    scene.round_rect(bx, by, box_sz, box_sz, 5.0, palette.primary);
+                    scene.text_anchored(
+                        bx + box_sz * 0.5,
+                        icon_vcenter(by + box_sz * 0.5, 13.0),
+                        "check",
+                        13.0,
+                        400,
+                        palette.on_primary,
+                        FontFamily::Icons,
+                        TextAnchor::Center,
+                    );
+                } else {
+                    scene.outlined_round_rect(
+                        bx,
+                        by,
+                        box_sz,
+                        box_sz,
+                        5.0,
+                        1.5,
+                        [0.0, 0.0, 0.0, 0.0],
+                        palette.on_surface_variant,
+                    );
+                }
+                let ink = if checked {
+                    palette.on_secondary_container
+                } else {
+                    palette.on_surface
+                };
+                let label_w = (option.w - 38.0).max(16.0);
+                let label = capped_text(
+                    choice.label,
+                    label_w,
+                    palette.role_size(TypeRole::LabelMedium),
+                );
+                scene.text_anchored(
+                    bx + box_sz + 8.0,
+                    text_vcenter(option.cy(), palette.role_size(TypeRole::LabelMedium)),
+                    &label,
+                    palette.role_size(TypeRole::LabelMedium),
+                    TypeRole::LabelMedium.weight(),
+                    ink,
+                    FontFamily::Sans,
+                    TextAnchor::Start,
+                );
             }
         }
         PrefControl::Dropdown { key, options } => {

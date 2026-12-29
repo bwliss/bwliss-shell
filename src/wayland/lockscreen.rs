@@ -37,6 +37,62 @@ pub(super) fn open_atomical_ctl() -> Option<atomical::ControlChannel> {
     atomical::ControlChannel::open_or_create_default()
 }
 
+fn load_lockscreen_avatar() -> Option<Arc<IconAsset>> {
+    let mut username = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_default();
+    let mut home = std::env::var("HOME").unwrap_or_default();
+    if username.is_empty() || home.is_empty() {
+        if let Ok(snap) = configure_system::users::snapshot() {
+            if let Some(me) = snap.users.iter().find(|u| u.is_me) {
+                if username.is_empty() {
+                    username = me.name.clone();
+                }
+                if home.is_empty() {
+                    home = me.home.clone();
+                }
+            }
+        }
+    }
+    let path_str = configure_system::users::avatar_for(&username, &home)?;
+    let path = Path::new(&path_str);
+    let img = image::open(path).ok()?;
+    let side = img.width().min(img.height());
+    let cropped = if img.width() != img.height() {
+        let ox = (img.width() - side) / 2;
+        let oy = (img.height() - side) / 2;
+        img.crop_imm(ox, oy, side, side)
+    } else {
+        img
+    };
+    let scaled = if side > 256 {
+        cropped.resize_exact(256, 256, image::imageops::FilterType::Triangle)
+    } else {
+        cropped
+    };
+    let rgba = scaled.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mtime_ns = std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    Some(Arc::new(IconAsset {
+        key: glint::icons::IconKey {
+            path: path.to_path_buf(),
+            size: w,
+            mtime_ns,
+            hash: 0xB715_A7A7,
+        },
+        width: w,
+        height: h,
+        pixels: Arc::from(rgba.into_raw()),
+    }))
+}
+
 impl App {
 
     pub(super) fn current_wallpaper_path(&self) -> Option<String> {
@@ -247,11 +303,13 @@ impl App {
                 wallpaper_art: None,
                 wallpaper_path: None,
                 wallpaper_rx: None,
+                avatar_art: load_lockscreen_avatar(),
             });
         } else if let Some(screen) = self.lockscreen.as_mut() {
             let now_ms = unix_millis_now();
             let user = lock_user_from_env();
             screen.state.user = user;
+            screen.avatar_art = load_lockscreen_avatar();
             screen.state.clock_24h = self.look.bar.clock_24h;
             screen.state.utc_offset_secs = local_utc_offset_secs();
             screen.state.lock_now(now_ms);
@@ -469,7 +527,7 @@ impl App {
             .wallpaper_art
             .as_ref()
             .map(|art| glint::backdrop::ImageTone::from_asset(art));
-        let ui = crate::lockscreen::build_lockscreen_ui_with_tone(
+        let ui = crate::lockscreen::build_lockscreen_ui_with_assets(
             &screen.state,
             self.motion.theme(),
             &self.look,
@@ -477,6 +535,7 @@ impl App {
             height,
             now_ms,
             wallpaper_tone,
+            screen.avatar_art.as_ref(),
         );
 
         let backdrop_scene = screen.wallpaper_art.clone().map(|art| {

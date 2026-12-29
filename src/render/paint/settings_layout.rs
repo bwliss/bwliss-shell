@@ -533,6 +533,11 @@ pub enum SettingsHit {
     PrefAction(&'static str),
     MatugenInstall,
     MatugenRegenerate,
+    UserSelect(u32),
+    UserChangePhoto,
+    UserRemovePhoto,
+    UserSetAdmin(bool),
+    UserSetShell(usize),
     HealthRerun,
     HealthFix(bwliss_shell::health::HealthFix),
     ReopenOnboarding,
@@ -920,6 +925,9 @@ pub struct SettingsModel {
     pub health_checks: Vec<bwliss_shell::health::HealthCheck>,
     pub health_loading: bool,
     pub health_fixing: Option<bwliss_shell::health::HealthFix>,
+    pub users_snapshot: Option<configure_system::users::UsersSnapshot>,
+    pub users_selected_uid: Option<u32>,
+    pub users_status: Option<(String, bool)>,
 }
 
 impl SettingsModel {
@@ -983,6 +991,9 @@ impl SettingsModel {
             health_checks: Vec::new(),
             health_loading: false,
             health_fixing: None,
+            users_snapshot: None,
+            users_selected_uid: None,
+            users_status: None,
         }
     }
 }
@@ -2120,6 +2131,9 @@ pub fn settings_hit_scrolled(
     }
     if model.page == SettingsPage::Matugen {
         return matugen_settings::hit(model, &layout, x, y);
+    }
+    if model.page == SettingsPage::Users {
+        return users_settings::hit(model, &layout, x, y);
     }
     if model.page == SettingsPage::Health {
         return health_settings::hit(model, &layout, x, y);

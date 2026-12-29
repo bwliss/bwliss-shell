@@ -175,10 +175,11 @@ pub fn dock_preview_segment_transform(
     t: f32,
 ) -> (f32, f32) {
     let t = t.clamp(0.0, 1.0);
+    let style = glint::motion::active_style();
     let eased = if opening {
-        crate::render::paint::cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0)
+        style.emphasized_decel_curve(t)
     } else {
-        crate::render::paint::cubic_bezier_ease(t, 0.3, 0.0, 0.8, 0.15)
+        style.emphasized_accel_curve(t)
     };
     let (to_alpha, to_scale) = if opening {
         (1.0, 1.0)

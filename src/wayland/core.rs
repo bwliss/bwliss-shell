@@ -319,6 +319,7 @@ impl App {
                                 }
                             }
                             bwliss_shell::prefs_schema::PrefControl::Dropdown { .. }
+                            | bwliss_shell::prefs_schema::PrefControl::MultiChoice { .. }
                             | bwliss_shell::prefs_schema::PrefControl::FontChoice { .. } => {}
                             bwliss_shell::prefs_schema::PrefControl::Number { .. } => {}
                             bwliss_shell::prefs_schema::PrefControl::Action { .. } => {}
@@ -529,7 +530,8 @@ impl App {
                 dock.hide_to = target;
                 dock.hide_elapsed = 0.0;
 
-                dock.hide_duration = if want_hidden { 0.24 } else { 0.19 };
+                let style = glint::motion::active_style();
+                dock.hide_duration = style.scaled_secs(if want_hidden { 0.24 } else { 0.19 });
             }
             if (dock.hide_progress - dock.hide_to).abs() > 0.001 {
                 if self.motion.reduced || dock.hide_duration <= 0.0 {
@@ -538,10 +540,11 @@ impl App {
                 } else {
                     dock.hide_elapsed = (dock.hide_elapsed + dt.max(0.0)).min(dock.hide_duration);
                     let t = (dock.hide_elapsed / dock.hide_duration).clamp(0.0, 1.0);
+                    let style = glint::motion::active_style();
                     let eased = if dock.hide_to > dock.hide_from {
-                        crate::render::paint::cubic_bezier_ease(t, 0.3, 0.0, 0.8, 0.15)
+                        style.emphasized_accel_curve(t)
                     } else {
-                        crate::render::paint::cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0)
+                        style.emphasized_decel_curve(t)
                     };
                     dock.hide_progress = dock.hide_from + (dock.hide_to - dock.hide_from) * eased;
                     if t >= 1.0 {
@@ -905,7 +908,8 @@ impl App {
         if self.dirty_loading {
             self.render_loading();
         }
-        if self.dirty_bar {
+        let awaiting_loading = self.loading.is_some() && !self.loading_presented_once;
+        if self.dirty_bar && !awaiting_loading {
             self.render_bar();
         }
         if self.dirty_settings {
@@ -917,10 +921,10 @@ impl App {
         if self.dirty_emoji {
             self.render_emoji_picker();
         }
-        if self.dirty_dock {
+        if self.dirty_dock && !awaiting_loading {
             self.render_dock();
         }
-        if self.dirty_dock_visualiser {
+        if self.dirty_dock_visualiser && !awaiting_loading {
             self.render_dock_visualiser();
         }
         if self.dirty_dock_menu {
@@ -929,7 +933,7 @@ impl App {
         if self.dirty_dock_preview {
             self.render_dock_preview();
         }
-        if self.dirty_widgets {
+        if self.dirty_widgets && !awaiting_loading {
             self.render_widgets();
         }
         if self.dirty_notifications {

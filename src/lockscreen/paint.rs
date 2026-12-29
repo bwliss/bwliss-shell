@@ -3,6 +3,19 @@
 
 use super::*;
 
+fn lock_glass_alpha(look: &LookConfig) -> f32 {
+    let snapped_blur = configure_system::prefs_schema::glass::snap_blur(look.blur);
+    configure_system::look::glass_alpha_for_blur(snapped_blur).clamp(0.14, 0.96)
+}
+
+fn lock_glass_colors(theme: &ThemePalette, look: &LookConfig, alpha_mul: f32) -> (Rgba, Rgba) {
+    let a = alpha_mul.clamp(0.0, 1.0);
+    (
+        rgba(theme.surface_container, lock_glass_alpha(look) * a),
+        rgba(theme.on_surface, 0.14 * a),
+    )
+}
+
 pub fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
     [
         f32::from(rgb[0]) / 255.0,
@@ -258,13 +271,14 @@ pub fn draw_chips(
             if tail { height * 0.5 } else { small },
             if lead { height * 0.5 } else { small },
         ];
+        let (chip_fill, _chip_border) = lock_glass_colors(theme, look, base);
         scene.round_rect_radii(
             x,
             y,
             spec.width,
             height,
             radii,
-            color_alpha(rgba(theme.surface_container, 1.0), base),
+            chip_fill,
         );
         let content_x = x + look.dp(16.0);
         draw_glyph(
@@ -355,6 +369,21 @@ pub fn draw_auth_card(
     now_ms: u64,
     shake_x: f32,
 ) -> (Scene, AuthCardLayout) {
+    draw_auth_card_with_avatar(state, theme, look, x, y, width, now_ms, shake_x, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_auth_card_with_avatar(
+    state: &LockscreenState,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    x: f32,
+    y: f32,
+    width: f32,
+    now_ms: u64,
+    shake_x: f32,
+    avatar_image: Option<&std::sync::Arc<glint::icons::IconAsset>>,
+) -> (Scene, AuthCardLayout) {
     let mut scene = Scene::new([0.0; 4]);
     let pad = look.dp(24.0);
     let avatar = look.dp(84.0);
@@ -391,56 +420,57 @@ pub fn draw_auth_card(
     let good = state.granted();
     let bad =
         state.locked_out(now_ms) || matches!(state.phase, LockPhase::Failed | LockPhase::Error);
-    let surface = rgba(theme.surface_container, 1.0);
-    let surface_highest = rgba(theme.surface_container_highest, 1.0);
+    let (surface, card_border) = lock_glass_colors(theme, look, 1.0);
+    let surface_highest = rgba(theme.surface_container_highest, 0.72);
     let text_color = rgba(theme.on_surface, 1.0);
     let subtext = rgba(theme.on_surface_variant, 1.0);
     let accent = rgba(theme.primary, 1.0);
     let error = rgba(theme.error, 1.0);
     let success = rgba(success_rgb(theme), 1.0);
     let card_radius = look.rad(28.0);
-    scene.round_rect(x, y, width, card_h, card_radius, surface);
+    scene.outlined_round_rect(
+        x,
+        y,
+        width,
+        card_h,
+        card_radius,
+        1.0,
+        surface,
+        card_border,
+    );
 
     let ax = x + (width - avatar) * 0.5;
     let mut cy = y + pad;
-    let ring = avatar + look.dp(10.0);
-    if state.focused || good || bad {
-        let ring_color = if good {
-            success
-        } else if bad {
-            error
-        } else {
-            color_alpha(accent, 0.7)
-        };
-        scene.material_shape_rotated(
-            ax - look.dp(5.0),
-            cy - look.dp(5.0),
-            ring,
-            ring,
-            MaterialShape::Cookie12Sided,
-            0.0,
-            ring_color,
-        );
-    }
-    scene.material_shape_rotated(
-        ax,
-        cy,
-        avatar,
-        avatar,
-        MaterialShape::Cookie12Sided,
-        0.0,
-        rgba(theme.primary_container, 1.0),
-    );
+    let ring_color = if good {
+        success
+    } else if bad {
+        error
+    } else {
+        color_alpha(accent, 0.78)
+    };
+    let ring_alpha = if state.focused || good || bad {
+        0.92
+    } else {
+        0.55
+    };
     let initials_size = look.fs(28.0).max(18.0);
-    scene.text_anchored(
-        ax + avatar * 0.5,
-        text_vcenter(cy + avatar * 0.5, initials_size),
-        state.user.initials.clone(),
-        initials_size,
-        560,
-        rgba(theme.on_primary_container, 1.0),
-        FontFamily::Sans,
-        TextAnchor::Center,
+    glint::auth_widgets::draw_auth_avatar(
+        &mut scene,
+        &glint::auth_widgets::AuthAvatarSpec {
+            cx: (ax + avatar * 0.5).round(),
+            cy: (cy + avatar * 0.5).round(),
+            size: avatar,
+            initials: &state.user.initials,
+            image: avatar_image,
+            font_size: initials_size,
+            rotation_deg: 0.0,
+            ring_alpha,
+            ring_color,
+            fill_color: rgba(theme.primary_container, 1.0),
+            text_color: rgba(theme.on_primary_container, 1.0),
+            shape: MaterialShape::Cookie12Sided,
+            pulse: 0.0,
+        },
     );
     cy += avatar + spacing;
 
@@ -673,13 +703,16 @@ pub fn draw_media_card(
         w: width,
         h: height,
     };
-    scene.round_rect(
+    let (card_fill, card_border) = lock_glass_colors(theme, look, 1.0);
+    scene.outlined_round_rect(
         x,
         y,
         width,
         height,
         look.rad(28.0),
-        rgba(theme.surface_container, 1.0),
+        1.0,
+        card_fill,
+        card_border,
     );
     let art_size = look.dp(80.0);
     let art = Rect {
@@ -877,13 +910,16 @@ pub fn draw_notifs_card(
         w: width,
         h: height,
     };
-    scene.round_rect(
+    let (card_fill, card_border) = lock_glass_colors(theme, look, 1.0);
+    scene.outlined_round_rect(
         x,
         y,
         width,
         height,
         look.rad(28.0),
-        rgba(theme.surface_container, 1.0),
+        1.0,
+        card_fill,
+        card_border,
     );
     let head_h = look.dp(52.0);
     let title_size = look.fs(15.0).max(11.0);
@@ -980,13 +1016,14 @@ pub fn draw_notifs_card(
             w: row_w,
             h: row_h,
         };
+        let row_alpha = (lock_glass_alpha(look) * 0.72).clamp(0.18, 0.85);
         scene.round_rect(
             row.x,
             row.y,
             row.w,
             row.h,
             look.rad(12.0),
-            rgba(theme.surface_container_high, 1.0),
+            rgba(theme.surface_container_high, row_alpha),
         );
         let app = if notif.app.trim().is_empty() {
             "Notification"
@@ -1057,7 +1094,7 @@ pub fn draw_power_bar(
 ) -> PowerBarParts {
     let mut scene = Scene::new([0.0; 4]);
     let bar_h = look.dp(60.0);
-    let surface = rgba(theme.surface_container, 1.0);
+    let (surface, bar_border) = lock_glass_colors(theme, look, 1.0);
     let text = rgba(theme.on_surface, 1.0);
     let subtext = rgba(theme.on_surface_variant, 1.0);
     let error = rgba(theme.error, 1.0);
@@ -1090,26 +1127,21 @@ pub fn draw_power_bar(
     };
 
     let morph: Option<(SessionAction, f32)> = if let Some(action) = state.power_pending {
-        let t = bezier(
-            EASE_EMPHASIZED_DECEL,
-            clamp01(
-                now_ms.saturating_sub(state.power_pending_since_ms) as f32
-                    / look.ms(380.0).max(1.0),
-            ),
+        let raw = clamp01(
+            now_ms.saturating_sub(state.power_pending_since_ms) as f32 / look.ms(340.0).max(1.0),
         );
+        let t = glint::motion::active_style().spatial_curve(raw);
         Some((action, t))
     } else if let Some((action, since)) = state.power_dead {
-        let t = 1.0
-            - bezier(
-                EASE_EMPHASIZED_DECEL,
-                clamp01(now_ms.saturating_sub(since) as f32 / look.ms(300.0).max(1.0)),
-            );
+        let raw = clamp01(now_ms.saturating_sub(since) as f32 / look.ms(260.0).max(1.0));
+        let t = 1.0 - glint::motion::active_style().decel_curve(raw);
         (t > 0.001).then_some((action, t))
     } else {
         None
     };
 
     if let Some((action, t)) = morph {
+        let t_clamped = t.clamp(0.0, 1.0);
         let index = LOCK_POWER_ACTIONS
             .iter()
             .position(|candidate| *candidate == action)
@@ -1119,21 +1151,10 @@ pub fn draw_power_bar(
         let btn = btn_rect(index);
         let label_size = look.fs(15.0).max(11.0);
         let label = "Confirm?";
-        let text_w = label.chars().count() as f32 * label_size * 0.56;
-        let pill_target_w = text_w + look.dp(36.0);
-        let pill_w = button_d + (pill_target_w - button_d) * t;
-        let pill_x = if expand_right {
-            btn.x
-        } else {
-            btn.right() - pill_w
-        };
-        let pill = Rect {
-            x: pill_x,
-            y: btn.y,
-            w: pill_w,
-            h: button_d,
-        };
-        let bar_w = normal_w + ((pill_w + pad_x * 2.0) - normal_w) * t;
+        let text_w = crate::render::paint::full_text_width(label, label_size, 0.0);
+        let pill_target_w = (text_w + look.dp(40.0)).max(look.dp(116.0));
+        let target_bar_w = pill_target_w + pad_x * 2.0;
+        let bar_w = (normal_w + (target_bar_w - normal_w) * t).max(button_d + pad_x * 2.0);
         let bar_x = if expand_right {
             normal.x
         } else {
@@ -1145,14 +1166,25 @@ pub fn draw_power_bar(
             w: bar_w,
             h: bar_h,
         };
-        scene.round_rect(bar_x, y, bar_w, bar_h, bar_radius, surface);
+        // Interpolate the pill's left edge from the tapped button to bar_x + pad_x
+        // so it always ends centered inside the bar regardless of button index.
+        let pill_w = (button_d + (pill_target_w - button_d) * t).max(button_d);
+        let target_pill_x = bar_x + (bar_w - pill_w) * 0.5;
+        let pill_x = btn.x + (target_pill_x - btn.x) * t_clamped;
+        let pill = Rect {
+            x: pill_x,
+            y: btn.y,
+            w: pill_w,
+            h: button_d,
+        };
+        scene.outlined_round_rect(bar_x, y, bar_w, bar_h, bar_radius, 1.0, surface, bar_border);
 
-        let other_alpha = (1.0 - t).clamp(0.0, 1.0);
+        let other_alpha = (1.0 - t_clamped * 1.45).clamp(0.0, 1.0);
         if other_alpha > 0.01 {
             let slide = if expand_right {
-                look.dp(8.0) * t
+                look.dp(8.0) * t_clamped
             } else {
-                -look.dp(8.0) * t
+                -look.dp(8.0) * t_clamped
             };
             for (other_index, other) in LOCK_POWER_ACTIONS.iter().enumerate() {
                 if other_index == index {
@@ -1170,24 +1202,12 @@ pub fn draw_power_bar(
             }
         }
 
-        let glyph_alpha = (1.0 - t * 1.7).clamp(0.0, 1.0);
-        if glyph_alpha > 0.01 {
-            draw_glyph(
-                &mut scene,
-                btn.cx(),
-                btn.cy(),
-                action.icon(),
-                look.dp(21.0),
-                color_alpha(glyph_color(action), glyph_alpha),
-            );
-        }
-
         let hover_t = if state.power_pending.is_some() {
             state.hover_t(LockscreenTarget::PowerConfirm, now_ms, look)
         } else {
             0.0
         };
-        let pill_fill = mix_rgba(error, rgba([255, 255, 255], 1.0), hover_t * 0.18);
+        let pill_fill = mix_rgba(error, rgba([255, 255, 255], 1.0), hover_t * 0.16);
         scene.round_rect(
             pill.x,
             pill.y,
@@ -1196,12 +1216,25 @@ pub fn draw_power_bar(
             look.pill(button_d),
             pill_fill,
         );
-        let text_t = bezier(EASE_EMPHASIZED_DECEL, clamp01((t - 0.3) / 0.7));
+
+        let glyph_alpha = (1.0 - t_clamped * 2.0).clamp(0.0, 1.0);
+        if glyph_alpha > 0.01 {
+            draw_glyph(
+                &mut scene,
+                pill.cx(),
+                pill.cy(),
+                action.icon(),
+                look.dp(21.0),
+                color_alpha(rgba(theme.on_error, 1.0), glyph_alpha),
+            );
+        }
+
+        let text_t = glint::motion::active_style().decel_curve(clamp01((t_clamped - 0.25) / 0.75));
         if text_t > 0.01 {
             let text_off = if expand_right {
-                -(1.0 - text_t) * look.dp(8.0)
+                -(1.0 - text_t) * look.dp(6.0)
             } else {
-                (1.0 - text_t) * look.dp(8.0)
+                (1.0 - text_t) * look.dp(6.0)
             };
             scene.text_anchored(
                 pill.cx() + text_off,
@@ -1209,7 +1242,7 @@ pub fn draw_power_bar(
                 label,
                 label_size,
                 600,
-                rgba([0, 0, 0], text_t),
+                rgba(theme.on_error, text_t),
                 FontFamily::Sans,
                 TextAnchor::Center,
             );
@@ -1224,7 +1257,7 @@ pub fn draw_power_bar(
         };
     }
 
-    scene.round_rect(x, y, normal_w, bar_h, bar_radius, surface);
+    scene.outlined_round_rect(x, y, normal_w, bar_h, bar_radius, 1.0, surface, bar_border);
     let mut buttons = Vec::with_capacity(count);
     for (i, action) in LOCK_POWER_ACTIONS.iter().enumerate() {
         let rect = btn_rect(i);
@@ -1419,6 +1452,25 @@ pub fn build_lockscreen_ui_with_tone(
     now: u64,
     wallpaper_tone: Option<glint::backdrop::ImageTone>,
 ) -> LockscreenUi {
+    build_lockscreen_ui_with_assets(state, theme, look, width, height, now, wallpaper_tone, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_lockscreen_ui_with_assets(
+    state: &LockscreenState,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    width: f32,
+    height: f32,
+    now: u64,
+    wallpaper_tone: Option<glint::backdrop::ImageTone>,
+    avatar_image: Option<&std::sync::Arc<glint::icons::IconAsset>>,
+) -> LockscreenUi {
+    let tuned_theme = theme
+        .clone()
+        .with_accent_punch(look.accent_punch)
+        .with_surface_tint_and_darkness(look.surface_tint, look.surface_darkness);
+    let theme = &tuned_theme;
     let width = if width.is_finite() && width > 0.0 {
         width
     } else {
@@ -1646,7 +1698,7 @@ pub fn build_lockscreen_ui_with_tone(
         let ex_auth = frame.dismiss(0.06, 0.52);
         let alpha_auth = stages * rv_auth.max(0.001) * (1.0 - ex_auth);
         let auth_top = col_y;
-        let (auth_scene, auth) = draw_auth_card(
+        let (auth_scene, auth) = draw_auth_card_with_avatar(
             state,
             theme,
             look,
@@ -1655,6 +1707,7 @@ pub fn build_lockscreen_ui_with_tone(
             right_width,
             now_ms,
             shake_x,
+            avatar_image,
         );
         let scale_auth = (0.96 + 0.04 * rv_auth) * (1.0 - 0.05 * ex_auth);
         let origin_auth = (col_x + right_width, auth_top + auth.card.h * 0.5);
@@ -1878,8 +1931,8 @@ pub fn build_lockscreen_ui_with_tone(
         let shake_x = state.shake_offset(now_ms, look);
         let rv_auth = frame.reveal(0.14);
         let alpha_auth = stages * rv_auth.max(0.001);
-        let (auth_scene, auth) = draw_auth_card(
-            state, theme, look, card_x, auth_top, card_w, now_ms, shake_x,
+        let (auth_scene, auth) = draw_auth_card_with_avatar(
+            state, theme, look, card_x, auth_top, card_w, now_ms, shake_x, avatar_image,
         );
         let scale_auth = 0.96 + 0.04 * rv_auth;
         let origin_auth = (card_x + card_w, auth_top + auth.card.h * 0.5);

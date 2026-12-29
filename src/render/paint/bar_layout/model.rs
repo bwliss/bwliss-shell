@@ -234,12 +234,13 @@ pub struct BarSurfaceMetrics {
 
 pub fn bar_surface_metrics(look: &LookConfig) -> BarSurfaceMetrics {
     let strip = look.full_strip_height();
-    let exclusive_zone =
-        if !look.bar.enabled || look.bar.auto_hide || !look.bar.any_module_enabled() {
-            0.0
-        } else {
-            (strip + look.shell_gap).max(0.0)
-        };
+    let exclusive_zone = if look.bar_dock_same_row() {
+        look.shared_row_exclusive_zone_px()
+    } else if !look.bar.enabled || look.bar.auto_hide || !look.bar.any_module_enabled() {
+        0.0
+    } else {
+        (strip + look.shell_gap).max(0.0)
+    };
     if look.bar_full() {
         BarSurfaceMetrics {
             layer_height: strip + look.full_corner_px(),

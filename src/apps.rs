@@ -290,12 +290,25 @@ fn data_home() -> io::Result<PathBuf> {
 
 fn data_dirs() -> Vec<PathBuf> {
     const DEFAULT: [&str; 2] = ["/usr/local/share", "/usr/share"];
-    match env::var_os("XDG_DATA_DIRS") {
+    let mut dirs: Vec<PathBuf> = match env::var_os("XDG_DATA_DIRS") {
         Some(value) => env::split_paths(&value)
             .filter(|path| path.is_absolute() && !path.as_os_str().is_empty())
             .collect(),
         None => DEFAULT.iter().map(PathBuf::from).collect(),
+    };
+    let push_unique = |list: &mut Vec<PathBuf>, candidate: PathBuf| {
+        if !list.iter().any(|existing| existing == &candidate) {
+            list.push(candidate);
+        }
+    };
+    if let Ok(home) = data_home() {
+        push_unique(&mut dirs, home.join("flatpak").join("exports").join("share"));
     }
+    push_unique(
+        &mut dirs,
+        PathBuf::from("/var/lib/flatpak/exports/share"),
+    );
+    dirs
 }
 
 fn locale_candidates_from_env() -> Vec<String> {
@@ -329,6 +342,36 @@ fn locale_candidates(raw: &str) -> Vec<String> {
     out
 }
 
+fn is_flatpak_export_symlink(apps_dir: &Path, path: &Path) -> bool {
+    let comps: Vec<_> = apps_dir
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    if comps.len() < 4
+        || comps[comps.len() - 1] != "applications"
+        || comps[comps.len() - 2] != "share"
+        || comps[comps.len() - 3] != "exports"
+        || comps[comps.len() - 4] != "flatpak"
+    {
+        return false;
+    }
+    let Some(flatpak_root) = apps_dir
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+    else {
+        return false;
+    };
+    let Ok(canon_root) = fs::canonicalize(flatpak_root) else {
+        return false;
+    };
+    let Ok(canon_target) = fs::canonicalize(path) else {
+        return false;
+    };
+    canon_target.starts_with(&canon_root)
+        && fs::metadata(&canon_target).is_ok_and(|meta| meta.is_file())
+}
+
 fn scan_applications(
     base: &Path,
     path_env: Option<&OsStr>,
@@ -349,12 +392,12 @@ fn scan_applications(
     paths.sort();
 
     for path in paths {
-
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             Err(_) => continue,
         };
-        if !meta.file_type().is_file() {
+        let ft = meta.file_type();
+        if !ft.is_file() && !(ft.is_symlink() && is_flatpak_export_symlink(&apps, &path)) {
             continue;
         }
         let Some(id) = path.file_name().and_then(OsStr::to_str) else {
@@ -925,6 +968,32 @@ mod tests {
         let index = AppIndex::discover_from_with_env(&home, &[], None, &no_locales()).unwrap();
         assert_eq!(index.len(), 1);
         assert_eq!(index.entries[0].id, "good.desktop");
+    }
+
+    #[test]
+    fn flatpak_export_symlinks_are_discovered() {
+        let fixture = Fixture::new("flatpak");
+        let fp_root = fixture.root.join("flatpak");
+        let target_dir = fp_root.join("app/org.example.App/current/active/export/share/applications");
+        let export_share = fp_root.join("exports/share");
+        let export_apps = export_share.join("applications");
+        fs::create_dir_all(&target_dir).unwrap();
+        fs::create_dir_all(&export_apps).unwrap();
+        let target = target_dir.join("org.example.App.desktop");
+        fs::write(&target, entry_text("Example Flatpak", "flatpak")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            &target,
+            export_apps.join("org.example.App.desktop"),
+        )
+        .unwrap();
+
+        let empty_home = fixture.base("home");
+        let index =
+            AppIndex::discover_from_with_env(&empty_home, &[export_share], None, &no_locales())
+                .unwrap();
+        assert_eq!(index.len(), 1);
+        assert_eq!(index.entries[0].name, "Example Flatpak");
     }
 
     #[test]

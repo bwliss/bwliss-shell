@@ -35,6 +35,7 @@ mod launcher;
 use launcher::capped_text;
 pub use launcher::*;
 mod matugen_settings;
+mod users_settings;
 
 mod bar_layout;
 mod bar_scene;
@@ -117,7 +118,7 @@ impl Default for Palette {
 }
 
 impl Palette {
-    fn from_theme(theme: &ThemePalette) -> Self {
+    pub(crate) fn from_theme(theme: &ThemePalette) -> Self {
         Self::from_theme_with_glass(theme, 1.0)
     }
 

@@ -206,7 +206,11 @@ impl WallpaperService {
 }
 
 /// `awww` first, then its older name, as in `set-wallpaper.sh`.
-const WALLPAPER_DAEMONS: &[(&str, &str)] = &[("awww", "awww-daemon"), ("swww", "swww-daemon")];
+const WALLPAPER_DAEMONS: &[(&str, &str)] = &[
+    ("bwliss-wallpaper", "bwliss-wallpaper"),
+    ("awww", "awww-daemon"),
+    ("swww", "swww-daemon"),
+];
 const DAEMON_READY_TRIES: u32 = 25;
 const DAEMON_READY_DELAY: Duration = Duration::from_millis(200);
 
@@ -247,6 +251,12 @@ fn restore_wallpaper_with(
             Err(err) => return Err(err),
         }
         let mut command = Command::new(daemon);
+        if *client == "bwliss-wallpaper" {
+            command.arg("daemon");
+            if image.is_file() {
+                command.arg("--restore").arg(image);
+            }
+        }
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -294,7 +304,7 @@ fn restore_wallpaper_with(
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        "neither awww nor swww is installed",
+        "neither bwliss-wallpaper, awww, nor swww is installed",
     ))
 }
 

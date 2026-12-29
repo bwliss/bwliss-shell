@@ -480,6 +480,7 @@ pub fn run_with_shared_vulkan(
         Renderer::new().map_err(|err| err.to_string())?
     };
     renderer.set_font_family(&look.font_family);
+    glint::motion::set_active_style(look.animation_style());
     renderer.set_mono_family(&look.mono_font);
     renderer.set_type_scale(look.type_scale);
     renderer.set_image_supersample(
@@ -568,12 +569,9 @@ pub fn run_with_shared_vulkan(
             hide_elapsed: 0.0,
             hide_duration: 0.19,
             leave_at: None,
-            enabled_spring: glint::motion::Spring::new(
+            enabled_spring: glint::motion::Spring::styled(
                 f32::from(initial_bar_enabled),
-                glint::motion::SpringSpec {
-                    stiffness: 520.0,
-                    damping: 0.94,
-                },
+                glint::motion::MotionRole::DefaultSpatial,
             ),
         },
         settings: None,
@@ -828,6 +826,8 @@ pub fn run_with_shared_vulkan(
         osd_error: None,
         loading: None,
         dirty_loading: false,
+        loading_presented_once: false,
+        pending_wallpaper_restore: None,
         bar_presented_once: false,
         bar_scene_cache: None,
         dock_scene_cache: None,
@@ -951,11 +951,15 @@ pub fn run_with_shared_vulkan(
         status::DEFAULT_POLL_INTERVAL.as_secs()
     );
     if let Some(current) = app.wallpaper_snapshot.current.clone() {
-        wallpaper::spawn_wallpaper_restore(current);
         atomical::log_prod!(
             "Bwliss: wallpaper from Lucid cache: {}",
             wallpaper_label(&app.wallpaper_snapshot)
         );
+        if app.loading.is_some() && !app.loading_presented_once {
+            app.pending_wallpaper_restore = Some(current);
+        } else {
+            wallpaper::spawn_wallpaper_restore(current);
+        }
     }
 
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
@@ -1321,6 +1325,8 @@ pub struct App {
     osd_error: Option<String>,
     loading: Option<LoadingOverlay>,
     dirty_loading: bool,
+    loading_presented_once: bool,
+    pending_wallpaper_restore: Option<PathBuf>,
     bar_presented_once: bool,
 
     bar_scene_cache: Option<Scene>,

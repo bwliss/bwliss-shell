@@ -501,10 +501,7 @@ pub const SECOND_HAND_TRANSITION_MS: f32 = 260.0;
 pub const SECOND_HAND_OVERSHOOT: f32 = 2.2;
 
 pub fn ease_out_back(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let u = t - 1.0;
-    let s = SECOND_HAND_OVERSHOOT;
-    1.0 + (s + 1.0) * u * u * u + s * u * u
+    glint::motion::active_style().back_out_curve(t, SECOND_HAND_OVERSHOOT)
 }
 
 pub fn eased_second_angle_deg(second: u8, ms_into_second: u32, reduced: bool) -> f32 {
@@ -513,10 +510,11 @@ pub fn eased_second_angle_deg(second: u8, ms_into_second: u32, reduced: bool) ->
         return s * 6.0;
     }
     let ms = ms_into_second.min(999) as f32;
-    if ms >= SECOND_HAND_TRANSITION_MS {
+    let dur = (SECOND_HAND_TRANSITION_MS * glint::motion::active_style().duration_scale()).max(1.0);
+    if ms >= dur {
         return s * 6.0;
     }
-    (s - 1.0 + ease_out_back(ms / SECOND_HAND_TRANSITION_MS)) * 6.0
+    (s - 1.0 + ease_out_back(ms / dur)) * 6.0
 }
 
 pub fn analog_hand_quad(cx: f32, cy: f32, angle_deg: f32, len: f32, thick: f32) -> [(f32, f32); 4] {

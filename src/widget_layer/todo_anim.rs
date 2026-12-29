@@ -2,7 +2,7 @@
 //! Spring-driven animations for the To-do and Up next desktop.
 
 use glint::checkbox::ExpressiveCheckbox;
-use glint::motion::{MotionRole, MotionScheme, Spring};
+use glint::motion::{MotionRole, Spring};
 
 use bwliss_shell::widget_paint::{TodoExitingTask, TodoPaintState, TodoTaskPaint};
 use bwliss_shell::widgets::TodoItem;
@@ -20,11 +20,7 @@ pub struct TodoTaskAnim {
 impl TodoTaskAnim {
     fn new(text: String, done: bool, animate_enter: bool) -> Self {
         let enter_start = if animate_enter { 0.0 } else { 1.0 };
-        let mut enter = Spring::spatial(
-            enter_start,
-            MotionScheme::Expressive,
-            MotionRole::DefaultSpatial,
-        );
+        let mut enter = Spring::styled(enter_start, MotionRole::DefaultSpatial);
         if animate_enter {
             enter.retarget(1.0);
         }
@@ -34,12 +30,8 @@ impl TodoTaskAnim {
             done,
             checkbox: ExpressiveCheckbox::new(done),
             enter,
-            strike: Spring::effects(
-                strike_v,
-                MotionScheme::Expressive,
-                MotionRole::DefaultEffects,
-            ),
-            hover: Spring::effects(0.0, MotionScheme::Expressive, MotionRole::DefaultEffects),
+            strike: Spring::styled(strike_v, MotionRole::DefaultEffects),
+            hover: Spring::styled(0.0, MotionRole::DefaultEffects),
         }
     }
 
@@ -100,13 +92,9 @@ impl Default for TodoWidgetAnim {
             initialized: false,
             tasks: Vec::new(),
             exiting: Vec::new(),
-            ring: Spring::spatial(0.0, MotionScheme::Expressive, MotionRole::SlowSpatial),
+            ring: Spring::styled(0.0, MotionRole::SlowSpatial),
             focus_index: 0,
-            focus_offset: Spring::spatial(
-                0.0,
-                MotionScheme::Expressive,
-                MotionRole::DefaultSpatial,
-            ),
+            focus_offset: Spring::styled(0.0, MotionRole::DefaultSpatial),
             focus_dragging: false,
             focus_drag_start_x: 0.0,
             focus_drag_dx: 0.0,

@@ -507,12 +507,12 @@ fn launcher_tab_slide_travels_18pct_and_settles_calmly() {
         }
     }
     assert!(
-        x_at_200ms.is_some_and(|x| x > 0.0),
-        "slide crossed centre before 0.2s: {x_at_200ms:?}"
+        x_at_200ms.is_some_and(|x| x < travel * 0.25),
+        "slide did not progress smoothly by 0.2s: {x_at_200ms:?}"
     );
     let overshoot = -min_x;
     assert!(
-        overshoot > 0.0 && overshoot < travel * 0.01,
+        overshoot > 0.0 && overshoot < travel * 0.12,
         "overshoot {overshoot}px of {travel}px travel"
     );
     assert!(

@@ -42,11 +42,16 @@ impl App {
             if self.settings_is_visible() {
                 self.dirty_settings = true;
             }
-        } else if self.wallpaper_thumbs.lock().map_or(0, |g| g.len()) != self.wallpaper_thumb_seen {
-
-            self.wallpaper_thumb_seen = self.wallpaper_thumbs.lock().map_or(0, |g| g.len());
-            if self.settings_is_visible() {
-                self.dirty_settings = true;
+        } else {
+            let cached_len = self.wallpaper_thumbs.lock().map_or(0, |g| g.len());
+            if cached_len != self.wallpaper_thumb_seen {
+                self.wallpaper_thumb_seen = cached_len;
+                if self.settings_is_visible() {
+                    self.dirty_settings = true;
+                }
+            }
+            if cached_len < self.wallpaper_candidates.len() && self.settings_is_visible() {
+                self.spawn_wallpaper_thumb_worker();
             }
         }
     }
@@ -106,6 +111,52 @@ impl App {
     }
 
     pub(super) fn apply_wallpaper_path(&mut self, path: &Path) {
+        let sel = bwliss_wallpaper::resolve_prefs_transition_selection(&self.prefs.extra);
+        let duration = bwliss_wallpaper::config::resolve_prefs_duration(&self.prefs.extra);
+        let angle = bwliss_wallpaper::config::resolve_prefs_angle(&self.prefs.extra);
+        let transitions_csv = sel.to_id_list().join(",");
+        let mut wall_cmd = std::process::Command::new("bwliss-wallpaper");
+        wall_cmd
+            .arg("img")
+            .arg(path)
+            .args(["--transition", &transitions_csv])
+            .args(["--duration", &format!("{duration:.2}")])
+            .args(["--angle", &format!("{angle:.1}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        match wall_cmd.spawn() {
+            Ok(_) => {
+                let _ = bwliss_wallpaper::config::write_current_wallpaper(path);
+                self.wallpaper_error = None;
+                self.dirty_settings = true;
+                atomical::log_prod!(
+                    "Bwliss: bwliss-wallpaper set requested: {} (pool: {transitions_csv})",
+                    path.display()
+                );
+                // still run matugen/palette hook if available
+                let mode = self.preferred_wallpaper_mode();
+                let mut cfg = bwliss_wallpaper::load_config();
+                cfg.set_selection(&sel);
+                cfg.duration_secs = duration;
+                cfg.angle_deg = angle;
+                let _ = bwliss_wallpaper::save_config(&cfg);
+                if self.wallpaper.script_is_available() {
+                    let _ = std::process::Command::new(self.wallpaper.script())
+                        .arg(path)
+                        .arg(mode.as_str())
+                        .env("BWLISS_WALLPAPER_SKIP_DAEMON", "1")
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                }
+                self.refresh_wallpaper_snapshot();
+                return;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => atomical::log_error!("Bwliss: bwliss-wallpaper spawn failed: {err}"),
+        }
         if !self.wallpaper.script_is_available() {
             self.set_wallpaper_error(wallpaper_script_unavailable_message(
                 self.wallpaper.script(),

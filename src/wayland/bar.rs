@@ -78,7 +78,8 @@ impl App {
             self.bar.hide_from = self.bar.hide_progress;
             self.bar.hide_to = target;
             self.bar.hide_elapsed = 0.0;
-            self.bar.hide_duration = if target > 0.5 { 0.24 } else { 0.19 };
+            let style = glint::motion::active_style();
+            self.bar.hide_duration = style.scaled_secs(if target > 0.5 { 0.24 } else { 0.19 });
         }
         if (self.bar.hide_progress - self.bar.hide_to).abs() > 0.001 {
             if self.motion.reduced || self.bar.hide_duration <= 0.0 {
@@ -88,10 +89,11 @@ impl App {
                 self.bar.hide_elapsed =
                     (self.bar.hide_elapsed + dt.max(0.0)).min(self.bar.hide_duration);
                 let t = (self.bar.hide_elapsed / self.bar.hide_duration).clamp(0.0, 1.0);
+                let style = glint::motion::active_style();
                 let eased = if self.bar.hide_to > self.bar.hide_from {
-                    crate::render::paint::cubic_bezier_ease(t, 0.3, 0.0, 0.8, 0.15)
+                    style.emphasized_accel_curve(t)
                 } else {
-                    crate::render::paint::cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0)
+                    style.emphasized_decel_curve(t)
                 };
                 self.bar.hide_progress =
                     self.bar.hide_from + (self.bar.hide_to - self.bar.hide_from) * eased;

@@ -467,9 +467,20 @@ pub fn zone_module_list(
     model: &BarModel,
     zone: &str,
 ) -> Vec<(FullModuleKey, bool)> {
-    look.bar
-        .visible_keys(zone)
-        .into_iter()
+    let keys: Vec<&str> = if look.bar_dock_same_row() {
+        match zone {
+            "center" => return Vec::new(),
+            "left" => {
+                let mut combined = look.bar.visible_keys("left");
+                combined.extend(look.bar.visible_keys("center"));
+                combined
+            }
+            other => look.bar.visible_keys(other),
+        }
+    } else {
+        look.bar.visible_keys(zone)
+    };
+    keys.into_iter()
         .filter_map(|key| match key {
             "start" => Some((FullModuleKey::Start, true)),
             "workspaces" => Some((FullModuleKey::Workspaces, true)),

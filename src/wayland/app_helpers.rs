@@ -439,13 +439,8 @@ pub fn panel_transition_params(
         if elapsed * 1000.0 >= duration_ms {
             return (origin, 0.92, -look.dp(8.), 0.0, 0.0, false, true);
         }
-        let progress = crate::render::paint::cubic_bezier_ease(
-            fraction(elapsed * 1000.0, duration_ms),
-            0.3,
-            0.,
-            0.8,
-            0.15,
-        );
+        let style = glint::motion::active_style();
+        let progress = style.emphasized_accel_curve(fraction(elapsed * 1000.0, duration_ms));
         return (
             origin,
             1. - 0.08 * progress,
@@ -463,14 +458,14 @@ pub fn panel_transition_params(
     if elapsed_ms >= morph_ms.max(delay_ms + fade_ms) {
         return (origin, 1.0, 0.0, 1.0, 0.0, false, false);
     }
-    let progress =
-        crate::render::paint::cubic_bezier_ease(fraction(elapsed_ms, morph_ms), 0.05, 0.7, 0.1, 1.);
+    let style = glint::motion::active_style();
+    let progress = style.emphasized_decel_curve(fraction(elapsed_ms, morph_ms));
     let fade_t = fraction(elapsed_ms - delay_ms, fade_ms);
     (
         origin,
         0.92 + 0.08 * progress,
         -look.dp(8.) * (1. - progress),
-        1.0 - (1.0 - fade_t).powi(3),
+        style.effects_curve(fade_t),
         look.dp(26.) * (1.0 - fraction(elapsed_ms, look.bar_ms(240.))),
         true,
         false,
@@ -657,13 +652,12 @@ pub fn panel_rect_morph(
         };
     }
     let linear = fraction(elapsed_ms, duration_ms);
+    let style = glint::motion::active_style();
 
     let p = if closing.is_some() {
-        (1.0 - crate::render::paint::cubic_bezier_ease(linear, 0.3, 0.0, 0.8, 0.15)).clamp(0.0, 1.0)
-    } else if overshoot {
-        crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.12).max(0.0)
+        (1.0 - style.emphasized_accel_curve(linear)).clamp(0.0, 1.0)
     } else {
-        crate::render::paint::cubic_bezier_ease(linear, 0.05, 0.7, 0.1, 1.0).clamp(0.0, 1.0)
+        style.popup_enter_curve(linear, overshoot).max(0.0)
     };
     let start = popup_morph_origin(anchor, face, look).unwrap_or(Rect {
         x: face.cx() - face.w * 0.5,
@@ -689,7 +683,7 @@ pub fn panel_rect_morph(
         p.powf(1.4)
     } else {
         let t = fraction(elapsed_ms - look.bar_ms(70.0), look.bar_ms(180.0));
-        1.0 - (1.0 - t).powi(3)
+        style.effects_curve(t)
     };
     let blur = if closing.is_some() {
         look.dp(16.0) * (1.0 - p)

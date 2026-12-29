@@ -36,7 +36,7 @@ const DOCK_WINDOW_GAP: f32 = 6.0;
 
 /// Screen space the dock reserves, following its size and distance from the edge.
 pub fn dock_exclusive_zone(look: &LookConfig) -> f32 {
-    if !look.dock.enabled || look.dock.auto_hide {
+    if !look.dock.enabled || look.dock.auto_hide || look.bar_dock_same_row() {
         return 0.0;
     }
     look.dock_bottom_margin_px() + look.dock_shell_height() + look.dp(DOCK_WINDOW_GAP)
@@ -1186,12 +1186,12 @@ pub fn dock_scene_animated_rows_dragging_with_look(
     look: &LookConfig,
     dragging: Option<usize>,
 ) -> Scene {
-    let palette = Palette::from_theme_with_glass(palette, look.glass_alpha.max(0.84));
+    let palette = Palette::from_theme_with_glass(palette, look.glass_alpha);
     dock_scene_in_with_drag(model, &palette, anim, look, row_energy, dragging)
 }
 
 pub fn dock_icon_tint_color_for_theme(theme: &ThemePalette, look: &LookConfig) -> Rgba {
-    let palette = Palette::from_theme_with_glass(theme, look.glass_alpha.max(0.84));
+    let palette = Palette::from_theme_with_glass(theme, look.glass_alpha);
     dock_icon_tint_color(&palette, look.dock.icon_tint_amount)
 }
 

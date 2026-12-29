@@ -756,15 +756,11 @@ impl OverviewState {
         self.open || self.reveal_at(now_ms, look) > 0.005
     }
 
-    fn eval_spring(
-        elapsed_secs: f32,
-        scheme: glint::motion::MotionScheme,
-        role: glint::motion::MotionRole,
-    ) -> f32 {
+    fn eval_spring(elapsed_secs: f32, role: glint::motion::MotionRole) -> f32 {
         if elapsed_secs <= 0.0 {
             return 0.0;
         }
-        let mut spring = glint::motion::Spring::spatial(0.0, scheme, role).with_target(1.0);
+        let mut spring = glint::motion::Spring::styled(0.0, role).with_target(1.0);
         let steps = (elapsed_secs / (1.0 / 240.0)).ceil().clamp(1.0, 320.0) as usize;
         let dt = elapsed_secs / steps as f32;
         for _ in 0..steps {
@@ -790,7 +786,6 @@ impl OverviewState {
                 let speed = 0.36 / dur_s;
                 Self::eval_spring(
                     elapsed_s * speed,
-                    glint::motion::MotionScheme::Expressive,
                     glint::motion::MotionRole::DefaultSpatial,
                 )
                 .clamp(0.0, 1.035)

@@ -40,54 +40,18 @@ pub fn draw_icon_button_animated(
     icon_fill: f32,
     active_container: Option<Rgba>,
 ) -> (Rect, f32) {
-    let spread = if rect.w > 0.0 {
-        (2.0 * rect.h / rect.w).clamp(0.2, 0.8)
-    } else {
-        0.7
+    let style = glint::widgets::IconButtonStyle {
+        rest_radius: look.pill(rect.h),
+        hover: hover_t,
+        press: press_t,
+        radius_t,
+        icon_scale,
+        jelly_stretch,
+        icon_fill,
+        active_container,
+        layer_tint: None,
     };
-    let bw = rect.w * (1.0 - jelly_stretch * spread);
-    let bh = rect.h * (1.0 + jelly_stretch);
-    let box_rect = Rect {
-        x: rect.cx() - bw * 0.5,
-        y: rect.cy() - bh * 0.5,
-        w: bw.max(1.0),
-        h: bh.max(1.0),
-    };
-    let rest_r = (box_rect.h * 0.5).min(look.pill(box_rect.h));
-    let radius = glint::widgets::press_corner_radius(rest_r, box_rect.w.min(box_rect.h), radius_t);
-    if let Some(fill) = active_container {
-        if fill[3] > 0.002 {
-            scene.round_rect(box_rect.x, box_rect.y, box_rect.w, box_rect.h, radius, fill);
-        }
-    }
-    let h = hover_t.clamp(0.0, 1.0);
-    let p = press_t.clamp(0.0, 1.0);
-    let layer_alpha = (STATE_HOVER * h)
-        .max(STATE_PRESSED * p)
-        .clamp(0.0, STATE_PRESSED);
-    if layer_alpha > 0.002 {
-        scene.round_rect(
-            box_rect.x,
-            box_rect.y,
-            box_rect.w,
-            box_rect.h,
-            radius,
-            color_alpha(color, layer_alpha),
-        );
-    }
-    let scaled_glyph = (glyph_size * icon_scale.max(0.5)).max(1.0);
-    scene.text_anchored(
-        box_rect.cx(),
-        icon_vcenter(box_rect.cy(), scaled_glyph),
-        glyph,
-        scaled_glyph,
-        400,
-        color,
-        FontFamily::Icons,
-        TextAnchor::Center,
-    );
-    scene.icon_fill(icon_fill);
-    (box_rect, radius)
+    glint::widgets::icon_button_animated(scene, rect, glyph, glyph_size, color, &style)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -102,24 +66,17 @@ pub fn draw_icon_button(
     pressed: bool,
     icon_fill: f32,
 ) {
-    if hovered || pressed {
-        let layer = rgba(
-            theme.on_surface,
-            if pressed { STATE_PRESSED } else { STATE_HOVER },
-        );
-        scene.round_rect(rect.x, rect.y, rect.w, rect.h, rect.w * 0.5, layer);
-    }
-    scene.text_anchored(
-        rect.cx(),
-        icon_vcenter(rect.cy(), glyph_size),
+    glint::widgets::icon_button_tinted(
+        scene,
+        rect,
         glyph,
         glyph_size,
-        400,
         color,
-        FontFamily::Icons,
-        TextAnchor::Center,
+        rgba(theme.on_surface, 1.0),
+        hovered,
+        pressed,
+        icon_fill,
     );
-    scene.icon_fill(icon_fill);
 }
 
 #[allow(clippy::too_many_arguments)]

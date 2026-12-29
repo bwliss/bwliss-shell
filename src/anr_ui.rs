@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use bwliss_shell::icons::IconAsset;
 use bwliss_shell::look::LookConfig;
-use bwliss_shell::motion::{Spring, SpringSpec};
+use bwliss_shell::motion::Spring;
 use bwliss_shell::theme::ThemePalette;
 
 use crate::render::{
@@ -52,14 +52,6 @@ pub struct AnrCardState {
 
 impl AnrCardState {
     fn new(data: AnrPromptData) -> Self {
-        let snappy = SpringSpec {
-            stiffness: 520.0,
-            damping: 0.78,
-        };
-        let modal = SpringSpec {
-            stiffness: 380.0,
-            damping: 0.76,
-        };
         let now = Instant::now();
         Self {
             open: true,
@@ -68,11 +60,16 @@ impl AnrCardState {
             focused: AnrHit::ForceQuit,
             hover: None,
             pressed: None,
-            open_spring: Spring::new(0.0, modal).with_target(1.0),
-            wait_hover: Spring::new(0.0, snappy).with_target(0.0),
-            quit_hover: Spring::new(0.0, snappy).with_target(0.0),
-            wait_press: Spring::new(0.0, snappy).with_target(0.0),
-            quit_press: Spring::new(0.0, snappy).with_target(0.0),
+            open_spring: Spring::styled(0.0, glint::motion::MotionRole::DefaultSpatial)
+                .with_target(1.0),
+            wait_hover: Spring::styled(0.0, glint::motion::MotionRole::FastSpatial)
+                .with_target(0.0),
+            quit_hover: Spring::styled(0.0, glint::motion::MotionRole::FastSpatial)
+                .with_target(0.0),
+            wait_press: Spring::styled(0.0, glint::motion::MotionRole::FastSpatial)
+                .with_target(0.0),
+            quit_press: Spring::styled(0.0, glint::motion::MotionRole::FastSpatial)
+                .with_target(0.0),
             pulse_started: now,
             ripples: Vec::new(),
             wait_rect: Rect::new(0.0, 0.0, 0.0, 0.0),
