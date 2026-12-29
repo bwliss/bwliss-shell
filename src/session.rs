@@ -699,14 +699,12 @@ impl SessionState {
 
     pub fn hover_action(&mut self, index: Option<usize>) {
         self.hover = index.filter(|i| *i < self.visible_actions().len());
+        // Don't let stray pointer drift steal focus or disarm a pending confirmation.
+        if self.armed.is_some() {
+            return;
+        }
         if let Some(i) = self.hover {
             self.focus = i;
-            if let Some(armed) = self.armed {
-                let actions = self.visible_actions();
-                if actions.get(i).copied() != Some(armed) {
-                    self.armed = None;
-                }
-            }
         }
     }
 

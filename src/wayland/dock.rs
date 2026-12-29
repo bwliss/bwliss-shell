@@ -131,7 +131,12 @@ impl App {
             None,
         );
         let surface_h = dock_surface_height(&self.look) as u32;
-        layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        let dock_top = self.look.shared_row_dock_on_top();
+        layer.set_anchor(if dock_top {
+            Anchor::TOP | Anchor::LEFT | Anchor::RIGHT
+        } else {
+            Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT
+        });
         layer.set_size(0, surface_h);
         layer.set_margin(0, 0, 0, 0);
         layer.set_exclusive_zone(dock_exclusive_zone(&self.look) as i32);
@@ -1576,7 +1581,7 @@ impl App {
                 }
             }
             let slide = hide_progress.max(enabled_slide);
-            if slide > 0.001 {
+            let out = if slide > 0.001 {
                 let shift_y = slide
                     * (layout.panel.h + self.look.dp(24.0) + self.look.dock_bottom_margin_px());
                 let mut shifted = Scene::new([0.0; 4]);
@@ -1590,6 +1595,11 @@ impl App {
                 shifted
             } else {
                 base
+            };
+            if self.look.shared_row_dock_on_top() {
+                out.mirrored_y(model.height)
+            } else {
+                out
             }
         };
         self.dock_scene_cache = Some(scene.clone());
@@ -2438,7 +2448,16 @@ impl App {
     }
 
     pub(super) fn dock_pointer(&mut self, kind: &PointerEventKind, position: (f64, f64)) {
-        let (x, y) = (position.0 as f32, position.1 as f32);
+        let dock_h = self
+            .dock_surface
+            .as_ref()
+            .map_or(0.0, |dock| dock.logical_h as f32);
+        let (x, raw_y) = (position.0 as f32, position.1 as f32);
+        let y = if self.look.shared_row_dock_on_top() && dock_h > 0.0 {
+            dock_h - raw_y
+        } else {
+            raw_y
+        };
         let leaves = matches!(kind, PointerEventKind::Leave { .. });
         let rows = self.motion.dock_row_energies();
         let pointer_x = self.dock_surface.as_ref().and_then(|dock| dock.pointer_x);

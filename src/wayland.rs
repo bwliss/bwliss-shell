@@ -480,6 +480,7 @@ pub fn run_with_shared_vulkan(
         Renderer::new().map_err(|err| err.to_string())?
     };
     renderer.set_font_family(&look.font_family);
+    glint::motion::set_active_style(look.animation_style());
     renderer.set_mono_family(&look.mono_font);
     renderer.set_type_scale(look.type_scale);
     renderer.set_image_supersample(

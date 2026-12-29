@@ -35,6 +35,7 @@ mod launcher;
 use launcher::capped_text;
 pub use launcher::*;
 mod matugen_settings;
+mod users_settings;
 
 mod bar_layout;
 mod bar_scene;

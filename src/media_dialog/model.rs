@@ -79,17 +79,22 @@ pub enum DialogCurve {
 impl DialogCurve {
     fn ease(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
+        let style = glint::motion::active_style();
         match self {
-            Self::OutCubic => lucid_out_cubic(t),
+            Self::OutCubic => style.decel_curve(t),
             Self::OutBack => {
-                let s = 1.70158_f32;
-                let u = t - 1.0;
-                1.0 + (s + 1.0) * u * u * u + s * u * u
+                if style.has_overshoot() {
+                    let s = 1.70158_f32;
+                    let u = t - 1.0;
+                    1.0 + (s + 1.0) * u * u * u + s * u * u
+                } else {
+                    style.spatial_curve(t)
+                }
             }
-            Self::FastSpatial => cubic_bezier_ease(t, 0.42, 1.67, 0.21, 0.9),
-            Self::DefaultSpatial => lucid_default_spatial_curve(t),
-            Self::Effects => cubic_bezier_ease(t, 0.31, 0.94, 0.34, 1.0),
-            Self::EmphasizedDecel => cubic_bezier_ease(t, 0.05, 0.7, 0.1, 1.0),
+            Self::FastSpatial => style.fast_spatial_curve(t),
+            Self::DefaultSpatial => style.spatial_curve(t),
+            Self::Effects => style.effects_curve(t),
+            Self::EmphasizedDecel => style.decel_curve(t),
         }
     }
 }
@@ -450,10 +455,7 @@ pub struct MediaDialogAnim {
 fn lyrics_scroll_spring(target: f32) -> glint::motion::Spring {
     glint::motion::Spring::new(
         target,
-        glint::motion::SpringSpec {
-            damping: 1.0,
-            stiffness: 320.0,
-        },
+        glint::motion::active_style().spatial_spec(glint::motion::MotionRole::DefaultSpatial),
     )
 }
 

@@ -384,10 +384,15 @@ impl Default for OsdVisualState {
 }
 
 fn back_out(t: f32, overshoot: f32) -> f32 {
-    let c1 = overshoot;
-    let c3 = c1 + 1.0;
-    let u = t - 1.0;
-    1.0 + c3 * u * u * u + c1 * u * u
+    let style = glint::motion::active_style();
+    if style.has_overshoot() {
+        let c1 = overshoot;
+        let c3 = c1 + 1.0;
+        let u = t.clamp(0.0, 1.0) - 1.0;
+        1.0 + c3 * u * u * u + c1 * u * u
+    } else {
+        style.spatial_curve(t.clamp(0.0, 1.0))
+    }
 }
 
 fn toggle_card_width(kind: OsdKind, look: &LookConfig) -> f32 {

@@ -23,7 +23,7 @@ pub use bwliss_shell::status::{
     SharedVisualizer, VisualizerFrame, WheelCommand,
 };
 
-use crate::render::paint::{cubic_bezier_ease, lucid_default_spatial_curve, lucid_out_cubic, Rect};
+use crate::render::paint::Rect;
 use crate::render::slider::{Slider, WaveSpec};
 use crate::render::{line_height, text_vcenter, with_alpha, FontFamily, Rgba, Scene, TextAnchor};
 

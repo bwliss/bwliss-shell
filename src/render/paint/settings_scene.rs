@@ -1034,6 +1034,9 @@ pub fn settings_scene_layers(
         SettingsPage::Matugen => {
             matugen_settings::paint(&mut content, &palette, model, layout, anim)
         }
+        SettingsPage::Users => {
+            users_settings::paint(&mut content, &palette, model, layout, anim);
+        }
         SettingsPage::Health => {
             health_settings::paint(&mut content, &palette, model, layout, anim)
         }

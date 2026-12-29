@@ -251,16 +251,15 @@ impl Default for LauncherMotion {
 
 impl LauncherMotion {
     pub fn new() -> Self {
-
-        let slide_spec = bwliss_shell::motion::SpringSpec {
-            damping: 0.86,
-            stiffness: 290.0,
-        };
+        let style = glint::motion::active_style();
+        let fast_spatial = style.spatial_spec(MotionRole::FastSpatial);
+        let default_spatial = style.spatial_spec(MotionRole::DefaultSpatial);
+        let fast_effects = style.spatial_spec(MotionRole::FastEffects);
         Self {
-            open: spatial(0.0, MotionRole::FastSpatial),
-            content: effects(0.0, MotionRole::FastEffects),
-            selection_y: spatial(0.0, MotionRole::FastSpatial),
-            selection_alpha: effects(0.0, MotionRole::FastEffects),
+            open: Spring::new(0.0, fast_spatial),
+            content: Spring::new(0.0, fast_effects),
+            selection_y: Spring::new(0.0, fast_spatial),
+            selection_alpha: Spring::new(0.0, fast_effects),
             layers: Vec::new(),
             selection_initialized: false,
             morph_elapsed: 0.0,
@@ -274,8 +273,8 @@ impl LauncherMotion {
             tab_alpha: Vec::new(),
             tab_initialized: false,
             tab_mode: None,
-            mode_slide: Spring::new(0.0, slide_spec),
-            mode_fade: effects(1.0, MotionRole::FastEffects),
+            mode_slide: Spring::new(0.0, default_spatial),
+            mode_fade: Spring::new(1.0, fast_effects),
             tab_ripple: None,
             motion_scale: 1.0,
             entrance_pending: false,
@@ -283,8 +282,8 @@ impl LauncherMotion {
             entrance_tabs: Vec::new(),
             last_model: None,
             outgoing_model: None,
-            out_slide: Spring::new(0.0, slide_spec),
-            out_fade: effects(1.0, MotionRole::FastEffects),
+            out_slide: Spring::new(0.0, default_spatial),
+            out_fade: Spring::new(1.0, fast_effects),
             picker_from: Vec::new(),
             picker_elapsed: 0.0,
             picker_duration: 0.3,
@@ -292,34 +291,42 @@ impl LauncherMotion {
             picker_style: String::new(),
             picker_count: 0,
             picker_scroll_to: 0.0,
-            panel_w: Spring::new(
-                0.0,
-                bwliss_shell::motion::SpringSpec {
-                    damping: 0.85,
-                    stiffness: 320.0,
-                },
-            ),
-            panel_h: Spring::new(
-                0.0,
-                bwliss_shell::motion::SpringSpec {
-                    damping: 0.85,
-                    stiffness: 320.0,
-                },
-            ),
+            panel_w: Spring::new(0.0, default_spatial),
+            panel_h: Spring::new(0.0, default_spatial),
             panel_initialized: false,
             picker_sb: glint::widgets::ScrollbarMotion::new(),
             picker_sb_hovered: false,
             picker_sb_pressed: false,
-            picker_sb_pos: Spring::new(
-                0.0,
-                bwliss_shell::motion::SpringSpec {
-                    damping: 0.92,
-                    stiffness: 460.0,
-                },
-            ),
+            picker_sb_pos: Spring::new(0.0, fast_spatial),
             picker_sb_pos_initialized: false,
             picker_sb_drag_frac: None,
             clip_enter: Vec::new(),
+        }
+    }
+
+    pub fn apply_style(&mut self, style: glint::motion::AnimationStyle) {
+        let fast_spatial = style.spatial_spec(MotionRole::FastSpatial);
+        let default_spatial = style.spatial_spec(MotionRole::DefaultSpatial);
+        let fast_effects = style.spatial_spec(MotionRole::FastEffects);
+        self.open.set_spec(fast_spatial);
+        self.content.set_spec(fast_effects);
+        self.selection_y.set_spec(fast_spatial);
+        self.selection_alpha.set_spec(fast_effects);
+        self.mode_slide.set_spec(default_spatial);
+        self.mode_fade.set_spec(fast_effects);
+        self.out_slide.set_spec(default_spatial);
+        self.out_fade.set_spec(fast_effects);
+        self.panel_w.set_spec(default_spatial);
+        self.panel_h.set_spec(default_spatial);
+        self.picker_sb_pos.set_spec(fast_spatial);
+        for (_, sp) in &mut self.tab_width {
+            sp.set_spec(fast_spatial);
+        }
+        for (_, sp) in &mut self.tab_alpha {
+            sp.set_spec(fast_effects);
+        }
+        for (_, sp) in &mut self.layers {
+            sp.set_spec(fast_effects);
         }
     }
 
@@ -455,7 +462,9 @@ impl LauncherMotion {
         if self.morph_duration <= 0.0 {
             return 1.0;
         }
-        lucid_morph_curve((self.morph_elapsed / self.morph_duration).clamp(0.0, 1.0))
+        let style = glint::motion::active_style();
+        let t = (self.morph_elapsed / self.morph_duration).clamp(0.0, 1.0);
+        style.spatial_curve(t)
     }
 
     pub fn content_progress(&self) -> f32 {
@@ -466,9 +475,9 @@ impl LauncherMotion {
                 0.0
             };
         }
-        lucid_out_cubic(
-            ((self.morph_elapsed - self.morph_delay) / self.content_fade).clamp(0.0, 1.0),
-        )
+        let style = glint::motion::active_style();
+        let t = ((self.morph_elapsed - self.morph_delay) / self.content_fade).clamp(0.0, 1.0);
+        style.effects_curve(t)
     }
 
     pub fn start_open(&mut self) {

@@ -415,16 +415,26 @@ pub fn user_card_info() -> (String, String, String) {
 }
 
 pub fn load_user_avatar() -> Option<std::sync::Arc<bwliss_shell::icons::IconAsset>> {
-    let home = std::env::var_os("HOME")?;
-    for name in [".face", ".face.icon"] {
-        let path = PathBuf::from(&home).join(name);
-        if let Ok(bytes) = fs::read(&path) {
-            if let Ok(asset) = bwliss_shell::icons::decode_raster_asset(&bytes, 160) {
-                return Some(std::sync::Arc::new(asset));
+    let mut username = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_default();
+    let mut home = std::env::var("HOME").unwrap_or_default();
+    if username.is_empty() || home.is_empty() {
+        if let Ok(snap) = configure_system::users::snapshot() {
+            if let Some(me) = snap.users.iter().find(|u| u.is_me) {
+                if username.is_empty() {
+                    username = me.name.clone();
+                }
+                if home.is_empty() {
+                    home = me.home.clone();
+                }
             }
         }
     }
-    None
+    let path_str = configure_system::users::avatar_for(&username, &home)?;
+    let bytes = fs::read(&path_str).ok()?;
+    let asset = bwliss_shell::icons::decode_raster_asset(&bytes, 160).ok()?;
+    Some(std::sync::Arc::new(asset))
 }
 
 pub fn local_utc_offset_secs() -> i32 {

@@ -38,8 +38,22 @@ pub(super) fn open_atomical_ctl() -> Option<atomical::ControlChannel> {
 }
 
 fn load_lockscreen_avatar() -> Option<Arc<IconAsset>> {
-    let username = std::env::var("USER").unwrap_or_default();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let mut username = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_default();
+    let mut home = std::env::var("HOME").unwrap_or_default();
+    if username.is_empty() || home.is_empty() {
+        if let Ok(snap) = configure_system::users::snapshot() {
+            if let Some(me) = snap.users.iter().find(|u| u.is_me) {
+                if username.is_empty() {
+                    username = me.name.clone();
+                }
+                if home.is_empty() {
+                    home = me.home.clone();
+                }
+            }
+        }
+    }
     let path_str = configure_system::users::avatar_for(&username, &home)?;
     let path = Path::new(&path_str);
     let img = image::open(path).ok()?;
