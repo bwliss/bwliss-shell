@@ -2218,7 +2218,7 @@ fn only_the_open_settings_section_exposes_controls() {
         settings_layout_for(&model, model.height, model.page),
         &model,
     );
-    assert_eq!(layout.pref_sections.len(), 4);
+    assert_eq!(layout.pref_sections.len(), 5);
     assert!(layout.pref_rows.iter().any(|row| row.key == "themeId"));
     assert!(!layout.pref_rows.iter().any(|row| row.key == "glassAmount"));
     let (index, rect) = layout.pref_sections[1];

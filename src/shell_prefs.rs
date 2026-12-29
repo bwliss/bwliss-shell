@@ -786,7 +786,7 @@ mod tests {
         for section in BASE_BAR_SECTIONS.iter().chain(&EXTRA_BAR_SECTIONS) {
             assert_eq!(titles.iter().filter(|t| **t == section.title).count(), 1);
         }
-        assert_eq!(titles.last(), BASE_BAR_SECTIONS.last().map(|s| &s.title));
+        assert_eq!(titles.last(), EXTRA_BAR_SECTIONS.last().map(|s| &s.title));
     }
 
     #[test]
