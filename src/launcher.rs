@@ -1606,7 +1606,7 @@ impl Launcher {
                 let armed = self.armed_power == Some(*power) && power.risky();
                 if self.armed_power == Some(*power) {
                     if let Some(confirm) = power.confirm_label() {
-                        result.subtitle = format!("Press Return again to {confirm}");
+                        result.subtitle = format!("Click again to {confirm}");
                     }
                 } else {
                     result.subtitle = power.description().to_owned();

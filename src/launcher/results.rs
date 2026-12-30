@@ -657,7 +657,7 @@ impl Launcher {
         let subtitle = if self.armed_power == Some(power) {
             power.confirm_label().map_or_else(
                 || power.description().to_owned(),
-                |confirm| format!("Press Return again to {confirm}"),
+                |confirm| format!("Click again to {confirm}"),
             )
         } else {
             power.description().to_owned()

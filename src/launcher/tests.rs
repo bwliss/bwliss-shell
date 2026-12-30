@@ -355,7 +355,7 @@ fn commands_wallpapers_themes_clipboard_and_power_are_real_rows() {
         .unwrap()
         .subtitle
         .clone();
-    assert!(armed_subtitle.contains("Press Return again"));
+    assert!(armed_subtitle.contains("Click again"));
     launcher.set_armed_power(None);
     assert!(launcher
         .results

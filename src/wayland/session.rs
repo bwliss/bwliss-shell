@@ -5,16 +5,6 @@ use super::*;
 
 impl App {
 
-    pub(super) fn session_env(&self) -> SessionEnv {
-        SessionEnv {
-            kit_socket: std::env::var("KIT_INSTANCE_SIGNATURE")
-                .ok()
-                .filter(|value| !value.is_empty()),
-            uwsm: std::env::var_os("UWSM_FINALIZE_VARNAME").is_some()
-                || std::env::var_os("UWSM_WAIT_VARNAME").is_some(),
-        }
-    }
-
     pub(super) fn open_session_menu(&mut self) {
         if self.lockscreen.is_some() {
             return;
@@ -40,7 +30,7 @@ impl App {
             }
         }
         let now_ms = unix_millis_now();
-        let env = self.session_env();
+        let env = SessionEnv::from_process();
         let can_hibernate = session_can_hibernate();
         let uptime_secs = read_uptime_secs();
         let user = lock_user_from_env();
@@ -112,7 +102,12 @@ impl App {
             self.lock_session();
             return;
         }
-        let env = self.session_env();
+        if action == SessionAction::Logout {
+            atomical::log_prod!("Bwliss: logging out");
+            crate::session::log_out();
+            return;
+        }
+        let env = SessionEnv::from_process();
         if let Some(spec) = command_for(action, &env) {
             match spec.spawn_detached() {
                 Ok(()) => atomical::log_prod!("Bwliss: session action {}", action.id()),

@@ -134,11 +134,8 @@ impl ControlCentreCommand {
             Self::PowerAction(action) => match action {
                 PowerActionKind::Lock => own(&["loginctl", "lock-session"]),
                 PowerActionKind::Suspend => own(&["systemctl", "suspend", "--no-wall"]),
-                PowerActionKind::Logout => own(&[
-                    "sh",
-                    "-c",
-                    "talkit dispatch quit 2>/dev/null || uwsm stop 2>/dev/null || loginctl terminate-session \"$XDG_SESSION_ID\"",
-                ]),
+                // The shell does this one itself.
+                PowerActionKind::Logout => return None,
                 PowerActionKind::Reboot => own(&["systemctl", "reboot", "--no-wall"]),
                 PowerActionKind::Shutdown => own(&["systemctl", "poweroff", "--no-wall"]),
             },
