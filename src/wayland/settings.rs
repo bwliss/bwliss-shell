@@ -175,6 +175,9 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self, page: Option<&str>) {
+        if self.hand_over(page.map_or(Command::SettingsOpen, |page| Command::SettingsShow(page.to_owned()))) {
+            return;
+        }
         self.close_control_centre();
         self.close_launcher();
         self.close_media_dialog();
@@ -1505,6 +1508,9 @@ impl App {
     }
 
     pub(super) fn adopt_env_fonts_now(&mut self) {
+        if !part::owns(Part::Settings) {
+            return;
+        }
         if env_fonts::is_adopted(&self.prefs.extra) {
             return;
         }
@@ -1524,7 +1530,7 @@ impl App {
 
     pub(super) fn reset_environment_and_adopt(&mut self) {
         self.close_font_dropdown(false);
-        let mut prefs = self.prefs.clone();
+        let mut prefs = self.prefs_to_edit();
         if bwliss_shell::prefs_schema::reset_page_preferences(&mut prefs, "environment") {
             self.save_preferences_direct(prefs);
         }
@@ -1745,14 +1751,14 @@ impl App {
                 self.open_timezone_picker();
             }
             SettingsHit::PrefChoice("colorMode", mode) => {
-                let mut prefs = self.prefs.clone();
+                let mut prefs = self.prefs_to_edit();
                 prefs.extra.insert("colorMode".into(), mode.into());
                 prefs.extra.insert("autoColorMode".into(), false.into());
                 self.save_preferences_direct(prefs);
                 self.apply_saved_preference_effect("colorMode", &mode.into());
             }
             SettingsHit::PrefChoice("barPanelPlacement", choice) => {
-                let mut prefs = self.prefs.clone();
+                let mut prefs = self.prefs_to_edit();
                 prefs
                     .extra
                     .insert("barPopupMode".into(), (choice != "inline").into());
@@ -1817,7 +1823,7 @@ impl App {
                 if self.choose_refresh_rate(key, choice) {
                     return;
                 }
-                let mut prefs = self.prefs.clone();
+                let mut prefs = self.prefs_to_edit();
                 if bwliss_shell::shell_prefs::apply_derived_choice(
                     &self.look, &mut prefs, key, choice,
                 ) {
@@ -1830,7 +1836,7 @@ impl App {
                         "dynamic" => (true, true),
                         _ => (false, false),
                     };
-                    let mut prefs = self.prefs.clone();
+                    let mut prefs = self.prefs_to_edit();
                     prefs.extra.insert(
                         "dockAutoHide".to_owned(),
                         serde_json::Value::Bool(auto_hide),
@@ -1908,7 +1914,7 @@ impl App {
                     if out.status.success() {
                         let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
                         if !picked.is_empty() && std::path::Path::new(&picked).is_dir() {
-                            let mut prefs = self.prefs.clone();
+                            let mut prefs = self.prefs_to_edit();
                             prefs.extra.insert(
                                 "wallpaperFolder".to_owned(),
                                 serde_json::Value::String(picked),
@@ -2122,7 +2128,7 @@ impl App {
                         .get("matugenSourceIndex")
                         .and_then(serde_json::Value::as_i64)
                         .unwrap_or(0);
-                    let mut prefs = self.prefs.clone();
+                    let mut prefs = self.prefs_to_edit();
                     prefs.extra.insert("themeId".to_owned(), "matugen".into());
                     prefs
                         .extra
@@ -2329,7 +2335,7 @@ impl App {
                 self.open_reset_modal(page);
             }
             SettingsHit::ResetPref(key) => {
-                let mut prefs = self.prefs.clone();
+                let mut prefs = self.prefs_to_edit();
                 if bwliss_shell::prefs_schema::reset_preference(&mut prefs, key) {
                     let palette_key = matches!(
                         key,
@@ -2376,7 +2382,7 @@ impl App {
     }
 
     pub(super) fn save_look_preference(&mut self, key: &'static str, value: serde_json::Value) {
-        let mut prefs = self.prefs.clone();
+        let mut prefs = self.prefs_to_edit();
         prefs.extra.insert(key.to_owned(), value.clone());
         if let Err(err) = prefs.save() {
             atomical::log_error!("Bwliss: could not save preference {key}: {err}");
@@ -2395,6 +2401,9 @@ impl App {
     }
 
     pub(super) fn apply_kit_preferences(&mut self, force_reload: bool) {
+        if !part::owns(Part::Settings) {
+            return;
+        }
         let Some(home) = env_fonts::home_dir() else {
             return;
         };
@@ -2703,7 +2712,7 @@ impl App {
     }
 
     fn mirror_colour_source(&mut self, theme_id: &str) {
-        let mut prefs = self.prefs.clone();
+        let mut prefs = self.prefs_to_edit();
         prefs.extra.insert(
             "themeId".to_owned(),
             serde_json::Value::String(theme_id.to_owned()),
@@ -2751,7 +2760,7 @@ impl App {
         let [r, g, b] =
             glint::desktop_widgets::rgb_of_hsl((hue / 360.0) as f32, (sat / 100.0) as f32, 0.5);
         let hex = format!("#{r:02x}{g:02x}{b:02x}");
-        let mut prefs = self.prefs.clone();
+        let mut prefs = self.prefs_to_edit();
         prefs
             .extra
             .insert("themeColour".to_owned(), serde_json::Value::String(hex));
@@ -2924,7 +2933,7 @@ impl App {
         setting: crate::render::paint::NotificationSetting,
         value: serde_json::Value,
     ) {
-        let mut prefs = self.prefs.clone();
+        let mut prefs = self.prefs_to_edit();
         prefs.extra.insert(setting.key().to_owned(), value);
         if let Err(err) = prefs.save() {
             atomical::log_error!("Bwliss: could not save notification settings: {err}");
@@ -3167,7 +3176,9 @@ impl App {
         self.bar
             .layer
             .set_exclusive_zone(metrics.exclusive_zone as i32);
-        self.bar.layer.commit();
+        if part::owns(Part::Bar) {
+            self.bar.layer.commit();
+        }
         self.invalidate_notify_ui();
         self.dirty_bar = true;
         self.dirty_settings = true;
@@ -3270,7 +3281,10 @@ impl App {
         if self.weather_checked.poll() {
 
             let location = WeatherLocation::from_prefs_extra(&self.prefs.extra);
-            self.weather_fetcher.ensure_recent(&location);
+            // The others read what the bar fetched from its cache.
+            if part::owns(Part::Bar) {
+                self.weather_fetcher.ensure_recent(&location);
+            }
             if let Some(info) = self.weather_fetcher.poll() {
                 self.weather = Some(info);
                 self.dirty_bar = true;

@@ -249,6 +249,9 @@ impl App {
     }
 
     pub(super) fn lock_session(&mut self) {
+        if self.hand_over(Command::Lock) {
+            return;
+        }
         if self
             .lockscreen
             .as_ref()
@@ -777,6 +780,9 @@ impl App {
     }
 
     pub(super) fn execute_idle_actions(&mut self, actions: Vec<IdleAction>) {
+        if !part::owns(Part::Lock) {
+            return;
+        }
         for action in actions {
             match action {
                 IdleAction::Dim => {
@@ -853,6 +859,9 @@ impl App {
     }
 
     pub(super) fn sync_idle_notifications(&mut self) {
+        if !part::owns(Part::Lock) {
+            return;
+        }
         let Some(notifier) = self.idle_notifier.as_ref() else {
             return;
         };
@@ -1193,6 +1202,9 @@ impl App {
     }
 
     pub(super) fn tick_idle(&mut self, now: Instant) {
+        if !part::owns(Part::Lock) {
+            return;
+        }
         self.ensure_atomical_reader(now);
 
         self.poll_atomical_activity();

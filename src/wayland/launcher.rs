@@ -67,6 +67,9 @@ impl App {
     }
 
     pub(super) fn open_launcher(&mut self) {
+        if self.hand_over(Command::LauncherOpen) {
+            return;
+        }
         self.close_control_centre();
         self.close_media_dialog();
         self.close_emoji_picker();
@@ -128,6 +131,9 @@ impl App {
     }
 
     pub(super) fn close_launcher(&mut self) {
+        if self.hand_over(Command::LauncherClose) {
+            return;
+        }
         let animated = self.launcher.as_ref().is_some_and(|launcher| {
             launcher.configured && !launcher.closing
         }) && self.motion.launcher.snapshot().morph > 0.0;
@@ -367,6 +373,11 @@ impl App {
     fn launcher_anchor(&self) -> Option<Rect> {
         if self.look.launcher.position != "logo" {
             return None;
+        }
+        if !part::owns(Part::Bar) {
+            if let Some([x, y, w, h]) = part::published_rect(part::LOGO) {
+                return Some(Rect { x, y, w, h });
+            }
         }
         self.bar_logo_rect()
     }

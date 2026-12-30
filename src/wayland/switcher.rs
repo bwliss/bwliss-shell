@@ -43,6 +43,13 @@ impl App {
     }
 
     pub(super) fn step_switcher(&mut self, delta: i32) {
+        if self.hand_over(if delta < 0 {
+            Command::SwitcherPrev
+        } else {
+            Command::SwitcherNext
+        }) {
+            return;
+        }
         if self.lockscreen.is_some() {
             return;
         }

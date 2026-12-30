@@ -71,6 +71,7 @@ impl App {
         self.tick_launch_bounce();
         self.tick_recording();
         self.poll_pins();
+        self.sync_part_flags(now);
         self.reap_launched_children();
         match self.ipc.drain() {
             Ok(commands) => {
@@ -877,7 +878,9 @@ impl App {
                 .loading
                 .as_ref()
                 .is_some_and(|overlay| overlay.onboarding.is_some());
-            if self.bar_presented_once && !onboarding_active {
+            // Another process draws the bar when the parts are separate.
+            let bar_ready = self.bar_presented_once || !part::owns(Part::Bar);
+            if bar_ready && !onboarding_active {
                 let now_ms = unix_millis_now();
 
                 let prefetch_done = self.launcher_apps.is_none()
@@ -895,7 +898,11 @@ impl App {
                         .filter(|started| now_ms.saturating_sub(*started) >= 8_000)
                 });
                 if prefetch_done || capped.is_some() {
-                    if capped.is_some() && !prefetch_done {
+                    let first = self
+                        .loading
+                        .as_ref()
+                        .is_some_and(|overlay| overlay.state.ready_ms.is_none());
+                    if first && !prefetch_done {
                         atomical::log_error!("Bwliss: loading dismissing at prefetch cap (8s)");
                     }
                     if let Some(overlay) = self.loading.as_mut() {
@@ -1038,6 +1045,16 @@ impl App {
     }
 
     pub(super) fn handle_command(&mut self, command: Command) {
+        if part::separate() {
+            let locking = matches!(command, Command::Lock | Command::Unlock);
+            if !locking && part::flag(part::LOCKED) {
+                atomical::log_prod!("Bwliss: ignored command while locked");
+                return;
+            }
+            if self.hand_over(command.clone()) {
+                return;
+            }
+        }
         if self.loading.is_some() && !matches!(command, Command::Lock | Command::Unlock) {
             atomical::log_prod!("Bwliss: ignored command while loading/onboarding active");
             return;
@@ -1074,6 +1091,10 @@ impl App {
                 self.sync_launcher_mode_data();
                 self.dirty_launcher = true;
             }
+            Command::LauncherQuery(query) => self.open_launcher_with(&query),
+            Command::ControlCentreOpen => self.open_control_centre(),
+            Command::ControlCentreStudio => self.open_control_centre_studio(),
+            Command::OnboardingOpen => self.reopen_onboarding(),
             Command::EmojiToggle => self.toggle_emoji_picker(),
             Command::EmojiOpen => self.open_emoji_picker(),
             Command::EmojiOpenTab(tab) => {

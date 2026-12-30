@@ -280,6 +280,9 @@ impl App {
     }
 
     pub(super) fn open_overview(&mut self) {
+        if self.hand_over(Command::OverviewToggle) {
+            return;
+        }
         if self.lockscreen.is_some() {
             return;
         }
@@ -344,6 +347,9 @@ impl App {
     }
 
     pub(super) fn toggle_overview(&mut self) {
+        if self.hand_over(Command::OverviewToggle) {
+            return;
+        }
         let open = self
             .overview_overlay
             .as_ref()

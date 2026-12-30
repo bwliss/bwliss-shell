@@ -1583,7 +1583,7 @@ impl App {
                 self.activate_settings_hit(SettingsHit::PrefChoice(key, value));
             }
             Action::ResetBar => {
-                let mut prefs = self.prefs.clone();
+                let mut prefs = self.prefs_to_edit();
                 for key in ["barLayout", "barJoins"].into_iter().chain(
                     MODULES
                         .iter()
@@ -1674,7 +1674,7 @@ impl App {
                     }
                     Action::Apply if color.commit_field() => {
                         let value = hex(color.rgb());
-                        let mut prefs = self.prefs.clone();
+                        let mut prefs = crate::wayland::parts::latest_prefs(&self.prefs);
                         prefs.extra.insert("barOutlineColor".into(), value.into());
                         prefs.extra.insert("barOutlineMode".into(), "custom".into());
                         if self.look.bar.outline_width <= 0.0 {
@@ -3125,7 +3125,7 @@ impl App {
                 let indicator = editor.indicator;
                 picker.closing = true;
                 if outline {
-                    let mut prefs = self.prefs.clone();
+                    let mut prefs = self.prefs_to_edit();
                     prefs.extra.insert("barOutlineColor".into(), value.into());
                     prefs.extra.insert("barOutlineMode".into(), "custom".into());
                     if self.look.bar.outline_width <= 0.0 {
@@ -3133,7 +3133,7 @@ impl App {
                     }
                     self.save_preferences_direct(prefs);
                 } else if indicator {
-                    let mut prefs = self.prefs.clone();
+                    let mut prefs = self.prefs_to_edit();
                     prefs.extra.insert("dockIndicatorColor".into(), value.into());
                     prefs.extra.insert("dockIndicatorMode".into(), "custom".into());
                     self.save_preferences_direct(prefs);

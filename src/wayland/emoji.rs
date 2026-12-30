@@ -39,6 +39,9 @@ impl App {
     }
 
     pub(super) fn toggle_emoji_picker(&mut self) {
+        if self.hand_over(Command::EmojiToggle) {
+            return;
+        }
         if self.emoji_surface.as_ref().is_some_and(|s| !s.closing) {
             self.close_emoji_picker();
         } else {
@@ -51,6 +54,15 @@ impl App {
     }
 
     pub(super) fn open_emoji_picker_on(&mut self, tab: Option<EmojiTab>) {
+        let command = match tab {
+            None => Command::EmojiOpen,
+            Some(EmojiTab::Emoji) => Command::EmojiOpenTab("emoji".to_owned()),
+            Some(EmojiTab::Kaomoji) => Command::EmojiOpenTab("kaomoji".to_owned()),
+            Some(EmojiTab::Gifs) => Command::EmojiOpenTab("gifs".to_owned()),
+        };
+        if self.hand_over(command) {
+            return;
+        }
         self.close_control_centre();
         self.close_media_dialog();
         self.close_clock_dialog();

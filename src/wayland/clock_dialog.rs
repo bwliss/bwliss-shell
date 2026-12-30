@@ -25,6 +25,9 @@ impl App {
     }
 
     pub(super) fn toggle_clock_dialog(&mut self) {
+        if self.hand_over(Command::ClockToggle) {
+            return;
+        }
         if self
             .clock_dialog
             .as_ref()
@@ -37,6 +40,16 @@ impl App {
     }
 
     pub(super) fn open_clock_dialog(&mut self) {
+        let tab = match self.clock_state.tab {
+            ClockTab::Calendar => "calendar",
+            ClockTab::Timer => "timer",
+            ClockTab::Stopwatch => "stopwatch",
+            ClockTab::World => "world",
+            ClockTab::Today => "today",
+        };
+        if self.hand_over(Command::ClockOpen(tab.to_owned())) {
+            return;
+        }
         self.close_control_centre();
         self.close_media_dialog();
         self.close_tray_overlay();

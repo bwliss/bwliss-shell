@@ -119,6 +119,9 @@ pub(super) fn dock_menu_segment_transform(
 
 impl App {
     pub(super) fn create_dock_surface(&mut self, animate_in: bool) -> Result<(), String> {
+        if !part::owns(Part::Dock) {
+            return Ok(());
+        }
         if !self.look.dock.enabled {
             return Ok(());
         }
@@ -210,6 +213,9 @@ impl App {
     }
 
     pub(super) fn create_dock_visualiser_surface(&mut self) -> Result<(), String> {
+        if !part::owns(Part::Dock) {
+            return Ok(());
+        }
         if self.dock_visualiser_surface.is_some() {
             return Ok(());
         }
@@ -274,16 +280,22 @@ impl App {
     }
 
     pub(super) fn has_desktop_visualiser_widget(&self) -> bool {
-        self.widgets.as_ref().is_some_and(|widgets| {
-            widgets
-                .board
+        let shows = |board: &WidgetBoard| {
+            board
                 .instances
                 .iter()
                 .any(|instance| instance.kind == widgets::WidgetKind::Visualiser)
-        })
+        };
+        if part::separate() && !part::owns(Part::Desktop) {
+            return WidgetBoard::load_default().is_ok_and(|board| shows(&board));
+        }
+        self.widgets.as_ref().is_some_and(|widgets| shows(&widgets.board))
     }
 
     pub(super) fn sync_dock_visualiser(&mut self) {
+        if !part::owns(Part::Dock) {
+            return;
+        }
         let enabled = dock_visualiser_should_show(
             self.look.dock.visualiser.enabled,
             self.has_desktop_visualiser_widget(),
@@ -578,6 +590,9 @@ impl App {
     }
 
     fn tick_genie_targets_periodic(&mut self) {
+        if !part::owns(Part::Dock) {
+            return;
+        }
         let due = self
             .dock_genie_published_at
             .is_none_or(|at| at.elapsed() >= Duration::from_millis(500));
@@ -698,6 +713,9 @@ impl App {
     }
 
     pub(super) fn handle_genie_done(&mut self, done: &GenieDone) {
+        if !part::owns(Part::Dock) {
+            return;
+        }
         atomical::log_prod!(
             "Bwliss: genie done client {} app {} restore {}",
             done.id, done.app_id, done.restore
@@ -2155,6 +2173,9 @@ impl App {
         self.close_dock_menu();
         match action {
             DockMenuAction::OpenLauncher => {
+                if self.hand_over(Command::LauncherToggle) {
+                    return;
+                }
                 if self.launcher_is_visible() {
                     self.close_launcher();
                 } else {
@@ -2609,6 +2630,9 @@ impl App {
 
     pub(super) fn activate_dock_item(&mut self, index: usize) {
         if !self.look.dock.hide_launcher && index == 0 {
+            if self.hand_over(Command::LauncherToggle) {
+                return;
+            }
             if self.launcher_is_visible() {
                 self.close_launcher();
             } else {
@@ -2752,6 +2776,9 @@ impl App {
     }
 
     pub(super) fn sync_dock_visibility(&mut self) {
+        if !part::owns(Part::Dock) {
+            return;
+        }
         if self.look.dock.enabled {
             if self.dock_surface.is_none() {
                 if let Err(err) = self.create_dock_surface(self.loading.is_none()) {

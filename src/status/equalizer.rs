@@ -173,6 +173,15 @@ impl EqWorker {
         }
     }
 
+    /// Does nothing, for processes that do not own the equaliser.
+    pub fn idle() -> Self {
+        Self {
+            tx: mpsc::channel().0,
+            rx: mpsc::channel().1,
+            _handle: None,
+        }
+    }
+
     pub fn send(&self, cmd: EqCommand) {
         let _ = self.tx.send(cmd);
     }

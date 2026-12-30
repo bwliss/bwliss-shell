@@ -30,6 +30,12 @@ impl App {
     }
 
     pub(super) fn refresh_wallpaper_candidates(&mut self) {
+        let used_here = part::owns(Part::Settings)
+            || part::owns(Part::Launcher)
+            || part::owns(Part::Desktop);
+        if !used_here {
+            return;
+        }
         if self.loading.is_some() {
             return;
         }

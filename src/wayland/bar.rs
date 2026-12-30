@@ -198,9 +198,7 @@ impl App {
                     })
             });
         }
-        model.privacy_active = self.recording.state.active()
-            || self.screenshot.is_some()
-            || self.screenshot_freeze.is_some();
+        model.privacy_active = self.screen_is_captured();
         model
     }
 
@@ -502,6 +500,10 @@ impl App {
     }
 
     pub(super) fn render_bar(&mut self) {
+        if !part::owns(Part::Bar) {
+            self.dirty_bar = false;
+            return;
+        }
         if self.surface_edit_active() {
             self.mark_widgets_dirty();
         }

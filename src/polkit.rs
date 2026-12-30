@@ -1884,6 +1884,17 @@ pub struct PolkitHandle {
 }
 
 impl PolkitHandle {
+    /// A handle without the agent, for processes that do not own it.
+    pub fn idle() -> (PolkitHandle, Receiver<PolkitEvent>) {
+        let (events, event_rx) = mpsc::channel();
+        let inner = Arc::new(HandleInner {
+            shared: Arc::new(Mutex::new(AgentState::default())),
+            events,
+            shutdown: ShutdownSignal::default(),
+            join: Mutex::new(None),
+        });
+        (PolkitHandle { inner }, event_rx)
+    }
 
     pub fn spawn() -> (PolkitHandle, Receiver<PolkitEvent>) {
         let (event_tx, event_rx) = mpsc::channel();

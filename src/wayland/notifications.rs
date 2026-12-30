@@ -827,6 +827,9 @@ impl App {
     }
 
     pub(super) fn toggle_notifications_center(&mut self) {
+        if self.hand_over(Command::NotificationsToggle) {
+            return;
+        }
         if self.notifications_open {
             self.close_notifications_center();
             return;
@@ -855,6 +858,9 @@ impl App {
     }
 
     pub(super) fn open_notifications_center(&mut self) {
+        if self.hand_over(Command::NotificationsOpen) {
+            return;
+        }
         self.close_control_centre();
         self.destroy_screenshot_surface();
         let was_open = self.notifications_open;
@@ -952,7 +958,7 @@ impl App {
 
     #[allow(dead_code)]
     pub(super) fn save_notification_extra(&mut self, key: &'static str, value: serde_json::Value) {
-        let mut prefs = self.prefs.clone();
+        let mut prefs = self.prefs_to_edit();
         prefs.extra.insert(key.to_owned(), value);
         if let Err(err) = prefs.save() {
             atomical::log_error!("Bwliss: could not save notification preference {key}: {err}");
