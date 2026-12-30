@@ -9,6 +9,9 @@ pub const BTN_MIDDLE: u32 = 0x112;
 
 pub const ANIM_TICK: Duration = Duration::from_micros(8_333);
 
+/// Shortest time between two updates that events alone ask for.
+pub const MIN_TICK: Duration = Duration::from_millis(4);
+
 pub const IDLE_TICK: Duration = Duration::from_millis(100);
 pub const CLOCK_INTERVAL: Duration = Duration::from_secs(1);
 pub const WATCH_INTERVAL: Duration = Duration::from_secs(1);
