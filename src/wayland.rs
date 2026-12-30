@@ -50,7 +50,7 @@ use bwliss_shell::workspaces::{
     query_keyboard_layout, select_workspaces, switch_keyboard_layout, DispatchOutcome,
     WorkspaceBar, WorkspaceService, WorkspaceUpdate,
 };
-use calloop::EventLoop;
+use calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction};
 use calloop_wayland_source::WaylandSource;
 use glint::widgets::FoldTween;
 use raw_window_handle::{
@@ -194,6 +194,7 @@ mod control_centre;
 mod core;
 mod display;
 mod outputs;
+mod pacer;
 mod dnd;
 mod dock;
 mod emoji;
@@ -429,6 +430,7 @@ pub fn run_with_shared_vulkan(
     let media_art = MediaArtResolver::new(640);
     let icons = IconCache::new(env_fonts::preferred_icon_themes(&prefs.extra));
 
+    let pacer = pacer::Pacer::new(&compositor_state, &layer_shell, &qh);
     let wl_surface = compositor_state.create_surface(&qh);
     let layer =
         layer_shell.create_layer_surface(&qh, wl_surface, Layer::Top, Some("bwliss-bar"), None);
@@ -587,6 +589,7 @@ pub fn run_with_shared_vulkan(
         dirty_settings: false,
         motion,
         last_tick: now,
+        pacer,
         caret_blink: glint::widgets::CaretBlink::new(),
         clock: ClockState {
             time: "--:--".to_owned(),
@@ -964,11 +967,20 @@ pub fn run_with_shared_vulkan(
 
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let handle = event_loop.handle();
-    WaylandSource::new(conn, event_queue).insert(handle)?;
+    WaylandSource::new(conn, event_queue).insert(handle.clone())?;
+    // Commands are read in `tick`; this only ends the wait as soon as one arrives.
+    match app.ipc.try_clone_socket() {
+        Ok(socket) => {
+            let source = Generic::new(socket, Interest::READ, Mode::Edge);
+            handle
+                .insert_source(source, |_, _, _| Ok(PostAction::Continue))
+                .map_err(|err| err.error)?;
+        }
+        Err(err) => atomical::log_warn_ii!("Bwliss: commands will be polled: {err}"),
+    }
 
     while app.running && !EMBEDDED_EXIT.load(Ordering::Acquire) {
-        let timeout = tick_delay(
-            app.motion.is_animating()
+        let animating = app.motion.is_animating()
                 || !app.bar.enabled_spring.is_settled()
                 || app
                     .dock_surface
@@ -1024,9 +1036,8 @@ pub fn run_with_shared_vulkan(
                 || app.dirty_polkit
                 || app.dirty_anr
                 || app.anr_state.animating()
-                || app.screenshot_freeze.is_some(),
-        );
-        if let Err(err) = event_loop.dispatch(Some(timeout), &mut app) {
+                || app.screenshot_freeze.is_some();
+        if let Err(err) = wait_for_next_tick(&mut event_loop, &mut app, animating) {
             atomical::log_error!("Bwliss: event loop stopped: {err}");
             break;
         }
@@ -1034,6 +1045,39 @@ pub fn run_with_shared_vulkan(
     }
 
     app.release_gpu_surfaces();
+    Ok(())
+}
+
+/// Handle events until it is time to update the shell again: once per screen refresh while
+/// something animates, otherwise as soon as something happens.
+fn wait_for_next_tick(
+    event_loop: &mut EventLoop<App>,
+    app: &mut App,
+    animating: bool,
+) -> Result<(), Box<dyn Error>> {
+    let qh = app.qh.clone();
+    app.pacer.listen(&qh);
+    if !animating {
+        event_loop.dispatch(Some(tick_delay(false)), app)?;
+        // A fast mouse sends far more events than the screen can show.
+        while let Some(left) = MIN_TICK
+            .checked_sub(app.last_tick.elapsed())
+            .filter(|left| !left.is_zero())
+        {
+            event_loop.dispatch(Some(left), app)?;
+        }
+        return Ok(());
+    }
+    app.pacer.request_frame(&qh);
+    event_loop.dispatch(Some(Duration::ZERO), app)?;
+    while app.running && !EMBEDDED_EXIT.load(Ordering::Acquire) {
+        let Some(left) = app.pacer.wait(app.last_tick) else {
+            break;
+        };
+        event_loop.dispatch(Some(left), app)?;
+    }
+    // Asked for before drawing, so that the pace does not depend on how long drawing takes.
+    app.pacer.request_frame(&qh);
     Ok(())
 }
 
@@ -1092,6 +1136,7 @@ pub struct App {
     dirty_settings: bool,
     motion: MotionState,
     last_tick: Instant,
+    pacer: pacer::Pacer,
     caret_blink: glint::widgets::CaretBlink,
     clock: ClockState,
     settings_focus: bool,

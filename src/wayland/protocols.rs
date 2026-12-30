@@ -160,9 +160,10 @@ impl CompositorHandler for App {
         &mut self,
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _time: u32,
     ) {
+        self.pacer.frame_done(surface);
     }
 
     fn surface_enter(
@@ -319,6 +320,9 @@ impl SessionLockHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, layer: &LayerSurface) {
+        if self.pacer.closed(layer) {
+            return;
+        }
         if self.screen_tint_closed(layer) {
             return;
         }
@@ -600,6 +604,9 @@ impl LayerShellHandler for App {
         configure: LayerSurfaceConfigure,
         _serial: u32,
     ) {
+        if self.pacer.configured(layer) {
+            return;
+        }
         if self.screen_tint_configured(layer, configure.new_size) {
             return;
         }
