@@ -297,7 +297,7 @@ impl App {
             self.xdg_shell
                 .create_window(wl_surface, WindowDecorations::ServerDefault, &self.qh);
         window.set_title("Configure System");
-        window.set_app_id("net.buwryy.BwlissConfigureSystem");
+        window.set_app_id(super::dock::SETTINGS_APP_ID);
         window.set_min_size(Some((SETTINGS_MIN_W, SETTINGS_MIN_H)));
         window.commit();
 
