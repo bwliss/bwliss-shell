@@ -84,9 +84,7 @@ impl DialogCurve {
             Self::OutCubic => style.decel_curve(t),
             Self::OutBack => {
                 if style.has_overshoot() {
-                    let s = 1.70158_f32;
-                    let u = t - 1.0;
-                    1.0 + (s + 1.0) * u * u * u + s * u * u
+                    style.back_out_curve(t, 1.70158)
                 } else {
                     style.spatial_curve(t)
                 }

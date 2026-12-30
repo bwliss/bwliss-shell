@@ -301,8 +301,7 @@ pub fn dock_cosine_scale(distance: f32, mag_width: f32, peak: f32, energy: f32) 
 }
 
 pub fn dock_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+    glint::motion::active_style().decel_curve(t.clamp(0.0, 1.0))
 }
 
 pub fn dock_row_growth(
