@@ -1175,7 +1175,18 @@ pub fn launcher_morph_scene(
         },
         _ => end_panel,
     };
-    let panel = launcher_morph_rect(origin.rect, end_panel, progress);
+    let mut panel = launcher_morph_rect(origin.rect, end_panel, progress);
+    if look.animation_style() == glint::motion::AnimationStyle::Fluid && anim.morph > 1.0 {
+        // Let the spring stretch the panel a little past its size before it rests.
+        let extra = (anim.morph - 1.0).min(0.06);
+        let (dx, dy) = (panel.w * extra * 0.5, panel.h * extra * 0.5);
+        panel = Rect {
+            x: panel.x - dx,
+            y: panel.y - dy,
+            w: panel.w + dx * 2.0,
+            h: panel.h + dy * 2.0,
+        };
+    }
     let end_radius = launcher_panel_radius(look).min(end_panel.h * 0.5);
     let radii = launcher_morph_radii(
         origin.radius,

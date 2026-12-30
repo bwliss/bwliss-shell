@@ -328,8 +328,7 @@ fn prompt_label(prompt: &str) -> String {
 }
 
 fn ease_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    glint::motion::active_style().decel_curve(t.clamp(0.0, 1.0))
 }
 
 fn ease_in_out_cubic(t: f32) -> f32 {

@@ -758,6 +758,7 @@ impl ControlCentreAnim {
                 glint::motion::AnimationStyle::Dynamic => (1.0, None),
                 glint::motion::AnimationStyle::Regular => (2.2, Some(1.0)),
                 glint::motion::AnimationStyle::Fluent => (1.05, Some(0.96)),
+                glint::motion::AnimationStyle::Fluid => (0.9, Some(0.72)),
             };
             let step_spring =
                 |val: &mut f32, vel: &mut f32, target: f32, k: f32, zeta: f32| -> bool {
