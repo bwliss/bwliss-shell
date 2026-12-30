@@ -141,7 +141,7 @@ fn display_fields_for(
         }
         None => (
             "Nothing playing".to_owned(),
-            "Start something and it lands here".to_owned(),
+            "Start playing some music.".to_owned(),
             String::new(),
         ),
     }
@@ -552,7 +552,7 @@ mod tests {
         assert!(scene
             .texts
             .iter()
-            .any(|text| text.text == "Start something and it lands here"));
+            .any(|text| text.text == "Start playing some music."));
     }
 
     #[test]

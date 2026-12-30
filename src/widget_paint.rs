@@ -510,7 +510,7 @@ pub fn media_track_key(media: Option<&MediaInfo>) -> String {
             };
             (title, media.artist.as_str())
         }
-        None => ("Nothing playing", "Start something and it lands here"),
+        None => ("Nothing playing", "Start playing some music."),
     };
     format!("{title}\u{0001}{artist}")
 }

@@ -40,7 +40,7 @@ impl MediaView {
         };
         let artist = match media {
             Some(media) => media.artist.trim().to_string(),
-            None => "Start something and it lands here".to_string(),
+            None => "Start playing some music.".to_string(),
         };
         let animation = ctx
             .media_animation
