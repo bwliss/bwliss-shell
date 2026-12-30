@@ -117,6 +117,21 @@ pub(super) fn dock_menu_segment_transform(
     )
 }
 
+/// The app id of Bwliss' own settings window.
+pub(super) const SETTINGS_APP_ID: &str = "net.buwryy.BwlissConfigureSystem";
+const SETTINGS_PIN_NAME: &str = "Configure System";
+
+fn is_settings_app_id(app_id: &str) -> bool {
+    app_id
+        .trim()
+        .trim_end_matches(".desktop")
+        .eq_ignore_ascii_case(SETTINGS_APP_ID)
+}
+
+fn settings_pin_command() -> Vec<String> {
+    ["bwlissctl", "settings", "open"].map(str::to_owned).to_vec()
+}
+
 impl App {
     pub(super) fn create_dock_surface(&mut self, animate_in: bool) -> Result<(), String> {
         if !self.look.dock.enabled {
@@ -827,6 +842,13 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default();
+            // The settings window belongs to Bwliss itself. Older pins saved
+            // its app id as the command, which is not a program.
+            let (name, command) = if is_settings_app_id(&app_id) {
+                (SETTINGS_PIN_NAME.to_owned(), settings_pin_command())
+            } else {
+                (name, command)
+            };
             out.push(DockExtraPin {
                 key: key.to_owned(),
                 name,
@@ -1136,6 +1158,10 @@ impl App {
                     name = entry.name.clone();
                 }
             }
+        }
+        if is_settings_app_id(&app_id) {
+            command = settings_pin_command();
+            name = SETTINGS_PIN_NAME.to_owned();
         }
         if command.is_empty() {
             let fallback = app_id.trim();
@@ -2626,6 +2652,10 @@ impl App {
     /// Launches or focuses an app. `preview_slot` is its dock slot, if it was
     /// clicked there; without one, several windows are cycled instead.
     pub(super) fn activate_dock_app(&mut self, item: DockItem, preview_slot: Option<usize>) {
+        if item.windows.is_empty() && is_settings_app_id(&Self::dock_item_app_id(&item)) {
+            self.open_settings(None);
+            return;
+        }
         if item.windows.is_empty() && item.pinned {
             if let Some(pin) = self
                 .dock_extra_pins_pref()
