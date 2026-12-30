@@ -227,6 +227,7 @@ fn matugen_palette_roles_drive_bar_settings_and_launcher_scenes() {
         empty_hint: None,
         armed_power: None,
         wallpaper_picker: None,
+        anchor: None,
         query_cursor: 0,
         query_anchor: 0,
         caret_visible: true,

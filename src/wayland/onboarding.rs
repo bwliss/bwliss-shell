@@ -28,6 +28,9 @@ impl App {
     }
 
     pub(super) fn reopen_onboarding(&mut self) {
+        if self.hand_over(Command::OnboardingOpen) {
+            return;
+        }
         self.close_control_centre();
         self.close_launcher();
         self.close_media_dialog();
@@ -301,7 +304,7 @@ impl App {
         match exit {
             OnboardingExit::SkipWithDefaults => {
                 let _ = bwliss_shell::defaults::ensure_default_configs(false);
-                let mut prefs = self.prefs.clone();
+                let mut prefs = self.prefs_to_edit();
                 if prefs
                     .extra
                     .get("envCursorTheme")
@@ -325,7 +328,7 @@ impl App {
             OnboardingExit::Complete => {
                 let _ = bwliss_shell::defaults::ensure_default_configs(false);
                 if let Some(draft) = draft {
-                    let mut prefs = self.prefs.clone();
+                    let mut prefs = self.prefs_to_edit();
                     draft.apply_to(&mut prefs.extra);
                     self.save_preferences_direct(prefs);
                     self.refresh_icon_theme();

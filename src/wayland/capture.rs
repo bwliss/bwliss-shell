@@ -24,6 +24,17 @@ impl App {
     }
 
     pub(super) fn open_screenshot(&mut self) {
+        // A colour being picked for this process has to come back to it.
+        if self.pending_colour_pick.is_none() && !part::owns(Part::Overlays) {
+            let command = match self.pending_screenshot_mode.take() {
+                Some(screenshot::OverlayMode::Text) => Command::ScreenshotText,
+                Some(screenshot::OverlayMode::Colour) => Command::ScreenshotColor,
+                Some(screenshot::OverlayMode::Record) => Command::ScreenshotRecord,
+                Some(screenshot::OverlayMode::Screenshot) | None => Command::Screenshot,
+            };
+            self.hand_over(command);
+            return;
+        }
         if self.screenshot.is_some() || self.screenshot_freeze.is_some() {
             self.log_screenshot_error("capture already in progress".to_owned());
             return;
@@ -1551,6 +1562,10 @@ impl App {
     }
 
     pub(super) fn poll_pins(&mut self) {
+        if !part::owns(Part::Overlays) {
+            self.dirty_pins = false;
+            return;
+        }
         if self.pin_board.is_empty() {
             if self.pin_surface.is_some() {
                 self.destroy_pin_surface();

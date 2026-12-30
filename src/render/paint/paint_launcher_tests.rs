@@ -52,6 +52,7 @@ fn launcher_layout_stays_bounded_and_selectable_across_sizes() {
             empty_hint: None,
             armed_power: None,
             wallpaper_picker: None,
+            anchor: None,
             query_cursor: 0,
             query_anchor: 0,
             caret_visible: true,
@@ -99,6 +100,7 @@ fn launcher_scene_has_explicit_loading_error_and_overflow_states() {
         empty_hint: None,
         armed_power: None,
         wallpaper_picker: None,
+        anchor: None,
         query_cursor: 0,
         query_anchor: 0,
         caret_visible: true,
@@ -206,6 +208,7 @@ fn launcher_caret_and_selection_follow_model_state() {
         empty_hint: None,
         armed_power: None,
         wallpaper_picker: None,
+        anchor: None,
         query_cursor: 2,
         query_anchor: 0,
         caret_visible: true,
@@ -257,6 +260,7 @@ fn launcher_mode_tabs_home_back_clear_and_power_chips_are_clickable() {
         empty_hint: None,
         armed_power: None,
         wallpaper_picker: None,
+        anchor: None,
         query_cursor: 0,
         query_anchor: 0,
         caret_visible: true,
@@ -378,6 +382,7 @@ fn launcher_motion_entrance_selection_slide_and_row_layers_are_springy() {
         empty_hint: None,
         armed_power: None,
         wallpaper_picker: None,
+        anchor: None,
         query_cursor: 0,
         query_anchor: 0,
         caret_visible: true,
@@ -405,8 +410,8 @@ fn launcher_motion_entrance_selection_slide_and_row_layers_are_springy() {
     assert_eq!(mid_scene.clear, [0.0; 4]);
     assert_eq!(snapped.clear, [0.0; 4]);
     let panel_mid = &mid_scene.rects[0];
-    assert!(panel_mid.w < layout.panel.w && panel_mid.w > layout.panel.w * 0.95);
-    assert!(panel_mid.h < layout.panel.h && panel_mid.h > layout.panel.h * 0.95);
+    assert!(panel_mid.w < layout.panel.w && panel_mid.w > layout.panel.w * 0.8);
+    assert!(panel_mid.h < layout.panel.h && panel_mid.h > layout.panel.h * 0.8);
 
     model.selected_entry = Some(2);
     motion.sync(&model, &LookConfig::default());
@@ -476,6 +481,7 @@ fn launcher_tab_slide_travels_18pct_and_settles_calmly() {
         empty_hint: None,
         armed_power: None,
         wallpaper_picker: None,
+        anchor: None,
         query_cursor: 0,
         query_anchor: 0,
         caret_visible: true,

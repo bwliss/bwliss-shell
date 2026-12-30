@@ -181,6 +181,9 @@ pub struct LauncherModel {
     pub armed_power: Option<PowerAction>,
 
     pub wallpaper_picker: Option<WallpaperPickerModel>,
+
+    /// The logo the panel opens from, in screen coordinates. Centred when unset.
+    pub anchor: Option<Rect>,
 }
 
 #[derive(Clone, Debug)]
@@ -218,6 +221,74 @@ pub struct LauncherLayout {
     pub mode_tab_scale: f32,
 
     pub mode_tab_gap: f32,
+}
+
+impl LauncherLayout {
+    /// Moves the whole panel, contents included.
+    fn translate(&mut self, dx: f32, dy: f32) {
+        let shift = |rect: &mut Rect| {
+            rect.x += dx;
+            rect.y += dy;
+        };
+        for rect in [
+            &mut self.panel,
+            &mut self.mode_bar,
+            &mut self.home,
+            &mut self.search,
+            &mut self.footer,
+            &mut self.picker_area,
+        ] {
+            shift(rect);
+        }
+        self.mode_tabs.iter_mut().for_each(|(_, rect)| shift(rect));
+        self.power_chips.iter_mut().for_each(|(_, rect)| shift(rect));
+        self.row_rects.iter_mut().for_each(|(_, rect)| shift(rect));
+        self.picker_slots
+            .iter_mut()
+            .for_each(|slot| shift(&mut slot.rect));
+        for rect in [
+            &mut self.back,
+            &mut self.clear,
+            &mut self.clipboard_clear,
+            &mut self.header,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            shift(rect);
+        }
+        if let Some(bar) = self.scrollbar.as_mut() {
+            shift(&mut bar.track);
+            shift(&mut bar.thumb);
+        }
+    }
+}
+
+/// Where a panel of this size goes when it opens from the logo: over a logo in the lower
+/// half of the screen, under one in the upper half, and always fully on screen.
+#[must_use]
+pub fn launcher_anchored_panel(
+    (panel_w, panel_h): (f32, f32),
+    (width, height): (f32, f32),
+    anchor: Rect,
+    look: &LookConfig,
+) -> Rect {
+    let gap = look.dp(10.0);
+    let margin = look.dp(8.0);
+    let y = if anchor.cy() > height * 0.5 {
+        anchor.y - gap - panel_h
+    } else {
+        anchor.bottom() + gap
+    };
+    let fit = |start: f32, size: f32, limit: f32| {
+        start.min(limit - margin - size).max(margin.min((limit - size).max(0.0)))
+    };
+    Rect {
+        x: fit(anchor.cx() - panel_w * 0.5, panel_w, width),
+        y: fit(y, panel_h, height),
+        w: panel_w,
+        h: panel_h,
+    }
 }
 
 pub(super) fn launcher_content_scale(look: &LookConfig) -> f32 {
@@ -1369,7 +1440,7 @@ pub fn launcher_layout_for_model(model: &LauncherModel, look: &LookConfig) -> La
     };
     let count_reserve =
         launcher_mode_bar_count_reserve(total, model.mode, model.query.is_empty(), look, &metrics);
-    launcher_layout_selected_look(
+    let mut layout = launcher_layout_selected_look(
         model.width,
         model.height,
         &model.rows,
@@ -1380,7 +1451,18 @@ pub fn launcher_layout_for_model(model: &LauncherModel, look: &LookConfig) -> La
         0.0,
         count_reserve,
         model.wallpaper_picker.as_ref(),
-    )
+    );
+    if let Some(anchor) = model.anchor {
+        let panel = layout.panel;
+        let at = launcher_anchored_panel(
+            (panel.w, panel.h),
+            (model.width, model.height),
+            anchor,
+            look,
+        );
+        layout.translate(at.x - panel.x, at.y - panel.y);
+    }
+    layout
 }
 
 pub fn launcher_search_text_metrics(layout: &LauncherLayout, look: &LookConfig) -> (f32, f32, f32) {

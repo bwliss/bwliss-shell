@@ -85,6 +85,9 @@ fn desktop_entry_name(id: &str) -> Option<String> {
 
 impl App {
     pub(super) fn init_widgets(&mut self) {
+        if !part::owns(Part::Desktop) {
+            return;
+        }
         let board = match WidgetBoard::load_default() {
             Ok(board) => board,
             Err(err) => {
@@ -407,11 +410,8 @@ impl App {
                 self.widget_shortcut_launch(index);
             }
             WidgetAction::SearchMode(mode) => {
-                self.open_launcher();
                 let query = crate::widget_layer::launcher_query_for_search_mode(mode);
-                if !query.is_empty() {
-                    self.launcher_state.set_query(query.to_string());
-                }
+                self.open_launcher_with(&query.to_string());
             }
             WidgetAction::OpenPalette => self.open_desktop_palette(),
             WidgetAction::PaletteCopy(id) => {
@@ -1024,8 +1024,7 @@ impl App {
                 UiAction::SurfaceRevert => self.restore_surface_edit(true),
                 UiAction::Screenshot => self.open_screenshot(),
                 UiAction::LauncherQuery(query) => {
-                    self.open_launcher();
-                    self.launcher_state.set_query(query.to_string());
+                    self.open_launcher_with(&query.to_string());
                 }
                 UiAction::GithubUserCommitted(user) => {
                     if let Some(widgets) = self.widgets.as_mut() {
@@ -1174,12 +1173,10 @@ impl App {
                 self.mark_widgets_dirty();
             }
             "wallpaper" => {
-                self.open_launcher();
-                self.launcher_state.set_query(">wallpaper");
+                self.open_launcher_with(">wallpaper");
             }
             "theme" => {
-                self.open_launcher();
-                self.launcher_state.set_query(">theme");
+                self.open_launcher_with(">theme");
             }
             "editMode" => {
                 let active = self

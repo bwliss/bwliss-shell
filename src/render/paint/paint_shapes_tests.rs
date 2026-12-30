@@ -138,6 +138,7 @@ fn expressive_shapes_selected_colours_weights_and_focus_rings_apply() {
         empty_hint: None,
         armed_power: None,
         wallpaper_picker: None,
+        anchor: None,
         query_cursor: 0,
         query_anchor: 0,
         caret_visible: true,

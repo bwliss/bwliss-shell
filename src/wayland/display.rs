@@ -75,6 +75,10 @@ fn monitor_worker(requests: Receiver<MonitorRequest>, found: Sender<Monitors>) {
 impl App {
     /// Applies the current night light, calm mode and dimming settings.
     pub(super) fn sync_screen_tint(&mut self) {
+        if !part::owns(Part::Overlays) {
+            self.display.checked_at = Some(Instant::now());
+            return;
+        }
         self.display.checked_at = Some(Instant::now());
         let now = bwliss_core::datetime::now_local().minutes_of_day() as u16;
         let sun = self
@@ -322,7 +326,7 @@ impl App {
     }
 
     pub(super) fn set_night_light(&mut self, on: bool, temperature: u16) {
-        let mut prefs = self.prefs.clone();
+        let mut prefs = self.prefs_to_edit();
         prefs
             .extra
             .insert(display::NIGHT_LIGHT_KEY.to_owned(), on.into());
@@ -339,7 +343,7 @@ impl App {
             NightLightSchedule::Custom => display::NightSchedule::Hours,
         }
         .key();
-        let mut prefs = self.prefs.clone();
+        let mut prefs = self.prefs_to_edit();
         prefs
             .extra
             .insert(display::NIGHT_SCHEDULE_KEY.to_owned(), key.into());

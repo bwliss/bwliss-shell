@@ -118,7 +118,7 @@ impl App {
             self.surface_edit.steps.pop().map(|(_, step)| step)
         };
         if let Some(target) = target {
-            let mut prefs = self.prefs.clone();
+            let mut prefs = self.prefs_to_edit();
             prefs.extra.retain(|key, _| !is_surface_preference(key));
             prefs.extra.extend(target.prefs);
             self.surface_edit.replaying = true;
@@ -682,7 +682,7 @@ impl App {
                         self.dirty_dock = true;
                         if moved || delta.abs() > 2.0 {
                             let next = (margin + delta).clamp(0.0, 100.0);
-                            let mut prefs = self.prefs.clone();
+                            let mut prefs = self.prefs_to_edit();
                             prefs
                                 .extra
                                 .insert("dockBottomMargin".into(), serde_json::json!(next.round()));

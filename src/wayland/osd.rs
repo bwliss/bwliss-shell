@@ -66,6 +66,9 @@ impl App {
     }
 
     pub(super) fn poll_osd_locks(&mut self, now: Instant) {
+        if !part::owns(Part::Overlays) {
+            return;
+        }
         if now.duration_since(self.osd_locks_checked) < Duration::from_millis(400) {
             return;
         }
@@ -92,6 +95,9 @@ impl App {
     }
 
     pub(super) fn show_osd(&mut self, model: OsdModel) {
+        if !part::owns(Part::Overlays) {
+            return;
+        }
 
         if let Some(surface) = self.osd.as_ref() {
             if surface.active && osd_arrival(true, Some(surface.model), model) == OsdArrival::Queue

@@ -342,6 +342,20 @@ impl NotificationService {
         Self::spawn_with_store(NotificationStore::with_prefs(prefs.borrow()))
     }
 
+    /// A handle without the D-Bus service, for processes that do not own it.
+    pub fn idle(prefs: &NotificationPrefs) -> (NotificationHandle, Receiver<NotifyEvent>) {
+        let (events, events_rx) = mpsc::channel();
+        let (shutdown, _) = mpsc::channel();
+        let handle = NotificationHandle {
+            state: Arc::new(Mutex::new(NotificationStore::with_prefs(prefs))),
+            events,
+            conn: Arc::new(Mutex::new(None)),
+            shutdown,
+            last_error: Arc::new(Mutex::new(None)),
+        };
+        (handle, events_rx)
+    }
+
     fn spawn_with_store(store: NotificationStore) -> (NotificationHandle, Receiver<NotifyEvent>) {
         let state = Arc::new(Mutex::new(store));
         let conn = Arc::new(Mutex::new(None));

@@ -196,7 +196,8 @@ impl App {
             .get("gpsEnabled")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
-        let recording_active = self.recording.state.active();
+        let recording_active = self.recording.state.active()
+            || (part::separate() && self.screen_is_captured());
         let brightness = self.brightness;
         let weather_info = self.weather.clone();
         let system_header_buttons = self.look.system_header_buttons.clone();
@@ -501,6 +502,9 @@ impl App {
     }
 
     pub(super) fn open_control_centre_studio(&mut self) {
+        if self.hand_over(Command::ControlCentreStudio) {
+            return;
+        }
         self.open_control_centre();
         if let Some(surface) = self.control_centre.as_mut() {
             surface.state.open_view(ControlCentreView::Studio);
@@ -510,6 +514,9 @@ impl App {
     }
 
     pub(super) fn open_control_centre(&mut self) {
+        if self.hand_over(Command::ControlCentreOpen) {
+            return;
+        }
         self.close_launcher();
         self.close_media_dialog();
         self.close_clock_dialog();

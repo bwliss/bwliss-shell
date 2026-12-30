@@ -918,6 +918,7 @@ fn lucid_glass_alpha_reaches_bar_launcher_settings_chrome() {
         empty_hint: None,
         armed_power: None,
         wallpaper_picker: None,
+        anchor: None,
         query_cursor: 0,
         query_anchor: 0,
         caret_visible: true,

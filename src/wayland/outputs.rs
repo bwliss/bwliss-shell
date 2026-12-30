@@ -303,7 +303,7 @@ impl App {
         let Some(trial) = self.outputs.trial.take() else {
             return;
         };
-        let mut prefs = self.prefs.clone();
+        let mut prefs = self.prefs_to_edit();
         let saved = prefs
             .extra
             .entry(SCREEN_MODES_KEY)
@@ -371,6 +371,9 @@ impl App {
 
     /// Asks once for the rate saved for each screen that has appeared.
     fn restore_modes(&mut self) {
+        if !part::owns(Part::Settings) {
+            return;
+        }
         if self.outputs.pending.is_some() || self.outputs.trial.is_some() {
             return;
         }

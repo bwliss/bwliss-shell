@@ -16,6 +16,9 @@ pub(super) fn display_app_name(app_id: &str, title: &str) -> String {
 
 impl App {
     pub(super) fn handle_atomical_anr_clients(&mut self, entries: Vec<AnrPromptData>) {
+        if !part::owns(Part::Overlays) {
+            return;
+        }
         let changed = self.anr_state.sync(entries);
         if changed {
             if self.anr_state.has_open() && self.anr_surface.is_none() {

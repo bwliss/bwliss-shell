@@ -6,6 +6,9 @@ use super::*;
 impl App {
 
     pub(super) fn open_session_menu(&mut self) {
+        if self.hand_over(Command::SessionOpen) {
+            return;
+        }
         if self.lockscreen.is_some() {
             return;
         }
@@ -86,6 +89,9 @@ impl App {
     }
 
     pub(super) fn toggle_session_menu(&mut self) {
+        if self.hand_over(Command::SessionToggle) {
+            return;
+        }
         if self
             .session_menu
             .as_ref()

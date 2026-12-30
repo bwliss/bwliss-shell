@@ -135,6 +135,7 @@ use crate::osd::{
     osd_card_rect_for, osd_scene_with_state, osd_track_value_at, read_lock_leds,
     send_brightness_percent, OsdKind, OsdModel, OsdStatusTracker, OsdTiming, OsdVisualState,
 };
+use crate::part::{self, Part};
 use crate::overview::{
     build_overview_ui, model_from_windows, DragOutcome, OverviewHit,
     OverviewMonitor, OverviewOutcome, OverviewPictures, OverviewState, OverviewWindow,
@@ -150,7 +151,7 @@ use crate::render::paint::{
     bar_hit_with_look, bar_input_rects_with_anim, bar_scene_animated_with_look,
     bar_surface_metrics, dock_hit, dock_input_rects, dock_layout_animated_rows,
     dock_scene_animated_rows_with_look, dock_surface_height, docked_launcher_offset,
-    docked_launcher_scene, full_bar_layout, full_workspace_slot_count, launcher_animated_mode_tabs,
+    anchored_launcher_scene, docked_launcher_scene, full_bar_layout, full_workspace_slot_count, launcher_animated_mode_tabs,
     launcher_hit_animated_look, launcher_layout_for_model, launcher_layout_look,
     launcher_list_viewport_height, launcher_scene_animated_with_look, settings_hit_scrolled,
     settings_rail_target_t, settings_scene_layers, BarAnim, BarAudio, BarBattery, BarBluetooth,
@@ -207,6 +208,7 @@ mod notifications;
 mod osd;
 mod overlays;
 mod overview;
+mod parts;
 mod polkit;
 mod session;
 mod settings;
@@ -244,6 +246,9 @@ const FONT_PREFERENCE_KEYS: &[&str] = &[
 ];
 
 fn spawn_env_font_apply(look: &LookConfig, extra: &serde_json::Map<String, serde_json::Value>) {
+    if !part::owns(Part::Settings) {
+        return;
+    }
     let Some(home) = env_fonts::home_dir() else {
         return;
     };
@@ -391,8 +396,10 @@ pub fn run_with_shared_vulkan(
             Preferences::default()
         }
     };
-    let ipc = Server::bind()?;
-    spawn_bwliss_file_portal_activation();
+    let ipc = part::bind_ipc()?;
+    if part::owns(Part::Settings) {
+        spawn_bwliss_file_portal_activation();
+    }
     let theme = ThemePalette::load();
     if !prefs_load_failed {
         if let Some(home) = env_fonts::home_dir() {
@@ -401,7 +408,7 @@ pub fn run_with_shared_vulkan(
         }
     }
     let mut look = LookConfig::load_with_extra(&prefs.extra);
-    if !prefs_load_failed {
+    if !prefs_load_failed && part::owns(Part::Settings) {
         if std::env::var_os("BWLISS_PACKAGED_SESSION").is_some() || env_fonts::is_adopted(&prefs.extra) {
 
             spawn_env_font_apply(&look, &prefs.extra);
@@ -423,11 +430,23 @@ pub fn run_with_shared_vulkan(
     let wallpaper_snapshot = wallpaper.snapshot().clone();
     let dock = DockService::from_env();
     let status_service = StatusService::from_env();
-    let (tray, tray_events) = TrayService::spawn();
+    let (tray, tray_events) = if part::owns(Part::Bar) {
+        TrayService::spawn()
+    } else {
+        TrayService::idle()
+    };
     let notification_prefs = NotificationPrefs::from_preferences(&prefs);
-    let (notifications, notify_events) = NotificationService::spawn_with_prefs(&notification_prefs);
+    let (notifications, notify_events) = if part::owns(Part::Bar) {
+        NotificationService::spawn_with_prefs(&notification_prefs)
+    } else {
+        NotificationService::idle(&notification_prefs)
+    };
     let initial_notify_snapshot = Arc::new(notifications.snapshot());
-    let (polkit, polkit_events) = PolkitHandle::spawn();
+    let (polkit, polkit_events) = if part::owns(Part::Overlays) {
+        PolkitHandle::spawn()
+    } else {
+        PolkitHandle::idle()
+    };
     let initial_polkit_snapshot = polkit.snapshot();
     let media_art = MediaArtResolver::new(640);
     let icons = IconCache::new(env_fonts::preferred_icon_themes(&prefs.extra));
@@ -467,7 +486,10 @@ pub fn run_with_shared_vulkan(
     }
     layer.set_exclusive_zone(initial_metrics.exclusive_zone as i32);
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-    layer.commit();
+    // Without this first commit the bar never appears.
+    if part::owns(Part::Bar) {
+        layer.commit();
+    }
 
     let mut renderer = if let Some(desc) = shared_vk {
         match Renderer::new_with_shared_vulkan(desc) {
@@ -634,7 +656,11 @@ pub fn run_with_shared_vulkan(
         wallpaper_thumb_worker: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         wallpaper_thumb_seen: 0,
         status_service,
-        eq_worker: status::equalizer::EqWorker::spawn(),
+        eq_worker: if part::owns(Part::Bar) {
+            status::equalizer::EqWorker::spawn()
+        } else {
+            status::equalizer::EqWorker::idle()
+        },
         eq_state: status::equalizer::EqState::default(),
         status: SystemStatus::default(),
         status_log: None,
@@ -856,6 +882,7 @@ pub fn run_with_shared_vulkan(
         ),
         recording: screenshot::RecordingController::new(),
         recording_checked: now,
+        part_flag: false,
         pin_board: screenshot::PinBoard::load(
             &pin_state_path().unwrap_or_else(|| PathBuf::from("/nonexistent/bwliss-pins.json")),
         ),
@@ -895,9 +922,18 @@ pub fn run_with_shared_vulkan(
         app.poll_atomical_activity();
     }
 
-    app.repair_keybinds();
-    match app.create_full_overlay_surface("bwliss-loading") {
-        Ok(surface) => {
+    if part::owns(Part::Settings) {
+        app.repair_keybinds();
+    }
+    if part::separate() {
+        // Learn about the screens before creating anything on them.
+        event_queue.roundtrip(&mut app)?;
+    }
+    let loading = part::owns(Part::Desktop)
+        .then(|| app.create_full_overlay_surface("bwliss-loading"));
+    match loading {
+        None => {}
+        Some(Ok(surface)) => {
             surface
                 .layer
                 .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
@@ -923,7 +959,9 @@ pub fn run_with_shared_vulkan(
                 app.render_loading();
             }
         }
-        Err(err) => atomical::log_error!("Bwliss: could not create loading surface: {err}"),
+        Some(Err(err)) => {
+            atomical::log_error!("Bwliss: could not create loading surface: {err}");
+        }
     }
 
     if app.look.dock.visualiser.enabled {
@@ -944,9 +982,20 @@ pub fn run_with_shared_vulkan(
 
     app.spawn_app_discovery();
 
-    app.spawn_launcher_clipboard();
-    app.spawn_launcher_wallpapers();
-    app.spawn_net_prefetch();
+    if part::owns(Part::Launcher) {
+        app.spawn_launcher_clipboard();
+        app.spawn_launcher_wallpapers();
+    }
+    if part::owns(Part::Bar) {
+        app.spawn_net_prefetch();
+    }
+    if part::separate() && part::owns(Part::Lock) && part::flag(part::LOCKED) {
+        atomical::log_prod!("Bwliss: the lock screen stopped while locked; locking again");
+        app.lock_session();
+    }
+    if part::separate() && part::owns(Part::Overlays) {
+        part::set_flag(part::CAPTURING, false);
+    }
 
     if let Ok(path) = std::env::var("WAYLAND_DISPLAY") {
         atomical::log_prod!("Bwliss: Wayland display {path}");
@@ -956,7 +1005,8 @@ pub fn run_with_shared_vulkan(
         "Bwliss: status polling started ({}s cadence; unknown until first snapshot)",
         status::DEFAULT_POLL_INTERVAL.as_secs()
     );
-    if let Some(current) = app.wallpaper_snapshot.current.clone() {
+    let wallpaper = app.wallpaper_snapshot.current.clone();
+    if let Some(current) = wallpaper.filter(|_| part::owns(Part::Desktop)) {
         atomical::log_prod!(
             "Bwliss: wallpaper from Lucid cache: {}",
             wallpaper_label(&app.wallpaper_snapshot)
@@ -1361,8 +1411,9 @@ pub struct App {
     screenshot_error: Option<String>,
     screenshot_settings: screenshot::CaptureSettings,
     recording: screenshot::RecordingController,
-    #[allow(dead_code)]
     recording_checked: Instant,
+    /// The flag this part last published, or last read from another part.
+    part_flag: bool,
     pin_board: screenshot::PinBoard,
     pin_state_path: Option<PathBuf>,
     pin_surface: Option<PinSurface>,

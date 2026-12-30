@@ -55,6 +55,7 @@ mod onboarding;
 mod osd;
 #[allow(dead_code)]
 mod overview;
+mod part;
 #[allow(dead_code)]
 mod polkit;
 #[allow(dead_code)]
@@ -75,6 +76,7 @@ bwliss-shell — a native Wayland shell for KitWM
 usage:
   bwliss-shell                 run the bar and Configure System
   bwliss-shell --onboarding    launch with the first-run onboarding screen
+  bwliss-shell --part <name>   run one part only (used by Separate processes)
   bwliss-shell --check-renderer  select the hardware Vulkan adapter and exit
   bwliss-shell --version       print the version
   bwliss-shell --help          show this help
@@ -98,14 +100,31 @@ pub fn run_cli() -> Result<(), Box<dyn std::error::Error>> {
             atomical::log_prod!("bwliss: hardware Vulkan adapter accepted");
             Ok(())
         }
-        Some("--onboarding") => wayland::run_with_onboarding(true),
-        Some(other) => Err(format!("unknown argument `{other}` (try --help)").into()),
-        None => {
-            let env_onboard = std::env::var_os("BWLISS_ONBOARDING")
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-            wayland::run_with_onboarding(env_onboard)
+        Some("--onboarding") => run(true),
+        Some("--part") => {
+            let part = args
+                .get(1)
+                .and_then(|name| part::Part::from_name(name))
+                .ok_or("`--part` needs the name of a shell part")?;
+            part::become_part(part);
+            wayland::run_with_onboarding(onboarding_requested())
         }
+        Some(other) => Err(format!("unknown argument `{other}` (try --help)").into()),
+        None => run(onboarding_requested()),
     }
+}
+
+fn onboarding_requested() -> bool {
+    std::env::var_os("BWLISS_ONBOARDING")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+/// Runs the shell in this process, or as separate ones when that is switched on.
+fn run(onboarding: bool) -> Result<(), Box<dyn std::error::Error>> {
+    if part::wanted() {
+        return Ok(part::supervise(onboarding)?);
+    }
+    wayland::run_with_onboarding(onboarding)
 }
 
 /// Signal an embedded shell loop to exit cleanly.
