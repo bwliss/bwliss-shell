@@ -107,7 +107,8 @@ impl App {
         self.launcher_picker_drag = None;
         self.launcher_last_click = None;
         self.launcher_reset_caret_blink();
-        self.motion.start_open_launcher(&self.look);
+        let grows_from = self.launcher.as_ref().is_some_and(LauncherSurface::grows_from_origin);
+        self.motion.start_open_launcher(&self.look, grows_from);
         self.dirty_launcher = true;
         self.dirty_dock = true;
         atomical::log_prod!("Bwliss: launcher opened");
@@ -128,7 +129,7 @@ impl App {
 
     pub(super) fn close_launcher(&mut self) {
         let animated = self.launcher.as_ref().is_some_and(|launcher| {
-            launcher.configured && launcher.dock_origin.is_some() && !launcher.closing
+            launcher.configured && !launcher.closing
         }) && self.motion.launcher.snapshot().morph > 0.0;
         if animated {
             if let Some(launcher) = self.launcher.as_mut() {
@@ -362,8 +363,33 @@ impl App {
         }
     }
 
+    /// The logo the launcher should open from, unless it opens in the middle.
+    fn launcher_anchor(&self) -> Option<Rect> {
+        if self.look.launcher.position != "logo" {
+            return None;
+        }
+        self.bar_logo_rect()
+    }
+
+    /// The bar's logo on screen, or the start of the bar when the logo is hidden.
+    pub(super) fn bar_logo_rect(&self) -> Option<Rect> {
+        if !self.look.bar.enabled {
+            return None;
+        }
+        let layout = full_bar_layout(&self.bar_hover_model(), &self.look, 0.0, None);
+        let rect = layout.start.or_else(|| {
+            layout
+                .placements
+                .iter()
+                .map(|placement| placement.rect)
+                .min_by(|a, b| a.x.total_cmp(&b.x))
+        })?;
+        Some(self.bar_rect_to_screen(rect))
+    }
+
     pub(super) fn create_launcher_surface(&mut self) -> Result<(), String> {
-        let dock_origin = self.dock_model().map(|model| {
+        let anchor = self.launcher_anchor();
+        let dock_origin = self.dock_model().filter(|_| anchor.is_none()).map(|model| {
             let layout = dock_layout_animated_rows(
                 model.width,
                 model.height,
@@ -417,6 +443,7 @@ impl App {
             pressed: None,
             pointer_pos: None,
             dock_origin,
+            anchor,
             closing: false,
             confirm_clear_clipboard: None,
         });
@@ -575,6 +602,7 @@ impl App {
             empty_hint: self.launcher_state.empty_hint(),
             armed_power: self.launcher_state.armed_power,
             wallpaper_picker,
+            anchor: self.launcher.as_ref().and_then(|launcher| launcher.anchor),
         })
     }
 
@@ -591,7 +619,9 @@ impl App {
         };
         let anim = self.motion.launcher.snapshot();
         let theme = self.motion.theme();
-        let scene = if let Some(dock) = dock {
+        let scene = if let Some(logo) = model.anchor {
+            anchored_launcher_scene(&model, theme, &anim, &self.look, logo)
+        } else if let Some(dock) = dock {
             docked_launcher_scene(&model, theme, &anim, &self.look, dock)
         } else {
             launcher_scene_animated_with_look(&model, theme, &anim, &self.look)

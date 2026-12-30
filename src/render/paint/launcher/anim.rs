@@ -175,6 +175,7 @@ pub struct LauncherMotion {
     morph_elapsed: f32,
     morph_duration: f32,
     morph_delay: f32,
+    close_rate: f32,
     content_fade: f32,
     morph_active: bool,
     closing: bool,
@@ -261,6 +262,7 @@ impl LauncherMotion {
             morph_elapsed: 0.0,
             morph_duration: 0.54,
             morph_delay: 0.0,
+            close_rate: 1.0,
             content_fade: 0.225,
             morph_active: false,
             closing: false,
@@ -406,6 +408,11 @@ impl LauncherMotion {
         if fade_secs > 0.0 {
             self.content_fade = fade_secs;
         }
+    }
+
+    /// How much faster than it opens the panel goes away.
+    pub fn set_close_rate(&mut self, rate: f32) {
+        self.close_rate = rate.max(0.1);
     }
 
     pub fn start_close(&mut self) {
@@ -841,7 +848,8 @@ impl LauncherMotion {
         if was_animating {
             if self.morph_active {
                 if self.closing {
-                    self.morph_elapsed = (self.morph_elapsed - dt.max(0.0)).max(0.0);
+                    self.morph_elapsed =
+                        (self.morph_elapsed - dt.max(0.0) * self.close_rate).max(0.0);
                     if self.morph_elapsed <= 0.0 {
                         self.closing = false;
                         self.morph_active = false;
@@ -1166,8 +1174,14 @@ pub fn launcher_morph_scene(
     let layout = launcher_layout_for_model(model, look);
     let progress = anim.morph.clamp(0.0, 1.0);
 
-    let end_panel = match (anim.panel_w, anim.panel_h) {
-        (Some(w), Some(h)) => Rect {
+    let end_panel = match (anim.panel_w, anim.panel_h, model.anchor) {
+        (Some(w), Some(h), Some(anchor)) => launcher_anchored_panel(
+            (w.max(1.0), h.max(1.0)),
+            (model.width, model.height),
+            anchor,
+            look,
+        ),
+        (Some(w), Some(h), None) => Rect {
             x: end_panel.cx() - w.max(1.0) * 0.5,
             y: end_panel.bottom() - h.max(1.0),
             w: w.max(1.0),
@@ -1268,6 +1282,23 @@ pub fn docked_launcher_scene(
     launcher_morph_scene(model, theme, anim, look, origin, end_panel)
 }
 
+/// The launcher growing out of the logo it is anchored to.
+pub fn anchored_launcher_scene(
+    model: &LauncherModel,
+    theme: &ThemePalette,
+    anim: &LauncherAnim,
+    look: &LookConfig,
+    logo: Rect,
+) -> Scene {
+    let origin = LauncherMorphOrigin {
+        rect: logo,
+        radius: logo.w.min(logo.h) * 0.5,
+        square_bottom: false,
+    };
+    let end_panel = launcher_layout_for_model(model, look).panel;
+    launcher_morph_scene(model, theme, anim, look, origin, end_panel)
+}
+
 pub(super) fn launcher_scene_in(
     model: &LauncherModel,
     palette: &Palette,
@@ -1278,9 +1309,9 @@ pub(super) fn launcher_scene_in(
     let mut scene = Scene::new([0.0; 4]);
 
     let content_alpha = anim.content.clamp(0.0, 1.0);
-    let open_t = anim.open.clamp(0.0, 1.0);
-    let rise = (1.0 - open_t) * 12.0;
-    let scale = (0.96 + 0.04 * open_t).clamp(0.94, 1.04);
+    let open_t = anim.morph.clamp(0.0, 1.08);
+    let rise = (1.0 - open_t) * look.dp(28.0);
+    let scale = 0.8 + 0.2 * open_t;
 
     let (panel_w, panel_h) = match (anim.panel_w, anim.panel_h) {
         (Some(w), Some(h)) => (w.max(1.0), h.max(1.0)),
@@ -1312,31 +1343,42 @@ pub(super) fn launcher_scene_in(
     if let Some(outgoing) = &anim.outgoing {
         paint_launcher_outgoing(&mut outgoing_scene, palette, outgoing, look);
     }
+    // Everything on the panel grows with it, around the panel's middle.
+    let middle = (layout.panel.cx(), layout.panel.cy());
     let offset = (0.0, rise);
     let body_alpha = content_alpha * anim.content_fade.clamp(0.0, 1.0);
-    let body_offset = (anim.content_slide_x, rise);
+    let body_offset = (anim.content_slide_x * scale, rise);
     let outgoing_alpha = anim.outgoing.as_ref().map_or(0.0, |outgoing| {
         content_alpha * outgoing.fade.clamp(0.0, 1.0)
     });
     let outgoing_offset = (
         anim.outgoing
             .as_ref()
-            .map_or(0.0, |outgoing| outgoing.slide_x),
+            .map_or(0.0, |outgoing| outgoing.slide_x * scale),
         rise,
     );
+    let place = |target: &mut Scene| {
+        for (part, offset, alpha) in [
+            (&head, offset, content_alpha),
+            (&outgoing_scene, outgoing_offset, outgoing_alpha),
+            (&body, body_offset, body_alpha),
+        ] {
+            if (scale - 1.0).abs() < 0.0005 {
+                target.append_transformed(part, offset, alpha);
+            } else {
+                target.append_scaled_transformed(part, middle, scale, offset, alpha);
+            }
+        }
+    };
     if content_alpha > 0. && content_alpha < 0.98 {
         let mut foreground = Scene::new([0.; 4]);
-        foreground.append_transformed(&head, offset, content_alpha);
-        foreground.append_transformed(&outgoing_scene, outgoing_offset, outgoing_alpha);
-        foreground.append_transformed(&body, body_offset, body_alpha);
+        place(&mut foreground);
         scene.blur_foreground(
             foreground,
             (1. - content_alpha) * look.dp(LAUNCHER_MORPH_BLUR),
         );
     } else {
-        scene.append_transformed(&head, offset, content_alpha);
-        scene.append_transformed(&outgoing_scene, outgoing_offset, outgoing_alpha);
-        scene.append_transformed(&body, body_offset, body_alpha);
+        place(&mut scene);
     }
 
     scene.clip = Some([panel.x, panel.y, panel.w, panel.h]);

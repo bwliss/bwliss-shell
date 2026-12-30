@@ -42,6 +42,7 @@ fn sample_model(rows: Vec<LauncherRow>, selected_entry: Option<usize>) -> Launch
         empty_hint: None,
         armed_power: None,
         wallpaper_picker: None,
+        anchor: None,
         query_cursor: 0,
         query_anchor: 0,
         caret_visible: true,
@@ -1388,4 +1389,38 @@ fn clipboard_thumb_preview_and_copy_hint_paint() {
         .expect("hint icon missing");
     assert_eq!(icon.weight, 600);
     assert_eq!(icon.icon_variant, crate::icons::IconVariant::Rounded);
+}
+
+#[test]
+fn anchored_panel_opens_next_to_the_logo_and_stays_on_screen() {
+    let look = LookConfig::default();
+    let rows = vec![row(0, "Files", "", None, false)];
+    let mut model = sample_model(rows, Some(0));
+    let centred = launcher_layout_for_model(&model, &look);
+    let logo = |x: f32, y: f32| Rect { x, y, w: 32.0, h: 32.0 };
+
+    // A bar at the bottom, with the logo in the middle, then in both corners.
+    let bottom = model.height - 40.0;
+    for x in [model.width * 0.5, 4.0, model.width - 36.0] {
+        model.anchor = Some(logo(x, bottom));
+        let layout = launcher_layout_for_model(&model, &look);
+        assert!(layout.panel.bottom() < bottom, "opens above the logo");
+        assert!(layout.panel.x >= 0.0 && layout.panel.right() <= model.width);
+        assert_eq!((layout.panel.w, layout.panel.h), (centred.panel.w, centred.panel.h));
+        let (dx, dy) = (
+            layout.panel.x - centred.panel.x,
+            layout.panel.y - centred.panel.y,
+        );
+        assert!((layout.search.x - centred.search.x - dx).abs() < 0.01);
+        assert!((layout.row_rects[0].1.y - centred.row_rects[0].1.y - dy).abs() < 0.01);
+        let (_, target) = layout.row_rects[0];
+        assert_eq!(
+            launcher_hit_look(&model, target.cx(), target.cy(), &look),
+            LauncherHit::Entry(0)
+        );
+    }
+
+    model.anchor = Some(logo(200.0, 4.0));
+    let below = launcher_layout_for_model(&model, &look).panel;
+    assert!(below.y > 36.0, "opens under a logo at the top");
 }

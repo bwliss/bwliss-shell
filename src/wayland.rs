@@ -150,7 +150,7 @@ use crate::render::paint::{
     bar_hit_with_look, bar_input_rects_with_anim, bar_scene_animated_with_look,
     bar_surface_metrics, dock_hit, dock_input_rects, dock_layout_animated_rows,
     dock_scene_animated_rows_with_look, dock_surface_height, docked_launcher_offset,
-    docked_launcher_scene, full_bar_layout, full_workspace_slot_count, launcher_animated_mode_tabs,
+    anchored_launcher_scene, docked_launcher_scene, full_bar_layout, full_workspace_slot_count, launcher_animated_mode_tabs,
     launcher_hit_animated_look, launcher_layout_for_model, launcher_layout_look,
     launcher_list_viewport_height, launcher_scene_animated_with_look, settings_hit_scrolled,
     settings_rail_target_t, settings_scene_layers, BarAnim, BarAudio, BarBattery, BarBluetooth,

@@ -232,11 +232,18 @@ pub struct LauncherSurface {
 
     pub pointer_pos: Option<(f32, f32)>,
     pub dock_origin: Option<(Rect, f32)>,
+    /// The logo it opened from, when it opens there.
+    pub anchor: Option<Rect>,
     pub closing: bool,
     pub confirm_clear_clipboard: Option<ConfirmClearClipboardState>,
 }
 
 impl LauncherSurface {
+    /// Whether it unfolds from the dock or the logo instead of opening in the middle.
+    pub fn grows_from_origin(&self) -> bool {
+        self.dock_origin.is_some() || self.anchor.is_some()
+    }
+
     pub fn dock_rect(&self) -> Option<Rect> {
         self.dock_origin.map(|(mut panel, surface_height)| {
             panel.y += self.logical_h as f32 - surface_height;
@@ -1291,12 +1298,20 @@ impl MotionState {
         }
     }
 
-    pub fn start_open_launcher(&mut self, look: &LookConfig) {
+    /// `grows_from` is whether the launcher unfolds from the dock or the logo.
+    /// Only then does its content have to wait until there is room for it.
+    pub fn start_open_launcher(&mut self, look: &LookConfig, grows_from: bool) {
+        let (morph, delay, fade, close_rate) = if grows_from {
+            (480.0, 190.0, 200.0, 1.0)
+        } else {
+            (440.0, 0.0, 150.0, 3.0)
+        };
         self.launcher.set_morph_timings(
-            look.ms(480.0) / 1000.0,
-            look.ms(190.0) / 1000.0,
-            look.ms(200.0) / 1000.0,
+            look.ms(morph) / 1000.0,
+            look.ms(delay) / 1000.0,
+            look.ms(fade) / 1000.0,
         );
+        self.launcher.set_close_rate(close_rate);
         self.launcher.start_open();
         if self.reduced {
             self.launcher.snap();

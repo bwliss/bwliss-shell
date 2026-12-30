@@ -825,7 +825,11 @@ impl LayerShellHandler for App {
             }
             if first {
 
-                self.motion.start_open_launcher(&self.look);
+                let grows_from = self
+                    .launcher
+                    .as_ref()
+                    .is_some_and(LauncherSurface::grows_from_origin);
+                self.motion.start_open_launcher(&self.look, grows_from);
                 self.dirty_dock = true;
                 self.dirty_dock = true;
             }
