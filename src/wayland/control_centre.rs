@@ -1402,6 +1402,14 @@ impl App {
             self.lock_session();
             return;
         }
+        if matches!(
+            command,
+            ControlCentreCommand::PowerAction(crate::control_centre::PowerActionKind::Logout)
+        ) {
+            self.close_control_centre();
+            self.execute_session_action(SessionAction::Logout);
+            return;
+        }
         let mut osd: Option<(OsdKind, u8, bool)> = None;
         let mut close_after = false;
         let mut failure_slot: Option<&'static str> = None;
@@ -1873,7 +1881,14 @@ impl App {
         let command = self
             .control_centre
             .as_mut()
-            .and_then(|surface| surface.state.activate_target(target.clone()));
+            .and_then(|surface| {
+                let command = surface.state.activate_target(target.clone());
+                if matches!(target, ControlCentreTarget::PowerAction(_)) {
+                    surface.power_armed_until =
+                        surface.state.power_armed.map(|_| now + POWER_CONFIRM_TIME);
+                }
+                command
+            });
         self.control_centre_activation_effects(&target, before_view, now);
         if let Some(command) = command {
             self.run_control_centre_command(command, now);

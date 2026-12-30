@@ -226,6 +226,9 @@ pub use protocols::*;
 pub use state::*;
 pub use util::*;
 
+/// How long a power button waits for the second click.
+const POWER_CONFIRM_TIME: Duration = Duration::from_secs(5);
+
 const FONT_PREFERENCE_KEYS: &[&str] = &[
     "fontFamily",
     "envFontSync",

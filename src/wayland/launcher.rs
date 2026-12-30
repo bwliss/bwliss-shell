@@ -1199,7 +1199,7 @@ impl App {
     pub(super) fn launcher_power_action(&mut self, action: PowerAction) {
         if action.risky() && self.launcher_state.armed_power != Some(action) {
             self.launcher_state.set_armed_power(Some(action));
-            self.launcher_power_armed_until = Some(Instant::now() + Duration::from_secs(3));
+            self.launcher_power_armed_until = Some(Instant::now() + POWER_CONFIRM_TIME);
             self.dirty_launcher = true;
             return;
         }
@@ -1210,17 +1210,15 @@ impl App {
             self.lock_session();
             return;
         }
+        if action == PowerAction::Logout {
+            self.close_launcher();
+            self.execute_session_action(SessionAction::Logout);
+            return;
+        }
         let child = match action {
-            PowerAction::Lock => unreachable!(),
+            PowerAction::Lock | PowerAction::Logout => unreachable!(),
             PowerAction::Suspend => ProcessCommand::new("systemctl")
                 .args(["suspend"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn(),
-            PowerAction::Logout => ProcessCommand::new("sh")
-                .arg("-c")
-                .arg("uwsm stop 2>/dev/null || talkit dispatch quit")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

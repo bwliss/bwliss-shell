@@ -226,14 +226,49 @@ pub enum SessionEvent {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionEnv {
-
-    pub kit_socket: Option<String>,
-
-    pub uwsm: bool,
+    /// The logind session, when the shell runs in one.
+    pub session_id: Option<String>,
 }
 
-pub const ALLOWED_PROGRAMS: [&str; 6] =
-    ["systemctl", "loginctl", "uwsm", "talkit", "mmsg", "busctl"];
+impl SessionEnv {
+    pub fn from_process() -> Self {
+        Self {
+            session_id: std::env::var("XDG_SESSION_ID")
+                .ok()
+                .filter(|value| !value.is_empty()),
+        }
+    }
+}
+
+pub const ALLOWED_PROGRAMS: [&str; 2] = ["systemctl", "loginctl"];
+
+/// How long KitWM gets to end the session before logind is asked to.
+const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Ends the session: KitWM exits, which takes every window and the shell with it.
+///
+/// Every log out button goes through here. `uwsm stop` is no use for this, because it
+/// succeeds without doing anything when uwsm didn't start the session.
+pub fn log_out() {
+    let spawned = atomical::spawn_named("bwliss-log-out", || {
+        if let Ok(kit) = bwliss_core::kit::Kit::from_env() {
+            // The reply can get lost while it exits, so an error isn't a refusal yet.
+            if let Err(err) = kit.dispatch("dispatch quit") {
+                atomical::log_error!("Bwliss: KitWM did not confirm the log out: {err}");
+            }
+            std::thread::sleep(QUIT_GRACE);
+        }
+        // Still here, so the compositor is stuck or isn't KitWM.
+        let ended = command_for(SessionAction::Logout, &SessionEnv::from_process())
+            .map(|spec| spec.spawn_detached());
+        if let Some(Err(err)) = ended {
+            atomical::log_error!("Bwliss: could not end the session: {err}");
+        }
+    });
+    if let Err(err) = spawned {
+        atomical::log_error!("Bwliss: could not start logging out: {err}");
+    }
+}
 
 pub fn is_allowed_program(program: &str) -> bool {
     ALLOWED_PROGRAMS.contains(&program)
@@ -296,27 +331,14 @@ pub fn command_for(action: SessionAction, env: &SessionEnv) -> Option<CommandSpe
             args: vec!["poweroff".into(), "--no-wall".into()],
             env: Vec::new(),
         },
-        SessionAction::Logout => {
-            if env.uwsm {
-                CommandSpec {
-                    program: "uwsm".into(),
-                    args: vec!["stop".into()],
-                    env: Vec::new(),
-                }
-            } else if let Some(socket) = env.kit_socket.as_deref().filter(|s| !s.is_empty()) {
-                CommandSpec {
-                    program: "talkit".into(),
-                    args: vec!["dispatch".into(), "quit".into()],
-                    env: vec![("KIT_INSTANCE_SIGNATURE".into(), socket.to_owned())],
-                }
-            } else {
-                CommandSpec {
-                    program: "mmsg".into(),
-                    args: vec!["dispatch".into(), "quit".into()],
-                    env: Vec::new(),
-                }
-            }
-        }
+        // Only when KitWM can't be asked to quit; see `log_out`.
+        SessionAction::Logout => CommandSpec {
+            program: "loginctl".into(),
+            args: std::iter::once("terminate-session".to_owned())
+                .chain(env.session_id.clone())
+                .collect(),
+            env: Vec::new(),
+        },
     };
     spec.is_allowlisted().then_some(spec)
 }
@@ -1168,7 +1190,7 @@ pub fn build_session_ui(
             }
 
             let sub = if state.armed.is_some() {
-                "Press again to confirm  ·  Esc to cancel".to_owned()
+                "Click again or press Enter to confirm  ·  Esc to cancel".to_owned()
             } else if state.uptime_secs > 0 {
                 format!(
                     "Up for {}",
@@ -1810,8 +1832,7 @@ mod tests {
     #[test]
     fn allowlisted_commands_never_use_a_shell() {
         let env = SessionEnv {
-            kit_socket: Some("/run/user/1000/kit.sock".into()),
-            uwsm: false,
+            session_id: Some("7".into()),
         };
         let suspend = command_for(SessionAction::Suspend, &env).unwrap();
         assert_eq!(suspend.program, "systemctl");
@@ -1819,28 +1840,11 @@ mod tests {
         assert!(suspend.is_allowlisted());
 
         let logout = command_for(SessionAction::Logout, &env).unwrap();
-        assert_eq!(logout.program, "talkit");
-        assert_eq!(logout.args, ["dispatch", "quit"]);
-        assert_eq!(
-            logout.env,
-            [(
-                "KIT_INSTANCE_SIGNATURE".to_string(),
-                "/run/user/1000/kit.sock".to_string()
-            )]
-        );
+        assert_eq!(logout.program, "loginctl");
+        assert_eq!(logout.args, ["terminate-session", "7"]);
         assert!(logout.is_allowlisted());
-
-        let mmsg = command_for(SessionAction::Logout, &SessionEnv::default()).unwrap();
-        assert_eq!(mmsg.program, "mmsg");
-        let uwsm = command_for(
-            SessionAction::Logout,
-            &SessionEnv {
-                uwsm: true,
-                kit_socket: None,
-            },
-        )
-        .unwrap();
-        assert_eq!(uwsm.program, "uwsm");
+        let unknown = command_for(SessionAction::Logout, &SessionEnv::default()).unwrap();
+        assert_eq!(unknown.args, ["terminate-session"]);
         assert_eq!(
             command_for(SessionAction::Lock, &env).unwrap().program,
             "loginctl"
