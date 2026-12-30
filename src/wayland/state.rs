@@ -794,15 +794,8 @@ pub enum KitExportTarget {
 
 #[derive(Clone, Debug)]
 pub struct OverviewCapturedWindow {
-    pub asset: std::sync::Arc<bwliss_shell::icons::IconAsset>,
     pub meta: RevealWindowMeta,
     pub updated_at: Instant,
-}
-
-pub struct OverviewCompositeResult {
-    pub workspace: u32,
-    pub gen: u64,
-    pub image: Option<bwliss_shell::icons::IconAsset>,
 }
 
 pub struct RevealCapturedWindow {
@@ -859,6 +852,8 @@ pub struct SessionOverlay {
 pub struct OverviewOverlay {
     pub surface: FullOverlaySurface,
     pub state: OverviewState,
+    /// Whether its first frame is on screen.
+    pub presented: bool,
 }
 
 pub struct SwitcherOverlay {

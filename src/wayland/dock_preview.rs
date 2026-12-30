@@ -1021,10 +1021,21 @@ impl App {
                     },
                     opaque: entry.opaque,
                 });
-                let max_dim = match target {
-                    KitExportTarget::Reveal => 2048,
-                    KitExportTarget::Overview { .. } => 720,
-                };
+                if let KitExportTarget::Overview { client_id } = target {
+                    let size = (entry.width, entry.height, entry.stride);
+                    let pool = entry.pool.take();
+                    Self::dispose_kit_export_frame(entry);
+                    match pool.zip(meta) {
+                        Some((pool, meta)) => {
+                            self.decode_overview_capture(client_id, meta, pool, size, force_opaque);
+                        }
+                        None => self.finish_overview_framed_window_capture(
+                            client_id,
+                            Err("framed capture finished incomplete".to_owned()),
+                        ),
+                    }
+                    return;
+                }
                 let decoded = match (entry.pool.as_mut(), meta) {
                     (Some(pool), Some(meta)) => {
                         let len = (entry.stride as usize).saturating_mul(entry.height as usize);
@@ -1035,7 +1046,7 @@ impl App {
                             entry.height,
                             entry.stride,
                             &map[..len],
-                            max_dim,
+                            2048,
                             force_opaque,
                         )
                         .map(|asset| (asset, meta))
@@ -1044,14 +1055,7 @@ impl App {
                     (None, _) => Err("framed capture finished without a buffer".to_owned()),
                 };
                 Self::dispose_kit_export_frame(entry);
-                match target {
-                    KitExportTarget::Reveal => {
-                        self.finish_reveal_framed_window_capture(key, decoded);
-                    }
-                    KitExportTarget::Overview { client_id } => {
-                        self.finish_overview_framed_window_capture(client_id, decoded);
-                    }
-                }
+                self.finish_reveal_framed_window_capture(key, decoded);
             }
             Event::Failed => {
                 self.fail_kit_export_frame(

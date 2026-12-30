@@ -17,6 +17,7 @@ pub struct OverviewWindow {
     pub monitor: String,
 
     pub z_order: u32,
+    pub focused: bool,
 }
 
 impl OverviewWindow {
@@ -39,6 +40,7 @@ impl OverviewWindow {
             workspace,
             monitor: monitor.into(),
             z_order: 0,
+            focused: false,
         }
     }
 
@@ -52,6 +54,11 @@ impl OverviewWindow {
 
     pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
         self
     }
 
@@ -507,13 +514,6 @@ pub struct PendingMove {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct PendingSwap {
-    pub window: u64,
-    pub rect: [f32; 4],
-    pub at_ms: u64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub enum DragOutcome {
     None,
     Pressed {
@@ -522,17 +522,12 @@ pub enum DragOutcome {
     Dragging {
         window: u64,
         target_tile: Option<usize>,
-        swap_window: Option<u64>,
     },
     Moved {
         window: u64,
         from_workspace: u32,
         to_workspace: u32,
         to_monitor: Option<String>,
-    },
-    Swapped {
-        a: u64,
-        b: u64,
     },
     Clicked {
         window: u64,
@@ -559,22 +554,30 @@ pub struct DragMachine {
     start: (f32, f32),
     pointer: (f32, f32),
     target_tile: Option<usize>,
-    swap_window: Option<u64>,
+    /// Where the window was drawn when it was grabbed.
+    grabbed: Rect,
     active: bool,
 }
 
 impl DragMachine {
-    fn new(window: u64, origin_tile: usize, start: (f32, f32)) -> Self {
+    fn new(window: u64, origin_tile: usize, start: (f32, f32), grabbed: Rect) -> Self {
         Self {
             window,
             origin_tile,
             start,
             pointer: start,
             target_tile: None,
-            swap_window: None,
+            grabbed,
             active: false,
         }
     }
+}
+
+/// How smoothly the panel opened or closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pace {
+    pub frames: u32,
+    pub longest: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -591,9 +594,23 @@ pub struct OverviewState {
     pub opened_at: Option<Instant>,
     pub closed_at: Option<Instant>,
 
+    /// The bar module the panel grows out of.
     pub anchor: Option<Rect>,
+    /// Space between the panel and the screen edge its bar is on.
+    pub inset: f32,
+    pub from_bottom: bool,
+    /// Whether the selection was made with the keyboard, so it should be shown.
+    pub keyboard: bool,
+    /// How far open the panel was, and how visible its content, when it last started opening
+    /// or closing.
+    turned_at: (f32, f32),
+    /// Where each window is drawn right now, on its way to its place in the layout.
+    shown: HashMap<u64, Rect>,
+    last_frame: Option<Instant>,
+    pace: Option<Pace>,
+    /// When the pictures came that are still fading in.
+    arrived: HashMap<u64, Instant>,
     pub pending_moves: Vec<PendingMove>,
-    pub pending_swaps: Vec<PendingSwap>,
     drag: Option<DragMachine>,
 }
 
@@ -622,13 +639,27 @@ impl OverviewState {
             opened_at: None,
             closed_at: None,
             anchor: None,
+            inset: 0.0,
+            from_bottom: false,
+            keyboard: false,
+            turned_at: (0.0, 0.0),
+            shown: HashMap::new(),
+            last_frame: None,
+            pace: None,
+            arrived: HashMap::new(),
             pending_moves: Vec::new(),
-            pending_swaps: Vec::new(),
             drag: None,
         }
     }
 
-    pub fn advance_tile_hover(&mut self, now_ms: u64, look: &LookConfig, reduced: bool) {
+    /// Moves hover effects and windows along. Returns whether anything changed.
+    pub fn advance(
+        &mut self,
+        now_ms: u64,
+        look: &LookConfig,
+        reduced: bool,
+        layout: &OverviewLayout,
+    ) -> bool {
         let dt = self
             .hover_frame_ms
             .replace(now_ms)
@@ -644,12 +675,138 @@ impl OverviewState {
         } else {
             1.0 - (-dt / look.ms(48.0)).exp()
         };
+        let mut moving = false;
         for (index, value) in self.tile_growth.iter_mut().enumerate() {
             let target = f32::from(hovered == Some(index));
+            moving |= *value != target;
             *value += (target - *value) * blend;
             if (target - *value).abs() < 0.001 {
                 *value = target;
             }
+        }
+
+        let glide = if reduced || look.ms(1.0) <= 0.001 {
+            1.0
+        } else {
+            1.0 - (-dt / look.ms(WINDOW_GLIDE_MS)).exp()
+        };
+        let mut shown = HashMap::with_capacity(self.shown.len());
+        for window in layout.tiles.iter().flat_map(|tile| &tile.windows) {
+            let target = window.rect;
+            let rect = match (self.drag_rect(), self.shown.get(&window.id)) {
+                (Some(rect), _) if window.dragged => rect,
+                (_, Some(from)) if *from != target => {
+                    moving = true;
+                    let step = |from: f32, to: f32| {
+                        let next = from + (to - from) * glide;
+                        if (to - next).abs() < 0.2 {
+                            to
+                        } else {
+                            next
+                        }
+                    };
+                    Rect {
+                        x: step(from.x, target.x),
+                        y: step(from.y, target.y),
+                        w: step(from.w, target.w),
+                        h: step(from.h, target.h),
+                    }
+                }
+                _ => target,
+            };
+            shown.insert(window.id, rect);
+        }
+        self.shown = shown;
+        moving
+    }
+
+    /// Where a window is drawn, which lags behind the layout while it moves.
+    pub fn shown_rect(&self, window: &WindowLayout) -> Rect {
+        if window.dragged {
+            if let Some(rect) = self.drag_rect() {
+                return rect;
+            }
+        }
+        self.shown.get(&window.id).copied().unwrap_or(window.rect)
+    }
+
+    pub fn drag_rect(&self) -> Option<Rect> {
+        self.drag.as_ref().filter(|drag| drag.active).map(|drag| Rect {
+            x: drag.grabbed.x + drag.pointer.0 - drag.start.0,
+            y: drag.grabbed.y + drag.pointer.1 - drag.start.1,
+            ..drag.grabbed
+        })
+    }
+
+    /// Whether the panel is still opening or closing.
+    pub fn is_turning(&self, now_ms: u64, look: &LookConfig) -> bool {
+        let reveal = self.reveal_at(now_ms, look);
+        if self.open {
+            reveal < 1.0
+        } else {
+            reveal > 0.0
+        }
+    }
+
+    /// Called for every frame. The time a late frame took is given back to the motion, so a
+    /// stall holds it for a moment instead of skipping it. Returns the pace once it is over.
+    pub fn keep_pace(&mut self, now: Instant, now_ms: u64, look: &LookConfig) -> Option<Pace> {
+        let turning = if self.open {
+            self.is_turning(now_ms, look)
+        } else {
+            self.reveal_at(now_ms, look) > 0.01
+        };
+        let since = if self.open { self.opened_at } else { self.closed_at };
+        let (Some(since), true) = (since, turning) else {
+            self.last_frame = None;
+            return std::mem::take(&mut self.pace);
+        };
+        let gap = match self.last_frame.replace(now) {
+            // Turned around, or just started.
+            Some(last) if last >= since => now.saturating_duration_since(last),
+            _ => {
+                self.pace = None;
+                now.saturating_duration_since(since)
+            }
+        };
+        let pace = self.pace.get_or_insert_with(Pace::default);
+        pace.frames += 1;
+        pace.longest = pace.longest.max(gap);
+        let late = gap.saturating_sub(LONGEST_STEP);
+        if !late.is_zero() {
+            let since = Some(since + late);
+            if self.open {
+                self.opened_at = since;
+            } else {
+                self.closed_at = since;
+            }
+        }
+        None
+    }
+
+    /// A window's picture came while the panel was open, so it fades in.
+    pub fn picture_arrived(&mut self, window: u64, now: Instant) {
+        self.arrived.insert(window, now);
+    }
+
+    pub fn pictures_arriving(&mut self, now: Instant) -> bool {
+        self.arrived
+            .retain(|_, at| now.saturating_duration_since(*at) < PICTURE_FADE);
+        !self.arrived.is_empty()
+    }
+
+    pub fn picture_alpha(&self, window: u64) -> f32 {
+        self.arrived.get(&window).map_or(1.0, |at| {
+            (at.elapsed().as_secs_f32() / PICTURE_FADE.as_secs_f32()).clamp(0.0, 1.0)
+        })
+    }
+
+    /// Starts the opening over, for when its first frame took a while to get ready.
+    pub fn restart_opening(&mut self, now_ms: u64, now: Instant) {
+        if self.open {
+            self.opened_at_ms = now_ms;
+            self.opened_at = Some(now);
+            self.last_frame = None;
         }
     }
 
@@ -659,6 +816,9 @@ impl OverviewState {
 
     pub fn open_at(&mut self, now_ms: u64) {
         self.tile_growth.clear();
+        self.shown.clear();
+        self.keyboard = false;
+        self.turned_at = (0.0, 0.0);
         self.hover_frame_ms = Some(now_ms);
         self.open = true;
         self.closed_at_ms = None;
@@ -677,8 +837,16 @@ impl OverviewState {
         );
     }
 
-    pub fn open_at_instant(&mut self, now_ms: u64, now: Instant, anchor: Option<Rect>) {
+    pub fn open_at_instant(
+        &mut self,
+        now_ms: u64,
+        now: Instant,
+        anchor: Option<Rect>,
+        look: &LookConfig,
+    ) {
+        let from = self.frame(now_ms, look);
         self.open_at(now_ms);
+        self.turned_at = (from.morph, from.content_alpha);
         self.opened_at = Some(now);
         self.anchor = anchor;
     }
@@ -688,6 +856,7 @@ impl OverviewState {
             return;
         }
         self.open = false;
+        self.turned_at = (1.0, 1.0);
         self.closed_at_ms = Some(now_ms);
         self.closed_at = None;
         self.drag = None;
@@ -695,9 +864,13 @@ impl OverviewState {
         self.hovered_window = None;
     }
 
-    pub fn close_at_instant(&mut self, now_ms: u64, now: Instant) {
+    pub fn close_at_instant(&mut self, now_ms: u64, now: Instant, look: &LookConfig) {
         let was_open = self.open;
+        let from = self.frame(now_ms, look);
         self.close(now_ms);
+        if was_open {
+            self.turned_at = (from.morph, from.content_alpha);
+        }
         if was_open || self.closed_at.is_none() {
             self.closed_at = Some(now);
         }
@@ -723,16 +896,16 @@ impl OverviewState {
         self.drag.as_ref().filter(|d| d.active).map(|d| d.pointer)
     }
 
-    pub fn drag_target(&self) -> Option<(Option<usize>, Option<u64>)> {
+    pub fn drag_target(&self) -> Option<usize> {
         self.drag
             .as_ref()
             .filter(|d| d.active)
-            .map(|d| (d.target_tile, d.swap_window))
+            .and_then(|d| d.target_tile)
     }
 
     pub fn reveal_at(&self, now_ms: u64, look: &LookConfig) -> f32 {
         if self.open {
-            let dur_ms = look.ms(OVERVIEW_OPEN_MS).max(1.0);
+            let dur_ms = look.bar_ms(OVERVIEW_OPEN_MS).max(1.0);
             let elapsed_ms = if let Some(opened) = self.opened_at {
                 opened.elapsed().as_secs_f32() * 1000.0
             } else {
@@ -740,7 +913,7 @@ impl OverviewState {
             };
             (elapsed_ms / dur_ms).clamp(0.0, 1.0)
         } else if let Some(closed) = self.closed_at_ms {
-            let dur_ms = look.ms(OVERVIEW_CLOSE_MS).max(1.0);
+            let dur_ms = look.bar_ms(OVERVIEW_CLOSE_MS).max(1.0);
             let elapsed_ms = if let Some(closed_at) = self.closed_at {
                 closed_at.elapsed().as_secs_f32() * 1000.0
             } else {
@@ -756,86 +929,33 @@ impl OverviewState {
         self.open || self.reveal_at(now_ms, look) > 0.005
     }
 
-    fn eval_spring(elapsed_secs: f32, role: glint::motion::MotionRole) -> f32 {
-        if elapsed_secs <= 0.0 {
-            return 0.0;
-        }
-        let mut spring = glint::motion::Spring::styled(0.0, role).with_target(1.0);
-        let steps = (elapsed_secs / (1.0 / 240.0)).ceil().clamp(1.0, 320.0) as usize;
-        let dt = elapsed_secs / steps as f32;
-        for _ in 0..steps {
-            spring.step(dt);
-        }
-        spring.value
-    }
-
     pub fn frame(&self, now_ms: u64, look: &LookConfig) -> OverviewFrame {
         let reveal = self.reveal_at(now_ms, look).clamp(0.0, 1.0);
-        let scrim = if look.blur > 0.0 { 0.36 } else { 0.56 };
-        let morph = if self.open {
-            let dur_s = (look.ms(OVERVIEW_OPEN_MS).max(1.0) / 1000.0).max(0.05);
-            let elapsed_s = if let Some(opened) = self.opened_at {
-                opened.elapsed().as_secs_f32()
-            } else {
-                now_ms.saturating_sub(self.opened_at_ms) as f32 / 1000.0
-            };
-
-            if reveal >= 1.0 {
-                1.0
-            } else {
-                let speed = 0.36 / dur_s;
-                Self::eval_spring(
-                    elapsed_s * speed,
-                    glint::motion::MotionRole::DefaultSpatial,
-                )
-                .clamp(0.0, 1.035)
-            }
+        let style = glint::motion::active_style();
+        let (from, from_alpha) = self.turned_at;
+        let (morph, content_alpha) = if self.open {
+            let morph = style.popup_enter_curve(reveal, true).max(0.0);
+            let fade = (reveal * OVERVIEW_OPEN_MS - CONTENT_DELAY_MS) / CONTENT_FADE_MS;
+            let fade = style.effects_curve(fade.clamp(0.0, 1.0));
+            (
+                from + (1.0 - from) * morph,
+                from_alpha + (1.0 - from_alpha) * fade,
+            )
         } else {
-
-            let t = reveal;
-            t * t * (3.0 - 2.0 * t)
+            let left = (1.0 - style.emphasized_accel_curve(1.0 - reveal)).clamp(0.0, 1.0);
+            (from * left, from_alpha * left.powf(1.4))
         };
-
-        let scrim_t = if self.open {
-            let t = ((reveal - 0.16) / 0.84).clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
-        } else {
-            reveal * reveal
-        };
-
-        let card_alpha = if self.anchor.is_some() {
-            if self.open {
-                (reveal / 0.14).clamp(0.0, 1.0)
-            } else {
-                (reveal / 0.28).clamp(0.0, 1.0)
-            }
-        } else if self.open {
-            1.0 - (1.0 - reveal).powi(3)
-        } else {
-            reveal * reveal
-        };
-        let content_alpha = if self.open {
-            ((reveal - 0.26) / 0.46).clamp(0.0, 1.0)
-        } else {
-            ((reveal - 0.42) / 0.58).clamp(0.0, 1.0)
-        };
+        let shown = morph.clamp(0.0, 1.0);
         OverviewFrame {
             reveal,
             morph,
-            scrim_alpha: scrim * scrim_t,
-            card_alpha,
-            content_alpha,
-            card_scale: 0.94 + 0.06 * morph.min(1.0),
-            y_offset: (1.0 - morph.min(1.0)) * look.dp(12.0),
-            blur_radius: look.blur * 64.0 * scrim_t,
+            card_alpha: if self.anchor.is_some() {
+                (shown / 0.08).min(1.0)
+            } else {
+                shown
+            },
+            content_alpha: content_alpha.clamp(0.0, 1.0),
         }
-    }
-
-    pub fn stagger(&self, reveal: f32, rank: usize, order_len: usize) -> f32 {
-        let start = 0.12 + rank as f32 / order_len.max(1) as f32 * 0.34;
-        let t = ((reveal - start) / 0.34).clamp(0.0, 1.0);
-
-        t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
     }
 
     pub fn effective_windows(&self) -> Vec<OverviewWindow> {
@@ -852,23 +972,12 @@ impl OverviewState {
                     window.monitor = monitor.clone();
                 }
             }
-            if let Some(sw) = self
-                .pending_swaps
-                .iter()
-                .rev()
-                .find(|sw| sw.window == window.id)
-            {
-                window.x = sw.rect[0];
-                window.y = sw.rect[1];
-                window.w = sw.rect[2];
-                window.h = sw.rect[3];
-            }
         }
         windows
     }
 
     pub fn prune_pending(&mut self, now_ms: u64) -> bool {
-        let before = self.pending_moves.len() + self.pending_swaps.len();
+        let before = self.pending_moves.len();
         let windows = self.model.windows.clone();
         self.pending_moves.retain(|mv| {
             if now_ms.saturating_sub(mv.at_ms) > PENDING_TIMEOUT_MS {
@@ -886,22 +995,7 @@ impl OverviewState {
                 None => false,
             }
         });
-        self.pending_swaps.retain(|sw| {
-            if now_ms.saturating_sub(sw.at_ms) > PENDING_TIMEOUT_MS {
-                return false;
-            }
-            match windows.iter().find(|w| w.id == sw.window) {
-                Some(w) => {
-                    let same = (w.x - sw.rect[0]).abs() < 0.5
-                        && (w.y - sw.rect[1]).abs() < 0.5
-                        && (w.w - sw.rect[2]).abs() < 0.5
-                        && (w.h - sw.rect[3]).abs() < 0.5;
-                    !same
-                }
-                None => false,
-            }
-        });
-        let after = self.pending_moves.len() + self.pending_swaps.len();
+        let after = self.pending_moves.len();
         before != after
     }
 
@@ -912,15 +1006,6 @@ impl OverviewState {
             self.pending_moves.remove(0);
         }
         self.pending_moves.push(mv);
-    }
-
-    fn push_pending_swap(&mut self, sw: PendingSwap) {
-        self.pending_swaps
-            .retain(|existing| existing.window != sw.window);
-        if self.pending_swaps.len() >= MAX_PENDING {
-            self.pending_swaps.remove(0);
-        }
-        self.pending_swaps.push(sw);
     }
 
     pub fn free_workspace_id(&self) -> u32 {
@@ -948,7 +1033,12 @@ impl OverviewState {
             self.selected = Some(tile);
             self.hovered_tile = Some(tile);
             self.hovered_window = Some(window);
-            self.drag = Some(DragMachine::new(window, tile, (x, y)));
+            let grabbed = layout.tiles[tile]
+                .windows
+                .iter()
+                .find(|layout| layout.id == window)
+                .map_or(layout.tiles[tile].tile, |window| self.shown_rect(window));
+            self.drag = Some(DragMachine::new(window, tile, (x, y), grabbed));
             return DragOutcome::Pressed { window };
         }
         if let Some(tile) = layout.tile_at(x, y) {
@@ -970,6 +1060,7 @@ impl OverviewState {
         now_ms: u64,
     ) -> DragOutcome {
         let _ = now_ms;
+        self.keyboard = false;
         let Some(drag) = self.drag.clone() else {
             self.set_hover(x, y, layout);
             return DragOutcome::None;
@@ -984,17 +1075,11 @@ impl OverviewState {
             next.active = true;
             next.pointer = (x, y);
             next.target_tile = hover_tile.filter(|tile| *tile != next.origin_tile);
-            next.swap_window = next.target_tile.and_then(|tile| {
-                layout
-                    .window_at_in_tile(x, y, tile)
-                    .filter(|id| *id != next.window)
-            });
             self.hovered_tile = hover_tile;
-            self.hovered_window = next.swap_window;
+            self.hovered_window = None;
             let outcome = DragOutcome::Dragging {
                 window: next.window,
                 target_tile: next.target_tile,
-                swap_window: next.swap_window,
             };
             self.drag = Some(next);
             return outcome;
@@ -1002,17 +1087,11 @@ impl OverviewState {
         let mut next = drag;
         next.pointer = (x, y);
         next.target_tile = hover_tile.filter(|tile| *tile != next.origin_tile);
-        next.swap_window = next.target_tile.and_then(|tile| {
-            layout
-                .window_at_in_tile(x, y, tile)
-                .filter(|id| *id != next.window)
-        });
         self.hovered_tile = hover_tile;
-        self.hovered_window = next.swap_window;
+        self.hovered_window = None;
         let outcome = DragOutcome::Dragging {
             window: next.window,
             target_tile: next.target_tile,
-            swap_window: next.swap_window,
         };
         self.drag = Some(next);
         outcome
@@ -1046,31 +1125,6 @@ impl OverviewState {
         let Some(tile) = layout.tiles.get(target_tile) else {
             return DragOutcome::None;
         };
-        let swap_target = layout
-            .window_at_in_tile(x, y, target_tile)
-            .filter(|id| *id != drag.window);
-        if let Some(other_id) = swap_target {
-            let Some(other) = effective.iter().find(|w| w.id == other_id).cloned() else {
-                return DragOutcome::None;
-            };
-            let source_rect = [source.x, source.y, source.w, source.h];
-            let other_rect = [other.x, other.y, other.w, other.h];
-            self.push_pending_swap(PendingSwap {
-                window: source.id,
-                rect: other_rect,
-                at_ms: now_ms,
-            });
-            self.push_pending_swap(PendingSwap {
-                window: other.id,
-                rect: source_rect,
-                at_ms: now_ms,
-            });
-            self.selected = Some(target_tile);
-            return DragOutcome::Swapped {
-                a: source.id,
-                b: other.id,
-            };
-        }
         let to_monitor = (!tile.monitor.is_empty()).then(|| tile.monitor.clone());
         let to_workspace = if tile.plus {
             self.free_workspace_id()
@@ -1107,6 +1161,7 @@ impl OverviewState {
         if order.is_empty() {
             return;
         }
+        self.keyboard = true;
         let n = order.len();
         let active_idx = self.model.tiles.iter().position(|t| t.active);
         let cur = self
@@ -1203,7 +1258,8 @@ impl OverviewState {
         layout: &OverviewLayout,
         now_ms: u64,
     ) -> Option<OverviewOutcome> {
-        if let Some(tile) = self.hovered_tile.or(self.selected) {
+        let hovered = self.hovered_tile.filter(|_| !self.keyboard);
+        if let Some(tile) = hovered.or(self.selected) {
             return self.activate_tile(tile, now_ms);
         }
         self.activate_selection(layout, now_ms)
@@ -1214,10 +1270,6 @@ impl OverviewState {
 pub struct OverviewFrame {
     pub reveal: f32,
     pub morph: f32,
-    pub scrim_alpha: f32,
     pub card_alpha: f32,
     pub content_alpha: f32,
-    pub card_scale: f32,
-    pub y_offset: f32,
-    pub blur_radius: f32,
 }

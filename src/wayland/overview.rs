@@ -2,19 +2,52 @@
 //! Overview overlay, Kit window dispatch and input.
 
 use super::*;
+use smithay_client_toolkit::shm::raw::RawPool;
+
+/// Longest side of the pictures shown in the panel, in pixels.
+const OVERVIEW_THUMBNAIL_DIM: u32 = 720;
+const OVERVIEW_WALLPAPER_DIM: u32 = 960;
+const OVERVIEW_ICON_DIM: u32 = 96;
+const CAPTURES_AT_ONCE: usize = 1;
+/// How often one of the pictures, the oldest, is taken again.
+const CAPTURE_EVERY: Duration = Duration::from_millis(625);
 
 impl App {
 
     pub(super) fn bar_workspaces_screen_rect(&self) -> Option<Rect> {
         let model = self.bar_hover_model();
+        if !self.look.bar.enabled {
+            return None;
+        }
         let layout = full_bar_layout(&model, &self.look, 0.0, None);
         layout.workspaces.map(|rect| self.bar_rect_to_screen(rect))
     }
 
+    /// The workspace in the bar at a place on the screen. The open panel covers the bar.
+    fn bar_workspace_at(&self, x: f32, y: f32) -> Option<u32> {
+        let metrics = bar_surface_metrics(&self.look);
+        let y = if self.look.bar.position == "bottom" {
+            self.screen_logical_size()?.1 as f32 - metrics.top_margin - y
+        } else {
+            y - metrics.top_margin
+        };
+        match bar_hit_with_look(&self.bar_hover_model(), x, y, &self.look) {
+            Some(BarHit::Workspace(id)) => Some(id),
+            _ => None,
+        }
+    }
+
     pub(super) fn overview_model_now(&self) -> crate::overview::OverviewModel {
         let (width, height) = self.screen_logical_size().unwrap_or((1280, 800));
+        // The cells show the part of the screen that windows can use.
+        let bar_zone = bar_surface_metrics(&self.look).exclusive_zone;
+        let top = if self.look.bar.position == "bottom" {
+            0.0
+        } else {
+            bar_zone
+        };
         let width = width as f32;
-        let height = height as f32;
+        let height = (height as f32 - bar_zone).max(1.0);
         let mut workspace_ids: Vec<u32> = self
             .workspace_bar
             .workspaces
@@ -47,6 +80,7 @@ impl App {
         clients.sort_by_key(|c| (c.z_order.unwrap_or(0), c.id));
         let windows: Vec<OverviewWindow> = clients
             .into_iter()
+            .filter(|client| !client.minimized)
             .map(|client| {
                 let workspace = client
                     .tags
@@ -54,21 +88,20 @@ impl App {
                     .copied()
                     .filter(|tag| *tag > 0)
                     .unwrap_or(active_workspace);
-                let (x, y, w, h) = if let Some(cap) = self.overview_window_captures.get(&client.id)
-                {
-                    (
-                        cap.meta.x,
-                        cap.meta.y,
-                        cap.meta.w.max(1.0),
-                        cap.meta.h.max(1.0),
-                    )
-                } else {
-                    (
-                        client.x as f32,
-                        client.y as f32,
-                        client.width.max(1) as f32,
-                        client.height.max(1) as f32,
-                    )
+                let [x, y, w, h] = match self.overview_cells.get(&client.id) {
+                    Some(cell) => cell.map(|value| value as f32),
+                    None => match self.overview_window_captures.get(&client.id) {
+                        Some(capture) if client.width == 0 || client.height == 0 => {
+                            let meta = capture.meta;
+                            [meta.x, meta.y, meta.w, meta.h]
+                        }
+                        _ => [
+                            client.x as f32,
+                            client.y as f32,
+                            client.width as f32,
+                            client.height as f32,
+                        ],
+                    },
                 };
                 OverviewWindow::new(
                     client.id,
@@ -77,7 +110,8 @@ impl App {
                     workspace,
                     &monitor_name,
                 )
-                .with_rect(x, y, w, h)
+                .with_rect(x, y - top, w, h)
+                .focused(client.focused)
                 .with_z_order(client.z_order.unwrap_or(0))
             })
             .collect();
@@ -89,107 +123,174 @@ impl App {
         )
     }
 
+    /// Turns a finished window capture into a thumbnail, away from the shell's own thread.
+    pub(super) fn decode_overview_capture(
+        &mut self,
+        client_id: u64,
+        meta: RevealWindowMeta,
+        mut pool: RawPool,
+        (width, height, stride): (u32, u32, u32),
+        force_opaque: bool,
+    ) {
+        let result = atomical::global_pool().submit_result(move || {
+            let len = (stride as usize * height as usize).min(pool.len());
+            let map = pool.mmap();
+            super::dock_preview::decode_reveal_window_capture(
+                width,
+                height,
+                stride,
+                &map[..len],
+                OVERVIEW_THUMBNAIL_DIM,
+                force_opaque,
+            )
+        });
+        self.overview_decodes.push((client_id, meta, result));
+    }
+
+    fn poll_overview_pictures(&mut self) {
+        for (client_id, meta, result) in std::mem::take(&mut self.overview_decodes) {
+            match result.try_recv() {
+                Ok(asset) => self.finish_overview_framed_window_capture(
+                    client_id,
+                    asset.map(|asset| (asset, meta)),
+                ),
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.overview_decodes.push((client_id, meta, result));
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.overview_prefetch_inflight.remove(&client_id);
+                }
+            }
+        }
+        if let Some(result) = self.overview_cells_rx.take() {
+            match result.try_recv() {
+                Ok(cells) => self.overview_cells = cells,
+                Err(mpsc::TryRecvError::Empty) => self.overview_cells_rx = Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        if let Some(result) = self.overview_wallpaper_rx.take() {
+            match result.try_recv() {
+                Ok(asset) => {
+                    self.overview_wallpaper.1 = asset;
+                    self.dirty_overview |= self.overview_overlay.is_some();
+                }
+                Err(mpsc::TryRecvError::Empty) => self.overview_wallpaper_rx = Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+    }
+
+    fn load_overview_cells(&mut self) {
+        self.overview_cells_rx = Some(atomical::io_pool().submit_result(|| {
+            bwliss_shell::kit::Kit::from_env()
+                .and_then(|kit| kit.window_cells())
+                .unwrap_or_default()
+        }));
+    }
+
+    fn load_overview_wallpaper(&mut self) {
+        let path = self.current_wallpaper_path();
+        if self.overview_wallpaper.0 == path {
+            return;
+        }
+        self.overview_wallpaper = (path.clone(), None);
+        let Some(path) = path else {
+            return;
+        };
+        self.overview_wallpaper_rx = Some(atomical::global_pool().submit_result(move || {
+            let path = Path::new(&path);
+            let image = (!bwliss_shell::wallpaper::is_video_wallpaper(path))
+                .then(|| fs::read(path).ok())
+                .flatten()
+                .and_then(|bytes| {
+                    bwliss_shell::icons::decode_backdrop_asset(&bytes, OVERVIEW_WALLPAPER_DIM).ok()
+                })
+                .map(Arc::new);
+            image.or_else(|| bwliss_shell::wallpaper::decode_wallpaper_thumbnail(path))
+        }));
+    }
+
+    fn load_overview_icons(&mut self) {
+        let windows: Vec<(u64, String)> = self
+            .kit_windows
+            .iter()
+            .map(|client| {
+                let icon = self
+                    .dock_items
+                    .iter()
+                    .find(|item| item.windows.iter().any(|window| window.id == client.id))
+                    .and_then(|item| item.icon.clone())
+                    .or_else(|| client.app_id.clone())
+                    .unwrap_or_default();
+                (client.id, icon)
+            })
+            .collect();
+        self.overview_icons = windows
+            .into_iter()
+            .filter_map(|(id, name)| {
+                let name = name.trim();
+                let asset = (!name.is_empty())
+                    .then(|| self.icons.load(name, OVERVIEW_ICON_DIM))
+                    .flatten()?;
+                Some((id, asset))
+            })
+            .collect();
+    }
+
     pub(super) fn finish_overview_framed_window_capture(
         &mut self,
         client_id: u64,
         result: Result<(IconAsset, RevealWindowMeta), String>,
     ) {
         self.overview_prefetch_inflight.remove(&client_id);
-        let Ok((asset, mut meta)) = result else {
+        let Ok((asset, meta)) = result else {
             return;
         };
-
-        let is_inactive = self
-            .kit_windows
-            .iter()
-            .find(|c| c.id == client_id)
-            .is_some_and(|c| c.width == 0 || c.height == 0);
-        if is_inactive && meta.x == 0.0 && meta.y == 0.0 {
-            if let Some(prev) = self.overview_window_captures.get(&client_id) {
-                if prev.meta.x != 0.0 || prev.meta.y != 0.0 {
-                    meta.x = prev.meta.x;
-                    meta.y = prev.meta.y;
-                }
-            }
+        let first = self
+            .overview_window_assets
+            .insert(client_id, Arc::new(asset))
+            .is_none();
+        if let Some(overlay) = self.overview_overlay.as_mut().filter(|_| first) {
+            overlay.state.picture_arrived(client_id, Instant::now());
         }
-        let asset = Arc::new(asset);
-        let now = Instant::now();
-        self.overview_window_assets
-            .insert(client_id, Arc::clone(&asset));
         self.overview_window_captures.insert(
             client_id,
             OverviewCapturedWindow {
-                asset,
                 meta,
-                updated_at: now,
+                updated_at: Instant::now(),
             },
         );
-        if let Some(client) = self.kit_windows.iter().find(|c| c.id == client_id) {
-            let ws = client.tags.first().copied().filter(|t| *t > 0).unwrap_or(1);
-            self.overview_ws_dirty.insert(ws);
-        }
-        if self.overview_overlay.is_some() {
-            self.dirty_overview = true;
-        }
+        self.dirty_overview |= self.overview_overlay.is_some();
     }
 
     pub(super) fn tick_overview_prefetch(&mut self, now: Instant) {
-
-        let completed = self
-            .overview_ws_composite_rx
-            .as_ref()
-            .and_then(|rx| match rx.try_recv() {
-                Ok(res) => Some(res),
-                Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => Some(OverviewCompositeResult {
-                    workspace: 0,
-                    gen: 0,
-                    image: None,
-                }),
-            });
-        if let Some(res) = completed {
-            self.overview_ws_composite_rx = None;
-            if res.workspace > 0 && res.gen == self.overview_ws_gen {
-                if let Some(image) = res.image {
-                    self.overview_ws_composites
-                        .insert(res.workspace, Arc::new(image));
-                } else {
-                    self.overview_ws_composites.remove(&res.workspace);
-                }
-                if self.overview_overlay.is_some() {
-                    self.dirty_overview = true;
-                }
-            }
-        }
-
+        self.poll_overview_pictures();
         let live_ids: std::collections::HashSet<u64> =
             self.kit_windows.iter().map(|c| c.id).collect();
-        let before = self.overview_window_captures.len();
         self.overview_window_captures
             .retain(|id, _| live_ids.contains(id));
         self.overview_window_assets
             .retain(|id, _| live_ids.contains(id));
         self.overview_prefetch_inflight
             .retain(|id| live_ids.contains(id));
-        if self.overview_window_captures.len() != before {
-            self.overview_ws_gen = self.overview_ws_gen.wrapping_add(1);
-            for ws in 1..=31u32 {
-                if self.overview_ws_composites.contains_key(&ws) {
-                    self.overview_ws_dirty.insert(ws);
-                }
-            }
-        }
-
         if self.overview_overlay.is_some()
             && self.loading.is_none()
             && self.lockscreen.is_none()
             && self.dock_preview.protocol.has_kit_export()
             && self.dock_preview.protocol.reveal_captures_available()
-            && self.overview_prefetch_inflight.len() < 4
+            && self.overview_prefetch_inflight.len() < CAPTURES_AT_ONCE
+            // KitWM draws no frames while it copies a window, which would show in the motion.
+            && !self.overview_overlay.as_ref().is_some_and(|overlay| {
+                overlay.state.is_turning(unix_millis_now(), &self.look)
+            })
         {
-            let due = self
-                .overview_last_prefetch_at
-                .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(2500));
+            let busy = self
+                .overview_overlay
+                .as_ref()
+                .is_some_and(|overlay| overlay.state.is_dragging());
+            let due = !busy
+                && self.overview_last_prefetch_at.is_none_or(|last| now.duration_since(last) >= CAPTURE_EVERY);
             let has_missing = self.kit_windows.iter().any(|c| {
                 !self.overview_window_captures.contains_key(&c.id)
                     && !self.overview_prefetch_inflight.contains(&c.id)
@@ -200,6 +301,7 @@ impl App {
                     .kit_windows
                     .iter()
                     .filter(|c| !self.overview_prefetch_inflight.contains(&c.id))
+                    .filter(|c| due || !self.overview_window_captures.contains_key(&c.id))
                     .map(|c| {
                         let updated = self
                             .overview_window_captures
@@ -212,7 +314,7 @@ impl App {
                 candidates
                     .retain(|(c, updated)| updated.is_none() || (c.width > 0 && c.height > 0));
                 candidates.sort_by_key(|(_, updated)| *updated);
-                let budget = 4usize.saturating_sub(self.overview_prefetch_inflight.len());
+                let budget = CAPTURES_AT_ONCE.saturating_sub(self.overview_prefetch_inflight.len());
                 let batch: Vec<_> = candidates
                     .into_iter()
                     .take(budget)
@@ -244,39 +346,6 @@ impl App {
                 }
             }
         }
-
-        if self.overview_ws_composite_rx.is_none() {
-            if let Some(&ws) = self.overview_ws_dirty.iter().next() {
-                self.overview_ws_dirty.remove(&ws);
-                let (mw, mh) = self.screen_logical_size().unwrap_or((1920, 1080));
-                let mut layers: Vec<(Arc<IconAsset>, RevealWindowMeta, u32)> = self
-                    .kit_windows
-                    .iter()
-                    .filter(|c| c.tags.first().copied().unwrap_or(1) == ws)
-                    .filter_map(|c| {
-                        let cap = self.overview_window_captures.get(&c.id)?;
-                        Some((Arc::clone(&cap.asset), cap.meta, c.z_order.unwrap_or(0)))
-                    })
-                    .collect();
-                if layers.is_empty() {
-                    self.overview_ws_composites.remove(&ws);
-                } else {
-                    layers.sort_by_key(|(_, _, z)| *z);
-                    let gen = self.overview_ws_gen;
-                    let mw = mw.max(1) as f32;
-                    let mh = mh.max(1) as f32;
-                    self.overview_ws_composite_rx =
-                        Some(atomical::global_pool().submit_result(move || {
-                            let image = composite_workspace_thumbnail(layers, mw, mh);
-                            OverviewCompositeResult {
-                                workspace: ws,
-                                gen,
-                                image,
-                            }
-                        }));
-                }
-            }
-        }
     }
 
     pub(super) fn open_overview(&mut self) {
@@ -296,6 +365,7 @@ impl App {
                     self.overview_overlay = Some(OverviewOverlay {
                         surface,
                         state: OverviewState::new(model),
+                        presented: false,
                     });
                 }
                 Err(err) => {
@@ -307,21 +377,35 @@ impl App {
         let model = self.overview_model_now();
         let now_ms = unix_millis_now();
         let now = Instant::now();
+        let metrics = bar_surface_metrics(&self.look);
+        let inset = if self.look.bar.enabled {
+            metrics.top_margin + metrics.strip_height + self.look.bar_popup_gap_px()
+        } else {
+            self.look.dp(16.0)
+        };
         if let Some(overlay) = self.overview_overlay.as_mut() {
             overlay.state.model = model;
-            overlay.state.open_at_instant(now_ms, now, anchor);
+            overlay.state.inset = inset;
+            overlay.state.from_bottom = self.look.bar.position == "bottom";
+            overlay
+                .state
+                .open_at_instant(now_ms, now, anchor, &self.look);
         }
+        self.load_overview_cells();
+        self.load_overview_wallpaper();
+        self.load_overview_icons();
+        self.overview_seen_windows = self.kit_windows.clone();
         self.overview_last_prefetch_at = None;
         self.tick_overview_prefetch(now);
         self.dirty_overview = true;
-        atomical::log_prod!("Bwliss: overview opened");
+        atomical::log_prod!("Bwliss: overview opening");
     }
 
     pub(super) fn close_overview(&mut self) {
         let now_ms = unix_millis_now();
         let now = Instant::now();
         if let Some(overlay) = self.overview_overlay.as_mut() {
-            overlay.state.close_at_instant(now_ms, now);
+            overlay.state.close_at_instant(now_ms, now, &self.look);
         }
         self.dirty_overview = true;
     }
@@ -330,16 +414,9 @@ impl App {
         if let Some(overlay) = self.overview_overlay.take() {
             Self::destroy_full_overlay(overlay.surface);
         }
-        self.overview_window_captures.clear();
-        self.overview_window_captures.shrink_to_fit();
-        self.overview_window_assets.clear();
-        self.overview_window_assets.shrink_to_fit();
-        self.overview_ws_composites.clear();
-        self.overview_ws_composites.shrink_to_fit();
-        self.overview_prefetch_inflight.clear();
-        self.overview_ws_dirty.clear();
         self.overview_last_prefetch_at = None;
         self.dirty_overview = false;
+        self.overview_moving = false;
         self.overview_error = None;
     }
 
@@ -415,29 +492,45 @@ impl App {
             .as_ref()
             .is_some_and(|overlay| overlay.state.open);
         let model = open.then(|| self.overview_model_now());
+        let changed = open && self.overview_seen_windows != self.kit_windows;
+        if changed {
+            self.overview_seen_windows = self.kit_windows.clone();
+            self.load_overview_icons();
+            self.load_overview_cells();
+        }
         let Some(overlay) = self.overview_overlay.as_mut() else {
             return;
         };
-        if overlay.state.prune_pending(now_ms) {
-            self.dirty_overview = true;
-        }
-        if let Some(model) = model {
-            if overlay.state.pending_moves.is_empty() && overlay.state.pending_swaps.is_empty() {
-                overlay.state.model = model;
-            } else {
-                overlay.state.model.windows = model.windows;
-                overlay.state.model.monitors = model.monitors;
-                overlay.state.model.active_workspace = model.active_workspace;
-                overlay.state.model.groups = model.groups;
-                overlay.state.model.tiles = model.tiles;
+        if overlay.presented {
+            if let Some(pace) = overlay.state.keep_pace(Instant::now(), now_ms, &self.look) {
+                atomical::log_prod!(
+                    "Bwliss: overview {} in {} frames, longest gap {:.0} ms, {} style",
+                    if open { "opened" } else { "closed" },
+                    pace.frames,
+                    pace.longest.as_secs_f32() * 1000.0,
+                    glint::motion::active_style().as_str()
+                );
             }
         }
-        overlay
-            .state
-            .advance_tile_hover(now_ms, &self.look, self.motion.reduced);
-        if overlay.state.open || overlay.state.is_visible(now_ms, &self.look) {
-            self.dirty_overview = true;
+        let mut dirty = changed | overlay.state.prune_pending(now_ms);
+        if let Some(model) = model {
+            dirty |= overlay.state.model != model;
+            overlay.state.model = model;
         }
+        let layout = crate::overview::overview_layout(
+            &overlay.state,
+            &self.look,
+            overlay.surface.logical_w as f32,
+            overlay.surface.logical_h as f32,
+            now_ms,
+        );
+        dirty |= overlay
+            .state
+            .advance(now_ms, &self.look, self.motion.reduced, &layout);
+        dirty |= overlay.state.is_turning(now_ms, &self.look);
+        dirty |= overlay.state.pictures_arriving(Instant::now());
+        self.overview_moving = dirty;
+        self.dirty_overview |= dirty;
         let destroy = !overlay.state.open
             && overlay.state.closed_at_ms.is_some()
             && overlay.state.reveal_at(now_ms, &self.look) <= 0.01;
@@ -457,16 +550,17 @@ impl App {
         let now_ms = unix_millis_now();
         let width = overlay.surface.logical_w as f32;
         let height = overlay.surface.logical_h as f32;
-        let ui = build_overview_ui_with_snapshots(
+        let ui = build_overview_ui(
             &overlay.state,
             self.motion.theme(),
             &self.look,
             width,
             height,
             now_ms,
-            OverviewSnapshots {
-                workspaces: Some(&self.overview_ws_composites),
+            OverviewPictures {
+                wallpaper: self.overview_wallpaper.1.as_ref(),
                 windows: Some(&self.overview_window_assets),
+                icons: Some(&self.overview_icons),
             },
         );
         let outcome = {
@@ -478,27 +572,20 @@ impl App {
                 self.dirty_overview = false;
                 return;
             };
-            let mut layers: Vec<&Scene> = Vec::with_capacity(3);
-            layers.push(&ui.scene);
-            if let Some(content) = ui.clipped_content.as_ref() {
-                layers.push(content);
-            }
-            if let Some(ghost) = ui.ghost.as_ref() {
-                layers.push(ghost);
-            }
-            if layers.len() == 1 {
-                self.renderer.render(target, &ui.scene)
-            } else {
-                self.renderer.render_layers(target, &layers)
-            }
+            let layers: Vec<&Scene> = ui.layers.iter().collect();
+            self.renderer.render_layers(target, &layers)
         };
         match outcome {
             Ok(RenderOutcome::Presented) => {
-                self.dirty_overview = self.overview_overlay.as_ref().is_some_and(|overlay| {
-                    overlay.state.open
-                        || overlay.state.closed_at_ms.is_some()
-                        || overlay.state.is_dragging()
-                });
+                self.dirty_overview = false;
+                if let Some(overlay) = self.overview_overlay.as_mut() {
+                    if !std::mem::replace(&mut overlay.presented, true) {
+                        overlay
+                            .state
+                            .restart_opening(unix_millis_now(), Instant::now());
+                        self.dirty_overview = true;
+                    }
+                }
                 self.overview_error = None;
             }
             Ok(RenderOutcome::Deferred) => {}
@@ -569,15 +656,9 @@ impl App {
                         ..
                     } => {
                         self.dispatch_kit_move_window(window, to_workspace);
-                        self.overview_ws_dirty.insert(to_workspace);
                         if let Some(monitor) = to_monitor {
                             atomical::log_prod!("Bwliss: moved window {window} to workspace {to_workspace} on {monitor}");
                         }
-                    }
-                    DragOutcome::Swapped { a, b } => {
-                        atomical::log_prod!(
-                            "Bwliss: swap window {a} with {b} is not supported by this Kit version"
-                        );
                     }
                     DragOutcome::None => match layout.hit_test(x, y) {
                         OverviewHit::Tile(tile) | OverviewHit::Plus(tile) => {
@@ -590,6 +671,12 @@ impl App {
                             }
                         }
                         OverviewHit::Backdrop => {
+                            if let Some(id) = self
+                                .bar_workspace_at(x, y)
+                                .filter(|id| self.focused_workspace() != Some(*id))
+                            {
+                                self.dispatch_workspace_view(id);
+                            }
                             self.close_overview();
                         }
                         OverviewHit::Window { .. } | OverviewHit::Card => {}
@@ -668,19 +755,8 @@ impl App {
         let now_ms = unix_millis_now();
         let width = overlay.surface.logical_w as f32;
         let height = overlay.surface.logical_h as f32;
-        let ui = build_overview_ui_with_snapshots(
-            &overlay.state,
-            self.motion.theme(),
-            &self.look,
-            width,
-            height,
-            now_ms,
-            OverviewSnapshots {
-                workspaces: Some(&self.overview_ws_composites),
-                windows: Some(&self.overview_window_assets),
-            },
-        );
-        let layout = ui.layout;
+        let layout =
+            crate::overview::overview_layout(&overlay.state, &self.look, width, height, now_ms);
         match event.keysym {
             Keysym::Escape => self.close_overview(),
             Keysym::Left => {
@@ -801,140 +877,4 @@ impl App {
             _ => {}
         }
     }
-}
-
-fn composite_workspace_thumbnail(
-    layers: Vec<(Arc<IconAsset>, RevealWindowMeta, u32)>,
-    monitor_w: f32,
-    monitor_h: f32,
-) -> Option<IconAsset> {
-    if layers.is_empty() || !monitor_w.is_finite() || !monitor_h.is_finite() {
-        return None;
-    }
-    let mw = monitor_w.max(1.0);
-    let mh = monitor_h.max(1.0);
-    let aspect = (mw / mh).clamp(0.5, 3.6);
-    let out_w = 480u32;
-    let out_h = ((out_w as f32 / aspect).round() as u32).clamp(120, 480);
-    let mut canvas = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
-    let sx = out_w as f32 / mw;
-    let sy = out_h as f32 / mh;
-
-    for (asset, meta, _) in layers {
-        if asset.width == 0 || asset.height == 0 || meta.w <= 0.0 || meta.h <= 0.0 {
-            continue;
-        }
-        let (mut dx0, mut dy0) = (meta.x * sx, meta.y * sy);
-        let dw = meta.w * sx;
-        let dh = meta.h * sy;
-
-        if meta.x == 0.0 && meta.y == 0.0 && dw < out_w as f32 * 0.96 && dh < out_h as f32 * 0.96 {
-            dx0 = ((out_w as f32 - dw) * 0.5).max(0.0);
-            dy0 = ((out_h as f32 - dh) * 0.5).max(0.0);
-        }
-
-        if meta.shadow_opacity > 0.01 && meta.shadow_blur > 0.5 {
-            let blur = (meta.shadow_blur * sx).clamp(1.0, 14.0);
-            let ox = meta.shadow_offset[0] * sx;
-            let oy = meta.shadow_offset[1] * sy;
-            let smin_x = (dx0 + ox - blur).floor().max(0.0) as i32;
-            let smin_y = (dy0 + oy - blur).floor().max(0.0) as i32;
-            let smax_x = (dx0 + ox + dw + blur).ceil().min(out_w as f32) as i32;
-            let smax_y = (dy0 + oy + dh + blur).ceil().min(out_h as f32) as i32;
-            let sr = meta.shadow_color[0].clamp(0.0, 1.0);
-            let sg = meta.shadow_color[1].clamp(0.0, 1.0);
-            let sb = meta.shadow_color[2].clamp(0.0, 1.0);
-            let base_a = (meta.shadow_opacity * 1.4).clamp(0.0, 0.55);
-            let cx = dx0 + ox + dw * 0.5;
-            let cy = dy0 + oy + dh * 0.5;
-            let hx = (dw * 0.5).max(1.0);
-            let hy = (dh * 0.5).max(1.0);
-            for py in smin_y..smax_y {
-                let ry = (py as f32 + 0.5 - cy).abs() - hy;
-                for px in smin_x..smax_x {
-                    let rx = (px as f32 + 0.5 - cx).abs() - hx;
-                    let qx = rx.max(0.0);
-                    let qy = ry.max(0.0);
-                    let dist = (qx * qx + qy * qy).sqrt();
-                    if dist >= blur {
-                        continue;
-                    }
-                    let t = 1.0 - dist / blur;
-                    let sa = base_a * t * t;
-                    if sa <= 0.002 {
-                        continue;
-                    }
-                    let idx = ((py as usize) * (out_w as usize) + (px as usize)) * 4;
-                    let inv = 1.0 - sa;
-                    canvas[idx] =
-                        ((sr * sa) * 255.0 + canvas[idx] as f32 * inv).clamp(0.0, 255.0) as u8;
-                    canvas[idx + 1] =
-                        ((sg * sa) * 255.0 + canvas[idx + 1] as f32 * inv).clamp(0.0, 255.0) as u8;
-                    canvas[idx + 2] =
-                        ((sb * sa) * 255.0 + canvas[idx + 2] as f32 * inv).clamp(0.0, 255.0) as u8;
-                    canvas[idx + 3] =
-                        (sa * 255.0 + canvas[idx + 3] as f32 * inv).clamp(0.0, 255.0) as u8;
-                }
-            }
-        }
-
-        let min_x = dx0.floor().max(0.0) as i32;
-        let min_y = dy0.floor().max(0.0) as i32;
-        let max_x = (dx0 + dw).ceil().min(out_w as f32) as i32;
-        let max_y = (dy0 + dh).ceil().min(out_h as f32) as i32;
-        let sw = asset.width as f32;
-        let sh = asset.height as f32;
-        let src = &asset.pixels;
-        let src_stride = asset.width as usize * 4;
-        for py in min_y..max_y {
-            let v = ((py as f32 + 0.5 - dy0) / dh * sh - 0.5).clamp(0.0, sh - 1.0);
-            let y0 = v.floor() as usize;
-            let y1 = (y0 + 1).min(asset.height as usize - 1);
-            let fy = v - y0 as f32;
-            for px in min_x..max_x {
-                let u = ((px as f32 + 0.5 - dx0) / dw * sw - 0.5).clamp(0.0, sw - 1.0);
-                let x0 = u.floor() as usize;
-                let x1 = (x0 + 1).min(asset.width as usize - 1);
-                let fx = u - x0 as f32;
-
-                let i00 = y0 * src_stride + x0 * 4;
-                let i10 = y0 * src_stride + x1 * 4;
-                let i01 = y1 * src_stride + x0 * 4;
-                let i11 = y1 * src_stride + x1 * 4;
-                let w00 = (1.0 - fx) * (1.0 - fy);
-                let w10 = fx * (1.0 - fy);
-                let w01 = (1.0 - fx) * fy;
-                let w11 = fx * fy;
-
-                let sr = src[i00] as f32 * w00
-                    + src[i10] as f32 * w10
-                    + src[i01] as f32 * w01
-                    + src[i11] as f32 * w11;
-                let sg = src[i00 + 1] as f32 * w00
-                    + src[i10 + 1] as f32 * w10
-                    + src[i01 + 1] as f32 * w01
-                    + src[i11 + 1] as f32 * w11;
-                let sb = src[i00 + 2] as f32 * w00
-                    + src[i10 + 2] as f32 * w10
-                    + src[i01 + 2] as f32 * w01
-                    + src[i11 + 2] as f32 * w11;
-                let sa = (src[i00 + 3] as f32 * w00
-                    + src[i10 + 3] as f32 * w10
-                    + src[i01 + 3] as f32 * w01
-                    + src[i11 + 3] as f32 * w11)
-                    / 255.0;
-                if sa <= 0.002 {
-                    continue;
-                }
-                let inv = 1.0 - sa;
-                let idx = ((py as usize) * (out_w as usize) + (px as usize)) * 4;
-                canvas[idx] = (sr + canvas[idx] as f32 * inv).clamp(0.0, 255.0) as u8;
-                canvas[idx + 1] = (sg + canvas[idx + 1] as f32 * inv).clamp(0.0, 255.0) as u8;
-                canvas[idx + 2] = (sb + canvas[idx + 2] as f32 * inv).clamp(0.0, 255.0) as u8;
-                canvas[idx + 3] =
-                    (sa * 255.0 + canvas[idx + 3] as f32 * inv).clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-    IconAsset::from_premultiplied_rgba(out_w, out_h, canvas).ok()
 }

@@ -136,8 +136,8 @@ use crate::osd::{
     send_brightness_percent, OsdKind, OsdModel, OsdStatusTracker, OsdTiming, OsdVisualState,
 };
 use crate::overview::{
-    build_overview_ui_with_snapshots, model_from_windows, DragOutcome, OverviewHit,
-    OverviewMonitor, OverviewOutcome, OverviewSnapshots, OverviewState, OverviewWindow,
+    build_overview_ui, model_from_windows, DragOutcome, OverviewHit,
+    OverviewMonitor, OverviewOutcome, OverviewPictures, OverviewState, OverviewWindow,
 };
 use crate::polkit::{PolkitEvent, PolkitHandle, PolkitSnapshot};
 use crate::polkit_ui::{
@@ -180,7 +180,7 @@ use crate::widget_layer::{
 };
 
 mod anr;
-mod app_helpers;
+pub(crate) mod app_helpers;
 mod dock_preview;
 mod export_protocol;
 mod protocols;
@@ -764,13 +764,17 @@ pub fn run_with_shared_vulkan(
         session_error: None,
         overview_overlay: None,
         dirty_overview: false,
+        overview_moving: false,
         overview_error: None,
         overview_window_captures: HashMap::new(),
         overview_window_assets: HashMap::new(),
-        overview_ws_composites: HashMap::new(),
-        overview_ws_composite_rx: None,
-        overview_ws_dirty: std::collections::HashSet::new(),
-        overview_ws_gen: 0,
+        overview_decodes: Vec::new(),
+        overview_wallpaper: (None, None),
+        overview_wallpaper_rx: None,
+        overview_icons: HashMap::new(),
+        overview_seen_windows: Vec::new(),
+        overview_cells: HashMap::new(),
+        overview_cells_rx: None,
         overview_last_prefetch_at: None,
         overview_prefetch_inflight: std::collections::HashSet::new(),
         switcher_overlay: None,
@@ -871,7 +875,6 @@ pub fn run_with_shared_vulkan(
         super_pressed: false,
         workspace_wheel_accum: 0,
         workspace_wheel_at: None,
-        last_workspace_click: None,
         step_wheel_accum: 0.0,
         step_wheel_at: None,
         launcher_wheel_accum: 0.0,
@@ -1003,6 +1006,10 @@ pub fn run_with_shared_vulkan(
                 || app.dirty_control_centre
                 || app.dirty_session
                 || app.dirty_overview
+                || app.overview_moving
+                || !app.overview_decodes.is_empty()
+                || app.overview_wallpaper_rx.is_some()
+                || app.overview_cells_rx.is_some()
                 || app.dirty_switcher
                 || app.dirty_lockscreen
                 || app.dirty_clock_dialog
@@ -1263,13 +1270,19 @@ pub struct App {
     session_error: Option<String>,
     overview_overlay: Option<OverviewOverlay>,
     dirty_overview: bool,
+    /// Whether something in the workspace panel is on its way somewhere.
+    overview_moving: bool,
     overview_error: Option<String>,
     overview_window_captures: HashMap<u64, OverviewCapturedWindow>,
     overview_window_assets: HashMap<u64, Arc<IconAsset>>,
-    overview_ws_composites: HashMap<u32, Arc<IconAsset>>,
-    overview_ws_composite_rx: Option<mpsc::Receiver<OverviewCompositeResult>>,
-    overview_ws_dirty: std::collections::HashSet<u32>,
-    overview_ws_gen: u64,
+    overview_decodes: Vec<(u64, RevealWindowMeta, mpsc::Receiver<Result<IconAsset, String>>)>,
+    overview_wallpaper: (Option<String>, Option<Arc<IconAsset>>),
+    overview_wallpaper_rx: Option<mpsc::Receiver<Option<Arc<IconAsset>>>>,
+    overview_icons: HashMap<u64, Arc<IconAsset>>,
+    overview_seen_windows: Vec<bwliss_shell::kit::KitClient>,
+    /// Where each window sits on its own workspace.
+    overview_cells: HashMap<u64, [i32; 4]>,
+    overview_cells_rx: Option<mpsc::Receiver<HashMap<u64, [i32; 4]>>>,
     overview_last_prefetch_at: Option<Instant>,
     overview_prefetch_inflight: std::collections::HashSet<u64>,
     switcher_overlay: Option<SwitcherOverlay>,
@@ -1367,7 +1380,6 @@ pub struct App {
     super_pressed: bool,
     workspace_wheel_accum: i32,
     workspace_wheel_at: Option<Instant>,
-    last_workspace_click: Option<(Instant, Option<u32>, f32, f32)>,
 
     step_wheel_accum: f32,
     step_wheel_at: Option<Instant>,
