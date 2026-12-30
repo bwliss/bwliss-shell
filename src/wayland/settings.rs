@@ -1566,41 +1566,10 @@ impl App {
                 }
                 None => self.toggle_media_dialog(),
             },
-            BarHit::Workspace(id) => {
-                let now = Instant::now();
-                let is_double = self
-                    .last_workspace_click
-                    .is_some_and(|(last, last_id, lx, ly)| {
-                        last_id == Some(id)
-                            && (x - lx).abs() <= 6.0
-                            && (y - ly).abs() <= 6.0
-                            && now.duration_since(last) <= Duration::from_millis(320)
-                    });
-                if is_double {
-                    self.last_workspace_click = None;
-                    self.toggle_overview();
-                } else {
-                    self.last_workspace_click = Some((now, Some(id), x, y));
-                    self.dispatch_workspace_view(id);
-                }
-            }
-            BarHit::Workspaces => {
-                let now = Instant::now();
-                let is_double = self
-                    .last_workspace_click
-                    .is_some_and(|(last, last_id, lx, ly)| {
-                        last_id.is_none()
-                            && (x - lx).abs() <= 6.0
-                            && (y - ly).abs() <= 6.0
-                            && now.duration_since(last) <= Duration::from_millis(320)
-                    });
-                if is_double {
-                    self.last_workspace_click = None;
-                    self.toggle_overview();
-                } else {
-                    self.last_workspace_click = Some((now, None, x, y));
-                }
-            }
+            BarHit::Workspace(id) if self.focused_workspace() == Some(id) => self.toggle_overview(),
+            BarHit::Workspace(id) => self.dispatch_workspace_view(id),
+            // The gaps between the workspaces.
+            BarHit::Workspaces => {}
             BarHit::Clock => self.toggle_clock_dialog(),
             BarHit::Tray(index) => self.tray_bar_left_click(index, x, y),
             BarHit::Window => {}

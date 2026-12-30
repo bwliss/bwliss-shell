@@ -465,6 +465,14 @@ impl App {
         (width, height)
     }
 
+    pub(super) fn focused_workspace(&self) -> Option<u32> {
+        self.workspace_bar
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.focused)
+            .map(|workspace| workspace.id)
+    }
+
     pub(super) fn dispatch_workspace_view(&mut self, id: u32) {
         if (1..=31).contains(&id) && self.send_shm_command(atomical::ShmCommand::view_tag(id)) {
             return;
@@ -831,6 +839,8 @@ impl App {
                             }
                         } else if let (BTN_RIGHT, BarHit::App(index)) = (*button, hit) {
                             self.open_bar_app_menu(index, x);
+                        } else if let (BTN_MIDDLE, BarHit::Workspace(id)) = (*button, hit) {
+                            self.dispatch_workspace_view(id);
                         } else if *button == BTN_RIGHT && hit == BarHit::Notifications {
                             let desired = !self.notify_snapshot.dnd;
                             self.save_notification_setting(

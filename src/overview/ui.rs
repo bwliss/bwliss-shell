@@ -4,30 +4,21 @@
 use super::*;
 use crate::render::icon_vcenter;
 
+/// Pictures the panel is drawn with, as far as they are loaded yet.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct OverviewSnapshots<'a> {
-    pub workspaces: Option<&'a HashMap<u32, Arc<IconAsset>>>,
+pub struct OverviewPictures<'a> {
+    pub wallpaper: Option<&'a Arc<IconAsset>>,
+    /// Window contents by window id.
     pub windows: Option<&'a HashMap<u64, Arc<IconAsset>>>,
+    /// App icons by window id.
+    pub icons: Option<&'a HashMap<u64, Arc<IconAsset>>>,
 }
 
 #[derive(Clone, Debug)]
 pub struct OverviewUi {
-    pub scene: Scene,
-
-    pub clipped_content: Option<Scene>,
-
-    pub ghost: Option<Scene>,
+    /// Drawn in order. Within one scene pictures always cover rectangles.
+    pub layers: Vec<Scene>,
     pub layout: OverviewLayout,
-    pub frame: OverviewFrame,
-    pub blur_radius: f32,
-
-    pub blur_region: Rect,
-}
-
-impl OverviewUi {
-    pub fn hit_test(&self, x: f32, y: f32) -> OverviewHit {
-        self.layout.hit_test(x, y)
-    }
 }
 
 fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
@@ -37,35 +28,6 @@ fn rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
         f32::from(rgb[2]) / 255.0,
         alpha.clamp(0.0, 1.0),
     ]
-}
-
-fn color_alpha(color: Rgba, alpha: f32) -> Rgba {
-    with_alpha(color, color[3] * alpha.clamp(0.0, 1.0))
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let count = text.chars().count();
-    if count <= max_chars {
-        return text.to_owned();
-    }
-    if max_chars <= 1 {
-        return "…".into();
-    }
-    let mut out: String = text.chars().take(max_chars - 1).collect();
-    out.push('…');
-    out
-}
-
-fn scaled_rect(rect: Rect, origin: (f32, f32), scale: f32) -> Rect {
-    Rect {
-        x: origin.0 + (rect.x - origin.0) * scale,
-        y: origin.1 + (rect.y - origin.1) * scale,
-        w: rect.w * scale,
-        h: rect.h * scale,
-    }
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -81,6 +43,12 @@ fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
     }
 }
 
+fn outline(scene: &mut Scene, rect: Rect, radius: f32, width: f32, color: Rgba) {
+    scene.outlined_round_rect(
+        rect.x, rect.y, rect.w, rect.h, radius, width, [0.0; 4], color,
+    );
+}
+
 pub fn build_overview_ui(
     state: &OverviewState,
     theme: &ThemePalette,
@@ -88,655 +56,257 @@ pub fn build_overview_ui(
     width: f32,
     height: f32,
     now_ms: u64,
-) -> OverviewUi {
-    build_overview_ui_with_snapshots(
-        state,
-        theme,
-        look,
-        width,
-        height,
-        now_ms,
-        OverviewSnapshots::default(),
-    )
-}
-
-pub fn build_overview_ui_with_snapshots(
-    state: &OverviewState,
-    theme: &ThemePalette,
-    look: &LookConfig,
-    width: f32,
-    height: f32,
-    now_ms: u64,
-    snapshots: OverviewSnapshots<'_>,
+    pictures: OverviewPictures<'_>,
 ) -> OverviewUi {
     let layout = overview_layout(state, look, width, height, now_ms);
     let frame = layout.frame;
-    let width = layout.screen_w;
-    let height = layout.screen_h;
-    let reveal = frame.reveal.clamp(0.0, 1.0);
-    let mut scene = Scene::new([0.0; 4]);
-    let theme = *theme;
-
-    scene.vignette(
-        0.0,
-        0.0,
-        width,
-        height,
-        color_alpha(rgba(theme.scrim, 1.0), frame.scrim_alpha),
-        0.80,
-    );
-    if reveal <= 0.001 {
+    let mut back = Scene::new([0.0; 4]);
+    if frame.card_alpha <= 0.001 {
         return OverviewUi {
-            scene,
-            clipped_content: None,
-            ghost: None,
-            layout: layout.clone(),
-            frame,
-            blur_radius: 0.0,
-            blur_region: layout.card,
+            layers: vec![back],
+            layout,
         };
     }
 
+    // The panel grows out of its bar module and its content zooms along with it.
+    let settled = layout.card;
+    let edge = Rect {
+        x: settled.x + settled.w * 0.04,
+        y: if state.from_bottom {
+            settled.bottom() - settled.h * 0.86
+        } else {
+            settled.y
+        },
+        w: settled.w * 0.92,
+        h: settled.h * 0.86,
+    };
+    let card = lerp_rect(state.anchor.unwrap_or(edge), settled, frame.morph);
     let settled_radius = look.rad(28.0);
-    let morph_t = frame.morph;
-    let (card, card_radius) = if let Some(anchor) = state.anchor {
-        let anchor_radius = (anchor.h * 0.5).max(8.0);
-        let morphed = lerp_rect(anchor, layout.card, morph_t);
-        let r = lerp(anchor_radius, settled_radius, morph_t.clamp(0.0, 1.0));
-        (morphed, r.min(morphed.w.min(morphed.h) * 0.5))
-    } else {
-        let scaled = scaled_rect(
-            Rect {
-                x: layout.card.x,
-                y: layout.card.y + frame.y_offset,
-                w: layout.card.w,
-                h: layout.card.h,
-            },
-            (layout.card.cx(), layout.card.cy()),
-            frame.card_scale,
-        );
-        (scaled, settled_radius)
-    };
-    let card_alpha = frame.card_alpha.clamp(0.0, 1.0);
-
-    let glass = look.glass_alpha.clamp(0.42, 0.90);
-    let morph_glow = if state.anchor.is_some() && reveal < 0.99 {
-        (1.0 - reveal).clamp(0.0, 1.0) * (reveal / 0.14).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let card_fill = color_alpha(
-        rgba(theme.surface_container, 1.0),
-        (glass + 0.18 * morph_glow).clamp(0.0, 0.96) * card_alpha,
-    );
-    let base_border = color_alpha(rgba(theme.outline_variant, 1.0), 0.50 * card_alpha);
-    let card_border = if morph_glow > 0.01 {
-        let p = rgba(theme.primary, 1.0);
-        let t = (morph_glow * 0.85).clamp(0.0, 1.0);
-        [
-            lerp(base_border[0], p[0], t),
-            lerp(base_border[1], p[1], t),
-            lerp(base_border[2], p[2], t),
-            lerp(base_border[3], 0.92 * card_alpha, t),
-        ]
-    } else {
-        base_border
-    };
-    let border_w = 1.0 + 1.0 * morph_glow;
-    scene.outlined_round_rect(
+    let radius = match state.anchor {
+        Some(anchor) => lerp(anchor.h * 0.5, settled_radius, frame.morph.clamp(0.0, 1.0)),
+        None => settled_radius,
+    }
+    .clamp(0.0, card.w.min(card.h) * 0.5);
+    let radii = look.bar_panel_radii(radius, (card.x, card.right()), None);
+    back.outlined_round_rect_radii(
         card.x,
         card.y,
         card.w,
         card.h,
-        card_radius,
-        border_w,
-        card_fill,
-        card_border,
+        radii,
+        1.0,
+        rgba(
+            theme.surface_container,
+            look.glass_alpha.clamp(0.42, 0.94) * frame.card_alpha,
+        ),
+        rgba(theme.outline_variant, 0.50 * frame.card_alpha),
     );
 
-    let content_alpha = frame.content_alpha.clamp(0.0, 1.0);
-    let mut content = Scene::new([0.0; 4]);
+    let zoom = (card.w / settled.w).min(card.h / settled.h);
+    let shift = (card.cx() - settled.cx(), card.cy() - settled.cy());
+    let place = |onto: &mut Scene, scene: &Scene, alpha: f32| {
+        onto.append_scaled_transformed(scene, (settled.cx(), settled.cy()), zoom, shift, alpha);
+    };
 
-    if content_alpha > 0.005 {
-        let head = layout.header;
-        let title_size = look.fs(13.5).max(11.0);
-        content.text(
-            head.x + look.dp(2.0),
-            text_vcenter(head.cy(), title_size),
-            "Workspaces".to_owned(),
-            title_size,
-            700,
-            color_alpha(rgba(theme.on_surface, 1.0), 0.95 * content_alpha),
-            FontFamily::Display,
-        );
-        let hint_text = "Esc";
-        let hint_size = look.fs(10.0).max(8.5);
-        let hint_w = look.dp(34.0).max(28.0);
-        let hint_h = look.dp(20.0).max(16.0);
-        let hint_x = head.right() - hint_w;
-        let hint_y = head.cy() - hint_h * 0.5;
-        content.outlined_round_rect(
-            hint_x,
-            hint_y,
-            hint_w,
-            hint_h,
-            hint_h * 0.5,
-            1.0,
-            color_alpha(
-                rgba(theme.surface_container_highest, 1.0),
-                0.65 * content_alpha,
-            ),
-            color_alpha(rgba(theme.outline_variant, 1.0), 0.45 * content_alpha),
-        );
-        content.text_anchored(
-            hint_x + hint_w * 0.5,
-            text_vcenter(head.cy(), hint_size),
-            hint_text.to_owned(),
-            hint_size,
-            600,
-            color_alpha(rgba(theme.on_surface_variant, 1.0), 0.9 * content_alpha),
-            FontFamily::Sans,
-            TextAnchor::Center,
-        );
-
-        let status = if let Some(win_id) = state.hovered_window {
-            state
-                .effective_windows()
-                .into_iter()
-                .find(|w| w.id == win_id)
-                .map(|w| {
-                    if !w.title.trim().is_empty() {
-                        w.title
-                    } else {
-                        w.app_id
-                    }
-                })
-                .unwrap_or_default()
-        } else {
-            let count = state.model.windows.len();
-            if count == 0 {
-                "No open windows".to_owned()
-            } else if count == 1 {
-                "1 window".to_owned()
-            } else {
-                format!("{count} windows")
-            }
-        };
-        if !status.is_empty() {
-            let status_size = look.fs(11.0).max(9.5);
-            let max_w = (head.w - hint_w - look.dp(120.0)).max(40.0);
-            let max_chars = (max_w / (status_size * 0.56)).floor().max(4.0) as usize;
-            content.text_anchored(
-                hint_x - look.dp(10.0),
-                text_vcenter(head.cy(), status_size),
-                truncate_chars(&status, max_chars),
-                status_size,
-                500,
-                color_alpha(rgba(theme.on_surface_variant, 1.0), 0.85 * content_alpha),
-                FontFamily::Sans,
-                TextAnchor::End,
-            );
-        }
-    }
-
-    if state.model.multi_display && content_alpha > 0.005 {
-        let head_size = look.fs(12.0).max(9.0);
-        for group in &layout.groups {
-            if group.label.is_empty() {
-                continue;
-            }
-            content.text(
+    let alpha = frame.content_alpha;
+    let mut tiles = Scene::new([0.0; 4]);
+    if state.model.multi_display {
+        let size = look.fs(12.0).max(9.0);
+        for group in layout.groups.iter().filter(|group| !group.label.is_empty()) {
+            tiles.text(
                 group.heading.x,
-                text_vcenter(group.heading.cy(), head_size),
+                text_vcenter(group.heading.cy(), size),
                 group.label.clone(),
-                head_size,
+                size,
                 550,
-                color_alpha(rgba(theme.on_surface_variant, 1.0), content_alpha),
+                rgba(theme.on_surface_variant, alpha),
                 FontFamily::Sans,
             );
         }
     }
 
-    let label_size = look.fs(11.5).max(9.0).min(layout.label_height.max(9.0));
-    let dragged_id = state.dragged_window();
+    let tile_radius = look.rad(16.0).min(layout.tile_h * 0.2);
+    let window_radius = look.rad(10.0).min(layout.tile_h * 0.12);
+    let mut outlines = Scene::new([0.0; 4]);
+    let mut windows = Vec::new();
     for tile in &layout.tiles {
-        let alpha = (tile.enter * content_alpha).clamp(0.0, 1.0);
-        if alpha <= 0.001 {
-            continue;
+        let grow = state.tile_growth(tile.index) * look.dp(3.0);
+        let rect = Rect {
+            x: tile.tile.x - grow,
+            y: tile.tile.y - grow * tile.tile.h / tile.tile.w,
+            w: tile.tile.w + grow * 2.0,
+            h: tile.tile.h * (1.0 + grow * 2.0 / tile.tile.w),
+        };
+        // The wallpaper is darkened by letting the black behind it through.
+        let lit = if tile.drop_target || tile.hovered {
+            0.95
+        } else {
+            0.78
+        };
+        if let Some(wallpaper) = pictures.wallpaper.filter(|_| !tile.plus) {
+            tiles.round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                tile_radius,
+                rgba([0; 3], alpha),
+            );
+            tiles.image_rounded(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                tile_radius,
+                Arc::clone(wallpaper),
+                lit * alpha,
+            );
+            tiles.cover_crop_last_image();
+        } else {
+            tiles.round_rect(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                tile_radius,
+                rgba(theme.surface_container_highest, lit * alpha),
+            );
         }
-        let mut tile_scene = Scene::new([0.0; 4]);
-        let preview = tile.preview;
-        let radius = if tile.active || tile.selected {
-            look.rad(16.0)
-        } else {
-            look.rad(13.0)
-        };
-        let fill = if tile.plus {
-            color_alpha(rgba(theme.surface_container_low, 1.0), 0.62 * alpha)
-        } else if tile.active || tile.selected {
-            color_alpha(rgba(theme.surface_container_highest, 1.0), 0.78 * alpha)
-        } else if tile.hovered {
-            color_alpha(rgba(theme.surface_container_high, 1.0), 0.80 * alpha)
-        } else {
-            color_alpha(rgba(theme.surface_container_low, 1.0), 0.70 * alpha)
-        };
-        let selected_border = if tile.drop_target || tile.swap_target_any() {
-            color_alpha(rgba(theme.primary, 1.0), alpha)
-        } else if tile.selected {
-            color_alpha(rgba(theme.primary, 1.0), 0.92 * alpha)
-        } else if tile.hovered {
-            color_alpha(rgba(theme.primary, 1.0), 0.62 * alpha)
-        } else if tile.active {
-            color_alpha(rgba(theme.primary, 1.0), 0.75 * alpha)
-        } else {
-            color_alpha(rgba(theme.outline_variant, 1.0), 0.36 * alpha)
-        };
-        let border_width = if tile.drop_target {
-            2.5
-        } else if tile.selected || tile.active {
-            2.0
-        } else if tile.hovered {
-            1.5
-        } else {
-            1.0
-        };
-        tile_scene.outlined_round_rect(
-            preview.x,
-            preview.y,
-            preview.w,
-            preview.h,
-            radius,
-            border_width,
-            fill,
-            selected_border,
-        );
-
-        let has_drag_in_tile = dragged_id.is_some_and(|id| tile.windows.iter().any(|w| w.id == id));
-        let ws_composite = tile
-            .workspace
-            .filter(|_| !has_drag_in_tile)
-            .and_then(|ws| snapshots.workspaces.and_then(|m| m.get(&ws)));
-
         if tile.plus {
-            let plus_size = (preview.h * 0.34).clamp(14.0, look.dp(34.0));
-            tile_scene.text_anchored(
-                preview.cx(),
-                icon_vcenter(preview.cy(), plus_size),
+            let size = (rect.h * 0.34).clamp(14.0, look.dp(34.0));
+            outlines.text_anchored(
+                rect.cx(),
+                icon_vcenter(rect.cy(), size),
                 "add",
-                plus_size,
+                size,
                 400,
-                color_alpha(rgba(theme.on_surface_variant, 1.0), alpha),
+                rgba(theme.on_surface_variant, alpha),
                 FontFamily::Icons,
                 TextAnchor::Center,
             );
-        } else if tile.windows.is_empty() {
-
-            let ghost_size = (preview.h * 0.44).clamp(18.0, look.dp(54.0));
-            tile_scene.text_rond(100.0);
-            tile_scene.text_anchored(
-                preview.cx(),
-                text_vcenter(preview.cy(), ghost_size),
-                tile.label.clone(),
-                ghost_size,
-                900,
-                color_alpha(rgba(theme.on_surface_variant, 1.0), 0.24 * alpha),
-                FontFamily::Display,
-                TextAnchor::Center,
+        }
+        if tile.drop_target || tile.selected {
+            outline(
+                &mut outlines,
+                rect,
+                tile_radius,
+                look.dp(3.0),
+                rgba(theme.primary, alpha),
             );
-            tile_scene.text_rond(0.0);
-        } else if let Some(composite) = ws_composite {
+        } else if tile.active {
+            outline(
+                &mut outlines,
+                rect,
+                tile_radius,
+                look.dp(3.0),
+                rgba([0; 3], 0.85 * alpha),
+            );
+        }
+        windows.extend(&tile.windows);
+    }
 
-            let inset = 1.5;
-            tile_scene.image_rounded(
-                preview.x + inset,
-                preview.y + inset,
-                (preview.w - inset * 2.0).max(1.0),
-                (preview.h - inset * 2.0).max(1.0),
-                (radius - inset).max(2.0),
-                Arc::clone(composite),
+    // Windows on their way to another place pass over the others.
+    let (moving, resting): (Vec<&WindowLayout>, Vec<_>) = windows.into_iter().partition(|window| {
+        let shown = state.shown_rect(window);
+        window.dragged
+            || (shown.x - window.rect.x).abs() + (shown.y - window.rect.y).abs() > 1.0
+    });
+    let mut layers = vec![back];
+    let mut content = Scene::new([0.0; 4]);
+    place(&mut content, &tiles, 1.0);
+    layers.push(content);
+    for (group, outlines) in [(resting, outlines), (moving, Scene::new([0.0; 4]))] {
+        let mut pictures_scene = Scene::new([0.0; 4]);
+        let mut outlines = outlines;
+        for window in group {
+            paint_window(
+                &mut pictures_scene,
+                &mut outlines,
+                window,
+                state.shown_rect(window),
+                window_radius,
                 alpha,
-            );
-
-            for window in &tile.windows {
-                if !window.hovered && !window.swap_target {
-                    continue;
-                }
-                let rect = clamp_to(window.rect, preview, look.dp(3.0).max(1.0));
-                if rect.w <= 1.0 || rect.h <= 1.0 {
-                    continue;
-                }
-                let w_radius = look.dp(5.0).max(2.0).min(rect.w.min(rect.h) * 0.3);
-                tile_scene.outlined_round_rect(
-                    rect.x,
-                    rect.y,
-                    rect.w,
-                    rect.h,
-                    w_radius,
-                    if window.swap_target { 2.0 } else { 1.5 },
-                    color_alpha(
-                        rgba(
-                            if window.swap_target {
-                                theme.primary_container
-                            } else {
-                                theme.primary
-                            },
-                            1.0,
-                        ),
-                        if window.swap_target { 0.28 } else { 0.14 } * alpha,
-                    ),
-                    color_alpha(rgba(theme.primary, 1.0), 0.92 * alpha),
-                );
-            }
-        } else {
-
-            let mut any_visible = false;
-            for window in &tile.windows {
-                let rect = clamp_to(window.rect, preview, look.dp(3.0).max(1.0));
-                if rect.w <= 4.0 || rect.h <= 4.0 {
-                    continue;
-                }
-                any_visible = true;
-                let window_alpha = if window.dragged { 0.28 * alpha } else { alpha };
-                let captured = snapshots.windows.and_then(|m| m.get(&window.id));
-                if let Some(asset) = captured {
-                    let w_radius = look.dp(4.0).max(2.0).min(rect.w.min(rect.h) * 0.25);
-                    tile_scene.image_rounded(
-                        rect.x,
-                        rect.y,
-                        rect.w,
-                        rect.h,
-                        w_radius,
-                        Arc::clone(asset),
-                        window_alpha,
-                    );
-                    if window.swap_target || window.hovered {
-                        tile_scene.outlined_round_rect(
-                            rect.x,
-                            rect.y,
-                            rect.w,
-                            rect.h,
-                            w_radius,
-                            if window.swap_target { 2.0 } else { 1.5 },
-                            color_alpha(
-                                rgba(theme.primary, 1.0),
-                                if window.swap_target { 0.22 } else { 0.12 } * window_alpha,
-                            ),
-                            color_alpha(rgba(theme.primary, 1.0), 0.92 * window_alpha),
-                        );
-                    }
-                    continue;
-                }
-                let window_fill = if window.swap_target {
-                    color_alpha(rgba(theme.primary_container, 1.0), 0.92 * window_alpha)
-                } else if window.hovered {
-                    color_alpha(rgba(theme.surface_bright, 1.0), 0.98 * window_alpha)
-                } else {
-                    color_alpha(
-                        rgba(theme.surface_container_highest, 1.0),
-                        0.92 * window_alpha,
-                    )
-                };
-                let window_border = if window.swap_target || window.hovered {
-                    color_alpha(rgba(theme.primary, 1.0), window_alpha)
-                } else {
-                    color_alpha(rgba(theme.outline, 1.0), 0.48 * window_alpha)
-                };
-                let w_radius = look.dp(5.0).max(2.0).min(rect.w.min(rect.h) * 0.3);
-                let w_border = if window.swap_target { 2.0 } else { 1.0 };
-                tile_scene.outlined_round_rect(
-                    rect.x,
-                    rect.y,
-                    rect.w,
-                    rect.h,
-                    w_radius,
-                    w_border,
-                    window_fill,
-                    window_border,
-                );
-                let title_size = look.dp(8.5).max(7.0);
-                if rect.h >= line_height(title_size) + look.dp(8.0) && rect.w >= look.dp(28.0) {
-                    let max_chars = ((rect.w - look.dp(10.0)) / (title_size * 0.56)).floor();
-                    if max_chars >= 2.0 {
-                        let label = if !window.app_id.trim().is_empty() {
-                            &window.app_id
-                        } else {
-                            &window.title
-                        };
-                        tile_scene.text_anchored(
-                            rect.cx(),
-                            text_vcenter(rect.cy(), title_size),
-                            truncate_chars(label, max_chars as usize),
-                            title_size,
-                            550,
-                            color_alpha(rgba(theme.on_surface, 1.0), 0.85 * window_alpha),
-                            FontFamily::Sans,
-                            TextAnchor::Center,
-                        );
-                    }
-                }
-            }
-            if !any_visible {
-                let ghost_size = (preview.h * 0.44).clamp(18.0, look.dp(54.0));
-                tile_scene.text_rond(100.0);
-                tile_scene.text_anchored(
-                    preview.cx(),
-                    text_vcenter(preview.cy(), ghost_size),
-                    tile.label.clone(),
-                    ghost_size,
-                    900,
-                    color_alpha(rgba(theme.on_surface_variant, 1.0), 0.24 * alpha),
-                    FontFamily::Display,
-                    TextAnchor::Center,
-                );
-                tile_scene.text_rond(0.0);
-            }
-        }
-
-        let label = if tile.plus {
-            "New workspace".to_owned()
-        } else if state.model.multi_display {
-            format!("Workspace {}", tile.workspace.unwrap_or(0))
-        } else {
-            tile.label.clone()
-        };
-        let max_chars = ((tile.label_rect.w - look.dp(6.0)) / (label_size * 0.55))
-            .floor()
-            .max(1.0) as usize;
-        let label = truncate_chars(&label, max_chars);
-        if tile.active && !tile.plus {
-            let pill_w = (label.chars().count() as f32 * label_size * 0.65 + look.dp(12.0))
-                .max(tile.label_rect.h + look.dp(6.0))
-                .min(tile.label_rect.w);
-            let pill_h = tile.label_rect.h.max(look.dp(14.0));
-            tile_scene.round_rect(
-                tile.label_rect.cx() - pill_w * 0.5,
-                tile.label_rect.cy() - pill_h * 0.5,
-                pill_w,
-                pill_h,
-                pill_h * 0.5,
-                color_alpha(rgba(theme.primary, 1.0), alpha),
-            );
-            tile_scene.text_rond(100.0);
-            tile_scene.text_anchored(
-                tile.label_rect.cx(),
-                text_vcenter(tile.label_rect.cy(), label_size),
-                label,
-                label_size,
-                750,
-                color_alpha(rgba(theme.on_primary, 1.0), alpha),
-                FontFamily::Display,
-                TextAnchor::Center,
-            );
-            tile_scene.text_rond(0.0);
-        } else {
-            let label_color = if tile.selected {
-                color_alpha(rgba(theme.primary, 1.0), alpha)
-            } else {
-                color_alpha(rgba(theme.on_surface_variant, 1.0), 0.9 * alpha)
-            };
-            tile_scene.text_rond(100.0);
-            tile_scene.text_anchored(
-                tile.label_rect.cx(),
-                text_vcenter(tile.label_rect.cy(), label_size),
-                label,
-                label_size,
-                if tile.selected { 700 } else { 550 },
-                label_color,
-                FontFamily::Display,
-                TextAnchor::Center,
-            );
-            tile_scene.text_rond(0.0);
-        }
-
-        if !tile.windows.is_empty() && !tile.plus && !state.model.multi_display {
-            let dot_r = look.dp(2.5).max(2.0);
-            tile_scene.round_rect(
-                tile.preview.right() - dot_r * 2.0 - look.dp(4.0),
-                tile.label_rect.cy() - dot_r,
-                dot_r * 2.0,
-                dot_r * 2.0,
-                dot_r,
-                color_alpha(
-                    rgba(
-                        if tile.active {
-                            theme.primary
-                        } else {
-                            theme.on_surface_variant
-                        },
-                        1.0,
-                    ),
-                    0.7 * alpha,
-                ),
+                state.picture_alpha(window.id),
+                theme,
+                look,
+                pictures,
             );
         }
-        let grow = state.tile_growth(tile.index);
-        let scale = 1.0 + grow * (look.dp(10.0) / preview.w.max(1.0)).min(0.065);
-        content.append_scaled_transformed(
-            &tile_scene,
-            (preview.cx(), preview.cy()),
-            scale,
-            (0.0, 0.0),
-            1.0,
+        for scene in [pictures_scene, outlines] {
+            if scene.rects.is_empty() && scene.images.is_empty() && scene.texts.is_empty() {
+                continue;
+            }
+            let mut placed = Scene::new([0.0; 4]);
+            place(&mut placed, &scene, 1.0);
+            layers.push(placed);
+        }
+    }
+    OverviewUi { layers, layout }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_window(
+    scene: &mut Scene,
+    outlines: &mut Scene,
+    window: &WindowLayout,
+    rect: Rect,
+    radius: f32,
+    alpha: f32,
+    picture_alpha: f32,
+    theme: &ThemePalette,
+    look: &LookConfig,
+    pictures: OverviewPictures<'_>,
+) {
+    let radius = radius.min(rect.w.min(rect.h) * 0.3);
+    let alpha = if window.dragged { alpha * 0.94 } else { alpha };
+    let picture = pictures.windows.and_then(|windows| windows.get(&window.id));
+    if picture.is_none() || picture_alpha < 1.0 {
+        scene.round_rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius,
+            rgba(theme.surface_container_highest, 0.92 * alpha),
         );
     }
-
-    let clipped_content = if reveal < 0.999 {
-        let clip = BlurClip {
-            rect: [card.x, card.y, card.w, card.h],
-            radius: card_radius,
-            feather: 0.0,
-        };
-        Some(content.clipped_rounded(0.0, clip))
-    } else {
-        scene.append_transformed(&content, (0.0, 0.0), 1.0);
-        None
-    };
-
-    let mut ghost_scene = Scene::new([0.0; 4]);
-    let mut has_ghost = false;
-    if let (Some(window_id), Some((px, py))) = (state.dragged_window(), state.drag_pointer()) {
-        if let Some(window) = state.effective_windows().iter().find(|w| w.id == window_id) {
-            has_ghost = true;
-            let base = layout
-                .tiles
-                .first()
-                .map(|t| t.preview)
-                .unwrap_or(layout.card);
-            let ghost_w = (base.w * 0.42)
-                .clamp(look.dp(100.0), look.dp(240.0))
-                .min(base.w.max(1.0));
-            let ghost_h = (ghost_w / window.w.max(1.0) * window.h.max(1.0))
-                .clamp(look.dp(56.0), base.h.max(look.dp(56.0)))
-                .min(base.h.max(56.0));
-            let ghost = Rect {
-                x: px - ghost_w * 0.5,
-                y: py - ghost_h * 0.5,
-                w: ghost_w,
-                h: ghost_h,
-            };
-            let (target_tile, swap) = state.drag_target().unwrap_or((None, None));
-            let border = if swap.is_some() || target_tile.is_some() {
-                rgba(theme.primary, 1.0)
-            } else {
-                rgba(theme.outline, 1.0)
-            };
-            if let Some(asset) = snapshots.windows.and_then(|m| m.get(&window_id)) {
-                ghost_scene.image_rounded(
-                    ghost.x,
-                    ghost.y,
-                    ghost.w,
-                    ghost.h,
-                    look.dp(8.0),
-                    Arc::clone(asset),
-                    0.96,
-                );
-                ghost_scene.outlined_round_rect(
-                    ghost.x,
-                    ghost.y,
-                    ghost.w,
-                    ghost.h,
-                    look.dp(8.0),
-                    2.0,
-                    [0.0; 4],
-                    border,
-                );
-            } else {
-                ghost_scene.outlined_round_rect(
-                    ghost.x,
-                    ghost.y,
-                    ghost.w,
-                    ghost.h,
-                    look.dp(10.0),
-                    2.0,
-                    color_alpha(rgba(theme.surface_container_highest, 1.0), 0.94),
-                    border,
-                );
-                let glyph = look.dp(18.0);
-                ghost_scene.text_anchored(
-                    ghost.x + look.dp(10.0) + glyph * 0.5,
-                    icon_vcenter(ghost.cy(), glyph),
-                    "select_window",
-                    glyph,
-                    400,
-                    rgba(theme.on_surface, 1.0),
-                    FontFamily::Icons,
-                    TextAnchor::Center,
-                );
-                let size = look.fs(10.0).max(8.0);
-                let max_chars = ((ghost.w - glyph - look.dp(24.0)) / (size * 0.55))
-                    .floor()
-                    .max(1.0) as usize;
-                ghost_scene.text(
-                    ghost.x + look.dp(18.0) + glyph,
-                    text_vcenter(ghost.cy(), size),
-                    truncate_chars(&window.title, max_chars),
-                    size,
-                    550,
-                    rgba(theme.on_surface, 1.0),
-                    FontFamily::Sans,
-                );
-            }
-        }
+    if let Some(picture) = picture {
+        scene.image_rounded(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius,
+            Arc::clone(picture),
+            alpha * picture_alpha,
+        );
     }
-
-    let ghost = if clipped_content.is_some() && has_ghost {
-        Some(ghost_scene)
-    } else {
-        if has_ghost {
-            scene.append_transformed(&ghost_scene, (0.0, 0.0), 1.0);
-        }
-        None
-    };
-
-    let blur_radius = frame.blur_radius;
-    OverviewUi {
-        scene,
-        clipped_content,
-        ghost,
-        layout,
-        frame,
-        blur_radius,
-        blur_region: card,
+    let side = (rect.w.min(rect.h) * 0.36)
+        .min(look.dp(44.0))
+        .max(look.dp(12.0));
+    if let Some(icon) = pictures.icons.and_then(|icons| icons.get(&window.id)) {
+        scene.image(
+            rect.cx() - side * 0.5,
+            rect.cy() - side * 0.5,
+            side,
+            side,
+            Arc::clone(icon),
+            alpha,
+        );
+    }
+    if window.dragged || window.focused || window.hovered {
+        let strength = if window.dragged || window.focused {
+            1.0
+        } else {
+            0.55
+        };
+        outline(
+            outlines,
+            rect,
+            radius,
+            look.dp(2.0).max(1.5),
+            rgba(theme.primary, strength * alpha),
+        );
     }
 }
 
@@ -854,7 +424,7 @@ mod tests {
         assert_eq!(layout.visual_order.len(), 3);
         assert!(layout.card.x >= 0.0 && layout.card.right() <= 1920.0);
         assert!(layout.card.y >= 0.0 && layout.card.bottom() <= 1080.0);
-        assert!(layout.tile_w > 24.0 && layout.preview_h > 16.0);
+        assert!(layout.tile_w > 24.0 && layout.tile_h > 16.0);
 
         for (i, a) in layout.tiles.iter().enumerate() {
             for b in layout.tiles.iter().skip(i + 1) {
@@ -868,10 +438,10 @@ mod tests {
 
         for tile in &layout.tiles {
             for window in &tile.windows {
-                assert!(window.rect.x >= tile.preview.x - 0.01);
-                assert!(window.rect.y >= tile.preview.y - 0.01);
-                assert!(window.rect.right() <= tile.preview.right() + 0.01);
-                assert!(window.rect.bottom() <= tile.preview.bottom() + 0.01);
+                assert!(window.rect.x >= tile.tile.x - 0.01);
+                assert!(window.rect.y >= tile.tile.y - 0.01);
+                assert!(window.rect.right() <= tile.tile.right() + 0.01);
+                assert!(window.rect.bottom() <= tile.tile.bottom() + 0.01);
             }
         }
 
@@ -881,7 +451,7 @@ mod tests {
             .find(|t| t.workspace == Some(2))
             .unwrap();
         assert_eq!(
-            layout.hit_test(ws2.label_rect.cx(), ws2.label_rect.cy()),
+            layout.hit_test(ws2.tile.x + 2.0, ws2.tile.y + 2.0),
             OverviewHit::Tile(ws2.index)
         );
         let win = &ws2.windows[0];
@@ -978,16 +548,14 @@ mod tests {
             DragOutcome::None
         );
 
-        let target = (ws3_tile.preview.x + 8.0, ws3_tile.preview.y + 8.0);
+        let target = (ws3_tile.tile.x + 8.0, ws3_tile.tile.y + 8.0);
         match state.pointer_move(target.0, target.1, &layout, 120) {
             DragOutcome::Dragging {
                 window: id,
                 target_tile,
-                swap_window,
             } => {
                 assert_eq!(id, window.id);
                 assert_eq!(target_tile, Some(ws3_tile.index));
-                assert_eq!(swap_window, None);
             }
             other => panic!("expected dragging, got {other:?}"),
         }
@@ -1026,95 +594,75 @@ mod tests {
     }
 
     #[test]
-    fn drag_swap_windows_and_release_cancellation() {
+    fn dropping_onto_another_window_still_moves_and_same_tile_cancels() {
         let look = look();
-        let windows = sample_windows();
-        let model = model_from_windows(&windows, &[monitor()], 1, 3);
+        let model = model_from_windows(&sample_windows(), &[monitor()], 1, 3);
         let mut state = OverviewState::new(model);
         state.open_at(0);
         let layout = overview_layout(&state, &look, 1920.0, 1080.0, 500);
-        let ws1 = layout
-            .tiles
-            .iter()
-            .find(|t| t.workspace == Some(1))
-            .unwrap();
-        let ws2 = layout
-            .tiles
-            .iter()
-            .find(|t| t.workspace == Some(2))
-            .unwrap();
-        let win1 = &ws1.windows[0];
-        let win2 = &ws2.windows[0];
+        let from = &layout.tiles[0].windows[0];
+        let onto = &layout.tiles[1].windows[0];
 
-        let a = (win1.rect.cx(), win1.rect.cy());
-        let b = (win2.rect.cx(), win2.rect.cy());
-        state.pointer_press(a.0, a.1, &layout, 10);
-        match state.pointer_move(b.0, b.1, &layout, 20) {
-            DragOutcome::Dragging {
-                swap_window,
-                target_tile,
-                ..
-            } => {
-                assert_eq!(swap_window, Some(win2.id));
-                assert_eq!(target_tile, Some(ws2.index));
+        state.pointer_press(from.rect.cx(), from.rect.cy(), &layout, 10);
+        state.pointer_move(onto.rect.cx(), onto.rect.cy(), &layout, 20);
+        let dragged = state.drag_rect().unwrap();
+        assert!((dragged.cx() - onto.rect.cx()).abs() < 0.01);
+        state.advance(20, &look, false, &overview_layout(&state, &look, 1920.0, 1080.0, 500));
+        assert_eq!(
+            state.pointer_release(onto.rect.cx(), onto.rect.cy(), &layout, 30),
+            DragOutcome::Moved {
+                window: from.id,
+                from_workspace: 1,
+                to_workspace: 2,
+                to_monitor: None,
             }
-            other => panic!("expected dragging swap, got {other:?}"),
+        );
+
+        let layout = overview_layout(&state, &look, 1920.0, 1080.0, 500);
+        let moved = layout.tiles[1]
+            .windows
+            .iter()
+            .find(|window| window.id == from.id)
+            .unwrap();
+        assert_eq!(state.shown_rect(moved), dragged);
+        assert!(state.advance(40, &look, false, &layout));
+        for step in 0..60 {
+            state.advance(60 + step * 16, &look, false, &layout);
         }
-        let outcome = state.pointer_release(b.0, b.1, &layout, 30);
-        assert_eq!(
-            outcome,
-            DragOutcome::Swapped {
-                a: win1.id,
-                b: win2.id
-            }
-        );
-        assert_eq!(state.pending_swaps.len(), 2);
-        let effective = state.effective_windows();
-        let moved1 = effective.iter().find(|w| w.id == win1.id).unwrap();
-        let moved2 = effective.iter().find(|w| w.id == win2.id).unwrap();
-        let orig1 = state
-            .model
-            .windows
-            .iter()
-            .find(|w| w.id == win1.id)
-            .unwrap();
-        let orig2 = state
-            .model
-            .windows
-            .iter()
-            .find(|w| w.id == win2.id)
-            .unwrap();
-        assert_eq!(
-            [moved1.x, moved1.y, moved1.w, moved1.h],
-            [orig2.x, orig2.y, orig2.w, orig2.h]
-        );
-        assert_eq!(
-            [moved2.x, moved2.y, moved2.w, moved2.h],
-            [orig1.x, orig1.y, orig1.w, orig1.h]
-        );
+        assert_eq!(state.shown_rect(moved), moved.rect);
 
-        let layout2 = overview_layout(&state, &look, 1920.0, 1080.0, 40);
-        let ws1b = layout2
-            .tiles
-            .iter()
-            .find(|t| t.workspace == Some(1))
-            .unwrap();
-        let w = &ws1b.windows[0];
-        state.pointer_press(w.rect.cx(), w.rect.cy(), &layout2, 50);
-        state.pointer_move(w.rect.cx() + 20.0, w.rect.cy() + 20.0, &layout2, 60);
+        let window = layout.tiles[1].windows.last().unwrap();
+        let (x, y) = (window.rect.cx(), window.rect.cy());
+        state.pointer_press(x, y, &layout, 50);
+        state.pointer_move(x + 20.0, y + 20.0, &layout, 60);
         assert_eq!(
-            state.pointer_release(w.rect.cx() + 20.0, w.rect.cy() + 20.0, &layout2, 70),
+            state.pointer_release(x + 20.0, y + 20.0, &layout, 70),
             DragOutcome::None
         );
-
-        state.pointer_press(w.rect.cx(), w.rect.cy(), &layout2, 80);
+        state.pointer_press(x, y, &layout, 80);
         assert_eq!(
-            state.pointer_release(w.rect.cx(), w.rect.cy(), &layout2, 90),
-            DragOutcome::Clicked { window: w.id }
+            state.pointer_release(x, y, &layout, 90),
+            DragOutcome::Clicked { window: window.id }
         );
-
         assert!(state.prune_pending(10_000));
-        assert!(state.pending_swaps.is_empty());
+    }
+
+    #[test]
+    fn panel_sits_on_the_bar_edge_in_rows_of_five() {
+        let look = look();
+        let model = model_from_windows(&sample_windows(), &[monitor()], 1, 10);
+        let mut state = OverviewState::new(model);
+        state.open_at(0);
+        state.inset = 42.0;
+        let layout = overview_layout(&state, &look, 1920.0, 1080.0, 2_000);
+        assert_eq!((layout.cols, layout.rows), (5, 2));
+        assert_eq!(layout.card.y, 42.0);
+        assert!(layout.card.w > 1920.0 * 0.9);
+        state.from_bottom = true;
+        let layout = overview_layout(&state, &look, 1920.0, 1080.0, 2_000);
+        assert!((layout.card.bottom() - 1038.0).abs() <= 1.0);
+        let small = overview_layout(&state, &look, 1920.0, 500.0, 2_000);
+        assert!(small.card.y >= 0.0);
     }
 
     #[test]
@@ -1137,7 +685,7 @@ mod tests {
         state.open_at(0);
         let layout = overview_layout(&state, &look, 1920.0, 1080.0, 500);
         let plus_idx = layout.tiles.iter().find(|t| t.plus).unwrap().index;
-        let plus_rect = layout.tiles[plus_idx].preview;
+        let plus_rect = layout.tiles[plus_idx].tile;
         let ws1 = layout
             .tiles
             .iter()
@@ -1181,7 +729,7 @@ mod tests {
     }
 
     #[test]
-    fn entrance_exit_frames_stagger_and_scene() {
+    fn entrance_exit_frames_and_scene() {
         let look = look();
         let theme = ThemePalette::default();
         let model = model_from_windows(&sample_windows(), &[monitor()], 1, 3);
@@ -1190,45 +738,83 @@ mod tests {
         state.open_at(1_000);
         let f0 = state.frame(1_000, &look);
         assert_eq!(f0.reveal, 0.0);
-        assert_eq!(f0.scrim_alpha, 0.0);
-        assert!(f0.blur_radius == 0.0);
-        let f_mid = state.frame(1_200, &look);
+        let f_mid = state.frame(1_060, &look);
         assert!(f_mid.reveal > 0.0 && f_mid.reveal < 1.0);
-        assert!(f_mid.blur_radius > 0.0);
-        assert!(f_mid.card_scale < 1.0);
+        assert!(f_mid.morph > 0.0 && f_mid.morph < 1.0);
         let f_end = state.frame(1_700, &look);
-        assert_eq!(f_end.reveal, 1.0);
-        assert_eq!(f_end.scrim_alpha, state.frame(2000, &look).scrim_alpha);
+        assert_eq!((f_end.reveal, f_end.morph), (1.0, 1.0));
 
-        let early = state.stagger(0.3, 0, 3);
-        let late = state.stagger(0.3, 2, 3);
-        assert!(early >= late);
-        assert_eq!(state.stagger(1.0, 2, 3), 1.0);
-        assert_eq!(state.stagger(0.0, 0, 3), 0.0);
+        let pictures = OverviewPictures::default();
+        let ui = build_overview_ui(&state, &theme, &look, 1920.0, 1080.0, 2_000, pictures);
+        assert!(ui.layers.len() >= 3);
+        assert!(ui.layers.iter().all(|layer| layer.texts.is_empty()));
 
-        let ui = build_overview_ui(&state, &theme, &look, 1920.0, 1080.0, 2_000);
-        assert!(!ui.scene.rects.is_empty());
-        assert!(!ui.scene.texts.is_empty());
-        assert!(ui.blur_radius > 0.0);
-        let win = &ui.layout.tiles[1].windows[0];
-        assert_eq!(
-            ui.hit_test(win.rect.cx(), win.rect.cy()),
-            OverviewHit::Window {
-                tile: 1,
-                window: win.id
-            }
-        );
+        // Closing halfway through opening carries on from where the panel was.
+        let opened = Instant::now();
+        state.open_at_instant(5_000, opened, None, &look);
+        state.opened_at = None;
+        let before = state.frame(5_050, &look);
+        state.close_at_instant(5_050, Instant::now(), &look);
+        state.closed_at = None;
+        let after = state.frame(5_050, &look);
+        assert!((after.morph - before.morph).abs() < 0.01);
+        assert!((after.content_alpha - before.content_alpha).abs() < 0.01);
 
-        state.close(2_100);
         assert!(!state.open);
-        assert!(state.is_visible(2_150, &look));
-        let exit = state.frame(2_150, &look);
+        assert!(state.is_visible(5_100, &look));
+        let exit = state.frame(5_100, &look);
         assert!(exit.reveal > 0.0 && exit.reveal < 1.0);
-        assert!(state.reveal_at(2_500, &look) == 0.0);
+        assert!(state.reveal_at(5_600, &look) == 0.0);
     }
 
     #[test]
-    fn multi_display_scene_and_group_headings() {
+    fn the_panel_moves_like_the_other_bar_popups() {
+        let look = look();
+        let model = model_from_windows(&sample_windows(), &[monitor()], 1, 3);
+        let mut state = OverviewState::new(model);
+        state.open_at(1_000);
+        let face = Rect {
+            x: 100.0,
+            y: 100.0,
+            w: 800.0,
+            h: 400.0,
+        };
+        let shown = Instant::now();
+        for ms in (20..look.bar_ms(OVERVIEW_OPEN_MS) as u64).step_by(20) {
+            let popup = crate::wayland::app_helpers::panel_rect_morph(
+                face,
+                20.0,
+                None,
+                shown,
+                None,
+                shown + Duration::from_millis(ms),
+                &look,
+                false,
+                true,
+            );
+            let frame = state.frame(1_000 + ms, &look);
+            assert!((frame.morph - popup.openness).abs() < 0.01, "at {ms} ms");
+            assert!((frame.content_alpha - popup.content_alpha).abs() < 0.01, "at {ms} ms");
+        }
+    }
+
+    #[test]
+    fn a_stall_holds_the_opening_instead_of_skipping_it() {
+        let look = look();
+        let model = model_from_windows(&sample_windows(), &[monitor()], 1, 3);
+        let mut state = OverviewState::new(model);
+        let start = Instant::now() - Duration::from_millis(300);
+        state.open_at_instant(0, start, None, &look);
+        assert!(state.keep_pace(Instant::now(), 0, &look).is_none());
+        assert!(state.reveal_at(0, &look) < 0.1);
+        state.opened_at = Some(Instant::now() - Duration::from_secs(5));
+        let pace = state.keep_pace(Instant::now(), 0, &look).unwrap();
+        assert_eq!(pace.frames, 1);
+        assert!(pace.longest >= Duration::from_millis(300));
+    }
+
+    #[test]
+    fn multi_display_has_group_headings() {
         let look = look();
         let theme = ThemePalette::default();
         let monitors = vec![
@@ -1237,36 +823,18 @@ mod tests {
                 .focused(true),
             OverviewMonitor::new("DP-2", "Right Panel", 1920.0, 1080.0).with_workspaces([3, 4]),
         ];
-        let mut windows = sample_windows();
-        windows.push(
-            OverviewWindow::new(4, "Notes", "notes", 3, "DP-2").with_rect(0.0, 0.0, 800.0, 600.0),
-        );
-        let model = OverviewModel::from_windows(&windows, &monitors, 1, 4);
+        let model = OverviewModel::from_windows(&sample_windows(), &monitors, 1, 4);
         let mut state = OverviewState::new(model);
         state.open_at(0);
-        let ui = build_overview_ui(&state, &theme, &look, 1920.0, 1080.0, 1_000);
+        let pictures = OverviewPictures::default();
+        let ui = build_overview_ui(&state, &theme, &look, 1920.0, 1080.0, 1_000, pictures);
         assert_eq!(ui.layout.groups.len(), 2);
-        assert!(ui.scene.texts.iter().any(|t| t.text == "Left Panel"));
-        assert!(ui.scene.texts.iter().any(|t| t.text == "Right Panel"));
-        assert!(ui.scene.texts.iter().any(|t| t.text == "Workspace 3"));
-
-        let ws1 = ui
-            .layout
-            .tiles
-            .iter()
-            .find(|t| t.workspace == Some(1))
-            .unwrap();
-        let win = &ws1.windows[0];
-        let mut state = state;
-        let layout = ui.layout.clone();
-        state.pointer_press(win.rect.cx(), win.rect.cy(), &layout, 10);
-        state.pointer_move(win.rect.cx() + 50.0, win.rect.cy() + 10.0, &layout, 20);
-        let ui = build_overview_ui(&state, &theme, &look, 1920.0, 1080.0, 300);
-
-        assert!(ui.scene.rects.len() >= 2);
-        assert!(ui.clipped_content.is_some());
-        assert!(ui.ghost.is_some());
-        assert!(!ui.ghost.as_ref().unwrap().rects.is_empty());
+        for label in ["Left Panel", "Right Panel"] {
+            assert!(ui
+                .layers
+                .iter()
+                .any(|layer| layer.texts.iter().any(|text| text.text == label)));
+        }
     }
 
     #[test]
